@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto'
 import { globSync } from 'node:fs'
 import { chmod, copyFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
-import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
 
 async function run(command, args, cwd) {
@@ -19,6 +20,52 @@ async function download(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(120_000) })
   if (!response.ok) throw new Error(`Node download failed: HTTP ${response.status}`)
   return Buffer.from(await response.arrayBuffer())
+}
+
+/**
+ * Resolve the native binding used by the packaged sign-in credential store.
+ * @param cliManifest - Path to the CLI manifest in the staged runtime.
+ * @returns The absolute path to the Windows keyring binding.
+ */
+export function resolveWindowsKeyring(cliManifest) {
+  const app = createRequire(cliManifest).resolve('@deepseek-ai/dsh-verboo-app/package.json')
+  const account = createRequire(app).resolve('@deepseek-ai/dsh-verboo-account/package.json')
+  const keyring = createRequire(account).resolve('@napi-rs/keyring')
+  return createRequire(keyring).resolve(`@napi-rs/keyring-win32-${process.arch}-msvc`)
+}
+
+/**
+ * Stage the Microsoft CRT alongside the keyring binding. Node loads addons
+ * with an altered Windows search path that starts in the addon's directory.
+ * @param directory - Directory containing the packaged .node binding.
+ * @param redist - Visual Studio redistributable directory, when supplied by the developer shell.
+ */
+export async function stageWindowsCrt(directory, redist = process.env.VCToolsRedistDir) {
+  if (!redist) {
+    const vswhere = join(process.env['ProgramFiles(x86)'], 'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
+    const { stdout } = await promisify(execFile)(vswhere, [
+      '-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+      '-property', 'installationPath', '-utf8',
+    ], { windowsHide: true })
+    const install = stdout.trim()
+    if (!install) throw new Error('Visual Studio C++ Build Tools are required for Windows packaging')
+    const root = join(install, 'VC', 'Redist', 'MSVC')
+    const versions = (await readdir(root)).filter(name => /^14\.\d+(?:\.\d+)*$/.test(name))
+      .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }))
+    if (versions.length === 0) throw new Error('Microsoft Visual C++ Redistributable files are missing')
+    redist = join(root, versions[0])
+  }
+  const target = join(redist, process.arch)
+  const family = (await readdir(target, { withFileTypes: true }))
+    .find(entry => entry.isDirectory() && /^Microsoft\.VC14\d\.CRT$/i.test(entry.name))
+  if (!family) throw new Error('Microsoft Visual C++ CRT directory is missing for this architecture')
+  const source = join(target, family.name)
+  const files = (await readdir(source, { withFileTypes: true }))
+    .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.dll'))
+  if (!files.some(entry => entry.name.toLowerCase() === 'vcruntime140.dll')) {
+    throw new Error('Microsoft Visual C++ vcruntime140.dll is missing')
+  }
+  for (const file of files) await copyFile(join(source, file.name), join(directory, file.name))
 }
 
 /**
@@ -104,20 +151,22 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     const node = platform === 'win32' ? 'node.exe' : 'node'
     await rename(join(extracted, stem, ...(platform === 'win32' ? [] : ['bin']), node), join(staging, node))
     await chmod(join(staging, node), 0o755)
+    const cliManifest = 'application/node_modules/@deepseek-ai/dsh/package.json'
+    if (platform === 'win32') await stageWindowsCrt(dirname(resolveWindowsKeyring(join(staging, cliManifest))))
     await copyFile(join(extracted, stem, 'LICENSE'), join(staging, 'NODE-LICENSE'))
     await rm(extracted, { recursive: true, force: true })
     await rm(archive)
     await copyFile(join(desktop, 'tauri/host.mjs'), join(staging, 'host.mjs'))
     await copyFile(join(desktop, 'tauri/desktop.patch.yml'), join(staging, 'desktop.patch.yml'))
     await writeFile(join(staging, 'manifest.json'), JSON.stringify({
-      node, host: 'host.mjs', cliManifest: 'application/node_modules/@deepseek-ai/dsh/package.json', workingDirectory: 'application', home: null,
+      node, host: 'host.mjs', cliManifest, workingDirectory: 'application', home: null,
     }, null, 2) + '\n')
     // Exercise the exact standalone Node binary and production dependency closure before publishing them.
     await new Promise((resolve, reject) => {
       const child = spawn(join(staging, node), ['--test', join(desktop, 'tauri/tests/host.test.mjs')], {
         cwd: repository, stdio: 'inherit',
         env: { ...process.env,
-          VERBOO_TEST_CLI_MANIFEST: join(staging, 'application/node_modules/@deepseek-ai/dsh/package.json'),
+          VERBOO_TEST_CLI_MANIFEST: join(staging, cliManifest),
           VERBOO_TEST_HOST_MODULE: join(staging, 'host.mjs'),
         },
       })

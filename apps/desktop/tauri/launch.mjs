@@ -51,6 +51,19 @@ writeFileSync(manifest, JSON.stringify({
 }, null, 2) + '\n')
 const env = { ...process.env, VERBOO_TAURI_RUNTIME_CONFIG: manifest }
 if (mode === 'build') {
+  const windowsSigning = []
+  const thumbprint = process.env.VERBOO_WINDOWS_SIGNING_THUMBPRINT
+  if (process.platform === 'win32' && thumbprint) {
+    if (!/^[a-f0-9]{40}$/i.test(thumbprint)) throw new Error('Invalid Windows code signing certificate thumbprint')
+    windowsSigning.push('--config', JSON.stringify({
+      bundle: { windows: {
+        certificateThumbprint: thumbprint,
+        digestAlgorithm: 'sha256',
+        timestampUrl: 'http://timestamp.digicert.com',
+        tsp: true,
+      } },
+    }))
+  }
   const runtime = await prepareRuntime({ repository, desktop, output, packageManager })
   if (process.env.VERBOO_REQUIRE_APPLE_SIGNING === 'true') {
     if (process.platform !== 'darwin') throw new Error('Apple release signing requires macOS')
@@ -59,7 +72,8 @@ if (mode === 'build') {
   }
   const releaseEnvironment = { ...process.env }
   delete releaseEnvironment.VERBOO_TAURI_RUNTIME_CONFIG
-  await pnpm(['--filter', '@deepseek-ai/dsh-desktop', 'exec', 'tauri', 'build', ...args.filter(arg => arg !== '--skip-build')], repository, releaseEnvironment)
+  await pnpm(['--filter', '@deepseek-ai/dsh-desktop', 'exec', 'tauri', 'build',
+    ...args.filter(arg => arg !== '--skip-build'), ...windowsSigning], repository, releaseEnvironment)
   process.exit(0)
 }
 let watcher

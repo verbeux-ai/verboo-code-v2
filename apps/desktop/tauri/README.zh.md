@@ -26,11 +26,15 @@ pnpm run start:desktop
 
 开发目录为 `apps/desktop/.desktop-build/tauri/home`，可用 `DSH_HOME` 覆盖。生成配置仅包含路径，不含凭据。构建产物和开发状态均已被 Git 忽略。
 
+登录后可以通过 **帮助 → 查看导览** 重新打开导览，即使配置中已有对话。点击欢迎窗口外部会保持窗口打开。主动关闭或完成首次导览后，本地配置会记录已看过导览。重复查看不会修改该偏好或计入首次使用遥测。
+
 ## 原生分发
 
 `pnpm run build:desktop` 为当前主机平台构建 Tauri 应用。它打包工作区依赖与 peer 闭包，保留经过审核的补丁和构建脚本权限，使用 SHA-256 验证官方独立 Node 压缩包，并在调用 Tauri 打包器前运行真实配置冒烟测试。锁定依赖安装完成后会丢弃工作区包归档，只分发已安装的依赖树，避免公证扫描到构建 tarball 中未签名的副本。运行时不包含开发目录或模型凭据。产物位于 `apps/desktop/.desktop-build/tauri/target/release/bundle`。
 
 Linux 桌面使用官方 glibc Node 运行时。在 AppImage 扫描 ELF 依赖前，暂存目录会保留 glibc 系统和 FFI 插件、主机 PTY 预构建文件以及静态 Landlock launcher。未使用的 musl 和其他平台 PTY 二进制文件仅从暂存目录中移除，源代码包保持完整。
+
+Windows 打包会从 Visual Studio C++ Build Tools 复制 [Microsoft Visual C++ 可再分发 DLL](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)，将其放在原生凭据绑定旁。Node 加载该绑定时，Windows 会搜索这个目录，因此使用当前用户安装器在全新 Windows 系统上安装后，登录流程也能访问 Windows 凭据管理器。暂存与安装后的冒烟测试均检查随包 DLL 并加载该绑定。
 
 保留的 Electron 安装器和更新器测试属于[Electron 参考](../README.zh.md)描述的旧工具。Tauri 改用自带的更新器，不再连接 Electron 更新服务。
 
@@ -51,6 +55,12 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 每个平台记录精确的源代码 SHA、安装包大小和 SHA-256。发布前会检查完整文件集，将轻量标签或附注标签解析到该 SHA，并确认 GitHub 上传的摘要。已有 release 会被复用；相同文件会跳过，缺失文件可继续上传，已发布但字节不同的文件绝不覆盖。手动构建仅在校验后将草稿公开；release 触发的构建会附加到已有发布。下载保留在 GitHub Releases，校验值包含在 `SHA256SUMS` 中。
 
 经操作者批准，不包含一个或两个 macOS 目标的发布使用 [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml)。提供已完成的桌面构建运行、精确源提交 SHA 和显式省略标志；两个标志均默认为 false。工作流要求所选任务来自可信桌面发布工作流且已成功，并在发布前检查产品版本一致性、安装包哈希及更新器元数据。省略的平台不会出现在此版本的更新 feed 中。
+
+### Windows 分发签名
+
+构建用户的个人证书存储中有 [Windows 代码签名证书](https://v2.tauri.app/distribute/sign/windows/)时，在运行 `pnpm run build:desktop` 前将 `VERBOO_WINDOWS_SIGNING_THUMBPRINT` 设置为证书的 SHA-1 指纹。指纹用于选择证书。Tauri 使用 SHA-256 和 RFC 3161 时间戳签名，随后生成更新器签名。
+
+对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并在保留安装包前检查发布者签名和时间戳。两项 secret 均未配置时，任务仍会构建未签名的 Windows 安装包。Authenticode 和 Tauri 更新器使用独立密钥。
 
 ### Apple 分发签名
 

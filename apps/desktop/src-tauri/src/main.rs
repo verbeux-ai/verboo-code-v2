@@ -336,14 +336,14 @@ fn main() {
                 app.exit(0);
                 return;
             }
-            if event.id().as_ref() == menu::CLOSE_PANE {
-                if let Some(window) = app.get_webview_window("main") {
-                    if window
-                        .eval("window.dispatchEvent(new Event('verboo-close-pane'))")
-                        .is_err()
-                    {
-                        eprintln!("Verboo Code: close_pane_failed");
-                    }
+            let (script, failure) = match event.id().as_ref() {
+                menu::CLOSE_PANE => ("window.dispatchEvent(new Event('verboo-close-pane'))", "close_pane_failed"),
+                menu::VIEW_TOUR => ("window.dispatchEvent(new Event('verboo-view-tour'))", "view_tour_failed"),
+                _ => return,
+            };
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval(script).is_err() {
+                    eprintln!("Verboo Code: {failure}");
                 }
             }
         })

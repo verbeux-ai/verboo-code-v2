@@ -1,11 +1,12 @@
 //! Preserve native menus while routing Close to the focused conversation pane.
 use tauri::{
-    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID},
     AppHandle,
 };
 
 pub const CLOSE_PANE: &str = "verboo.close-pane";
 pub const QUIT: &str = "verboo.quit";
+pub const VIEW_TOUR: &str = "verboo.view-tour";
 
 /// Replace native Close window entries without changing editing or application commands.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -16,6 +17,16 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let mut quit_inserted = false;
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
+            if submenu.id().as_ref() == HELP_SUBMENU_ID {
+                submenu.set_text(crate::locale::help())?;
+                submenu.prepend(&MenuItem::with_id(
+                    app,
+                    VIEW_TOUR,
+                    crate::locale::view_tour(),
+                    true,
+                    None::<&str>,
+                )?)?;
+            }
             for (index, entry) in submenu.items()?.iter().enumerate().rev() {
                 if let MenuItemKind::Predefined(predefined) = entry {
                     let text = plain_label(&predefined.text()?);

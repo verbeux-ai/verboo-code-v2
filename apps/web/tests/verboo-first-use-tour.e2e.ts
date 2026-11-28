@@ -87,6 +87,8 @@ it.skipIf(MODE === 'record')('introduces the desktop tools and points to the Con
     await page.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
     const welcome = page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
     await welcome.waitFor()
+    await page.mouse.click(1, 1)
+    expect(await welcome.isVisible()).toBe(true)
     const expected = join(ROOT, 'apps/web/tests/expected/verboo-first-use-tour')
     if (MODE === 'refresh') await mkdir(expected, { recursive: true })
     const selector = '[role="dialog"][aria-modal="true"]'
@@ -111,6 +113,16 @@ it.skipIf(MODE === 'record')('introduces the desktop tools and points to the Con
     await connections.waitFor({ state: 'detached' })
     await expect.poll(() => scaffold.ctx.settings.describe().find(row => row.ns === 'ui-verboo')?.value)
       .toMatchObject({ firstUseTourSeen: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('verboo-view-tour')))
+    await welcome.waitFor()
+    await welcome.getByRole('button', { name: 'Começar tour' }).click()
+    await page.getByRole('dialog', { name: 'Adicione um projeto', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog', { name: 'Adicione um projeto', exact: true }).waitFor({ state: 'detached' })
+    await page.evaluate(() => window.dispatchEvent(new Event('verboo-view-tour')))
+    await welcome.waitFor()
+    await welcome.getByRole('button', { name: 'Agora não' }).click()
+    await welcome.waitFor({ state: 'detached' })
   } catch (error) {
     failures.push(error)
   } finally {

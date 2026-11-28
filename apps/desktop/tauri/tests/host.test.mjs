@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { resolveWindowsKeyring } from '../prepare-runtime.mjs'
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const host = process.env.VERBOO_TEST_HOST_MODULE ?? join(repository, 'apps/desktop/tauri/host.mjs')
@@ -57,6 +59,17 @@ async function start(t, cli = manifest, profilePatch) {
   }
   return { child, event, exit, events, browserRequests, home }
 }
+
+test('the packaged Windows runtime carries the CRT and loads the sign-in credential store', {
+  skip: process.platform !== 'win32' || process.env.VERBOO_TEST_CLI_MANIFEST === undefined,
+}, async () => {
+  const binding = resolveWindowsKeyring(manifest)
+  const dll = await readFile(join(dirname(binding), 'vcruntime140.dll'))
+  assert.equal(dll.toString('ascii', 0, 2), 'MZ')
+  const { AsyncEntry } = createRequire(import.meta.url)(binding)
+  const entry = new AsyncEntry('Verboo Code packaging smoke', 'runtime-load')
+  await entry.getSecret()
+})
 
 test('idle exit admission can be cancelled without terminating the Host', { timeout: 45_000 }, async (t) => {
   const { child, event, exit } = await start(t)

@@ -688,32 +688,48 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const firstUse = createSnapshotStore({ visible: false, measurable: false })
   const firstUseSetting = ctx.configForms.get<Pick<Config, 'firstUseTourSeen'>>('ui-verboo')
   let firstUseDismissed = false
+  let firstUseReplay = false
   let firstUseReported = false
   let firstUseStarted = false
   const reportedSteps = new Set<string>()
-  const updateFirstUse = () => {
+  const signedInForTour = () => {
     const account = model.state.getSnapshot()
+    return account.view?.status === 'credential-stored' && account.profile !== null
+  }
+  const captureFirstUseConsent = () => firstUseReplay ? undefined : captureProductConsent()
+  const updateFirstUse = () => {
     const list = ctx.sessions.list.getSnapshot()
     const settings = firstUseSetting.getSnapshot()
-    const visible = !firstUseDismissed && settings.status === 'ready' && !settings.value?.firstUseTourSeen
-      && account.view?.status === 'credential-stored' && account.profile !== null
+    const signedIn = signedInForTour()
+    if (!signedIn) firstUseReplay = false
+    const eligible = !firstUseDismissed && settings.status === 'ready' && !settings.value?.firstUseTourSeen
       && list.phase === 'ready' && list.ids.every(id => list.byId[id]?.blank)
-    const measurable = captureProductConsent() !== undefined
+    const visible = signedIn && (firstUseReplay || eligible)
+    const measurable = captureFirstUseConsent() !== undefined
     const previous = firstUse.getSnapshot()
     if (previous.visible !== visible || previous.measurable !== measurable) firstUse.set({ visible, measurable })
   }
   if (globalThis.__VERBOO_DESKTOP__) {
     ctx.effect(() => {
+      const viewTour = () => {
+        if (!signedInForTour() || firstUse.getSnapshot().visible) return
+        firstUseReplay = true
+        updateFirstUse()
+      }
       const unsubscribe = [
         model.state.subscribe(updateFirstUse), ctx.sessions.list.subscribe(updateFirstUse),
         analyticsStatus.subscribe(updateFirstUse), firstUseSetting.subscribe(updateFirstUse),
       ]
+      window.addEventListener('verboo-view-tour', viewTour)
       updateFirstUse()
-      return () => { for (const stop of unsubscribe) stop() }
+      return () => {
+        window.removeEventListener('verboo-view-tour', viewTour)
+        for (const stop of unsubscribe) stop()
+      }
     }, 'Verboo: first desktop tour')
   }
   const observeFirstUse = () => {
-    const consent = captureProductConsent()
+    const consent = captureFirstUseConsent()
     if (firstUseReported || !firstUse.getSnapshot().visible || !consent) return
     firstUseReported = true
     observeFeature('desktop_first_use_guide', 'started', consent)
@@ -722,26 +738,32 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     hooks: { firstUse },
     observeFirstUse,
     startFirstUse: () => {
-      if (firstUseStarted || !firstUse.getSnapshot().visible) return
+      if (firstUseReplay || firstUseStarted || !firstUse.getSnapshot().visible) return
       firstUseStarted = true
       observeFirstUse()
-      observeFeature('desktop_first_use_task', 'started', captureProductConsent())
+      observeFeature('desktop_first_use_task', 'started', captureFirstUseConsent())
     },
     observeFirstUseStep: (step, outcome) => {
-      const consent = captureProductConsent()
+      const consent = captureFirstUseConsent()
       const key = step + ':' + outcome
       if (!consent || !firstUseStarted || reportedSteps.has(key)) return
       reportedSteps.add(key)
       observeFeature(step, outcome, consent)
     },
     backFirstUse: () => {
-      if (firstUseStarted) observeFeature('desktop_first_use_step_back', 'started', captureProductConsent())
+      if (firstUseStarted) observeFeature('desktop_first_use_step_back', 'started', captureFirstUseConsent())
     },
     finishFirstUse: (completed) => {
-      if (firstUseDismissed) return
+      if (!firstUse.getSnapshot().visible) return
+      if (firstUseReplay) {
+        firstUseReplay = false
+        firstUseDismissed = true
+        updateFirstUse()
+        return
+      }
       observeFirstUse()
       observeFeature(firstUseStarted ? 'desktop_first_use_task' : 'desktop_first_use_guide',
-        completed ? 'completed' : 'cancelled', captureProductConsent())
+        completed ? 'completed' : 'cancelled', captureFirstUseConsent())
       firstUseDismissed = true
       updateFirstUse()
       void firstUseSetting.set('firstUseTourSeen', true).catch(() => {})

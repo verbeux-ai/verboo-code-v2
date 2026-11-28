@@ -6,17 +6,20 @@
   en: 2e276a6644b09f3f
   zh: c26f6bf3ce0b961a
 /verboo-code-desktop/development:
-  en: baee74b61a0e4eba
-  zh: 52f42f81c70891bc
+  en: 351ccf99ff0fc38a
+  zh: a9551843e8dcb957
 /verboo-code-desktop/native-distribution:
-  en: bad876ac8275a2ef
-  zh: 0c6a96a03c68a307
+  en: 0b08b06144f81eb5
+  zh: 793d2200a153cd3e
 /verboo-code-desktop/updates:
   en: 7646793e3f772953
   zh: d1856a77a802464d
 /verboo-code-desktop/release-pipeline:
   en: 0594c45f02202b4d
   zh: 0170f4503c6ff567
+/verboo-code-desktop/release-pipeline/windows-distribution-signing:
+  en: d64ad53c2242a5bb
+  zh: 05dc0ecdd8ef7ee7
 /verboo-code-desktop/release-pipeline/apple-distribution-signing:
   en: df5cc4ee4a8b586e
   zh: 033c97cb6c523af7

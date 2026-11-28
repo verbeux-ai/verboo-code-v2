@@ -26,11 +26,15 @@ The native Close command (Command+W on macOS, Control+W on Windows) closes the f
 
 The development home is `apps/desktop/.desktop-build/tauri/home`; `DSH_HOME` overrides it. Generated configuration contains paths, never credentials. Build outputs and development state are gitignored.
 
+After sign-in, **Help → View tour** opens the guided tour again, including for profiles with existing conversations. Clicking outside the welcome dialog keeps it open. An explicit dismissal or completion of the initial tour records that it was seen in the local profile. A replay leaves that preference and first-use telemetry untouched.
+
 ## Native distribution
 
 `pnpm run build:desktop` builds a Tauri application for the current host platform. It packs the workspace dependency and peer closure, preserves reviewed patches and build-script permissions, verifies the official standalone Node archive against its SHA-256, and runs real-profile smoke tests before invoking the Tauri bundler. Workspace package archives are discarded after the locked installation; only the installed dependency tree ships, so notarization never encounters unsigned copies inside build tarballs. The runtime contains no development home or model credentials. Outputs live under `apps/desktop/.desktop-build/tauri/target/release/bundle`.
 
 Linux desktop uses the official glibc Node runtime. Staging keeps the glibc system and FFI addons and host PTY prebuild before AppImage scans ELF dependencies, preserving the static Landlock launcher. Unused musl and foreign PTY binaries are excluded only from staging; source packages remain intact.
+
+Windows packaging copies the [Microsoft Visual C++ redistributable DLLs](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) from Visual Studio C++ Build Tools next to the native credential binding. Windows searches that directory when Node loads the binding, so sign-in can open Windows Credential Manager on a fresh system using the current-user installer. The staging and installed-runtime smoke tests require the app-local DLL and load the bundled binding.
 
 The retained Electron installers and updater tests are legacy tools described in the [Electron reference](../README.md). Tauri runs its own updater instead of the Electron update service.
 
@@ -51,6 +55,12 @@ macOS uses `Verboo Code` for the executable and application display name; develo
 Every platform records the exact source SHA, installer size and SHA-256. Publication checks the complete set, resolves lightweight or annotated tags to that SHA, and confirms GitHub’s uploaded digests. An existing release is reused; matching files are skipped, missing files can be resumed, and differing published bytes are never overwritten. Manual builds publish a draft only after verification; release-triggered builds attach to the existing release. Downloads remain in GitHub Releases and checksums are included in `SHA256SUMS`.
 
 Operator-approved publication without one or both macOS targets uses [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml). Supply the completed desktop build run, its exact source SHA and explicit omission flags; both flags default to false. The workflow requires successful selected jobs from the trusted desktop release workflow, matching product versions, installer hashes and updater metadata before publishing. Omitted platforms have no entry in this version’s update feed.
+
+### Windows distribution signing
+
+With a [Windows code-signing certificate](https://v2.tauri.app/distribute/sign/windows/) available in the build user's personal certificate store, set `VERBOO_WINDOWS_SIGNING_THUMBPRINT` to its SHA-1 thumbprint before running `pnpm run build:desktop`. The thumbprint selects the certificate. Tauri signs with SHA-256 and an RFC 3161 timestamp before generating the updater signature.
+
+For hosted Actions, set `WINDOWS_CERTIFICATE` to the Base64-encoded PFX for a supported importable certificate and `WINDOWS_CERTIFICATE_PASSWORD` to its password. The Windows job imports it into the disposable runner, deletes the temporary PFX and checks the installer’s publisher signature and timestamp before retaining it. If neither secret is configured, the job still builds an unsigned Windows installer. Authenticode and the Tauri updater key are independent.
 
 ### Apple distribution signing
 
