@@ -663,6 +663,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
       }, at, randomUUID(), at, owner, consentProof)
     })()
     this.background(work)
+    if (feature.startsWith('desktop_signin_')) {
+      // The browser can finish before the periodic drain. Try promptly while
+      // this anonymous grant and scope still own the queued observation.
+      this.background(work.then(async () => { await this.draining; await this.tick() }))
+    }
     return work
   }
 

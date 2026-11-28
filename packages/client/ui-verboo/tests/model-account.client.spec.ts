@@ -173,13 +173,20 @@ describe('browser sign-in', () => {
     expect(api.open).not.toHaveBeenCalled()
   })
 
-  it('reports a failed browser handoff as a sign-in failure', async () => {
-    const { model } = fixture({
+  it('reports a failed browser handoff and clears it when the same attempt reopens', async () => {
+    const open = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('blocked'))
+      .mockResolvedValueOnce(undefined)
+    const { api, model } = fixture({
       start: vi.fn(async () => waiting('attempt-1')),
-      open: vi.fn(async () => { throw new Error('blocked') }),
+      open,
     })
     await model.start()
-    expect(model.state.getSnapshot().actionFailed).toBe('sign-in')
+    await vi.waitFor(() => expect(model.state.getSnapshot().actionFailed).toBe('sign-in-browser'))
+    await model.reopen()
+    expect(model.state.getSnapshot().actionFailed).toBeNull()
+    expect(api.start).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledTimes(2)
   })
 
   it('skips the handoff for an attempt without an authorization URL', async () => {

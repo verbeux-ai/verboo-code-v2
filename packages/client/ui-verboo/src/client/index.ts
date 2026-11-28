@@ -222,13 +222,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         return r.value.value
       },
       start: async () => {
-        const r = await ctx.remote.account.startSignIn(
-          metadata(),
-          location.origin,
-          globalThis.__VERBOO_DESKTOP__ ? 'desktop' : 'web',
-        )
-        if (!r.ok) throw new Error('sign_in_failed')
-        return r.value
+        const desktop = Boolean(globalThis.__VERBOO_DESKTOP__)
+        const consent = desktop ? captureProductConsent() : undefined
+        try {
+          const r = await ctx.remote.account.startSignIn(metadata(), location.origin, desktop ? 'desktop' : 'web')
+          if (!r.ok) throw new Error('sign_in_failed')
+          return r.value
+        } catch (error) {
+          observeFeature('desktop_signin_prepare', 'failed', consent)
+          throw error
+        }
       },
       cancel: async (id) => {
         const r = await ctx.remote.account.cancelSignIn(id)
@@ -293,6 +296,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       open,
+      openSignIn: async (url) => {
+        const consent = globalThis.__VERBOO_DESKTOP__ ? captureProductConsent() : undefined
+        try {
+          await open(url)
+          observeFeature('desktop_signin_browser_open', 'completed', consent)
+        } catch (error) {
+          observeFeature('desktop_signin_browser_open', 'failed', consent)
+          throw error
+        }
+      },
       initializeModel: async () => {
         const result = await ctx.remote.session.initializeDefaultModel()
         return result.ok
@@ -577,7 +590,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const analyticsStateMatches = (revision: number): boolean => revision === analyticsRevision && !analyticsDisposed
   const refreshAnalytics = async (): Promise<void> => {
     const snapshot = model.state.getSnapshot()
-    const owner = snapshot.profile?.id ?? undefined
+    const owner = snapshot.profile?.id ?? (globalThis.__VERBOO_DESKTOP__ && snapshot.view?.status === 'signed-out'
+      ? 'desktop-anonymous' : undefined)
     if (owner !== analyticsOwner) {
       analyticsOwner = owner
       analyticsRevision++
@@ -599,6 +613,61 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     void refreshAnalytics()
     return () => { analyticsDisposed = true; analyticsRevision++; clearInterval(timer); unsubscribe() }
   }, 'Verboo: analytics status')
+  const desktop = globalThis.__VERBOO_DESKTOP__
+  if (desktop) {
+    ctx.effect(() => {
+      type Stage = Extract<ProductFeature, 'desktop_signin_prepare' | 'desktop_signin_authorization' | 'desktop_signin_callback'>
+      let current: { id: string; phase: string; stage: Stage; consent: FeatureConsent | undefined } | undefined
+      return model.state.subscribe(() => {
+        const attempt = model.state.getSnapshot().view?.attempt
+        if (!attempt) { current = undefined; return }
+        if (current?.id !== attempt.id) {
+          current = { id: attempt.id, phase: '', stage: 'desktop_signin_prepare', consent: captureProductConsent() }
+        }
+        if (current.phase === attempt.phase) return
+        current.phase = attempt.phase
+        const stage: Stage | undefined = attempt.phase === 'waiting-browser' ? 'desktop_signin_authorization'
+          : attempt.phase === 'exchanging' || attempt.phase === 'committing' ? 'desktop_signin_callback' : undefined
+        if (stage && stage !== current.stage) {
+          current.stage = stage
+          observeFeature(stage, 'started', current.consent)
+        }
+        if (attempt.phase === 'failed' || attempt.phase === 'expired') {
+          observeFeature(current.stage, 'failed', current.consent)
+        }
+        if (attempt.phase === 'cancelled' && current.stage !== 'desktop_signin_prepare') {
+          observeFeature(current.stage, 'cancelled', current.consent)
+        }
+      })
+    }, 'Verboo: sign-in diagnostics')
+    ctx.effect(() => {
+      const features = new Map<unknown, ProductFeature>([
+        ['runtime', 'desktop_startup_recovered_runtime'],
+        ['timeout', 'desktop_startup_recovered_timeout'],
+        ['early_exit', 'desktop_startup_recovered_early_exit'],
+        ['profile', 'desktop_startup_recovered_profile'],
+        ['other', 'desktop_startup_recovered_other'],
+      ])
+      let pending = false
+      let consumed = false
+      let active = true
+      const check = async () => {
+        const consent = captureProductConsent()
+        if (!consent || pending || consumed || !desktop.takeStartupDiagnostic) return
+        const revision = analyticsRevision
+        pending = true
+        try {
+          const feature = features.get(await desktop.takeStartupDiagnostic())
+          consumed = true
+          if (active && feature && analyticsStateMatches(revision)) observeFeature(feature, 'completed', consent)
+        } catch (_error) { /* A later status refresh may retry a busy native store. */ }
+        finally { pending = false }
+      }
+      const unsubscribe = analyticsStatus.subscribe(() => { void check() })
+      void check()
+      return () => { active = false; unsubscribe() }
+    }, 'Verboo: recovered startup diagnostics')
+  }
   ctx.effect(() => {
     const busyForm = ctx.configForms.get<{ busyEnter: 'queue' | 'steer' }>('ui-conversation')
     const appearanceForm = ctx.configForms.get<Pick<Config, 'minimalist'>>('ui-verboo')

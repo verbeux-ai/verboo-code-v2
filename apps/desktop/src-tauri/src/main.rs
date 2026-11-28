@@ -5,6 +5,7 @@ mod host;
 mod locale;
 mod layout_storage;
 mod menu;
+mod startup_diagnostics;
 mod update;
 mod update_logic;
 
@@ -200,6 +201,21 @@ fn client_ready(
     Ok(())
 }
 
+#[tauri::command]
+fn desktop_startup_take_diagnostic(
+    window: WebviewWindow,
+    state: tauri::State<'_, Arc<HostState>>,
+) -> Result<Option<startup_diagnostics::Reason>, String> {
+    owned_window(&window, &state)?;
+    if std::env::var_os("VERBOO_TAURI_RUNTIME_CONFIG").is_some() {
+        return Ok(None);
+    }
+    let app = window.app_handle();
+    let root = app.path().app_data_dir().map_err(|_| "startup_diagnostic_unavailable")?;
+    startup_diagnostics::take(&root, &app.package_info().version.to_string())
+        .map_err(|_| "startup_diagnostic_unavailable".into())
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 struct ClientFrame {
     asset: String,
@@ -246,6 +262,11 @@ fn client_diagnostic(
 fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
     if state.failure_reported.swap(true, Ordering::SeqCst) { return; }
     eprintln!("Verboo Code: {code}");
+    if !state.client_ready.load(Ordering::SeqCst) && std::env::var_os("VERBOO_TAURI_RUNTIME_CONFIG").is_none() {
+        if let Ok(root) = app.path().app_data_dir() {
+            let _ = startup_diagnostics::record(&root, &app.package_info().version.to_string(), startup_diagnostics::classify(code));
+        }
+    }
     state.quitting.store(true, Ordering::SeqCst);
     if let Ok(mut pending) = state.quit_response.lock() {
         if let Some(sender) = pending.take() { let _ = sender.send(false); }
@@ -263,7 +284,8 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
         let capability = CapabilityBuilder::new("startup-recovery")
             .local(true).window("startup-error").permission("startup-recovery");
         let safe_code = match code.as_str() {
-            "runtime_artifact_missing" | "host_home_unavailable" | "host_startup_failed"
+            "runtime_artifact_missing" | "host_home_unavailable" | "host_spawn_failed"
+            | "host_ready_timeout" | "host_exited_before_ready" | "host_boot_failed"
             | "host_disconnected" | "desktop_authentication_failed" | "desktop_navigation_failed"
             | "update_lock_unavailable" | "update_recovery_unavailable" => code.as_str(),
             _ => "startup_failed",
@@ -375,6 +397,7 @@ fn main() {
             client_ready,
             desktop_layout_read,
             desktop_layout_write,
+            desktop_startup_take_diagnostic,
             client_diagnostic,
             card_setup::open_card_setup,
             card_setup::close_card_setup,
@@ -518,7 +541,8 @@ fn main() {
                 let ready = match events.recv_timeout(STARTUP_DEADLINE) {
                     Ok(HostEvent::Ready { url }) => authenticated_url(&url),
                     Ok(HostEvent::Fatal { code }) => Err(code),
-                    _ => Err("host_startup_failed".into()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => Err("host_ready_timeout".into()),
+                    Ok(HostEvent::Stopped) | Err(mpsc::RecvTimeoutError::Disconnected) => Err("host_exited_before_ready".into()),
                 };
                 let url = match ready {
                     Ok(url) => url,
