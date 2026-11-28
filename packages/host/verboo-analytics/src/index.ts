@@ -52,7 +52,8 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   serverOrder: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
   serverProof: z.string().regex(/^v1\.[1-9][0-9]{0,18}\.[a-f0-9]{64}$/).optional(),
   region: z.enum(['europe', 'outside_europe', 'unknown']).optional(),
-  regionalDefault: z.boolean().optional() }) })
+  regionalDefault: z.boolean().optional(),
+  desktopAcquisitionSupported: z.boolean().optional() }) })
 
 interface Owner {
   identity: AnalyticsIdentity
@@ -365,7 +366,8 @@ export default class VerbooAnalytics extends TypertRemoteService {
         response = consentResponse.parse(await this.request(owner, '/api/analytics/product-consent', 'PUT', JSON.stringify({ decision, revision: decision === 'denied' ? response.revision : revision, policyVersion: 1 }))).data
       }
     }
-    const { serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault, ...consent } = response
+    const { serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
+      desktopAcquisitionSupported: _desktopAcquisitionSupported, ...consent } = response
     // The server supplies this separately from the persisted consent. Missing
     // or invalid references disable login observation on older backends.
     const order = positiveOrder(serverOrder)

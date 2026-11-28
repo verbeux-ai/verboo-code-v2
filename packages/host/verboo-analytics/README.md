@@ -54,6 +54,8 @@ The collector must enable product analytics separately. See the [product layer](
 
 A projection records only bounded response facts for root human turns. Live completed responses create events; replay rebuilds state without resending observations. Consent revision and account ownership guard every queued event. An exact event ID and payload hash receipt permits deletion; denial discards pending events for that grant. Feature calls accept fixed categories, outcomes, and the consent subject captured at action start. They never accept page content, tool names, arguments, prompts, or responses.
 
+The Host discards the shared consent endpoint's web acquisition capability and regional defaults before storing the consent decision. Native collection requires an active grant.
+
 The credential store holds a randomly generated installation secret independently of account contexts. The Host sends it to the collector over the collector transport; the collector derives a pseudonym for distinct-installation counts and does not send the account ID to PostHog. The Host does not link an anonymous context to an account. Existing stored records gain the optional secret on their next selection; queued event bytes and their receipts are unchanged. One person using several installations may be counted more than once.
 
 After an authorized desktop account is observed, `product_authenticated_observed` records that state at the observation time. It does not assert when sign-in occurred or reconstruct activity before authorization. It is emitted alongside the authorized opening observation and can recur after restart or an account change; reports count installations rather than treating occurrences as new users.
