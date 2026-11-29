@@ -37,7 +37,13 @@ function waitForViewport(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, 75) })
 }
 
-/** Route work to the current tab without borrowing a tab from another conversation. */
+/**
+ * Route work to the current tab without borrowing a tab from another conversation.
+ * @param sidebar - Sidebar that identifies the focused conversation and tab.
+ * @param pages - Native pages retained for each conversation.
+ * @param bridge - Desktop request and reply transport.
+ * @returns Cleanup that unsubscribes and cancels pending browser requests.
+ */
 export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: ReadonlyMap<string, ReadonlySet<TauriPage>>,
   bridge: TauriSidebarAgent): () => void {
   const requests = new Map<string, AbortController>()

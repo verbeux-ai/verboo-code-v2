@@ -50,6 +50,7 @@ function panelBounds(viewport: HTMLElement): Bounds | null {
   return { x, y, width: right - x, height: bottom - y }
 }
 
+/** Manage the native guest and visible browser state for a retained sidebar tab. */
 export class TauriPage implements BrowserFrame, BrowserPresentation {
   private id = randomUUID()
   private workspacePath: string | undefined
@@ -72,17 +73,26 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
   constructor(private readonly bridge: TauriSidebarBrowser, private readonly options: BrowserPageOptions,
     private readonly onDispose: () => void) {}
 
+  /** The ID of the tab mounting this native guest. */
   get tabId(): string | undefined { return this.viewport?.dataset.browserTab }
+  /** The native guest handle used by the desktop bridge. */
   get handle(): string { return this.id }
+  /** Whether the native guest can accept tool commands. */
   get automationReady(): boolean { return !this.disposed && this.profileChanges === 0 && this.opened && this.bounds !== null }
+  /** Whether the visible viewport can accept a user selection. */
   get selectionReady(): boolean { return this.automationReady && this.viewport !== undefined && panelBounds(this.viewport) !== null }
+  /** The generation used to reject commands captured before a handoff. */
   get controlEpoch(): number { return this.agentEpoch }
+  /** Whether manual control or element selection currently owns the page. */
   get agentPaused(): boolean {
     const control = this.store.getSnapshot().agentControl
     return this.picking !== undefined || (control !== undefined && control.mode !== 'agent')
   }
 
-  /** @returns a release for temporary user selection, or no ownership if already in use. */
+  /**
+   * Reserve the visible browser for a user selection.
+   * @returns A release callback, or undefined if ownership is unavailable.
+   */
   beginPicking(): (() => void) | undefined {
     if (this.picking || this.disposed) return undefined
     const token = Symbol()
@@ -90,6 +100,10 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
     return () => { if (this.picking === token) this.picking = undefined }
   }
 
+  /**
+   * Update the workspace that owns browser storage for the tab.
+   * @param path - The workspace path, or undefined when no project owns the tab.
+   */
   setWorkspace(path: string | undefined): void {
     if (this.workspacePath === path) return
     this.workspacePath = path
@@ -122,6 +136,7 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
     return this.pending
   }
 
+  /** Expose agent controls after the conversation first attaches to the tab. */
   markAgentAttached(): void {
     const state = this.store.getSnapshot()
     if (state.agentControl === undefined) {
@@ -129,7 +144,10 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
     }
   }
 
-  /** Change ownership before scheduling additional tool calls. A failed handoff keeps agent actions blocked. */
+  /**
+   * Change ownership before scheduling additional tool calls. A failed handoff keeps agent actions blocked.
+   * @param paused - Whether the user should take control of browser actions.
+   */
   async setManualControl(paused: boolean): Promise<void> {
     const state = this.store.getSnapshot()
     const control = state.agentControl
@@ -150,7 +168,10 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
     }
   }
 
-  /** Track a submitted browser command until its dispatch result is known. */
+  /**
+   * Track a submitted browser command until its dispatch result is known.
+   * @returns A callback that clears the pending state and records a dispatched action.
+   */
   beginAgentAction(): (action?: 'click' | 'type' | 'select') => void {
     this.pendingActions++
     const update = (lastAction?: 'click' | 'type' | 'select'): void => {
@@ -346,7 +367,13 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
   }
 }
 
-/** Create a page whose native lifetime follows its Sidebar tab occurrence. */
+/**
+ * Create a page whose native lifetime follows its sidebar tab.
+ * @param options - Browser options for this tab.
+ * @param bridge - Desktop command transport for the native guest.
+ * @param onDispose - Cleanup called when the retained page closes.
+ * @returns The browser frame and its native presentation.
+ */
 export function createTauriPage(options: BrowserPageOptions, bridge: TauriSidebarBrowser,
   onDispose: () => void): BrowserPage & { readonly frame: TauriPage } {
   const page = new TauriPage(bridge, options, onDispose)

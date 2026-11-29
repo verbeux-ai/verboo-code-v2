@@ -76,7 +76,10 @@ export class AgentDefaultModelConfig extends Service {
     })
   }
 
-  /** Read the effective default for a conversation without a saved selection. */
+  /**
+   * Read the effective default for a conversation without a saved selection.
+   * @returns The runtime fallback when it still matches the configured default, or the configured selection.
+   */
   currentSelection(): ModelSelection {
     const configured = this.configuredSelection()
     const fallback = this.runtimeFallback

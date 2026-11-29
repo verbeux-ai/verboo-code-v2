@@ -27,6 +27,7 @@ export const inject = ['computerUse', 'tools', 'systemPrompt']
 export const Config = Schema.object({
   desktop: Schema.boolean().default(false).description('Expose the approved, window-scoped Desktop tool.'),
 })
+/** Configuration parsed by the native provider schema. */
 export type Config = ReturnType<typeof Config>
 
 const ToolCatalog = z.object({

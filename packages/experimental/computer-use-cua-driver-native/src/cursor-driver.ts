@@ -13,7 +13,8 @@ const session = 'Verboo'
  * @param signal - Provider lifetime signal.
  * @returns The connected driver and its process cleanup function.
  */
-export async function openCursorDriver(binaryPath: string, wayland: boolean, signal: AbortSignal) {
+export async function openCursorDriver(binaryPath: string, wayland: boolean, signal: AbortSignal):
+Promise<{ driver: CuaDriver; close: () => Promise<void> }> {
   const { CuaDriver, EmbeddedCuaDriverHost } = await import('@trycua/cua-driver')
   const home = await mkdtemp(join(tmpdir(), 'verboo-computer-use-'))
   let host: InstanceType<typeof EmbeddedCuaDriverHost> | undefined
@@ -66,7 +67,7 @@ export async function openCursorDriver(binaryPath: string, wayland: boolean, sig
  * @param signal - Current tool call signal.
  * @returns The session name to pass to the window operation.
  */
-export async function cursorSession(driver: CuaDriver, signal: AbortSignal) {
+export async function cursorSession(driver: CuaDriver, signal: AbortSignal): Promise<string> {
   const result = await driver.callTool('start_session', JSON.stringify({
     session,
     cursor_theme: { theme_id: theme, reduced_motion: 'auto' },

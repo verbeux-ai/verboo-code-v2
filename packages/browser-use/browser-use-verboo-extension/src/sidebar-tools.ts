@@ -48,7 +48,12 @@ function object(value: JsonValue): Record<string, JsonValue> {
   return value
 }
 
-/** Register a bound sidebar toolset for one conversation. */
+/**
+ * Register a bound sidebar toolset for one conversation.
+ * @param ctx - Context that owns the desktop transport.
+ * @param scoped - Conversation context that owns the tool registrations.
+ * @param sessionId - Conversation whose tab may be operated.
+ */
 export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: string): void {
   let handle: string | undefined
   let needsFreshObservation = true

@@ -46,6 +46,7 @@ const previewEn = {
   'preview.unavailable': 'The preview is unavailable.',
 }
 
+/** Chinese labels for the sidebar browser and preview controls. */
 export const zh = {
   'profile.title': '项目浏览器会话',
   'profile.remember': '记住此项目的会话',

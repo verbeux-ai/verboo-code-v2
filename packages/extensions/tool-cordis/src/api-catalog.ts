@@ -119,10 +119,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Owns the default model selection independently of any Host or transport. Each operation reads the owning Config references.',
     methods: [
       {
-        signature: 'currentSelection(): ModelSelection',
-        description: 'Read the current default model selection.',
+        signature: 'configuredSelection(): ModelSelection',
+        description: 'Read the configured route before applying a temporary availability fallback.',
         parameters: [],
         returns: 'a detached provider, model, and optional reasoning selection.',
+      },
+      {
+        signature: 'currentSelection(): ModelSelection',
+        description: 'Read the effective default for a conversation without a saved selection.',
+        parameters: [],
+        returns: 'The runtime fallback when it still matches the configured default, or the configured selection.',
+      },
+      {
+        signature: 'setRuntimeFallback(configured: ModelSelection, selected?: ModelSelection): void',
+        description: 'Supply a catalog-verified fallback for this Host lifetime.',
+        parameters: [{ name: 'configured', description: 'route whose unavailability was checked.' }, { name: 'selected', description: 'available replacement, or undefined to restore the configured default.' }],
       },
       {
         signature: 'async saveSelection(next: ModelSelection): Promise<void>',
@@ -2778,7 +2789,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'after saving the first available model or retaining the existing default.',
       },
       {
-        signature: '@Remote(\'modelCatalog\') modelCatalog(): Promise<ModelCatalog>',
+        signature: '@Remote(\'modelCatalog\') async modelCatalog(): Promise<ModelCatalog>',
         description: 'Describe every currently routable model for Host-generation selectors.',
         parameters: [],
         returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
@@ -4471,6 +4482,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'display-safe plan projections.',
       },
       {
+        signature: '@Remote getProfileSettings(): Promise<Result<ProfileSettings>>',
+        description: 'Read the current account\'s editable settings without exposing credentials.',
+        parameters: [],
+        returns: 'The current profile settings or an account error.',
+      },
+      {
+        signature: '@Remote updateProfileSettings(input: { owner: string; name?: string; publicProfile?: boolean }): Promise<Result<ProfileSettings>>',
+        description: 'Apply one explicit profile change for the active account.',
+        parameters: [{ name: 'input', description: 'The displayed account ID and the profile fields to change.' }],
+        returns: 'The updated profile settings or an account error.',
+      },
+      {
+        signature: '@Remote async updateAccountPassword(input: { owner: string; currentPassword?: string; newPassword: string }): Promise<PasswordResult>',
+        description: 'Change or set a password without recording its value or mistaking an incorrect password for an expired grant.',
+        parameters: [{ name: 'input', description: 'The displayed account ID, the new password, and the current password when one is set.' }],
+        returns: 'The password update result, including whether the current password was incorrect.',
+      },
+      {
+        signature: '@Remote signOutAll(owner: string): Promise<Result<null>>',
+        description: 'Revoke every server session for the currently displayed account.',
+        parameters: [{ name: 'owner', description: 'The displayed account ID.' }],
+        returns: 'An empty success result or an account error.',
+      },
+      {
         signature: '@Remote getUsageSubscriptions(signal: AbortSignal): Promise<Result<Subscription[]>>',
         description: 'Read owned subscriptions independently of the commercial catalog.',
         parameters: [{ name: 'signal', description: 'cancellation of the owning Client read.' }],
@@ -4499,6 +4534,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read stamina only for plans where the server has enrolled this account.',
         parameters: [{ name: 'signal', description: 'cancellation of the owning Client read.' }],
         returns: 'public percentages and next-request ceilings; older APIs without stamina return an empty list.',
+      },
+      {
+        signature: '@Remote getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>>',
+        description: 'Read only the current account\'s allowance windows for the Plans page.',
+        parameters: [{ name: 'signal', description: 'cancellation of the owning Client read.' }],
+        returns: 'the public allowance, usage percentage, and renewal time.',
       },
       {
         signature: '@Remote getTrialStatus(signal: AbortSignal): Promise<Result<TrialStatus>>',
@@ -5270,6 +5311,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One Agent changed running state.',
     description: 'One Agent changed running state.',
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'running', description: 'whether the Agent is running.' }],
+  },
+  {
+    name: 'api-session/turn-completed',
+    mode: 'emit',
+    signature: '\'api-session/turn-completed\'(sessionId: SessionId): void',
+    summary: 'A live top-level turn completed successfully.',
+    description: 'A live top-level turn completed successfully.',
+    parameters: [{ name: 'sessionId', description: 'completed Session identity.' }],
   },
   {
     name: 'app-boot/config-reload',
@@ -8020,6 +8069,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PaneOpenResult {\n    id: string;\n    isPlaced: boolean;\n    reason?: string;\n}',
   },
   {
+    name: 'PasswordResult',
+    declaration: 'export type PasswordResult = {\n    ok: true;\n} | {\n    ok: false;\n    code: \'incorrect_password\' | \'failed\';\n};',
+  },
+  {
     name: 'PatchHunk',
     declaration: 'export interface PatchHunk {\n    lineNumber: number;\n    context?: string;\n    oldLines: string[];\n    newLines: string[];\n    isEndOfFile: boolean;\n}',
   },
@@ -8053,7 +8106,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Plan',
-    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number;\n    currency: string;\n    interval: string;\n}',
+    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number | null;\n    currency: string | null;\n    interval: string;\n    unavailable?: true;\n    usageLimitsEnabled?: boolean;\n    concurrentRequests?: number;\n    apiRateLimitRpm?: number;\n    apiAccessEnabled?: boolean;\n    structuredOutputEnabled?: boolean;\n    enableRanking?: boolean;\n    seatPurchasesEnabled?: boolean;\n    models?: {\n        name: string;\n        temporary: boolean;\n    }[];\n}',
   },
   {
     name: 'PlanChangeId',
@@ -8277,7 +8330,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProductFeature',
-    declaration: 'export type ProductFeature = \'conversation\' | \'model_switch\' | \'tool\' | \'browser\' | \'mcp\' | \'plan\' | \'goal\' | \'checkout\' | \'pane_split_right\' | \'pane_split_down\' | \'stop_button\' | \'project_add\' | \'message_enter\' | \'message_button\' | \'message_queue_enter\' | \'message_queue_button\' | \'message_steer_enter\' | \'message_steer_button\' | \'preference_busy_queue\' | \'preference_busy_steer\' | \'model_choice\' | \'queue_steer_button\' | \'preference_coding_tools_on\' | \'preference_coding_tools_off\' | \'preference_preset_cordis\' | \'preference_preset_ptc\' | \'preference_preset_minimal\' | \'preference_preset_standard\' | \'preference_preset_other\' | \'preference_theme_light\' | \'preference_theme_dark\' | \'preference_theme_system\' | \'preference_minimalist_on\' | \'preference_minimalist_off\' | \'preference_language_en\' | \'preference_language_pt\' | \'preference_language_zh\' | \'preference_language_ja\' | \'preference_language_es\' | \'preference_language_fr\' | \'preference_language_de\' | \'preference_language_ru\' | \'preference_language_other\' | \'desktop_update_download\' | \'desktop_update_install\' | \'desktop_update_error\' | \'desktop_response_error\' | \'desktop_connection_recovered\' | \'desktop_first_use_guide\' | \'desktop_first_use_task\' | \'desktop_first_use_step_project\' | \'desktop_first_use_step_model\' | \'desktop_first_use_step_message\' | \'desktop_first_use_step_split\' | \'desktop_first_use_step_tools\' | \'desktop_first_use_step_connections\' | \'desktop_first_use_step_back\' | \'terminal_open\' | \'files_open\' | \'document_open\'  /* …truncated — full shape in source */',
+    declaration: 'export type ProductFeature = \'conversation\' | \'model_switch\' | \'tool\' | \'browser\' | \'mcp\' | \'plan\' | \'goal\' | \'checkout\' | \'pane_split_right\' | \'pane_split_down\' | \'stop_button\' | \'project_add\' | \'message_enter\' | \'message_button\' | \'message_queue_enter\' | \'message_queue_button\' | \'message_steer_enter\' | \'message_steer_button\' | \'preference_busy_queue\' | \'preference_busy_steer\' | \'model_choice\' | \'queue_steer_button\' | \'preference_coding_tools_on\' | \'preference_coding_tools_off\' | \'preference_preset_cordis\' | \'preference_preset_ptc\' | \'preference_preset_minimal\' | \'preference_preset_standard\' | \'preference_preset_other\' | \'preference_theme_light\' | \'preference_theme_dark\' | \'preference_theme_system\' | \'preference_minimalist_on\' | \'preference_minimalist_off\' | \'preference_language_en\' | \'preference_language_pt\' | \'preference_language_zh\' | \'preference_language_ja\' | \'preference_language_es\' | \'preference_language_fr\' | \'preference_language_de\' | \'preference_language_ru\' | \'preference_language_other\' | \'desktop_update_download\' | \'desktop_update_install\' | \'desktop_update_error\' | \'desktop_response_error\' | \'desktop_connection_recovered\' | \'desktop_signin_prepare\' | \'desktop_signin_browser_open\' | \'desktop_signin_authorization\' | \'desktop_signin_callback\' | \'desktop_startup_recovered_runtime\' | \'desktop_startup_recovered_timeout\' | \'desktop_startup_recovered_early_exit\' | \'desktop_startup_recovered_profile\' | \'desktop_startup_recovered_other\' | \'desktop_first_use_guide\' | \'desk /* …truncated — full shape in source */',
   },
   {
     name: 'ProductModelDetails',
@@ -8294,6 +8347,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProfileReconciliation',
     declaration: 'export interface ProfileReconciliation {\n    warnings: string[];\n    pending: PendingModule[];\n    restartReason?: \'module-comparison\' | \'package-moved\';\n}',
+  },
+  {
+    name: 'ProfileSettings',
+    declaration: 'export interface ProfileSettings {\n    id: string;\n    name: string;\n    email: string;\n    hasPassword: boolean;\n    publicProfile: boolean;\n    anonymousHandle?: string | undefined;\n}',
   },
   {
     name: 'ProjectionChangeListener',
@@ -10001,7 +10058,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Subscription',
-    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: string;\n    } | null;\n}',
+    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: string;\n    } | null;\n}',
   },
   {
     name: 'SubscriptionAdditionalLimit',
@@ -10662,6 +10719,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UsageSummary',
     declaration: 'export interface UsageSummary {\n    timezone: string;\n    bucket: \'minute\' | \'hour\' | \'day\';\n    reqTotal: number;\n    tokensInTotal: number;\n    tokensOutTotal: number;\n    cachedTokens: number;\n    buckets: UsageBucket[];\n}',
+  },
+  {
+    name: 'UsageWindowsStatus',
+    declaration: 'export interface UsageWindowsStatus {\n    groupId: PlanId;\n    groupName: string;\n    limited: boolean;\n    blocked: boolean;\n    accountingPending: boolean;\n    availableAt: string | null;\n    windows: {\n        id: string;\n        durationSeconds: number;\n        usedPercent: number;\n        resetsAt: string | null;\n    }[];\n}',
   },
   {
     name: 'UserMessage',

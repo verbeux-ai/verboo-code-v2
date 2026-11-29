@@ -30,10 +30,16 @@ function waitForPoll(signal: AbortSignal, delay: number): Promise<void> {
   })
 }
 
-/** @param sidebar - foreground conversation. @param pages - that window's native pages.
- * @param bridge - user-initiated guest command transport. @returns the tab-scoped picker. */
+/**
+ * Create a picker that holds browser control while the user drafts a change.
+ * @param sidebar - Sidebar that identifies the current conversation.
+ * @param pages - Native pages retained for each conversation.
+ * @param bridge - User-initiated guest command transport.
+ * @returns The picker for a conversation and tab.
+ */
 export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted'>,
-  pages: ReadonlyMap<string, ReadonlySet<TauriPage>>, bridge: TauriSidebarAgent) {
+  pages: ReadonlyMap<string, ReadonlySet<TauriPage>>, bridge: TauriSidebarAgent):
+(sessionId: string, tabId: string, signal: AbortSignal, onPick: (pick: PickedElement) => void) => Promise<PickStatus> {
   return async (sessionId: string, tabId: string, signal: AbortSignal, onPick: (pick: PickedElement) => void): Promise<PickStatus> => {
     if (signal.aborted || sidebar.mounted.getSnapshot() !== sessionId) return 'cancelled'
     const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)

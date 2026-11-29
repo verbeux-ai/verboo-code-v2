@@ -3,12 +3,18 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TauriSidebarAgent } from './agent.ts'
 import type { TauriPage } from './page.ts'
 
+/** A captured excerpt with source metadata or the reason capture stopped. */
 export type PageSelection =
   | { readonly status: 'selected'; readonly text: string; readonly title: string; readonly url: string; readonly capturedAt: string }
   | { readonly status: 'empty' | 'too-large' | 'sensitive' | 'changed' | 'unavailable' }
 
-/** @param sidebar - current conversation and tab. @param pages - retained pages by conversation.
- * @param bridge - desktop guest command channel. @returns capture callback scoped to a tab. */
+/**
+ * Read the current text selection and its source from the requested tab.
+ * @param sidebar - Sidebar that identifies the current conversation.
+ * @param pages - Native pages retained for each conversation.
+ * @param bridge - Desktop guest command transport.
+ * @returns The selection capture callback for a conversation and tab.
+ */
 export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'mounted'>,
   pages: ReadonlyMap<string, ReadonlySet<Pick<TauriPage, 'tabId' | 'handle' | 'selectionReady' | 'getSnapshot'>>>,
   bridge: Pick<TauriSidebarAgent, 'command'>): (sessionId: string, tabId: string) => Promise<PageSelection> {

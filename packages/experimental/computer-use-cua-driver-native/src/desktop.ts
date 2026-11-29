@@ -106,8 +106,16 @@ async function approve(ctx: Context, exec: Readonly<ToolExecution>, message: key
   if (resolution !== 'allowed-once') throw new Error('Computer Use approval was declined or cancelled.')
 }
 
-/** Restrict a desktop task to exact native windows and the conversation approval channel. */
-export function desktopComputerTool(ctx: Context, call: DriverCall, signal: AbortSignal, wayland = false) {
+/**
+ * Restrict a desktop task to exact native windows and the conversation approval channel.
+ * @param ctx - Desktop provider context and approval services.
+ * @param call - Adapter for calls to the native driver.
+ * @param signal - Cancellation signal for the provider.
+ * @param wayland - Whether to limit input to Wayland accessibility operations.
+ * @returns The Desktop tool with an approval gate for window operations.
+ */
+export function desktopComputerTool(ctx: Context, call: DriverCall, signal: AbortSignal, wayland = false):
+ReturnType<typeof createMcpToolDefinition> {
   let busy = false
   return createMcpToolDefinition(ctx, {
     name: toolName,

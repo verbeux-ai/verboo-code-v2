@@ -567,13 +567,20 @@ export class VerbooProduct extends TypertRemoteService {
     return this.result(() => this.readPlans())
   }
 
-  /** Read the current account's editable settings without exposing credentials. */
+  /**
+   * Read the current account's editable settings without exposing credentials.
+   * @returns The current profile settings or an account error.
+   */
   @Remote
   getProfileSettings(): Promise<Result<ProfileSettings>> {
     return this.result(async () => profileSettings.parse(await this.request('/api/me')).data)
   }
 
-  /** Apply one explicit profile change for the active account. */
+  /**
+   * Apply one explicit profile change for the active account.
+   * @param input The displayed account ID and the profile fields to change.
+   * @returns The updated profile settings or an account error.
+   */
   @Remote
   updateProfileSettings(input: { owner: string; name?: string; publicProfile?: boolean }): Promise<Result<ProfileSettings>> {
     return this.result(async () => {
@@ -589,7 +596,11 @@ export class VerbooProduct extends TypertRemoteService {
     })
   }
 
-  /** Change or set a password without recording its value or mistaking an incorrect password for an expired grant. */
+  /**
+   * Change or set a password without recording its value or mistaking an incorrect password for an expired grant.
+   * @param input The displayed account ID, the new password, and the current password when one is set.
+   * @returns The password update result, including whether the current password was incorrect.
+   */
   @Remote
   async updateAccountPassword(input: { owner: string; currentPassword?: string; newPassword: string }): Promise<PasswordResult> {
     try {
@@ -610,7 +621,11 @@ export class VerbooProduct extends TypertRemoteService {
     }
   }
 
-  /** Revoke every server session for the currently displayed account. */
+  /**
+   * Revoke every server session for the currently displayed account.
+   * @param owner The displayed account ID.
+   * @returns An empty success result or an account error.
+   */
   @Remote
   signOutAll(owner: string): Promise<Result<null>> {
     return this.result(async () => {

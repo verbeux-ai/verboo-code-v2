@@ -146,6 +146,7 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
     installDesktopUpdate(confirmed: boolean): Promise<void>
     retryDesktopUpdate(): Promise<void>
   }>
+/** The identifier used to report a step in the desktop welcome tour. */
 export type FirstUseStep = `desktop_first_use_step_${'project' | 'model' | 'message' | 'split' | 'tools' | 'connections'}`
 
 /** Desktop tour visibility and privacy-gated interaction observations. */
@@ -158,7 +159,9 @@ export interface FirstUseInjected {
   finishFirstUse(completed: boolean): void
 }
 
+/** Locale and tour commands supplied to the desktop welcome tour. */
 export type FirstUseProps = PropsLocale<'verboo'> & InjectFace<FirstUseInjected>
+/** Locale and slot state supplied to the conversation welcome view. */
 export type HeroProps = PropsLocale<'verboo'> & PropsRuntime<'conversation.hero.intro'>
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {

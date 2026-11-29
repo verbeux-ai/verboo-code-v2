@@ -3,13 +3,16 @@ import type { WorkspaceSource } from '@deepseek-ai/dsh-api-workspace-controller/
 import type { TauriSidebarAgent } from './agent.ts'
 import type { TauriPage } from './page.ts'
 
+/** A lifecycle or verification request for a project preview server. */
 export type PreviewAction = { readonly type: 'inspect' | 'stop' | 'check' }
   | { readonly type: 'start'; readonly command: string }
 
+/** The current preview server state or a specific startup failure. */
 export type PreviewStatus = 'idle' | 'stopped' | 'starting' | 'ready' | 'http-error' | 'server-exited'
   | 'server-unreachable' | 'timed-out' | 'no-script' | 'config-error' | 'config-changed'
   | 'workspace-unavailable' | 'port-busy' | 'spawn-error' | 'server-limit'
 
+/** Latest lifecycle state and expected verification target for a preview server. */
 export interface PreviewSnapshot {
   readonly status: PreviewStatus
   readonly command: string | null
@@ -18,22 +21,28 @@ export interface PreviewSnapshot {
   readonly httpStatus: number | null
 }
 
+/** Native preview command scoped to a workspace. */
 export type ProjectPreviewBridge = (workspace: string, action: PreviewAction) => Promise<PreviewSnapshot>
 
+/** Outcome of checking the preview route without discarding active input. */
 export type Verification = 'verified' | 'http-only' | 'missing-text' | 'page-unavailable' | 'preserved'
 
+/** Read, change, or clear the browser storage remembered for a project. */
 export type ProfileAction = { readonly type: 'get' }
   | { readonly type: 'remember'; readonly enabled: boolean }
   | { readonly type: 'clear'; readonly id: string }
 
+/** Native browser storage command scoped to a workspace. */
 export type BrowserProfileBridge = (workspace: string, action: ProfileAction) => Promise<boolean>
 
+/** Controls for the browser data remembered by a project. */
 export interface BrowserProfileServices {
   get(workspace: string): Promise<boolean>
   remember(workspace: string, enabled: boolean): Promise<boolean>
   clear(workspace: string, tabId: string): Promise<boolean>
 }
 
+/** Server controls and route verification used by the preview pane. */
 export interface ProjectPreviewServices {
   readonly profile?: BrowserProfileServices
   readonly workspaceList: WorkspaceSource
@@ -54,7 +63,15 @@ function loaded(value: unknown): value is {
     && 'matchesText' in value && typeof value.matchesText === 'boolean'
 }
 
-/** Observe the checked route. Reload it only when the same page has relinquished input. */
+/**
+ * Observe the checked route. Reload it only when the same page has relinquished input.
+ * @param page - Native page displaying the route, if available.
+ * @param agent - Guest command transport used to inspect the rendered page.
+ * @param preview - Expected address and content from the server check.
+ * @param signal - Cancellation signal for the verification.
+ * @param reload - Whether verification requires a new document.
+ * @returns The observed status of the route and its expected content.
+ */
 export async function verifyPreview(page: TauriPage | undefined, agent: TauriSidebarAgent | undefined,
   preview: PreviewSnapshot, signal: AbortSignal, reload: boolean): Promise<Verification> {
   const expectedUrl = preview.url

@@ -1,20 +1,27 @@
 import type { PickedElement } from '../tauri/picker.ts'
 
+/** Maximum requests kept in a single preview change batch. */
 export const changeRequestLimit = 60
 
+/** One editable instruction and the associated browser selection. */
 export interface ChangeRequest {
   readonly id: string
   readonly instruction: string
   readonly element: Omit<PickedElement, 'x'>
 }
 
+/** Ordered preview requests and their submission state. */
 export interface ChangeBatch {
   readonly id: string
   readonly submitted?: boolean
   readonly items: readonly ChangeRequest[]
 }
 
-/** Serialize one explicitly submitted set of user requests and their captured page context. */
+/**
+ * Serialize one explicitly submitted set of user requests and their captured page context.
+ * @param batch - Ordered requests submitted from the preview.
+ * @returns The conversation message asking for a verified outcome per request.
+ */
 export function changeBatchPrompt(batch: ChangeBatch): string {
   return [
     'The user submitted these project preview change requests as one batch.',
