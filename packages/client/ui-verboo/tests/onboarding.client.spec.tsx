@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import type { AccountCredentialRevision, AccountUserId, AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountCredentialRevision, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import { en } from '../src/client/locales.ts'
 import { Onboarding } from '../src/client/Onboarding.tsx'
@@ -147,6 +147,31 @@ it('shows the desktop sign-in only after observing a signed-out account', () => 
     expect(dialog.querySelector('img')).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign in with Verboo' }))
+    expect(props.start).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('shows browser recovery, local completion and retry at the appropriate sign-in phases', () => {
+  const account = accountView('revision-1', 'signed-out')
+  const id = 'test-attempt' as SignInAttemptId
+  const { props, setSnapshot } = fixture({
+    view: { ...account, attempt: { id, phase: 'waiting-browser' } },
+    actionFailed: 'sign-in-browser',
+  })
+  vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', protocolVersion: 1 })
+  try {
+    const view = render(<Onboarding {...props} />)
+    expect(screen.getByRole('alert').textContent).toContain('couldn’t open the browser')
+    fireEvent.click(screen.getByRole('button', { name: 'Open browser again' }))
+    expect(props.reopen).toHaveBeenCalledOnce()
+    setSnapshot({ view: { ...account, attempt: { id, phase: 'exchanging' } }, actionFailed: null })
+    view.rerender(<Onboarding {...props} />)
+    expect(screen.getByRole('status').textContent).toContain('Finishing sign-in')
+    expect(screen.queryByRole('button', { name: 'Open browser again' })).toBeNull()
+    setSnapshot({ view: { ...account, attempt: { id, phase: 'expired' } } })
+    view.rerender(<Onboarding {...props} />)
+    expect(screen.getByRole('alert').textContent).toContain('authorization expired')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(props.start).toHaveBeenCalledOnce()
   } finally { vi.unstubAllGlobals() }
 })

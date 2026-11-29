@@ -52,6 +52,9 @@ const plans = [
   { ...plan('00000000-0000-4000-8000-000000000006', 'Plano personalizado', 0), description: '', currency: 'USD' },
 ]
 const requests = []
+const signInQa = process.env.VERBOO_QA_SIGNIN === '1'
+const productEvents = []
+const signInCallback = Promise.withResolvers()
 const state = {
   accounts: [
     {
@@ -98,6 +101,23 @@ const server = createServer(async (req, res) => {
   requests.push(req.method + ' ' + url.pathname)
   if (req.headers.authorization === 'Bearer qa-access-only-1') state.refreshedRequests++
   res.setHeader('content-type', 'application/json')
+  if (signInQa && url.pathname === '/api/analytics/product-consent') {
+    const now = Date.now()
+    res.end(JSON.stringify({ data: {
+      subjectId: 'a'.repeat(64), decision: 'granted', revision: 1, policyVersion: 1, decisionOrder: '1',
+      decidedAt: new Date(now - 60 * 60 * 1000).toISOString(), expiresAt: new Date(now + 60 * 60 * 1000).toISOString(),
+      enabled: true, serverTime: new Date(now).toISOString(), serverOrder: '2', serverProof: 'v1.2.' + 'b'.repeat(64),
+    } }))
+    return
+  }
+  if (signInQa && url.pathname === '/api/analytics/product-events') {
+    const event = JSON.parse(body)
+    productEvents.push(event)
+    res.end(JSON.stringify({ data: { status: 'accepted', receipt: {
+      eventId: event.eventId, payloadSha256: createHash('sha256').update(body).digest('hex'),
+    } } }))
+    return
+  }
   if (url.pathname === '/api/me/usage/live-ticket' && req.method === 'POST') {
     res.end(JSON.stringify({ data: { ticket: 'qa-live-ticket', expiresAt: new Date(Date.now() + 60000).toISOString() } }))
     return
@@ -114,6 +134,7 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/oauth/token') {
     const params = new URLSearchParams(body)
     const refresh = params.get('grant_type') === 'refresh_token'
+    if (signInQa && !refresh) await signInCallback.promise
     const valid = refresh
       ? params.get('refresh_token') === `qa-refresh-only-${state.refreshes}`
       : createHash('sha256')
@@ -187,7 +208,7 @@ const server = createServer(async (req, res) => {
             max_output_tokens: 8192,
           },
           {
-            id: 'pro/deepseek-v4.1-flash',
+            id: signInQa ? 'max/deepseek-v4.1-flash' : 'pro/deepseek-v4.1-flash',
             display_name: 'DeepSeek V4.1 Flash',
             context_length: 262144,
             max_output_tokens: 8192,
@@ -213,6 +234,7 @@ const server = createServer(async (req, res) => {
       chunk({}, 'stop', { prompt_tokens: 200, completion_tokens: 10, total_tokens: 210 })
       res.end('data: [DONE]\n\n')
     }
+    if (signInQa) { finish('QA primeira resposta'); return }
     if (billingConversation.model(input, chunk, finish, res) || state.agentFixture?.(input, chunk, finish, res)) return
     if (state.nativeBilling) {
       finish('QA_NATIVE_UNRECOGNIZED_PROMPT')
@@ -514,16 +536,26 @@ async function runQa() {
     locale: 'pt-BR',
     colorScheme: 'light',
   })
-  if ((process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1')) await context.addInitScript(() => {
+  if (signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript((signInQa) => {
     // Native capabilities are the external boundary; the real product handles the gestures.
+    let failNextOpen = signInQa
+    let startupDiagnostic = signInQa ? 'timeout' : null
     Object.defineProperty(window, '__VERBOO_DESKTOP__', { value: Object.freeze({
       framework: 'tauri',
-      openExternal: async url => { window.open(url, '_blank') },
+      takeStartupDiagnostic: async () => {
+        const reason = startupDiagnostic
+        startupDiagnostic = null
+        return reason
+      },
+      openExternal: async url => {
+        if (failNextOpen) { failNextOpen = false; throw new Error('QA opener refused') }
+        window.open(url, '_blank')
+      },
       quit: async () => {
         document.documentElement.dataset.qaQuitCalls = String(Number(document.documentElement.dataset.qaQuitCalls ?? 0) + 1)
       },
     }) })
-  })
+  }, signInQa)
   await context.route('**/favicon.ico', (route) =>
     route.fulfill({ status: 204, body: '' }),
   )
@@ -569,6 +601,60 @@ async function runQa() {
     return faces.length > 0 && faces.every(face => face.status === 'loaded')
   })
   if (!localFont) throw new Error('The product Nunito font did not load from the local app')
+  if (signInQa) {
+    const expected = [
+      ['desktop_startup_recovered_timeout', 'completed'], ['desktop_signin_browser_open', 'failed'],
+      ['desktop_signin_browser_open', 'completed'], ['desktop_signin_authorization', 'started'], ['desktop_signin_callback', 'started'],
+    ]
+    const waitForEvent = async (name, predicate) => {
+      const deadline = Date.now() + 35_000
+      while (!productEvents.some(predicate) && Date.now() < deadline) await page.waitForTimeout(200)
+      if (!productEvents.some(predicate)) throw new Error('Missing diagnostic: ' + name)
+    }
+    const dialog = page.locator('[data-verboo-onboarding]')
+    const [foreground, background] = await dialog.getByRole('heading').evaluate(element => [
+      getComputedStyle(element).color, getComputedStyle(element.closest('section')).backgroundColor,
+    ])
+    if (contrastRatio(foreground, background) < 4.5) throw new Error('Low sign-in heading contrast')
+    await capture('signin-desktop.png')
+    await page.setViewportSize({ width: 390, height: 680 })
+    await capture('signin-narrow.png')
+    await waitForEvent(expected[0][0], event => event.feature === expected[0][0])
+    await dialog.getByRole('button', { name: 'Entrar com Verboo' }).click()
+    await dialog.getByRole('alert').filter({ hasText: 'Não foi possível abrir o navegador' }).waitFor()
+    await capture('signin-browser-recovery.png')
+    // Wait for delivery while the initial anonymous consent owner still owns the attempt.
+    await waitForEvent(expected[1][0], event => event.feature === expected[1][0] && event.outcome === 'failed')
+    await dialog.getByRole('button', { name: 'Abrir navegador novamente' }).click()
+    for (const [feature, outcome] of expected) {
+      await waitForEvent(feature + ':' + outcome, event => event.feature === feature && event.outcome === outcome)
+    }
+    signInCallback.resolve()
+    await dialog.waitFor({ state: 'hidden', timeout: 20_000 })
+    await waitForEvent('product_authenticated_observed', event => event.name === 'product_authenticated_observed')
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.getByRole('button', { name: 'Agora não', exact: true }).click()
+    const suggestion = page.getByRole('button', { name: 'Experimente uma primeira mensagem', exact: true })
+    await suggestion.click()
+    const composer = page.locator('[data-composer-card] [contenteditable=true]')
+    const draft = await composer.innerText()
+    if (!draft.includes('Como você pode me ajudar com este projeto?') || state.modelRequests.length > 0) {
+      throw new Error('The first message was not prepared as an editable draft')
+    }
+    await capture('first-message.png')
+    await composer.press('Enter')
+    await page.getByText('QA primeira resposta', { exact: true }).first().waitFor()
+    if (state.modelRequests[0]?.model !== 'max/deepseek-v4.1-flash') {
+      throw new Error('The first reply did not use the available Flash model')
+    }
+    await waitForEvent('product_response_completed', event => event.name === 'product_response_completed')
+    if (requests.filter(value => value === 'GET /oauth/authorize').length !== 1 ||
+        productEvents.filter(event => event.feature === 'desktop_startup_recovered_timeout').length !== 1) {
+      throw new Error('The reopening repeated authorization or the startup diagnostic')
+    }
+    console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
+    return
+  }
   await page.waitForTimeout(1000)
   await capture('onboarding-light.png')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -1074,6 +1160,7 @@ try {
   console.error((error.stack ?? error.message).replace(/https?:\S+/g, '[url]'))
   process.exitCode = 1
 } finally {
+  signInCallback.resolve()
   state.finishModel?.()
   if (browser) await browser.close()
   const exited = child.exitCode !== null || child.signalCode !== null

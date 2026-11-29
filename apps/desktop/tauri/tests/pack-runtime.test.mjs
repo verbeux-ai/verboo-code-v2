@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { packRuntime } from '../pack-runtime.mjs'
-import { discardRuntimeBuildInputs, selectRuntimeTarget } from '../prepare-runtime.mjs'
+import { discardRuntimeBuildInputs, selectRuntimeTarget, stageWindowsCrt } from '../prepare-runtime.mjs'
 
 const run = promisify(execFile)
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
@@ -58,6 +58,23 @@ test('Linux desktop keeps glibc and the sandbox launcher while excluding the inc
   await rm(join(bin, 'glibc/system.node'))
   await assert.rejects(selectRuntimeTarget(application, { platform: 'linux', arch: 'x64' }), { code: 'ENOENT' })
   await assert.rejects(selectRuntimeTarget(application, { platform: 'linux', arch: 'unknown' }), /unsupported/)
+})
+
+test('Windows desktop stages only the target Visual C++ redistributable DLLs', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'verboo-windows-crt-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const redist = join(root, 'redist')
+  const crt = join(redist, process.arch, 'Microsoft.VC143.CRT')
+  const staging = join(root, 'runtime')
+  await mkdir(crt, { recursive: true })
+  await mkdir(staging)
+  await writeFile(join(crt, 'msvcp140.dll'), 'standard library')
+  await writeFile(join(crt, 'notes.txt'), 'not a runtime DLL')
+  await assert.rejects(stageWindowsCrt(staging, redist), /vcruntime140.dll is missing/)
+  await writeFile(join(crt, 'vcruntime140.dll'), 'CRT')
+  await stageWindowsCrt(staging, redist)
+  assert.deepEqual((await readdir(staging)).sort(), ['msvcp140.dll', 'vcruntime140.dll'])
+  assert.equal(await readFile(join(staging, 'vcruntime140.dll'), 'utf8'), 'CRT')
 })
 
 test('builds from an empty registry cache and freezes the resulting runtime', { timeout: 120000 }, async t => {

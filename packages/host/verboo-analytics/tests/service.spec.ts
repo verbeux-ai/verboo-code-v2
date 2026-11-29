@@ -72,7 +72,7 @@ it('requires consent and sends only a completed root response through the real s
         consent = { ...consent, decision, revision: consent.revision + 1, decisionOrder: String(++serverOrder) }
       }
       const issued = String(++serverOrder)
-      res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe',
+      res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -117,6 +117,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(initialStatus.consent?.decision).toBe('unknown')
   expect(initialStatus.consent).not.toHaveProperty('region')
   expect(initialStatus.consent).not.toHaveProperty('regionalDefault')
+  expect(initialStatus.consent).not.toHaveProperty('desktopAcquisitionSupported')
   expect(events).toEqual([])
   expect((await ctx.verbooAnalytics.choose('granted')).ok).toBe(true)
   const session = ctx.sessions.create(SessionId('fixture-root'))

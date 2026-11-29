@@ -19,6 +19,7 @@ interface ModalBaseProps {
   shortcutModal?: string
   onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
   backdropBlur?: boolean
+  closeOnBackdrop?: boolean
   motion?: { durationMs: number; closing: boolean }
 }
 
@@ -41,6 +42,7 @@ type ModalProps = ModalBaseProps & (
  * @param props.footer - action row (Cancel / Create).
  * @param props.contentClassName - optional class for a scrollable content region.
  * @param props.backdropBlur - disable when the caller already blurs the page; defaults to true.
+ * @param props.closeOnBackdrop - close when clicking the mask; defaults to true.
  * @param props.shortcutModal - command scope allowed by shortcut owners; unnamed
  * dialogs block application commands unless their owner allows the "other" scope.
  * @param props.headless - render children directly in the card (no default
@@ -51,7 +53,7 @@ type ModalProps = ModalBaseProps & (
  */
 export function Modal({
   open, onClose, title, closeLabel, description, children, footer, className, contentClassName,
-  onKeyDownCapture, headless = false, backdropBlur = true, shortcutModal, tone, motion,
+  onKeyDownCapture, headless = false, backdropBlur = true, closeOnBackdrop = true, shortcutModal, tone, motion,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
   useModalLayer(dialog, open, onClose)
@@ -63,7 +65,7 @@ export function Modal({
       data-motion={motion === undefined ? undefined : open ? 'enter' : 'exit'}
       style={motion === undefined ? undefined : { '--modal-motion-duration': `${motion.durationMs}ms` } as CSSProperties}
       {...{ inert: open ? undefined : '' }} aria-hidden={!open || undefined}>
-      <div className={css.mask} style={backdropBlur ? undefined : { backdropFilter: 'none' }} aria-hidden="true" onClick={onClose} />
+      <div className={css.mask} style={backdropBlur ? undefined : { backdropFilter: 'none' }} aria-hidden="true" onClick={closeOnBackdrop ? onClose : undefined} />
       <div
         ref={dialog}
         tabIndex={-1}

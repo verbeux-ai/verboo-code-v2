@@ -124,6 +124,7 @@
   Object.defineProperty(window, '__VERBOO_DESKTOP__', {
     value: Object.freeze({
       framework: 'tauri', protocolVersion: 1, deviceInfo: () => invoke('desktop_info'),
+      takeStartupDiagnostic: () => invoke('desktop_startup_take_diagnostic'),
       notificationPermission: () => invoke('desktop_notification_permission'),
       notifyTaskComplete: (title, body) => invoke('desktop_notification_send', { title, body }),
       quit: () => invoke('quit_after_hold'),

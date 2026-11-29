@@ -13,7 +13,7 @@
   const language = (navigator.language || 'en').split(/[-_]/)[0].toLowerCase()
   const t = words[language] || words.en
   const state = window.__VERBOO_STARTUP_ERROR__ || {}
-  const known = ['runtime_artifact_missing', 'host_home_unavailable', 'host_startup_failed', 'host_disconnected', 'desktop_authentication_failed', 'desktop_navigation_failed', 'update_lock_unavailable', 'update_recovery_unavailable']
+  const known = ['runtime_artifact_missing', 'host_home_unavailable', 'host_spawn_failed', 'host_ready_timeout', 'host_exited_before_ready', 'host_boot_failed', 'host_disconnected', 'desktop_authentication_failed', 'desktop_navigation_failed', 'update_lock_unavailable', 'update_recovery_unavailable']
   const code = known.includes(state.code) ? state.code : 'startup_failed'
   const guidance = code === 'runtime_artifact_missing' ? t.missing : code === 'host_home_unavailable' ? t.home : ''
   document.documentElement.lang = words[language] ? language : 'en'

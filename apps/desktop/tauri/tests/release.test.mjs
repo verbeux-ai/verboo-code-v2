@@ -68,14 +68,25 @@ async function fixture(t, { includeAppleSilicon = true, omitAppleSilicon = false
     await writeFile(join(directory, `manifest-${label}.json`), JSON.stringify({ version: 1, source, productVersion: configuration.version, label, target, installers, updaters }))
   }
   const feed = join(directory, '..', `feed-${randomUUID()}.json`)
-  return { directory, feed, verify: () => run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], { env: { ...process.env, GITHUB_SHA: source, VERBOO_UPDATE_FEED_PATH: feed, VERBOO_RELEASE_OMIT_MACOS_ARM64: omitAppleSilicon ? 'true' : 'false', VERBOO_RELEASE_OMIT_MACOS_INTEL: omitIntel ? 'true' : 'false' } }) }
+  return { directory, feed, verify: (env = {}) => run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], { env: { ...process.env, GITHUB_SHA: source, VERBOO_UPDATE_FEED_PATH: feed, VERBOO_RELEASE_OMIT_MACOS_ARM64: omitAppleSilicon ? 'true' : 'false', VERBOO_RELEASE_OMIT_MACOS_INTEL: omitIntel ? 'true' : 'false', ...env } }) }
 }
+
+test('requires Authenticode evidence for production publishing', async t => {
+  const f = await fixture(t)
+  const env = { VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true' }
+  await assert.rejects(f.verify(env), /Windows Authenticode verification is required/)
+  const path = join(f.directory, 'manifest-Windows-x64.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  await writeFile(path, JSON.stringify({ ...manifest, authenticodeVerified: true }))
+  await f.verify(env)
+  assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), /assinatura Authenticode verificada/)
+})
 
 test('publishes checksums only for the complete exact-source installer set', async t => {
   const f = await fixture(t)
   const result = await f.verify()
   assert.equal(JSON.parse(result.stdout).installers, 6)
-  assert.equal((await readFile(join(f.directory, 'SHA256SUMS'), 'utf8')).trim().split('\n').length, 6)
+  assert.equal((await readFile(join(f.directory, 'SHA256SUMS'), 'utf8')).trim().split('\n').length, 18)
   assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), new RegExp(source))
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
@@ -86,6 +97,15 @@ test('publishes checksums only for the complete exact-source installer set', asy
   assert.match(feed.platforms['linux-x86_64-deb'].url, /Linux-x64\.deb$/)
   assert.match(feed.platforms['linux-x86_64-rpm'].url, /Linux-x64\.rpm$/)
   assert.match(feed.platforms['linux-x86_64'].url, /Linux-x64\.AppImage$/)
+  const installer = `Verboo-Code-v2-${configuration.version}-Windows-x64-Setup`
+  const canonical = await readFile(join(f.directory, `${installer}.exe`))
+  for (const surface of ['site', 'dashboard']) {
+    assert.deepEqual(await readFile(join(f.directory, `${installer}-${surface}.exe`)), canonical)
+  }
+  assert.match(feed.platforms['windows-x86_64'].url, /-Setup\.exe$/)
+  await f.verify()
+  await writeFile(join(f.directory, `${installer}-dashboard.exe`), 'altered alias')
+  await assert.rejects(f.verify(), /invalid installer file|installer digest mismatch/)
 })
 
 test('publishes the other platforms when Apple Silicon is explicitly omitted', async t => {

@@ -1,7 +1,7 @@
 /** Verify all platform artifacts before creating any public release or tag. */
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -44,7 +44,18 @@ if (omitAppleSilicon) delete platforms['macOS-Apple-Silicon']
 if (omitIntel) delete platforms['macOS-Intel']
 const allowed = new Set(['SHA256SUMS', 'RELEASE.md'])
 const checksums = []
+let installerCount = 0
+let windowsSigned = false
 const feed = { version: configuration.version, pub_date: new Date().toISOString(), platforms: {} }
+
+async function verifyArtifact(path, entry, name) {
+  const stat = await lstat(path)
+  if (!stat.isFile() || stat.size === 0 || stat.size !== entry.bytes) throw new Error(`invalid installer file: ${name}`)
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  if (hash.digest('hex') !== entry.sha256) throw new Error(`installer digest mismatch: ${name}`)
+}
+
 for (const [label, platform] of Object.entries(platforms)) {
   const { target, extensions, updaters: expectedUpdaters } = platform
   const manifest = `manifest-${label}.json`
@@ -53,18 +64,33 @@ for (const [label, platform] of Object.entries(platforms)) {
   if (data.version !== 1 || data.source !== source || data.productVersion !== configuration.version || data.label !== label || data.target !== target || !Array.isArray(data.installers) || data.installers.length !== extensions.length) {
     throw new Error(`release identity mismatch: ${label}`)
   }
+  if (label === 'Windows-x64') {
+    windowsSigned = data.authenticodeVerified === true
+    if (process.env.VERBOO_REQUIRE_WINDOWS_AUTHENTICODE === 'true' && !windowsSigned) {
+      throw new Error('Windows Authenticode verification is required for publication')
+    }
+  }
   for (const extension of extensions) {
     const name = `Verboo-Code-v2-${configuration.version}-${label}${extension === 'exe' ? '-Setup' : ''}.${extension}`
     allowed.add(name)
     const entry = data.installers.find(installer => installer.name === name)
     if (!entry || !/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error(`missing installer digest: ${label}`)
     const path = join(directory, name)
-    const stat = await lstat(path)
-    if (!stat.isFile() || stat.size === 0 || stat.size !== entry.bytes) throw new Error(`invalid installer file: ${label}`)
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(path)) hash.update(chunk)
-    if (hash.digest('hex') !== entry.sha256) throw new Error(`installer digest mismatch: ${label}`)
+    await verifyArtifact(path, entry, name)
+    installerCount++
     checksums.push(`${entry.sha256}  ${name}`)
+    for (const surface of ['site', 'dashboard']) {
+      const alias = name.replace(/\.([^.]+)$/, `-${surface}.$1`)
+      const destination = join(directory, alias)
+      allowed.add(alias)
+      // A re-run verifies existing copies rather than overwriting unexpected bytes.
+      try { await lstat(destination) } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        await copyFile(path, destination, constants.COPYFILE_EXCL)
+      }
+      await verifyArtifact(destination, entry, alias)
+      checksums.push(`${entry.sha256}  ${alias}`)
+    }
   }
   if (!Array.isArray(data.updaters) || data.updaters.length !== expectedUpdaters.length) throw new Error(`missing updater bundle: ${label}`)
   for (const expected of expectedUpdaters) {
@@ -106,7 +132,7 @@ const releaseNotes = [
   '',
   'Instaladores para ' + availablePlatforms + '.' + platformNote,
   '',
-  appleSigningNote + 'O instalador Windows não é assinado. Confira a integridade em SHA256SUMS.',
+  appleSigningNote + (windowsSigned ? 'O instalador Windows tem assinatura Authenticode verificada. ' : 'O instalador Windows de teste está sem assinatura. ') + 'Confira a integridade em SHA256SUMS.',
   '',
   'Source: ' + source,
   '',
@@ -117,4 +143,4 @@ await writeFile(join(directory, 'RELEASE.md'), releaseNotes)
 const feedPath = process.env.VERBOO_UPDATE_FEED_PATH ?? join(dirname(directory), 'update-feed', 'latest.json')
 await mkdir(dirname(feedPath), { recursive: true })
 await writeFile(feedPath, JSON.stringify(feed, null, 2) + '\n')
-console.log(JSON.stringify({ verified: true, source, installers: checksums.length, feed: feedPath }))
+console.log(JSON.stringify({ verified: true, source, installers: installerCount, feed: feedPath }))
