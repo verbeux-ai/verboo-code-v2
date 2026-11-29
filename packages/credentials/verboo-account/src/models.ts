@@ -206,6 +206,11 @@ class VerbooAdapter extends PiAiAdapter {
         })
         return headers
       },
+      classifyHttpFailure: (status, headers) => {
+        if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') {
+          return 'ACCOUNT_REQUEST_RETRY_STOPPED'
+        }
+      },
     })
     const replace = (models: PiAiModelProfile[], sessionId?: string) => {
       const profiles = resolveProfiles(
