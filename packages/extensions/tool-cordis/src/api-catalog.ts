@@ -119,10 +119,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Owns the default model selection independently of any Host or transport. Each operation reads the owning Config references.',
     methods: [
       {
-        signature: 'currentSelection(): ModelSelection',
-        description: 'Read the current default model selection.',
+        signature: 'configuredSelection(): ModelSelection',
+        description: 'Read the configured route before applying a temporary availability fallback.',
         parameters: [],
         returns: 'a detached provider, model, and optional reasoning selection.',
+      },
+      {
+        signature: 'currentSelection(): ModelSelection',
+        description: 'Read the effective default for a conversation without a saved selection.',
+        parameters: [],
+        returns: 'a detached selection with the current availability fallback applied.',
+      },
+      {
+        signature: 'setRuntimeFallback(configured: ModelSelection, selected?: ModelSelection): void',
+        description: 'Supply a catalog-verified fallback for this Host lifetime.',
+        parameters: [{ name: 'configured', description: 'route whose unavailability was checked.' }, { name: 'selected', description: 'available replacement, or undefined to restore the configured default.' }],
       },
       {
         signature: 'async saveSelection(next: ModelSelection): Promise<void>',
@@ -2778,7 +2789,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'after saving the first available model or retaining the existing default.',
       },
       {
-        signature: '@Remote(\'modelCatalog\') modelCatalog(): Promise<ModelCatalog>',
+        signature: '@Remote(\'modelCatalog\') async modelCatalog(): Promise<ModelCatalog>',
         description: 'Describe every currently routable model for Host-generation selectors.',
         parameters: [],
         returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
