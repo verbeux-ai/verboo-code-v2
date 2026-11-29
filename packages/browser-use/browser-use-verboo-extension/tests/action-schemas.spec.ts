@@ -12,25 +12,17 @@ describe('Verboo browser action schemas', () => {
       action: { ...VISUAL_ACTION_SCHEMA, required: true },
     })
 
-    expect(visualSchema).toMatchObject({
-      properties: {
-        action: {
-          oneOf: expect.arrayContaining([
-            expect.objectContaining({
-              properties: expect.objectContaining({
-                x: {
-                  type: 'number',
-                  description: 'Horizontal position normalized to the screenshot width, from 0 to 1.',
-                },
-                y: {
-                  type: 'number',
-                  description: 'Vertical position normalized to the screenshot height, from 0 to 1.',
-                },
-              }),
-            }),
-          ]),
-        },
+    const coordinates: unknown = expect.objectContaining({
+      x: {
+        type: 'number',
+        description: 'Horizontal position normalized to the screenshot width, from 0 to 1.',
+      },
+      y: {
+        type: 'number',
+        description: 'Vertical position normalized to the screenshot height, from 0 to 1.',
       },
     })
+    const action: unknown = expect.objectContaining({ properties: coordinates })
+    expect(visualSchema).toHaveProperty(['properties', 'action', 'oneOf'], expect.arrayContaining([action]))
   })
 })

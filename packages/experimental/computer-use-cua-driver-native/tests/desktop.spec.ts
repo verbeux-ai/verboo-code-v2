@@ -19,7 +19,9 @@ it('requires approval and declines input without dispatching native input', asyn
   await expect(tool.execute(action, exec)).rejects.toThrow('declined')
   expect(call.mock.calls).toHaveLength(1)
   expect(call).toHaveBeenCalledWith('list_windows', { pid: 9, on_screen_only: true }, expect.any(AbortSignal))
-  expect(request).toHaveBeenCalledWith(expect.objectContaining({ displayReason: expect.objectContaining({ en: expect.stringContaining('Test app · Draft · click') }) }))
+  const englishReason: unknown = expect.stringContaining('Test app · Draft · click')
+  const displayReason: unknown = expect.objectContaining({ en: englishReason })
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ displayReason }))
 })
 
 it('refuses the Verboo Desktop process name on Windows before requesting approval', async () => {

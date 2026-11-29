@@ -20,12 +20,14 @@ export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'm
   bridge: Pick<TauriSidebarAgent, 'command'>): (sessionId: string, tabId: string) => Promise<PageSelection> {
   return async (sessionId, tabId) => {
     if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'changed' }
-    const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+    const findPage = () => [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+    const page = findPage()
     const snapshot = page?.getSnapshot()
-    const expectedUrl = snapshot?.target?.url
+    const target = snapshot?.target
+    const expectedUrl = target?.url
     if (page?.selectionReady !== true || snapshot?.loading || expectedUrl === undefined) return { status: 'unavailable' }
-    let conversationChanged = false
-    const unsubscribe = sidebar.mounted.subscribe(() => { conversationChanged = true })
+    const conversation = new AbortController()
+    const unsubscribe = sidebar.mounted.subscribe(() => { conversation.abort() })
     let result: unknown
     try {
       result = await bridge.command(page.handle, { type: 'selection', expectedUrl })
@@ -34,8 +36,10 @@ export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'm
     } finally {
       unsubscribe()
     }
-    const current = page.getSnapshot()
-    if (conversationChanged || !page.selectionReady || current.target !== snapshot?.target || current.loading) return { status: 'changed' }
+    const activePage = findPage()
+    if (conversation.signal.aborted || activePage?.selectionReady !== true || activePage !== page) return { status: 'changed' }
+    const current = activePage.getSnapshot()
+    if (current.target !== target || current.loading) return { status: 'changed' }
     if (result === null || typeof result !== 'object' || !('status' in result)) return { status: 'unavailable' }
     switch (result.status) {
       case 'empty': case 'too-large': case 'sensitive': case 'changed': return { status: result.status }

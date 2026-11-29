@@ -14,7 +14,7 @@ afterEach(() => {
 
 const messages: Readonly<Record<string, string>> = en
 const translate: TranslateNS<'sidebarBrowser'> = (key, params) => (messages[key] ?? key).replace(/\{(\w+)\}/gu,
-  (match, name: string) => String((params as Record<string, string> | undefined)?.[name] ?? match))
+  (match, name: string) => (params as Record<string, string> | undefined)?.[name] ?? match)
 
 it('reviews 30 requests and retries the same batch after losing its acknowledgement', async () => {
   const store = createBrowserStore().create('browser-queue-one')
@@ -29,8 +29,10 @@ it('reviews 30 requests and retries the same batch after losing its acknowledgem
   const first = Promise.withResolvers<boolean>()
   const submit = vi.fn<(id: string, prompt: string) => Promise<boolean>>()
     .mockReturnValueOnce(first.promise).mockResolvedValueOnce(true)
+  const subscribe = (listener: () => void) => store.subscribe(listener)
+  const getSnapshot = () => store.getSnapshot()
   function Conversation() {
-    const batch = useSyncExternalStore(store.subscribe, store.getSnapshot).changes
+    const batch = useSyncExternalStore(subscribe, getSnapshot).changes
     return batch && <BrowserChangeQueue batch={batch} actions={store.actions} submit={submit} picking={false} t={translate} />
   }
 

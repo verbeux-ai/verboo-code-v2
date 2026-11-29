@@ -112,7 +112,9 @@ describe('BrowserBody', () => {
       signal = lifetime
       onPick({ text: 'Order summary', target: 'h2#summary', title: 'Orders', url: 'https://fixture.example/orders',
         capturedAt: '2026-11-28T18:00:00.000Z', x: 50 })
-      await new Promise(resolve => lifetime.addEventListener('abort', resolve, { once: true }))
+      await new Promise<void>((resolve) => {
+        lifetime.addEventListener('abort', () => { resolve() }, { once: true })
+      })
       await releasePicker.promise
       return 'cancelled'
     }, createPage: () => ({
