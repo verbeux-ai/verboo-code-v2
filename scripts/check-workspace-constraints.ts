@@ -86,6 +86,7 @@ const desktopApplicationDirectory = 'apps/desktop'
 const productPackageDirectories: ReadonlySet<string> = new Set([
   'packages/api/verboo-mcp',
   'packages/api/verboo-product',
+  'packages/browser-use/browser-use-verboo-extension',
   'packages/bundle/verboo-app',
   'packages/client/ui-verboo',
   'packages/credentials/openai-account',
@@ -236,6 +237,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // The CPython side ships as source .py files, published as-is rather than built.
   '@deepseek-ai/dsh-experimental-ptc-runtime-python': ['py/**/*.py'],
   '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice': ['runtime/assets.json'],
+  // The native driver loads the branded cursor theme from its installed package.
+  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native': ['assets/*.cua-theme'],
   // Node profile configuration and process bootstraps have separate bundles.
   '@deepseek-ai/dsh-ptc-runtime-node': ['lib/configuration.js', 'lib/process.js', 'lib/persistent-process.js'],
   // The Inspector owns a Worker and a mirrored frontend outside package export paths.

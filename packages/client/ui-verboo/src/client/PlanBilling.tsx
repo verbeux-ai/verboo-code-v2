@@ -442,7 +442,7 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
   const accessUntil = cancellation?.accessUntil ?? subscription.renewsAt
   const accessEnds = cancellation?.accessUntil != null || subscription.cancelAtEnd ||
     subscription.status === 'canceled' || subscription.status === 'incomplete_expired'
-  const periodLabel = accessEnds ? 'ends' : subscription.billing === null ? 'billingPeriodEnd' : 'renews'
+  const periodLabel = accessEnds ? t('ends') : subscription.billing === null ? t('billingPeriodEnd') : t('renews')
   const pendingCancellation = cancellation?.localStatus === 'pending' || (cancellation != null && cancellation.collectionStatus !== 'stopped')
   const changePending = state.change !== null && !endChange.has(state.change.status)
   const lifecyclePending = progress != null && progress.status !== 'confirmed'
@@ -473,7 +473,7 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
     {!showsActions && <>
       <dl className={styles.billingFacts}>
         <dt>{t('status')}</dt><dd>{props.statusLabel}</dd>
-        {accessUntil && <><dt>{t(periodLabel)}</dt><dd>{day(accessUntil, locale)}</dd></>}
+        {accessUntil && <><dt>{periodLabel}</dt><dd>{day(accessUntil, locale)}</dd></>}
         {subscription.billing && <>
           <dt>{t('billingCurrentPrice')}</dt>
           <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)} {t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</dd>

@@ -23,9 +23,9 @@
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
-    "assets/*.cua-theme",
     "locale/*.json",
     "lib/index.js",
+    "assets/*.cua-theme",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",
