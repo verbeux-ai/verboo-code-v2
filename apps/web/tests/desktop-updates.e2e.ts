@@ -29,7 +29,11 @@ describe('web e2e: Desktop update workspace chrome', () => {
     if (address === null || typeof address === 'string') throw new Error('Loopback API did not start')
     const origin = `http://127.0.0.1:${address.port}`
     const overlay = join(directory, 'updates.patch.yml')
-    await writeFile(overlay, `- id: verboo-account
+    // A returning account can use the workspace update controls immediately.
+    await writeFile(overlay, `- id: ui-verboo
+  config:
+    firstUseTourSeen: true
+- id: verboo-account
   disabled: true
 - id: verboo-product
   config:

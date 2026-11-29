@@ -1,5 +1,6 @@
 /** Default model references remain live without a settings service. */
 import { Context } from '@deepseek-ai/cordis'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import DefaultModel from '../src/index.ts'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
@@ -15,6 +16,38 @@ it('reads complete selections from volatile config and clears omitted reasoning 
   expect(consumer.currentSelection()).toEqual({ provider: 'p', model: 'm' })
   await consumer.saveSelection({ provider: 'unsaved', model: 'unsaved' })
   expect(consumer.currentSelection()).toEqual({ provider: 'p', model: 'm' })
+})
+
+it('uses a detached temporary fallback only for the exact configured selection', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  const original = { provider: 'account', model: 'unavailable', reasoningEffort: 'high' }
+  const live = await liveConfig(ctx, DefaultModel, original)
+  const defaults = ctx.agentDefaultModel
+  const configured = defaults.configuredSelection()
+  const replacement = { provider: 'account', model: 'available' }
+  defaults.setRuntimeFallback(configured, replacement)
+
+  configured.model = 'changed-by-caller'
+  replacement.model = 'changed-by-caller'
+  const effective = defaults.currentSelection()
+  expect(effective).toEqual({ provider: 'account', model: 'available' })
+  expect(defaults.configuredSelection()).toEqual({ ...original, reasoningEffort: ReasoningEffortId('high') })
+  effective.model = 'changed-by-consumer'
+  expect(defaults.currentSelection().model).toBe('available')
+
+  for (const selection of [
+    { ...original, provider: 'custom' },
+    { ...original, model: 'other' },
+    { ...original, reasoningEffort: 'off' },
+  ]) {
+    await live.replace(selection)
+    expect(defaults.currentSelection()).toEqual(selection)
+  }
+
+  await live.replace(original)
+  defaults.setRuntimeFallback(defaults.configuredSelection(), undefined)
+  expect(defaults.currentSelection()).toEqual(original)
 })
 
 it('persists complete selections through its owning profile entry', async () => {

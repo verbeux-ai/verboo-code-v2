@@ -107,6 +107,7 @@ export interface TestSessionRemoteDefaults {
   readonly revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   readonly canOpenPath?: () => boolean
   readonly listWorkSliceMs?: number
+  readonly resolveDesktopAccountModel?: boolean
 }
 
 const installed = new WeakMap<Context, SessionController>()
@@ -309,6 +310,9 @@ async function installControllers(
       {
         ...defaults.nativeOpen === undefined ? {} : { nativeOpen: defaults.nativeOpen },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
+        ...defaults.resolveDesktopAccountModel === undefined
+          ? {}
+          : { resolveDesktopAccountModel: defaults.resolveDesktopAccountModel },
       },
       {
         ...defaults.openPath === undefined ? {} : { openPath: defaults.openPath },

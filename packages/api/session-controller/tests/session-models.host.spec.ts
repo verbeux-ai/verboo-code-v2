@@ -85,6 +85,12 @@ const REASONING: LlmModelReasoningInfo = {
   defaultEffort: ReasoningEffortId('high'),
 }
 
+const ACCOUNT_PROVIDER = 'deepseek-account'
+
+function accountModels(...ids: string[]): LlmModelInfo[] {
+  return ids.map(id => ({ provider: ACCOUNT_PROVIDER, id, name: id }))
+}
+
 async function harness(logged?: {
   provider: string
   model: string
@@ -920,6 +926,77 @@ it('initializes the account model without reasoning metadata and rejects an empt
   dispose()
   await expect(controller.initializeDefaultModel()).rejects.toMatchObject({
     code: 'session/provider-models-unavailable', details: { provider: 'deepseek-account' },
+  })
+})
+
+describe('Desktop account default model', () => {
+  const flash = 'catalog/deepseek-v4.1-flash'
+  const previousFlash = 'catalog/deepseek-v4-flash'
+  const defaultModel = 'account-default'
+  const configuredAccount = { provider: ACCOUNT_PROVIDER, model: defaultModel }
+
+  async function desktopController(
+    selection: { provider: string; model: string },
+    adapter: CatalogAdapter,
+  ) {
+    const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
+    const { ctx } = await harness(undefined, (await configurationFixture({ hmr: false })).ctx)
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.agentDefaultModel.saveSelection(selection)
+    ctx.effect(() => ctx.llm.registerAdapter([ACCOUNT_PROVIDER], adapter))
+    const controller = await createSessionTestController(ctx, {
+      defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
+      cwd: '/tmp',
+      resolveDesktopAccountModel: true,
+    })
+    return { ctx, controller }
+  }
+
+  it.each([
+    { models: ['basic', previousFlash, flash], expected: flash, reasoning: REASONING },
+    { models: ['basic', previousFlash], expected: previousFlash, reasoning: undefined },
+    { models: ['basic'], expected: 'basic', reasoning: undefined },
+    { models: [flash, defaultModel], expected: defaultModel, reasoning: REASONING },
+  ])('selects $expected from the current account catalog', async ({ models, expected, reasoning }) => {
+    const { ctx, controller } = await desktopController(
+      configuredAccount, new CatalogAdapter('Account', accountModels(...models), reasoning),
+    )
+    await controller.initializeDefaultModel()
+    const result = { provider: ACCOUNT_PROVIDER, model: expected }
+    const effective = expected === flash ? { ...result, reasoningEffort: 'high' } : result
+    expect((await controller.modelCatalog()).default).toEqual(effective)
+    expect(ctx.agentDefaultModel.currentSelection()).toEqual(effective)
+    expect(ctx.agentDefaultModel.configuredSelection()).toEqual(configuredAccount)
+  })
+
+  it.each([
+    { selection: configuredAccount, expected: 'session/provider-models-unavailable' },
+    { selection: { provider: 'deepseek-official', model: 'private-preview' }, expected: 'session/provider-models-unavailable' },
+  ])('rejects initialization for the unavailable selection $selection.model', async ({ selection, expected }) => {
+    const { ctx, controller } = await desktopController(selection, new CatalogAdapter('Account', []))
+    await expect(controller.initializeDefaultModel()).rejects.toMatchObject({ code: expected })
+    expect(ctx.agentDefaultModel.currentSelection()).toEqual(selection)
+  })
+
+  it('keeps an explicit provider selection and a newer catalog result', async () => {
+    const adapter = new CatalogAdapter('Account', accountModels(flash))
+    const official = { provider: 'deepseek-official', model: 'deepseek-chat' }
+    const { ctx, controller } = await desktopController(official, adapter)
+    await controller.initializeDefaultModel()
+    expect(ctx.agentDefaultModel.currentSelection()).toEqual(official)
+
+    await ctx.agentDefaultModel.saveSelection(configuredAccount)
+    const delayed = Promise.withResolvers<readonly LlmModelInfo[]>()
+    vi.spyOn(adapter, 'listModels').mockReturnValueOnce(delayed.promise)
+    const stale = controller.modelCatalog()
+    try {
+      expect((await controller.modelCatalog()).default.model).toBe(flash)
+    } finally {
+      delayed.resolve(accountModels(previousFlash))
+      await stale
+    }
+    expect((await stale).default.model).toBe(previousFlash)
+    expect(ctx.agentDefaultModel.currentSelection().model).toBe(flash)
   })
 })
 
