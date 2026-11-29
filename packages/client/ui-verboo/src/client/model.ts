@@ -362,7 +362,7 @@ export class ProductModel {
     const attempt = view.attempt
     if (
       attempt?.phase !== 'waiting-browser' ||
-      attempt?.authorizeUrl === undefined ||
+      attempt.authorizeUrl === undefined ||
       this.openingLogin === attempt.id ||
       (!again && this.opened === attempt.id)
     )

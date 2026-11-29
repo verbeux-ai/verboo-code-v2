@@ -182,7 +182,9 @@ describe('browser sign-in', () => {
       open,
     })
     await model.start()
-    await vi.waitFor(() => expect(model.state.getSnapshot().actionFailed).toBe('sign-in-browser'))
+    await vi.waitFor(() => {
+      expect(model.state.getSnapshot().actionFailed).toBe('sign-in-browser')
+    })
     await model.reopen()
     expect(model.state.getSnapshot().actionFailed).toBeNull()
     expect(api.start).toHaveBeenCalledOnce()
