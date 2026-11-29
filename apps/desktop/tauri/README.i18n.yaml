@@ -8,9 +8,24 @@
 /verboo-code-desktop/development:
   en: 0c01db584871de5d
   zh: fe978d9d86d7d1a4
+/verboo-code-desktop/project-preview:
+  en: c1be4f351138447b
+  zh: f8acc57cb81e4006
+/verboo-code-desktop/project-preview/visual-adjustments:
+  en: 111d671e04073540
+  zh: 198a6dd3d2fca7c5
+/verboo-code-desktop/project-preview/page-diagnostics:
+  en: 6e6e783d494b7215
+  zh: d3aa03a7e0dde5ef
+/verboo-code-desktop/project-preview/project-browser-sessions:
+  en: ff277e9cdd87c678
+  zh: d0a42e05e2a50fac
+/verboo-code-desktop/computer-use:
+  en: 59952392e72cd0d1
+  zh: c23289863bda36a4
 /verboo-code-desktop/native-distribution:
-  en: 0b08b06144f81eb5
-  zh: 793d2200a153cd3e
+  en: 69102dbfdfbb363d
+  zh: c2bbe2e24fbf5738
 /verboo-code-desktop/updates:
   en: 7646793e3f772953
   zh: d1856a77a802464d
@@ -26,3 +41,6 @@
 /verboo-code-desktop/validation:
   en: 53b842f5bc4698cc
   zh: 2a225e61fa131496
+/verboo-code-desktop/validation/shared-browser-acceptance:
+  en: 986c00b3da584485
+  zh: f9775881801b3b20

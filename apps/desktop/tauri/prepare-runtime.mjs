@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
+import { prepareCuaDriver } from './prepare-cua-driver.mjs'
 
 async function run(command, args, cwd) {
   await new Promise((resolve, reject) => {
@@ -128,6 +129,9 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     await selectRuntimeTarget(application)
     const platform = process.platform
     if (!['darwin', 'linux', 'win32'].includes(platform)) throw new Error('unsupported Node runtime platform')
+    if (await prepareCuaDriver(repository, output, staging) !== undefined) {
+      await copyFile(join(desktop, 'tauri/CUA-DRIVER-LICENSE'), join(staging, 'CUA-DRIVER-LICENSE'))
+    }
     const target = platform === 'win32' ? 'win' : platform
     const stem = `node-${process.version}-${target}-${process.arch}`
     const archiveName = `${stem}.${platform === 'win32' ? 'zip' : 'tar.gz'}`

@@ -46,6 +46,14 @@ The `browser.new` command opens a separate Browser page in the focused dock pane
 
 The toolbar provides Back, Forward, Reload, Go, and Open in system browser. Web also offers a per-tab sandbox toggle; disabling it is temporary and displays an amber warning with neutral text. Desktop shows the observed page title. After a restart, Browser shows the saved title and URL; Restore or Reload opens that address only when requested.
 
+In the Linux Tauri browser, select page text and choose **Use in conversation**. This adds a removable quote to the current conversation's draft alongside existing content. The quote includes the page title, origin and path, and the UTC capture time. Empty excerpts, excerpts above 12,000 UTF-8 bytes, and selections covering sensitive inputs produce a notice. Changing conversations or leaving the tab hidden discards an in-progress capture.
+
+While the agent uses the shared tab, **Take over** puts the tab in manual control and prevents further agent dispatches. The controls distinguish an already-started action from a known last action. **Continue from here** releases manual control and requires a new page observation before the agent can act again.
+
+On Linux Tauri, **Request changes** activates the element picker. Select an element and describe the desired change. **Add to queue** appends the instruction and captured page context to the conversation’s queue. Review, edit, or remove requests before submitting one batch. Escape dismisses the picker.
+
+For a submission or save, the agent checks for the expected text on the page after the click. A confirmed result includes the observed text, source URL, and check time. While that outcome is uncertain, the agent rechecks the same tab and cannot dispatch another action in that conversation through the sidebar tools.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -89,11 +97,11 @@ The page refresh shortcut calls the same reload operation as the toolbar. Its to
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as Browser tabs are user-facing presentation state and register no tool, prompt section, or Session event.
+Indirectly, through the conversation composer, which sends the excerpt when the user submits the draft.
 
 #### KV Cache effect
 
-None; browsing does not enter a model request.
+Submitting a quote adds its text to that user message.
 
 ## Known Limitations and Deferred Work
 

@@ -1,3 +1,5 @@
+import type { ReadPageDiagnostics } from '../tauri/diagnostics.ts'
+import type { ProjectPreviewServices } from '../tauri/preview.ts'
 /** Carrier-independent tab commands and renderer-facing state. */
 import { createSnapshotStore, type BoundActions, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
@@ -7,6 +9,8 @@ import type { BrowserPage, BrowserPageFactory } from './BrowserPage.ts'
 import { currentBrowserTarget, type BrowserTabState } from './BrowserPersistence.ts'
 import type { BrowserStore } from './store.ts'
 import { parseBrowserAddress, type BrowserAddressFailure, type BrowserTarget } from './url.ts'
+import type { PageSelection } from '../tauri/selection.ts'
+import type { PickedElement } from '../tauri/picker.ts'
 
 /** Live tab state; navigation comes from its provider and draft validation stays local. */
 export interface BrowserControllerState {
@@ -181,6 +185,15 @@ export interface BrowserMountRequest {
 
 /** Plain Slot callbacks and a framework-bound state source, not a desktop protocol. */
 export interface BrowserInjected {
+  readonly projectPreview?: ProjectPreviewServices
+  readonly readDiagnostics?: ReadPageDiagnostics
+  /** @param tabId - visible tab. @param signal - picker lifetime. @param onPick - selected element callback. @returns why picking ended. */
+  submitChanges?(id: string, text: string): Promise<boolean>
+  pickChangeTarget?(tabId: TabId, signal: AbortSignal, onPick: (pick: PickedElement) => void): Promise<'cancelled' | 'changed' | 'unavailable'>
+  /** @param tabId - visible tab of this conversation. @returns the explicitly requested page selection. */
+  captureSelection?(tabId: TabId): Promise<PageSelection>
+  /** @param tabId - attached page. @param paused - whether the user is taking control. */
+  setManualControl?(tabId: TabId, paused: boolean): void
   readonly keyedHooks: {
     readonly browserState: (key: string) => HostObservable<BrowserControllerState> | undefined
   }

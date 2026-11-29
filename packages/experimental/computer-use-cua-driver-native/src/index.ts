@@ -3,6 +3,8 @@
  * @module @deepseek-ai/dsh-experimental-computer-use-cua-driver-native
  */
 
+import { dirname, isAbsolute, join } from 'node:path'
+import { existsSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
@@ -12,6 +14,8 @@ import type { CuaDriver as NativeDriver } from '@trycua/cua-driver'
 import type {} from '@deepseek-ai/dsh-computer-use'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
+import { desktopComputerTool } from './desktop.ts'
+import { cursorSession, openCursorDriver } from './cursor-driver.ts'
 
 /** Cordis plugin identity for the native Cua Driver provider. */
 export const name = 'experimental-computer-use-cua-driver-native'
@@ -20,7 +24,10 @@ export const name = 'experimental-computer-use-cua-driver-native'
 export const inject = ['computerUse', 'tools', 'systemPrompt']
 
 /** The native provider uses the installed SDK's same-process defaults. */
-export const Config = Schema.object({})
+export const Config = Schema.object({
+  desktop: Schema.boolean().default(false).description('Expose the approved, window-scoped Desktop tool.'),
+})
+export type Config = ReturnType<typeof Config>
 
 const ToolCatalog = z.object({
   tools: z.array(z.object({
@@ -45,12 +52,13 @@ On macOS, cursor-overlay operations may return facility_unavailable even when sc
  * Startup failures roll back every registration. Unload removes tools, aborts
  * calls and image admission, awaits settlement and SDK shutdown, then releases computer use.
  * @param ctx - context providing the exclusive registration and tool services.
- * @returns after native import, runtime creation, and tool discovery complete.
+ * @returns after registration. Desktop starts the runtime on its first approved call.
  */
-export async function apply(ctx: Context): Promise<void> {
+export async function apply(ctx: Context, config: Config = Config({})): Promise<void> {
   const lifetime = new AbortController()
   const pending = new Set<Promise<unknown>>()
   let driver: NativeDriver | undefined
+  let closeCursorDriver: (() => Promise<void>) | undefined
   // Cordis announces disposal before it awaits asynchronous plugin startup.
   ctx.on('internal/plugin', (fiber) => {
     if (fiber === ctx.fiber && fiber.uid === null) lifetime.abort()
@@ -63,9 +71,13 @@ export async function apply(ctx: Context): Promise<void> {
       // apply() reports startup failure; teardown still owns its native handle.
       await ready.catch(() => {})
       await Promise.allSettled(pending)
-      if (driver !== undefined) {
-        await driver.shutdown()
-        driver.uniffiDestroy()
+      try {
+        if (driver !== undefined) {
+          await driver.shutdown()
+          driver.uniffiDestroy()
+        }
+      } finally {
+        await closeCursorDriver?.()
       }
     }
     const child = ctx.plugin({
@@ -85,11 +97,67 @@ export async function apply(ctx: Context): Promise<void> {
 
   /** The child owns tool registrations; the outer effect owns native teardown. */
   async function mountRuntime(inner: Context): Promise<void> {
-    const { CuaDriver } = await import('@trycua/cua-driver')
-    lifetime.signal.throwIfAborted()
-    // The generated constructor returns its class with an owned binding handle,
-    // but declares only CuaDriverLike, which omits uniffiDestroy().
-    const activeDriver = driver = CuaDriver.create(undefined) as NativeDriver
+    const wayland = config.desktop && process.platform === 'linux'
+      && (Boolean(process.env.WAYLAND_DISPLAY) || process.env.XDG_SESSION_TYPE === 'wayland')
+    // The bundled desktop only exposes window-scoped semantic input on Wayland.
+    // The SDK reads this switch when its native runtime is created.
+    if (wayland) process.env.CUA_DRIVER_RS_ENABLE_WAYLAND = '1'
+    let initialization: Promise<NativeDriver> | undefined
+    const getDriver = () => initialization ??= initialize()
+
+    async function initialize(): Promise<NativeDriver> {
+      const { CuaDriver } = await import('@trycua/cua-driver')
+      lifetime.signal.throwIfAborted()
+      if (config.desktop) {
+        const binaryPath = process.env.VERBOO_TAURI_CUA_DRIVER
+          ?? join(dirname(process.execPath), process.platform === 'win32' ? 'cua-driver.exe' : 'cua-driver')
+        if (isAbsolute(binaryPath) && existsSync(binaryPath)) {
+          try {
+            const owned = await openCursorDriver(binaryPath, wayland, lifetime.signal)
+            driver = owned.driver
+            closeCursorDriver = owned.close
+          } catch {
+            lifetime.signal.throwIfAborted()
+            ctx.logger.warn('Computer Use cursor could not start. Continuing with the embedded driver.')
+          }
+        }
+      }
+      // The constructor's declared CuaDriverLike omits uniffiDestroy().
+      return driver ??= CuaDriver.create(undefined) as NativeDriver
+    }
+
+    if (config.desktop) {
+      let cursorUnavailable = false
+      inner.tools.register(desktopComputerTool(inner, async (tool, args, signal) => {
+        const method = (async () => {
+          signal.throwIfAborted()
+          const activeDriver = await getDriver()
+          signal.throwIfAborted()
+          let session: string | undefined
+          if (closeCursorDriver !== undefined && tool !== 'list_windows' && !cursorUnavailable) {
+            try {
+              session = await cursorSession(activeDriver, signal)
+            } catch {
+              signal.throwIfAborted()
+              cursorUnavailable = true
+              ctx.logger.warn('Computer Use cursor theme unavailable for this display.')
+            }
+          }
+          signal.throwIfAborted()
+          return activeDriver.callTool(tool, JSON.stringify(session === undefined ? args : { ...args, session }), { signal })
+        })()
+        pending.add(method)
+        try {
+          const result = await method
+          signal.throwIfAborted()
+          return JSON.parse(result.rawJson) as unknown
+        } finally {
+          pending.delete(method)
+        }
+      }, lifetime.signal, wayland))
+      return
+    }
+    const activeDriver = await getDriver()
     const catalog = ToolCatalog.parse(JSON.parse(await activeDriver.listToolsJson({ signal: lifetime.signal })))
     lifetime.signal.throwIfAborted()
     const names = new Set<string>()

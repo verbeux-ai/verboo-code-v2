@@ -1,0 +1,74 @@
+.form {
+  display: grid;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 10px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  box-shadow: var(--dsw-elevation-prominent);
+  font: var(--dsw-font-xxs-12);
+}
+
+.title {
+  padding-inline-start: 7px;
+  border-inline-start: 2px solid var(--dsw-alias-state-business-primary);
+}
+
+.selection {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  resize: vertical;
+  color: inherit;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  font: inherit;
+}
+
+.form textarea:focus {
+  outline: 1px solid var(--dsw-alias-state-business-primary);
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .form {
+    animation: requestEnter var(--dsw-motion-base) var(--dsw-ease-standard);
+  }
+
+  .form textarea {
+    transition: var(--dsw-motion-colors);
+  }
+}
+
+@keyframes requestEnter {
+  from {
+    opacity: 0.55;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

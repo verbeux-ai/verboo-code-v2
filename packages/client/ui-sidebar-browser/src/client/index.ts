@@ -4,15 +4,24 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import { verifyPreview, type BrowserProfileBridge, type ProjectPreviewBridge, type ProjectPreviewServices } from './tauri/preview.ts'
 import { BrowserBody, type BrowserBodyProps } from './view/BrowserBody.tsx'
 import { BrowserTitle } from './view/BrowserTitle.tsx'
 import { createBrowserControllers } from './browser/BrowserController.ts'
 import type { BrowserInjected } from './browser/BrowserController.ts'
+import { createTauriPage, type TauriPage, type TauriSidebarBrowser } from './tauri/page.ts'
+import { connectSidebarAgent, type TauriSidebarAgent } from './tauri/agent.ts'
+import { createSelectionCapture, type PageSelection } from './tauri/selection.ts'
+import { createPagePicker } from './tauri/picker.ts'
+import { readPageDiagnostics } from './tauri/diagnostics.ts'
 import { createIframePage } from './pages.ts'
 import { createElectronPage } from './electron/pages.ts'
 import type { DesktopBrowserBridge } from '../types.ts'
+import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { browserWorkspace } from './electron/workspace.ts'
 import type { BrowserPageFactory } from './browser/BrowserPage.ts'
 import { BROWSER_ID, browserDefinition } from './definition.tsx'
@@ -70,11 +79,27 @@ export function apply(ctx: Context): void {
   const openTabs = ctx.sidebarRight.openTabs
   const carrier = (globalThis as typeof globalThis & {
     dshDesktop?: { readonly protocolVersion: number; readonly browser?: DesktopBrowserBridge }
-  }).dshDesktop
-  const desktop = carrier?.protocolVersion === 1 ? carrier.browser : undefined
+    __VERBOO_DESKTOP__?: {
+      readonly framework: string
+      readonly sidebarBrowser?: TauriSidebarBrowser
+      readonly sidebarAgent?: TauriSidebarAgent
+      readonly projectPreview?: ProjectPreviewBridge
+      readonly projectBrowserProfile?: BrowserProfileBridge
+    }
+  })
+  const electron = carrier.dshDesktop
+  const desktop = electron?.protocolVersion === 1 ? electron.browser : undefined
+  const native = carrier.__VERBOO_DESKTOP__
+  const tauri = native?.framework === 'tauri' ? native.sidebarBrowser : undefined
   ctx.effect(() => ctx.locale.register(namespace, { zh, en, ja, es, fr, de, ru, pt }), 'ui-sidebar-browser.copy')
-  ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: desktop !== undefined }), 'ui-sidebar-browser.type')
-  const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory): void => {
+  ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: desktop !== undefined || tauri !== undefined }), 'ui-sidebar-browser.type')
+  const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory,
+    nativeActions?: {
+      readonly readDiagnostics: (sessionId: string, tabId: string, expectedUrl: string) => ReturnType<typeof readPageDiagnostics>
+      readonly captureSelection: (sessionId: string, tabId: string) => Promise<PageSelection>
+      readonly pickChangeTarget: ReturnType<typeof createPagePicker>
+      readonly setManualControl: (sessionId: string, tabId: string, paused: boolean) => void
+    }, projectPreview?: (sessionId: BrowserBodyProps['sessionId']) => ProjectPreviewServices): void => {
     const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected>()
     scope.effect(() => async () => {
       const pending = [...controllers.values()].map(controller => controller.dispose())
@@ -89,7 +114,7 @@ export function apply(ctx: Context): void {
           existing.rebind(actions)
           return existing
         }
-        const controller = createBrowserControllers(
+        const frames = createBrowserControllers(
           actions,
           factory(sessionId),
           tabId => openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.tabId === tabId),
@@ -97,12 +122,111 @@ export function apply(ctx: Context): void {
           // policy, the same one every other link uses.
           (url) => { void ctx.get('externalLinks')?.open(url) },
         )
+        let pendingChanges: Promise<boolean> | undefined
+        const submitChanges = (id: string, text: string): Promise<boolean> => {
+          if (pendingChanges !== undefined) return pendingChanges
+          const session = scope.get('sessions')?.binding(sessionId)?.session
+          if (session === undefined) return Promise.resolve(false)
+          pendingChanges = session.prompt([{ type: 'text', text }], 'queue', undefined,
+            id as Parameters<typeof session.prompt>[3]).then(result => result.ok).finally(() => { pendingChanges = undefined })
+          return pendingChanges
+        }
+        const controller = { ...frames,
+          ...(projectPreview === undefined ? {} : { projectPreview: projectPreview(sessionId) }),
+          ...(nativeActions === undefined ? {} : {
+            readDiagnostics: (tabId: string, expectedUrl: string) => nativeActions.readDiagnostics(sessionId, tabId, expectedUrl),
+            captureSelection: (tabId: TabId) => nativeActions.captureSelection(sessionId, tabId),
+            pickChangeTarget: (tabId: TabId, signal: AbortSignal, onPick: Parameters<NonNullable<BrowserInjected['pickChangeTarget']>>[2]) =>
+              nativeActions.pickChangeTarget(sessionId, tabId, signal, onPick),
+            submitChanges,
+            setManualControl: (tabId: TabId, paused: boolean) => { nativeActions.setManualControl(sessionId, tabId, paused) },
+          }),
+        }
         controllers.set(sessionId, controller)
         return controller
       },
     }, BrowserBody)), 'ui-sidebar-browser.body')
   }
-  if (desktop === undefined) installFrames(ctx, () => createIframePage)
+  if (tauri !== undefined) {
+    const pages = new Map<string, Set<TauriPage>>()
+    const agent = native?.sidebarAgent
+    const workspacePaths = new Map<string, string>()
+    const factory = (sessionId: BrowserBodyProps['sessionId']): BrowserPageFactory => (options) => {
+      const session = pages.get(sessionId) ?? new Set<TauriPage>()
+      const page = createTauriPage(options, tauri, () => {
+        session.delete(page.frame)
+        if (session.size === 0) pages.delete(sessionId)
+      })
+      page.frame.setWorkspace(workspacePaths.get(sessionId))
+      session.add(page.frame)
+      pages.set(sessionId, session)
+      return page
+    }
+    const actions = agent?.available === true ? {
+      readDiagnostics: (sessionId: string, tabId: string, expectedUrl: string) => readPageDiagnostics(
+        ctx.sidebarRight.mounted.getSnapshot() === sessionId
+          ? [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+          : undefined,
+        agent, expectedUrl),
+      captureSelection: createSelectionCapture(ctx.sidebarRight, pages, agent),
+      pickChangeTarget: createPagePicker(ctx.sidebarRight, pages, agent),
+      setManualControl(sessionId: string, tabId: string, paused: boolean) {
+        if (ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return
+        const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+        if (page?.selectionReady === true) void page.setManualControl(paused)
+      },
+    } : undefined
+    const preview = native?.projectPreview
+    const profile = native?.projectBrowserProfile
+    if (preview === undefined) installFrames(ctx, factory, actions)
+    else ctx.inject(['workspaces', 'remote'], (scope) => {
+      if (profile !== undefined) scope.effect(() => {
+        const sync = (): void => {
+          const snapshot = scope.workspaces.list.getSnapshot()
+          if (snapshot.phase !== 'ready') return
+          workspacePaths.clear()
+          for (const workspace of snapshot.items) {
+            for (const id of workspace.sessionIds) workspacePaths.set(id, workspace.path)
+          }
+          for (const [id, tabs] of pages) for (const page of tabs) page.setWorkspace(workspacePaths.get(id))
+        }
+        sync()
+        return scope.workspaces.list.subscribe(sync)
+      }, 'ui-sidebar-browser.project-profiles')
+      const projectPages = (workspace: string): TauriPage[] => [...pages.entries()]
+        .filter(([id]) => workspacePaths.get(id) === workspace).flatMap(([, tabs]) => [...tabs])
+      const reopen = async (workspace: string, enabled: boolean): Promise<boolean> => {
+        if (profile === undefined) return false
+        const result = await profile(workspace, { type: 'remember', enabled })
+        await Promise.all(projectPages(workspace).map(page => page.reopenProfile()))
+        return result
+      }
+      installFrames(scope, factory, actions, sessionId => ({
+        ...(profile === undefined ? {} : { profile: {
+          get: workspace => profile(workspace, { type: 'get' }),
+          remember: reopen,
+          clear: async (workspace, tabId) => {
+            const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+            if (page?.selectionReady !== true) throw new Error('Browser tab unavailable')
+            const result = await profile(workspace, { type: 'clear', id: page.handle })
+            for (const tab of projectPages(workspace)) tab.reload()
+            return result
+          },
+        } }),
+        workspaceList: scope.workspaces.list,
+        run: preview,
+        onTurnComplete: callback => scope.remote.$on('api-session/turn-completed', (completed) => {
+          if (completed === sessionId) callback()
+        }),
+        verify: (tabId, snapshot, signal, reload) => verifyPreview(
+          [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId),
+          agent, snapshot, signal, reload),
+      }))
+    })
+    if (agent?.available === true) ctx.effect(() => connectSidebarAgent(ctx.sidebarRight, pages, agent),
+      'ui-sidebar-browser.desktop-agent')
+  }
+  else if (desktop === undefined) installFrames(ctx, () => createIframePage)
   else ctx.inject(['workspaces'], (scope) => {
     installFrames(scope, sessionId => options => createElectronPage(options, desktop,
       signal => browserWorkspace(scope.workspaces.list, sessionId, signal)))

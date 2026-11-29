@@ -40,6 +40,7 @@ jobs:
       RUSTUP_TOOLCHAIN: 1.97.0
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      VERBOO_CHROME_EXTENSION_ID: ${{ vars.VERBOO_CHROME_EXTENSION_ID }}
     defaults:
       run:
         working-directory: ${{ matrix.directory || github.workspace }}
@@ -87,6 +88,9 @@ jobs:
           rustup show active-toolchain
       - name: Validate the release tag and committed product version
         run: node apps/desktop/tauri/publish-release.mjs --check
+      - name: Validate the Chrome Web Store extension ID when configured
+        run: |
+          node --input-type=module -e "const id = process.env.VERBOO_CHROME_EXTENSION_ID; if (id && !/^[a-p]{32}$/u.test(id)) throw new Error('Set the repository variable VERBOO_CHROME_EXTENSION_ID to the published Chrome Web Store extension ID')"
       - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -104,7 +108,7 @@ jobs:
       - name: Check the built contracts
         run: pnpm run build:check
       - name: Test desktop lifecycle
-        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs
+        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs
       - name: Test update window and ChatGPT connection
         run: >-
           pnpm exec vitest run apps/desktop/tests/update-window.spec.ts

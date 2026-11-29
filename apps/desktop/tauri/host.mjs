@@ -1,5 +1,6 @@
 /** Run the shared profile under Node and expose readiness and bounded shutdown to the Tauri parent. */
 import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { delimiter, dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -13,6 +14,35 @@ let application
 let stopping
 let readyContext
 const quitReservations = new Map()
+const sidebarRequests = new Map()
+
+function requestSidebar(sessionId, command, signal) {
+  signal.throwIfAborted()
+  if (!outputOpen || stopping !== undefined || sidebarRequests.size >= 24) {
+    throw new Error('The desktop browser is unavailable.')
+  }
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const clean = () => {
+      sidebarRequests.delete(id)
+      signal.removeEventListener('abort', abort)
+      clearTimeout(timeout)
+    }
+    const cancel = (reason) => {
+      clean()
+      send({ type: 'sidebar-cancel', id })
+      reject(reason)
+    }
+    const abort = () => cancel(signal.reason)
+    const timeout = setTimeout(() => cancel(new Error(command.type === 'act'
+      ? 'The sidebar action outcome is unknown. Observe the tab before acting again.'
+      : 'The sidebar browser did not respond. Open the conversation and browser tab to continue.')), 15_000)
+    signal.addEventListener('abort', abort, { once: true })
+    sidebarRequests.set(id, result => { clean(); resolve(result) })
+    send({ type: 'sidebar-request', id, sessionId, command })
+  })
+}
+
 
 /** Dispose the profile before the parent terminates Node; repeated requests share the same shutdown. */
 function stop() {
@@ -37,6 +67,12 @@ input.on('line', (line) => {
   try { request = JSON.parse(line) } catch (error) {
     // A malformed parent message cannot become a command.
     send({ type: 'invalid-command' })
+    return
+  }
+  if (request?.type === 'sidebar-reply') {
+    if (typeof request.id === 'string' && Object.hasOwn(request, 'result')) {
+      sidebarRequests.get(request.id)?.(request.result)
+    }
     return
   }
   if (request?.type === 'shutdown') { void stop(); return }
@@ -112,6 +148,9 @@ try {
     await stop()
   } else {
     readyContext = ctx
+    if (process.env.VERBOO_TAURI_SIDEBAR_AGENT === '1') {
+      ctx.reflect.provide('desktopSidebarBrowser', { request: requestSidebar })
+    }
     const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`)
     send({ type: 'ready', url })
   }

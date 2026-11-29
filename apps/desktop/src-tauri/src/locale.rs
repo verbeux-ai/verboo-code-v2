@@ -2,7 +2,7 @@
 use sys_locale::get_locale;
 
 /// Operating system language, with regional and script subtags removed.
-fn language() -> String {
+pub(crate) fn language() -> String {
     get_locale()
         .unwrap_or_else(|| "en".into())
         .split(['-', '_'])

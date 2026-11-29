@@ -258,8 +258,8 @@ export type DraftInitializationResult = 'applied' | 'preserved' | 'blocked'
 export interface InputActions {
   /** Insert one nonblank transcript quote. @param text - selected text. @returns whether editing accepted it. */
   insertQuote(text: string): boolean
-  /** @returns a revision-guarded copy of the current editor selection. */
-  captureInsertion(): TokenSpan
+  /** @param position - optional document-end placement. @returns a revision-guarded insertion range. */
+  captureInsertion(position?: 'end'): TokenSpan
   /**
    * Insert asynchronous text without replacing subsequent edits or reference chips.
    * @param text - plain text to insert in one undo step.

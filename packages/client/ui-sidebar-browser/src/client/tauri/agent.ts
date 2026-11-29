@@ -1,0 +1,124 @@
+/** Resolve native requests against the current conversation's retained browser pages. */
+import type { Context } from '@deepseek-ai/cordis'
+import { parseBrowserAddress } from '../browser/url.ts'
+import type { AppearanceStyles } from './appearance.ts'
+import type { TauriPage } from './page.ts'
+
+type Action = { readonly type: 'click'; readonly targetRef: string }
+  | { readonly type: 'type'; readonly targetRef: string; readonly text: string }
+  | { readonly type: 'select'; readonly targetRef: string; readonly value: string }
+
+type GuestCommand = { readonly type: 'observe' }
+  | { readonly type: 'checkStyles'; readonly url: string; readonly selector: string; readonly styles: AppearanceStyles }
+  | { readonly type: 'verify'; readonly expectedText: string; readonly origin: string }
+  | { readonly type: 'act'; readonly observationRef: string; readonly action: Action; readonly expectedText?: string }
+
+type Request = { readonly type: 'attach'; readonly url?: string; readonly reload?: boolean }
+  | ({ readonly handle: string } & GuestCommand)
+
+type Message = { readonly type: 'cancel'; readonly id: string }
+  | { readonly type: 'request'; readonly id: string; readonly sessionId: string; readonly command: Request }
+
+type UserGuestCommand = { readonly type: 'selection'; readonly expectedUrl: string }
+  | { readonly type: 'diagnostics'; readonly expectedUrl: string }
+  | { readonly type: 'inspectPreview'; readonly expectedUrl: string; readonly expectedText?: string }
+  | { readonly type: 'picker'; readonly id: string; readonly expectedUrl: string; readonly phase: 'start' | 'check' | 'cancel' }
+
+/** Narrow native bridge available only in the application's main Tauri renderer. */
+export interface TauriSidebarAgent {
+  readonly available: boolean
+  command(id: string, command: GuestCommand | UserGuestCommand, epoch?: number): Promise<unknown>
+  reply(id: string, result: unknown): Promise<void>
+  subscribe(listener: (message: Message) => void): () => void
+}
+
+function waitForViewport(signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted()
+  return new Promise((resolve) => { setTimeout(resolve, 75) })
+}
+
+/** Route work to the current tab without borrowing a tab from another conversation. */
+export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: ReadonlyMap<string, ReadonlySet<TauriPage>>,
+  bridge: TauriSidebarAgent): () => void {
+  const requests = new Map<string, AbortController>()
+  async function handle(message: Extract<Message, { type: 'request' }>, signal: AbortSignal): Promise<unknown> {
+    const { sessionId, command } = message
+    const page = command.type === 'attach' ? undefined
+      : [...(pages.get(sessionId) ?? [])].find(candidate => candidate.handle === command.handle)
+    if (page?.agentPaused === true) return { status: 'paused', dispatched: false }
+    if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'conversation-hidden', dispatched: false }
+    if (command.type === 'attach') {
+      const current = sidebar.active()
+      const url = command.url === undefined ? undefined : parseBrowserAddress(command.url, location.origin)
+      if (url !== undefined && !url.ok) return { status: 'address-blocked' }
+      const existing = sidebar.openTabs.getSnapshot().filter(tab => tab.sessionId === sessionId && tab.kind === 'browser')
+      const selected = current?.kind === 'browser' ? current.id : existing.length === 1 ? existing[0]?.tabId : undefined
+      if (selected !== undefined) {
+        sidebar.focus(selected)
+        if (!sidebar.isExpanded()) sidebar.toggleExpanded()
+      } else {
+        if (existing.length > 0 || url === undefined) return { status: 'select-tab' }
+        sidebar.openTab('browser', { params: { url: url.target.url } })
+      }
+      const deadline = Date.now() + 5_000
+      let addressRequested = false
+      while (Date.now() < deadline && sidebar.mounted.getSnapshot() === sessionId) {
+        signal.throwIfAborted()
+        const tab = selected ?? sidebar.active()?.id
+        const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tab)
+        if (page !== undefined) {
+          const snapshot = page.getSnapshot()
+          if (snapshot.error !== undefined) return { status: 'page-unavailable' }
+          if (page.agentPaused) return { status: 'paused', handle: page.handle }
+          if (!addressRequested && url !== undefined && snapshot.target?.url !== url.target.url) {
+            addressRequested = true
+            page.loadUrl(url.target)
+          } else if (!addressRequested && command.reload && snapshot.target !== undefined) {
+            addressRequested = true
+            page.reload()
+          } else if (page.automationReady && snapshot.target !== undefined && !snapshot.loading) {
+            page.markAgentAttached()
+            return { status: 'attached', handle: page.handle, url: snapshot.target.url }
+          } else if (url === undefined && snapshot.target === undefined) {
+            return { status: 'enter-address' }
+          }
+        }
+        await waitForViewport(signal)
+      }
+      return { status: 'page-unavailable' }
+    }
+    if (page?.automationReady !== true) return { status: 'tab-hidden', dispatched: false }
+    signal.throwIfAborted()
+    const { handle: _handle, ...guestCommand } = command
+    const settleAction = guestCommand.type === 'act' ? page.beginAgentAction() : undefined
+    let lastAction: Action['type'] | undefined
+    try {
+      const result = await bridge.command(page.handle, guestCommand, page.controlEpoch)
+      if (guestCommand.type === 'act' && result !== null && typeof result === 'object'
+        && 'dispatched' in result && result.dispatched === true) lastAction = guestCommand.action.type
+      return result
+    } catch (error) {
+      return { status: String(error).includes('sidebar_guest_outcome_unknown') ? 'outcome-unknown' : 'page-unavailable' }
+    } finally {
+      settleAction?.(lastAction)
+    }
+  }
+  const unsubscribe = bridge.subscribe((message) => {
+    if (message.type === 'cancel') {
+      requests.get(message.id)?.abort()
+      return
+    }
+    if (requests.has(message.id)) return
+    const controller = new AbortController()
+    requests.set(message.id, controller)
+    void handle(message, controller.signal).catch(() => ({ status: 'page-unavailable' })).then(async (result) => {
+      if (!controller.signal.aborted) await bridge.reply(message.id, result)
+    }).catch((_error: unknown) => { console.error('Verboo Code: sidebar agent reply unavailable') })
+      .finally(() => { requests.delete(message.id) })
+  })
+  return () => {
+    unsubscribe()
+    for (const controller of requests.values()) controller.abort()
+    requests.clear()
+  }
+}

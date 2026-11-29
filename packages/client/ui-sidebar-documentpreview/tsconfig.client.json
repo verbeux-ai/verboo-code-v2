@@ -36,6 +36,9 @@
       "path": "../ui-dockkit"
     },
     {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
       "path": "../ui-primitives"
     },
     {

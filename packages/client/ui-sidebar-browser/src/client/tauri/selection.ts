@@ -1,0 +1,49 @@
+/** Capture one user-selected excerpt from the visible page in the current conversation. */
+import type { Context } from '@deepseek-ai/cordis'
+import type { TauriSidebarAgent } from './agent.ts'
+import type { TauriPage } from './page.ts'
+
+export type PageSelection =
+  | { readonly status: 'selected'; readonly text: string; readonly title: string; readonly url: string; readonly capturedAt: string }
+  | { readonly status: 'empty' | 'too-large' | 'sensitive' | 'changed' | 'unavailable' }
+
+/** @param sidebar - current conversation and tab. @param pages - retained pages by conversation.
+ * @param bridge - desktop guest command channel. @returns capture callback scoped to a tab. */
+export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'mounted'>,
+  pages: ReadonlyMap<string, ReadonlySet<Pick<TauriPage, 'tabId' | 'handle' | 'selectionReady' | 'getSnapshot'>>>,
+  bridge: Pick<TauriSidebarAgent, 'command'>): (sessionId: string, tabId: string) => Promise<PageSelection> {
+  return async (sessionId, tabId) => {
+    if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'changed' }
+    const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+    const snapshot = page?.getSnapshot()
+    const expectedUrl = snapshot?.target?.url
+    if (page?.selectionReady !== true || snapshot?.loading || expectedUrl === undefined) return { status: 'unavailable' }
+    let conversationChanged = false
+    const unsubscribe = sidebar.mounted.subscribe(() => { conversationChanged = true })
+    let result: unknown
+    try {
+      result = await bridge.command(page.handle, { type: 'selection', expectedUrl })
+    } catch (_error) {
+      return { status: 'unavailable' }
+    } finally {
+      unsubscribe()
+    }
+    const current = page.getSnapshot()
+    if (conversationChanged || !page.selectionReady || current.target !== snapshot?.target || current.loading) return { status: 'changed' }
+    if (result === null || typeof result !== 'object' || !('status' in result)) return { status: 'unavailable' }
+    switch (result.status) {
+      case 'empty': case 'too-large': case 'sensitive': case 'changed': return { status: result.status }
+      case 'selected': {
+        const { origin, pathname } = new URL(expectedUrl)
+        if ('text' in result && typeof result.text === 'string' && result.text.trim() !== ''
+          && 'title' in result && typeof result.title === 'string'
+          && 'url' in result && result.url === origin + pathname
+          && 'capturedAt' in result && typeof result.capturedAt === 'string' && Number.isFinite(Date.parse(result.capturedAt))) {
+          return { status: 'selected', text: result.text, title: result.title, url: result.url, capturedAt: result.capturedAt }
+        }
+        break
+      }
+    }
+    return { status: 'unavailable' }
+  }
+}

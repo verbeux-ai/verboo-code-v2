@@ -64,6 +64,13 @@ pub enum HostEvent {
     Ready { url: String },
     Fatal { code: String },
     Stopped,
+    SidebarRequest {
+        id: String,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        command: serde_json::Value,
+    },
+    SidebarCancel { id: String },
 }
 
 /// Correlated reply to a private exit-admission request; never enters the Host lifecycle stream.
@@ -130,6 +137,8 @@ impl HostProcess {
             // The packaged application's version is authoritative, even if a
             // parent shell happens to carry a build-time DSH_CLIENT_VERSION.
             .env("DSH_CLIENT_VERSION", app_version)
+            .env("VERBOO_TAURI_SIDEBAR_AGENT", "1")
+            .env("VERBOO_TAURI_COMPUTER_USE", "1")
             .env_remove("ELECTRON_RUN_AS_NODE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -148,7 +157,7 @@ impl HostProcess {
                 let Some(payload) = line.strip_prefix(PROTOCOL) else {
                     continue;
                 };
-                if payload.len() > 8192 {
+                if payload.len() > 128 * 1024 {
                     continue;
                 }
                 let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
@@ -164,6 +173,12 @@ impl HostProcess {
             }
         });
         Ok((Self { child, input, quit_responses: quit_receiver, next_quit_request: 0 }, receiver))
+    }
+
+    pub(crate) fn sidebar_reply(&mut self, id: String, result: serde_json::Value) -> Result<(), String> {
+        let reply = serde_json::json!({ "type": "sidebar-reply", "id": id, "result": result });
+        let input = self.input.as_mut().ok_or("sidebar_host_unavailable")?;
+        writeln!(input, "{reply}").and_then(|_| input.flush()).map_err(|_| "sidebar_host_unavailable".into())
     }
 
     /// Write one correlated request. The only caller holds the process-owner mutex.

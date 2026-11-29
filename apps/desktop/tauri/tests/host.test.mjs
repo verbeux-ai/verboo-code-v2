@@ -21,7 +21,9 @@ async function start(t, cli = manifest, profilePatch) {
   if (profilePatch !== undefined) await writeFile(join(home, 'cordis.patch.yml'), profilePatch)
   const probe = pathToFileURL(fileURLToPath(new URL('./fixtures/browser-opener-probe.mjs', import.meta.url))).href
   const child = spawn(process.execPath, ['--import', probe, host, cli], {
-    cwd: repository, env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: repository,
+    env: { ...process.env, DSH_HOME: home, VERBOO_TAURI_COMPUTER_USE: '1', VERBOO_TAURI_SIDEBAR_AGENT: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   const events = []
   const waiters = []
