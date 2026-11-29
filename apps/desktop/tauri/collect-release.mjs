@@ -95,4 +95,7 @@ for (const { directory, suffix, publishedSuffix, target: updaterTarget } of upda
   })
 }
 
-await writeFile(join(output, `manifest-${label}.json`), JSON.stringify({ version: 1, source, productVersion: configuration.version, label, target, installers: entries, updaters }, null, 2) + '\n')
+await writeFile(join(output, `manifest-${label}.json`), JSON.stringify({
+  version: 1, source, productVersion: configuration.version, label, target, installers: entries, updaters,
+  ...(label === 'Windows-x64' ? { authenticodeVerified: process.env.VERBOO_WINDOWS_AUTHENTICODE_VERIFIED === 'true' } : {}),
+}, null, 2) + '\n')

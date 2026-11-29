@@ -64,7 +64,7 @@ Operator-approved publication without one or both macOS targets uses [Publish ve
 
 With a [Windows code-signing certificate](https://v2.tauri.app/distribute/sign/windows/) available in the build user's personal certificate store, set `VERBOO_WINDOWS_SIGNING_THUMBPRINT` to its SHA-1 thumbprint before running `pnpm run build:desktop`. The thumbprint selects the certificate. Tauri signs with SHA-256 and an RFC 3161 timestamp before generating the updater signature.
 
-For hosted Actions, set `WINDOWS_CERTIFICATE` to the Base64-encoded PFX for a supported importable certificate and `WINDOWS_CERTIFICATE_PASSWORD` to its password. The Windows job imports it into the disposable runner, deletes the temporary PFX and checks the installer’s publisher signature and timestamp before retaining it. If neither secret is configured, the job still builds an unsigned Windows installer. Authenticode and the Tauri updater key are independent.
+For hosted Actions, set `WINDOWS_CERTIFICATE` to the Base64-encoded PFX for a supported importable certificate and `WINDOWS_CERTIFICATE_PASSWORD` to its password. The Windows job imports it into the disposable runner, deletes the temporary PFX and checks the installer and installed application for a valid signature, expected certificate and timestamp. Publication requires that verification. Authenticode and the Tauri updater key are independent.
 
 ### Apple distribution signing
 
@@ -90,7 +90,9 @@ DMG notarization uploads once and records the submission ID before polling that 
 
 Disk-image creation streams progress and allows 30 minutes to copy and compress the complete runtime filesystem on hosted Intel machines. The enclosing installer process has a 60-minute budget for image creation, notarization and assessment; timeouts still block publication.
 
-For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. It retains the verified installer artifacts without publishing a release or moving the update feed.
+For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. A rehearsal can exercise an unsigned build while provisioning is pending. Publication requires a new build with Authenticode evidence.
+
+Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The updater uses the canonical asset names.
 
 ## Validation
 

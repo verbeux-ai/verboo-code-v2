@@ -49,6 +49,7 @@ function selection(settings: { provider: string; model: string; reasoningEffort?
  */
 export class AgentDefaultModelConfig extends Service {
   private saves: Promise<void> = Promise.resolve()
+  private runtimeFallback: { configured: ModelSelection; selected: ModelSelection } | undefined
 
   static Config = z.object({
     rememberSelection: z.boolean().default(true).volatile(),
@@ -64,15 +65,32 @@ export class AgentDefaultModelConfig extends Service {
   }
 
   /**
-   * Read the current default model selection.
+   * Read the configured route before applying a temporary availability fallback.
    * @returns a detached provider, model, and optional reasoning selection.
    */
-  currentSelection(): ModelSelection {
+  configuredSelection(): ModelSelection {
     const reasoningEffort = this.config.reasoningEffort.get()
     return selection({
       provider: this.config.provider.get(), model: this.config.model.get(),
       ...reasoningEffort === undefined ? {} : { reasoningEffort },
     })
+  }
+
+  /** Read the effective default for a conversation without a saved selection. */
+  currentSelection(): ModelSelection {
+    const configured = this.configuredSelection()
+    const fallback = this.runtimeFallback
+    return fallback?.configured.provider === configured.provider && fallback.configured.model === configured.model
+      && fallback.configured.reasoningEffort === configured.reasoningEffort ? { ...fallback.selected } : configured
+  }
+
+  /**
+   * Supply a catalog-verified fallback for this Host lifetime.
+   * @param configured - route whose unavailability was checked.
+   * @param selected - available replacement, or undefined to restore the configured default.
+   */
+  setRuntimeFallback(configured: ModelSelection, selected?: ModelSelection): void {
+    this.runtimeFallback = selected === undefined ? undefined : { configured: { ...configured }, selected: { ...selected } }
   }
 
   /**

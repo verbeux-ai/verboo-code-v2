@@ -154,7 +154,9 @@ async function main() {
   if (process.argv[2] === '--check') { console.log(JSON.stringify(spec)); return }
   if (!process.env.GH_TOKEN) throw new Error('GitHub release token is required')
   const directory = resolve(process.argv[2])
-  await run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory])
+  await run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], {
+    env: { ...process.env, VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true' },
+  })
   const result = await publishRelease({ spec, directory, github,
     upload: (tag, files) => run('gh', ['release', 'upload', tag, ...files, '--repo', spec.repository], { maxBuffer: 1 << 20 }),
   })

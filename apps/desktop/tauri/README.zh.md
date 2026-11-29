@@ -64,7 +64,7 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 构建用户的个人证书存储中有 [Windows 代码签名证书](https://v2.tauri.app/distribute/sign/windows/)时，在运行 `pnpm run build:desktop` 前将 `VERBOO_WINDOWS_SIGNING_THUMBPRINT` 设置为证书的 SHA-1 指纹。指纹用于选择证书。Tauri 使用 SHA-256 和 RFC 3161 时间戳签名，随后生成更新器签名。
 
-对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并在保留安装包前检查发布者签名和时间戳。两项 secret 均未配置时，任务仍会构建未签名的 Windows 安装包。Authenticode 和 Tauri 更新器使用独立密钥。
+对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并检查安装包与已安装应用是否有有效签名、预期证书和时间戳。发布要求通过此验证。Authenticode 和 Tauri 更新器使用独立密钥。
 
 ### Apple 分发签名
 
@@ -90,7 +90,9 @@ DMG 公证只上传一次，记录提交 ID 后，针对该请求轮询最多 20
 
 磁盘映像创建过程会持续输出进度，并为托管 Intel 机器复制和压缩完整的运行时文件系统留出 30 分钟。外层安装包进程有 60 分钟的总预算，用于创建映像、公证和评估；超时仍会阻止发布。
 
-若要完整演练 CI，可使用 `verify_only: true` 手动触发发布工作流。该模式保留验证后的安装包产物，但不公开 release 或移动更新源。
+若要完整演练 CI，可使用 `verify_only: true` 手动触发发布工作流。结合 `verify_windows_only: true` 可仅保留 Windows 测试产物。等待证书配置时，可以用未签名构建进行演练。发布需要具有 Authenticode 验证记录的新构建。
+
+发布验证为每个安装包准备字节完全一致的站点与控制台副本，并记录校验值。GitHub 资产计数器分别测量各个下载渠道。更新器使用规范资产名称。
 
 ## 验证
 

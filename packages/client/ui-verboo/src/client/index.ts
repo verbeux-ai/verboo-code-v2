@@ -56,7 +56,7 @@ import { ExecutionStatus } from './Execution.tsx'
 import { tokens, icons } from './theme.ts'
 import { Sidebar, Leading, PanelIcon } from './Sidebar.tsx'
 import { Onboarding } from './Onboarding.tsx'
-import { Hero, RunningIndicator } from './Hero.tsx'
+import { FirstMessageSuggestion, Hero, RunningIndicator } from './Hero.tsx'
 import { FirstUseTour } from './FirstUseTour.tsx'
 import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
@@ -308,6 +308,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       },
       initializeModel: async () => {
         const result = await ctx.remote.session.initializeDefaultModel()
+        if (result.ok && globalThis.__VERBOO_DESKTOP__) ctx.modelDirectories.refreshCatalog()
         return result.ok
       },
     },
@@ -1184,6 +1185,24 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       Hero,
     ),
   )
+  if (globalThis.__VERBOO_DESKTOP__) {
+    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+      name: 'conversation.input.dock', id: 'verboo.first-message', locale: 'verboo',
+      inject: sessionId => ({
+        hooks: { product: model.state, sessionList: ctx.sessions.list },
+        fillFirstMessage: (text: string) => {
+          const binding = ctx.sessions.binding(sessionId)
+          const scope = ctx.sessions.scope(sessionId)
+          if (!binding || !scope || !binding.session.getSnapshot().blank) return
+          const input = ctx.get('conversation')?.input
+          if (!input) return
+          if (input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' }) === 'applied') {
+            input.for(scope).focus()
+          }
+        },
+      }),
+    }, FirstMessageSuggestion))
+  }
   ctx.slots.inject('conversation.chat.running.indicator', () =>
     ctx.slots.register(
       { name: 'conversation.chat.running.indicator' },

@@ -208,7 +208,7 @@ const server = createServer(async (req, res) => {
             max_output_tokens: 8192,
           },
           {
-            id: 'pro/deepseek-v4.1-flash',
+            id: signInQa ? 'max/deepseek-v4.1-flash' : 'pro/deepseek-v4.1-flash',
             display_name: 'DeepSeek V4.1 Flash',
             context_length: 262144,
             max_output_tokens: 8192,
@@ -234,6 +234,7 @@ const server = createServer(async (req, res) => {
       chunk({}, 'stop', { prompt_tokens: 200, completion_tokens: 10, total_tokens: 210 })
       res.end('data: [DONE]\n\n')
     }
+    if (signInQa) { finish('QA primeira resposta'); return }
     if (billingConversation.model(input, chunk, finish, res) || state.agentFixture?.(input, chunk, finish, res)) return
     if (state.nativeBilling) {
       finish('QA_NATIVE_UNRECOGNIZED_PROMPT')
@@ -631,11 +632,27 @@ async function runQa() {
     signInCallback.resolve()
     await dialog.waitFor({ state: 'hidden', timeout: 20_000 })
     await waitForEvent('product_authenticated_observed', event => event.name === 'product_authenticated_observed')
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.getByRole('button', { name: 'Agora não', exact: true }).click()
+    const suggestion = page.getByRole('button', { name: 'Experimente uma primeira mensagem', exact: true })
+    await suggestion.click()
+    const composer = page.locator('[data-composer-card] [contenteditable=true]')
+    const draft = await composer.innerText()
+    if (!draft.includes('Como você pode me ajudar com este projeto?') || state.modelRequests.length > 0) {
+      throw new Error('The first message was not prepared as an editable draft')
+    }
+    await capture('first-message.png')
+    await composer.press('Enter')
+    await page.getByText('QA primeira resposta', { exact: true }).first().waitFor()
+    if (state.modelRequests[0]?.model !== 'max/deepseek-v4.1-flash') {
+      throw new Error('The first reply did not use the available Flash model')
+    }
+    await waitForEvent('product_response_completed', event => event.name === 'product_response_completed')
     if (requests.filter(value => value === 'GET /oauth/authorize').length !== 1 ||
         productEvents.filter(event => event.feature === 'desktop_startup_recovered_timeout').length !== 1) {
       throw new Error('The reopening repeated authorization or the startup diagnostic')
     }
-    console.log('Desktop sign-in QA passed: contrast, browser recovery, callback, workspace and product events.')
+    console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
     return
   }
   await page.waitForTimeout(1000)
