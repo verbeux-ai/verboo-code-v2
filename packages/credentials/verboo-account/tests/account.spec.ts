@@ -796,17 +796,14 @@ it.each([
   for await (const chunk of prepared.stream({ ...prepared.config, messages: [] }))
     chunks.push(chunk)
 
-  expect(chunks.at(-1)).toMatchObject({
-    type: 'finish',
-    reason: {
-      kind: 'error',
-      failure: {
-        code,
-        ...(code === 'ACCOUNT_REQUEST_RETRY_STOPPED' ? { status } : {}),
-        message: expect.stringContaining(status === 503 && veto ? 'fixture billing rejection' : 'fixture rejection'),
-      },
-    },
-  })
+  const terminal = chunks.at(-1)
+  if (terminal?.type !== 'finish' || terminal.reason.kind !== 'error')
+    throw new Error('Expected a terminal inference error')
+  const failure = terminal.reason.failure
+  expect(failure.code).toBe(code)
+  if (code === 'ACCOUNT_REQUEST_RETRY_STOPPED')
+    expect(failure.status).toBe(status)
+  expect(failure.message).toContain(status === 503 && veto ? 'fixture billing rejection' : 'fixture rejection')
   const policy = prepared.retryPolicy
   if (policy.mode !== 'normal') throw new Error('Expected the account route to use bounded retries')
   expect(policy.retryableCodes.includes(code)).toBe(retryable)
