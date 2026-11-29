@@ -399,16 +399,17 @@ describe.skipIf(webSnapshotMode() === 'record').each([
       const slider = menu.getByRole('slider', { name: '推理等级' })
       await slider.waitFor()
       expect(Number(await slider.getAttribute('max'))).toBeGreaterThanOrEqual(6)
-      const point = await slider.evaluate((element) => {
+      const touchPoint = () => slider.evaluate((element) => {
         const rect = element.getBoundingClientRect()
         const viewport = window.visualViewport!
         return { x: rect.right - 2 - viewport.offsetLeft, y: rect.top + rect.height / 2 - viewport.offsetTop,
           width: viewport.width, height: viewport.height }
       })
-      expect(point.x).toBeGreaterThan(0)
-      expect(point.y).toBeGreaterThan(0)
-      expect(point.x).toBeLessThan(point.width)
-      expect(point.y).toBeLessThan(point.height)
+      let point = await touchPoint()
+      await expect.poll(async () => {
+        point = await touchPoint()
+        return point.x > 0 && point.y > 0 && point.x < point.width && point.y < point.height
+      }).toBe(true)
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y }] })
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       await expect.poll(() => scaffold.ctx.agentDefaultModel.currentSelection()).toMatchObject({ reasoningEffort: 'max' })
