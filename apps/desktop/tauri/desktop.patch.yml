@@ -1,4 +1,7 @@
 # Native startup owns the chat window, after all user profile layers.
+- id: session-controller
+  config:
+    resolveDesktopAccountModel: true
 - id: verboo-product-analytics
   config:
     apiOrigin: !!js process.env.VERBOO_API_ORIGIN || 'https://code.verboo.ai'

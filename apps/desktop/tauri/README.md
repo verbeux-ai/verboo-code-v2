@@ -22,15 +22,23 @@ pnpm run start:desktop
 
 If startup fails, a local recovery window shows a safe error code and description, retry when the Host has stopped safely, and expandable checks only for recognized causes. Desktop restores sidebar layout and terminal identity from a bounded native store before mounting the client, so a new Host port does not discard them. Startup opens only the native chat window, including when a user profile enables automatic browser startup. Browser sign-in and explicitly requested external links use the system browser.
 
+Desktop sign-in shows when the browser needs attention, when the app is finishing authorization and when a new attempt is required. A refused browser handoff can be reopened from the same attempt. Product analytics keeps these stages separate and requires the current trusted consent before recording eligible observations.
+
+The packaged app retains the latest bounded startup diagnosis locally. The next successful launch of the same version can report that recovery within 24 hours if product analytics is enabled for the current scope. The report contains a fixed reason and the normal platform and version dimensions. A failure with no later successful launch is visible only in local diagnostics.
+
 The native Close command (Command+W on macOS, Control+W on Windows) closes the focused conversation pane instead of the application window. Pressing Command+Q on macOS or Control+Q on Windows shows a localized hint; pressing the shortcut a second time within three seconds quits. Escape, losing focus, hiding the document or waiting three seconds cancels the confirmation. Holding the keys never counts as a second press. The native menu Quit action and window close button still ask for confirmation before interrupting work or disposing the Host. Cancel keeps the window and all work running; confirmation retains the bounded graceful shutdown. Repeated quit requests share one confirmation and cannot bypass Host disposal.
 
 The development home is `apps/desktop/.desktop-build/tauri/home`; `DSH_HOME` overrides it. Generated configuration contains paths, never credentials. Build outputs and development state are gitignored.
+
+After sign-in, **Help → View tour** opens the guided tour again, including for profiles with existing conversations. Clicking outside the welcome dialog keeps it open. An explicit dismissal or completion of the initial tour records that it was seen in the local profile. A replay leaves that preference and first-use telemetry untouched.
 
 ## Native distribution
 
 `pnpm run build:desktop` builds a Tauri application for the current host platform. It packs the workspace dependency and peer closure, preserves reviewed patches and build-script permissions, verifies the official standalone Node archive against its SHA-256, and runs real-profile smoke tests before invoking the Tauri bundler. Workspace package archives are discarded after the locked installation; only the installed dependency tree ships, so notarization never encounters unsigned copies inside build tarballs. The runtime contains no development home or model credentials. Outputs live under `apps/desktop/.desktop-build/tauri/target/release/bundle`.
 
 Linux desktop uses the official glibc Node runtime. Staging keeps the glibc system and FFI addons and host PTY prebuild before AppImage scans ELF dependencies, preserving the static Landlock launcher. Unused musl and foreign PTY binaries are excluded only from staging; source packages remain intact.
+
+Windows packaging copies the [Microsoft Visual C++ redistributable DLLs](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) from Visual Studio C++ Build Tools next to the native credential binding. Windows searches that directory when Node loads the binding, so sign-in can open Windows Credential Manager on a fresh system using the current-user installer. The staging and installed-runtime smoke tests require the app-local DLL and load the bundled binding.
 
 The retained Electron installers and updater tests are legacy tools described in the [Electron reference](../README.md). Tauri runs its own updater instead of the Electron update service.
 
@@ -51,6 +59,12 @@ macOS uses `Verboo Code` for the executable and application display name; develo
 Every platform records the exact source SHA, installer size and SHA-256. Publication checks the complete set, resolves lightweight or annotated tags to that SHA, and confirms GitHub’s uploaded digests. An existing release is reused; matching files are skipped, missing files can be resumed, and differing published bytes are never overwritten. Manual builds publish a draft only after verification; release-triggered builds attach to the existing release. Downloads remain in GitHub Releases and checksums are included in `SHA256SUMS`.
 
 Operator-approved publication without one or both macOS targets uses [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml). Supply the completed desktop build run, its exact source SHA and explicit omission flags; both flags default to false. The workflow requires successful selected jobs from the trusted desktop release workflow, matching product versions, installer hashes and updater metadata before publishing. Omitted platforms have no entry in this version’s update feed.
+
+### Windows distribution signing
+
+With a [Windows code-signing certificate](https://v2.tauri.app/distribute/sign/windows/) available in the build user's personal certificate store, set `VERBOO_WINDOWS_SIGNING_THUMBPRINT` to its SHA-1 thumbprint before running `pnpm run build:desktop`. The thumbprint selects the certificate. Tauri signs with SHA-256 and an RFC 3161 timestamp before generating the updater signature.
+
+For hosted Actions, set `WINDOWS_CERTIFICATE` to the Base64-encoded PFX for a supported importable certificate and `WINDOWS_CERTIFICATE_PASSWORD` to its password. The Windows job imports it into the disposable runner, deletes the temporary PFX and checks the installer and installed application for a valid signature, expected certificate and timestamp. Publication requires that verification. Authenticode and the Tauri updater key are independent.
 
 ### Apple distribution signing
 
@@ -76,7 +90,9 @@ DMG notarization uploads once and records the submission ID before polling that 
 
 Disk-image creation streams progress and allows 30 minutes to copy and compress the complete runtime filesystem on hosted Intel machines. The enclosing installer process has a 60-minute budget for image creation, notarization and assessment; timeouts still block publication.
 
-For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. It retains the verified installer artifacts without publishing a release or moving the update feed.
+For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. A rehearsal can exercise an unsigned build while provisioning is pending. Publication requires a new build with Authenticode evidence.
+
+Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The updater uses the canonical asset names.
 
 ## Validation
 
@@ -88,5 +104,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 The bridge tests cover cached and asynchronous client mounting without Electron markers. The Node integration tests exercise the real profile's authenticated HTML and assets, repeated shutdown, startup failure and parent disconnection. Rust tests reject remote or malformed bootstrap URLs.
 
 The product Client entry is required during boot, and native readiness requires the Verboo navigation to mount. A generic Harness root cannot report successful product startup. Run `node apps/desktop/tauri/product-qa.mjs` from the repository root after building for browser QA with a temporary profile and OS credential, external HTTP fixtures, OAuth PKCE, live token renewal without an onboarding flash or loss of draft, focus and running conversation, model selection, plans, connections, dialogs and both themes. `VERBOO_QA_OUTPUT` selects the screenshot directory; `VERBOO_QA_CHROME` selects a browser executable.
+
+Set `VERBOO_QA_SIGNIN=1` to exercise the desktop sign-in appearance, a refused browser handoff, reopening, the OAuth callback and the delivered diagnostic events with local fixtures.
 
 The browser QA exercises subscription tools through the composed conversation, including a rejected approval, a lost response, and cancellation. On Linux, set `VERBOO_QA_NATIVE_BILLING=1` to repeat the scenario in the debug Tauri build with the same loopback fixture. The native check uses Python GI and AT-SPI to enter prompts and answer the app's approval cards, then verifies that each accepted operation reached the fixture once. Wayland systems that do not deliver editor input through AT-SPI also need `ydotool` with access to the current user's input device. The runner types only while the isolated test window and composer have focus.

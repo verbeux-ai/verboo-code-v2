@@ -30,6 +30,7 @@ export interface ProductSnapshot {
   accountFailed: boolean
   actionFailed:
     | 'sign-in'
+    | 'sign-in-browser'
     | 'connect'
     | 'disconnect'
     | 'sign-out'
@@ -120,6 +121,8 @@ export interface ProductApi {
    */
   billing(this: void, plan: PlanId | null, purchase: boolean): Promise<Result<string>>
   open(this: void, url: string): Promise<void>
+  /** Open the current login URL with the same navigation rules as other external links. */
+  openSignIn?(this: void, url: string): Promise<void>
   /**
    * Join initialization requests for the current account model.
    * @returns after model setup succeeds or its retry state is published.
@@ -226,6 +229,7 @@ export class ProductModel {
   private mcpRead = 0
   private initiated: SignInAttemptId | undefined
   private opened: SignInAttemptId | undefined
+  private openingLogin: SignInAttemptId | undefined
   private disposed = false
   constructor(
     private readonly api: ProductApi,
@@ -357,17 +361,25 @@ export class ProductModel {
   private async openLogin(view: AccountView, again = false): Promise<void> {
     const attempt = view.attempt
     if (
+      attempt?.phase !== 'waiting-browser' ||
       attempt?.authorizeUrl === undefined ||
+      this.openingLogin === attempt.id ||
       (!again && this.opened === attempt.id)
     )
       return
     this.opened = attempt.id
+    this.openingLogin = attempt.id
     const generation = this.generation
+    const current = () => generation === this.generation &&
+      this.state.getSnapshot().view?.attempt?.phase === 'waiting-browser'
     try {
-      await this.api.open(attempt.authorizeUrl)
+      await (this.api.openSignIn ?? this.api.open)(attempt.authorizeUrl)
+      if (current() && this.state.getSnapshot().actionFailed === 'sign-in-browser')
+        this.patch({ actionFailed: null })
     } catch (_error) {
-      if (generation === this.generation)
-        this.patch({ actionFailed: 'sign-in' })
+      if (current()) this.patch({ actionFailed: 'sign-in-browser' })
+    } finally {
+      if (this.openingLogin === attempt.id) this.openingLogin = undefined
     }
   }
   /**

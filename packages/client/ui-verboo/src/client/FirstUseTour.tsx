@@ -185,7 +185,7 @@ export function FirstUseTour({
       else setIndex(index + 1)
     }} />
   const title = t('firstUseWelcome')
-  return <Modal open headless onClose={close} title={title} className={css.welcome ?? ''}>
+  return <Modal open headless closeOnBackdrop={false} onClose={close} title={title} className={css.welcome ?? ''}>
     <div className={css.mascotStage} aria-hidden>
       <Glyph name="sparkles" className={css.sparkleLeft} size={25} />
       <img src={boo} alt="" width={114} height={114} />

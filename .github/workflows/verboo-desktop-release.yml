@@ -10,6 +10,11 @@ on:
         type: boolean
         required: false
         default: false
+      verify_windows_only:
+        description: In verify-only mode, build just the Windows installer for clean-system QA.
+        type: boolean
+        required: false
+        default: false
       omit_macos_arm64:
         description: Skip Apple Silicon when its hosted runner is unavailable; ARM users will not receive this release.
         type: boolean
@@ -28,7 +33,7 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"xcode-27","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"xcode-27","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
@@ -113,6 +118,33 @@ jobs:
         run: pnpm --filter @deepseek-ai/dsh-desktop run prepare:tauri
       - name: Test native process ownership
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+      - name: Configure Windows Authenticode signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_AUTHENTICODE_REQUIRED: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_only }}
+        run: |
+          if (!$env:WINDOWS_CERTIFICATE -and !$env:WINDOWS_CERTIFICATE_PASSWORD) {
+            if ($env:WINDOWS_AUTHENTICODE_REQUIRED -eq 'true') { throw 'Windows Authenticode credentials are required for publication' }
+            Write-Host 'No Windows signing certificate configured'
+            exit 0
+          }
+          if (!$env:WINDOWS_CERTIFICATE -or !$env:WINDOWS_CERTIFICATE_PASSWORD) {
+            throw 'Configure both Windows certificate secrets'
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP ('verboo-' + [guid]::NewGuid().ToString('N') + '.pfx')
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificates = @(Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation 'Cert:\CurrentUser\My' |
+              Where-Object { $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3') })
+            if ($certificates.Count -ne 1) { throw 'Expected one Windows code signing certificate with a private key' }
+            "VERBOO_WINDOWS_SIGNING_THUMBPRINT=$($certificates[0].Thumbprint)" >> $env:GITHUB_ENV
+          } finally {
+            Remove-Item $pfx -ErrorAction SilentlyContinue
+          }
       - name: Package the desktop runtime and installer
         if: runner.os != 'macOS'
         env:
@@ -167,6 +199,13 @@ jobs:
         run: |
           $installers = @(Get-ChildItem 'apps/desktop/.desktop-build/tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe')
           if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          if ($env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $installers[0].FullName
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                $signature.SignerCertificate.Thumbprint -ne $env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) {
+              throw 'Windows installer Authenticode signature or timestamp is invalid'
+            }
+          }
           $destination = Join-Path $env:RUNNER_TEMP ('verboo-install-' + [guid]::NewGuid().ToString('N'))
           try {
             $installed = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$destination" -Wait -PassThru
@@ -176,6 +215,14 @@ jobs:
             $env:VERBOO_TEST_HOST_MODULE = Join-Path $runtime 'host.mjs'
             & (Join-Path $runtime 'node.exe') --test 'apps/desktop/tauri/tests/host.test.mjs'
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows profile smoke failed' }
+            if ($env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) {
+              $appSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $destination 'verboo-code-desktop.exe')
+              if ($appSignature.Status -ne 'Valid' -or !$appSignature.TimeStamperCertificate -or
+                  $appSignature.SignerCertificate.Thumbprint -ne $env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) {
+                throw 'The installed Windows application has an invalid publisher signature or timestamp'
+              }
+              'VERBOO_WINDOWS_AUTHENTICODE_VERIFIED=true' >> $env:GITHUB_ENV
+            }
           } finally {
             $uninstaller = Join-Path $destination 'uninstall.exe'
             if (Test-Path $uninstaller) {
@@ -196,6 +243,7 @@ jobs:
           retention-days: 14
 
   publish:
+    if: github.event_name != 'workflow_dispatch' || !inputs.verify_only || !inputs.verify_windows_only
     needs: build
     runs-on: ubuntu-24.04
     permissions:

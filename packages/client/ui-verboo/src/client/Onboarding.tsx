@@ -22,6 +22,9 @@ export function Onboarding(props: ProductProps) {
   useModalLayer(ref, visible, () => {})
   if (!visible) return null
   const phase = state.view?.attempt?.phase
+  const desktop = Boolean(globalThis.__VERBOO_DESKTOP__)
+  const waitingForBrowser = phase === 'waiting-browser'
+  const browserOpenFailed = waitingForBrowser && state.actionFailed === 'sign-in-browser'
   const pending =
     phase === 'initializing' ||
     phase === 'waiting-browser' ||
@@ -49,11 +52,11 @@ export function Onboarding(props: ProductProps) {
       role="dialog"
       aria-modal="true"
       aria-label={props.t('product')}
-      className={[css.onboarding, globalThis.__VERBOO_DESKTOP__ ? css.desktopOnboarding : ''].join(' ')}
+      className={[css.onboarding, desktop ? css.desktopOnboarding : ''].join(' ')}
       data-verboo-onboarding
     >
-      <section className={[css.welcomeCopy, globalThis.__VERBOO_DESKTOP__ ? css.desktopWelcome : ''].join(' ')}>
-        {globalThis.__VERBOO_DESKTOP__ ? <div className={css.desktopWelcomeMascot}><img src={mascot} alt="" /></div> : <Brand t={props.t} large />}
+      <section className={[css.welcomeCopy, desktop ? css.desktopWelcome : ''].join(' ')}>
+        {desktop ? <div className={css.desktopWelcomeMascot}><img src={mascot} alt="" /></div> : <Brand t={props.t} large />}
         {booting ? (
           <div className={css.waiting} role="status">
             <Glyph name="loader-circle" className={css.spin} />
@@ -61,9 +64,9 @@ export function Onboarding(props: ProductProps) {
           </div>
         ) : (
           <div className={css.welcomeBody}>
-            <h1>{props.t(globalThis.__VERBOO_DESKTOP__ ? 'desktopAuthTitle' : 'welcomeTitle')}</h1>
+            <h1>{props.t(desktop ? 'desktopAuthTitle' : 'welcomeTitle')}</h1>
             <p className={css.welcomeDescription}>
-              {props.t(globalThis.__VERBOO_DESKTOP__ ? 'desktopAuthDescription' : 'welcomeDescription')}
+              {props.t(desktop ? 'desktopAuthDescription' : 'welcomeDescription')}
             </p>
             <div className={css.loginArea}>
               {stored ? (
@@ -98,15 +101,19 @@ export function Onboarding(props: ProductProps) {
                 </>
               ) : pending ? (
                 <>
-                  <div className={css.waiting} role="status">
-                    <Glyph name="loader-circle" className={css.spin} />
-                    {props.t('waiting')}
-                  </div>
+                  {browserOpenFailed ? (
+                    <p className={css.error} role="alert">{props.t('authBrowserFailed')}</p>
+                  ) : (
+                    <div className={css.waiting} role="status">
+                      {waitingForBrowser ? <Glyph name="arrow-up-right" /> : <Glyph name="loader-circle" className={css.spin} />}
+                      {props.t(waitingForBrowser ? 'waiting' : phase === 'exchanging' || phase === 'committing' ? 'authFinishing' : 'checking')}
+                    </div>
+                  )}
                   <div className={css.inlineActions}>
-                    <button className={css.secondary} onClick={props.reopen}>
+                    {waitingForBrowser && <button className={browserOpenFailed ? css.primary : css.secondary} onClick={props.reopen}>
                       {props.t('reopen')}
                       <Glyph name="arrow-up-right" />
-                    </button>
+                    </button>}
                     <button className={css.textButton} onClick={props.cancel}>
                       {props.t('cancel')}
                     </button>
@@ -118,7 +125,7 @@ export function Onboarding(props: ProductProps) {
                   disabled={!state.initialized}
                   onClick={props.start}
                 >
-                  {props.t(globalThis.__VERBOO_DESKTOP__ ? 'desktopAuthSignIn' : 'signIn')}
+                  {props.t(failed ? 'retry' : desktop ? 'desktopAuthSignIn' : 'signIn')}
                   <Glyph name="arrow-right" />
                 </button>
               )}
@@ -132,7 +139,7 @@ export function Onboarding(props: ProductProps) {
               )}
               {failed && (
                 <p className={css.error} role="alert">
-                  {props.t('authFailed')}
+                  {props.t(phase === 'expired' ? 'authExpired' : 'authFailed')}
                 </p>
               )}
               {!stored && (
@@ -144,7 +151,7 @@ export function Onboarding(props: ProductProps) {
             </div>
           </div>
         )}
-        {!booting && !globalThis.__VERBOO_DESKTOP__ && <p className={css.welcomeFoot}>{props.t('welcomeNote')}</p>}
+        {!booting && !desktop && <p className={css.welcomeFoot}>{props.t('welcomeNote')}</p>}
       </section>
 
     </div>,

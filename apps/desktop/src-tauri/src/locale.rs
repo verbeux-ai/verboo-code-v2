@@ -38,6 +38,32 @@ pub fn close_pane() -> &'static str {
     }
 }
 
+pub fn help() -> &'static str {
+    match language().as_str() {
+        "pt" => "Ajuda",
+        "zh" => "帮助",
+        "ja" => "ヘルプ",
+        "es" => "Ayuda",
+        "fr" => "Aide",
+        "de" => "Hilfe",
+        "ru" => "Справка",
+        _ => "Help",
+    }
+}
+
+pub fn view_tour() -> &'static str {
+    match language().as_str() {
+        "pt" => "Ver tour",
+        "zh" => "查看导览",
+        "ja" => "ツアーを見る",
+        "es" => "Ver recorrido",
+        "fr" => "Voir la visite guidée",
+        "de" => "Tour ansehen",
+        "ru" => "Посмотреть обзор",
+        _ => "View tour",
+    }
+}
+
 /// Confirmation appears before shutting down the Host or interrupting running work.
 pub fn quit_title() -> &'static str {
     match language().as_str() {
@@ -360,6 +386,8 @@ mod tests {
     fn every_native_string_carries_copy() {
         for value in [
             close_pane(),
+            help(),
+            view_tour(),
             quit_title(),
             quit_message(),
             quit_confirm(),

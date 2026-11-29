@@ -112,6 +112,8 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Resolve an unavailable Verboo account default from the live desktop catalog. */
+  readonly resolveDesktopAccountModel?: boolean
 }
 
 /** Deployment policy after schema defaults have been applied. */
@@ -152,6 +154,7 @@ export class SessionController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
+    resolveDesktopAccountModel: z.boolean(),
   })
 
   private historyController!: HistoryController
@@ -168,6 +171,8 @@ export class SessionController extends TypertRemoteService {
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
   private readonly listWorkSliceMs: number
+  private readonly resolveDesktopAccountModel: boolean
+  private catalogRead = 0
   private readonly promotions = new Set<Promise<void>>()
 
   /**
@@ -178,6 +183,7 @@ export class SessionController extends TypertRemoteService {
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
     this.listWorkSliceMs = SessionController.Config(config).listWorkSliceMs
+    this.resolveDesktopAccountModel = config.resolveDesktopAccountModel === true
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.openPath = internals.openPath ?? openNativeAssociatedPath
@@ -325,6 +331,14 @@ export class SessionController extends TypertRemoteService {
   @Remote
   async initializeDefaultModel(): Promise<void> {
     const provider = 'deepseek-account'
+    if (this.resolveDesktopAccountModel) {
+      const catalog = await this.modelCatalog()
+      const group = catalog.groups.find(item => item.id === catalog.default.provider)
+      if (!group?.models.some(model => model.id === catalog.default.model)) {
+        throw new RemoteError('session/provider-models-unavailable', 'no available default model', { provider })
+      }
+      return
+    }
     if (await hasProviderApiKey(this.ctx)) return
     const catalog = await buildModelCatalog(this.ctx)
     const model = catalog.groups.find(group => group.id === provider)?.models[0]
@@ -341,8 +355,26 @@ export class SessionController extends TypertRemoteService {
    * @returns provider-grouped models, the deployment default, and isolated provider failures.
    */
   @Remote('modelCatalog')
-  modelCatalog(): Promise<ModelCatalog> {
-    return buildModelCatalog(this.ctx)
+  async modelCatalog(): Promise<ModelCatalog> {
+    if (!this.resolveDesktopAccountModel) return buildModelCatalog(this.ctx)
+    const owner = this.ctx.agentDefaultModel
+    const configured = owner.configuredSelection()
+    const read = ++this.catalogRead
+    const catalog = await buildModelCatalog(this.ctx, configured)
+    const group = catalog.groups.find(item => item.id === 'deepseek-account')
+    const models = group?.models ?? []
+    let fallback
+    if (configured.provider === 'deepseek-account' && !models.some(model => model.id === configured.model)) {
+      const fast = (id: string) => models.find(model => model.id.split('/').at(-1) === id)
+      const model = fast('deepseek-v4.1-flash') ?? fast('deepseek-v4-flash') ?? models[0]
+      if (model) {
+        fallback = { provider: 'deepseek-account', model: model.id,
+          ...model.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(model.reasoning.defaultEffort) },
+        }
+      }
+    }
+    if (read === this.catalogRead) owner.setRuntimeFallback(configured, fallback)
+    return { ...catalog, default: fallback ?? configured }
   }
 
   /**

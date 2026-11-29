@@ -83,6 +83,8 @@ declare global {
     readonly protocolVersion: number
     /** Host-reported runtime identity shown in the account sheet. */
     deviceInfo?(): Promise<string>
+    /** Consume a bounded startup diagnostic for the current desktop version. */
+    takeStartupDiagnostic?(): Promise<unknown>
     /** Ask the desktop notification backend for permission after explicit opt-in. */
     notificationPermission?(): Promise<boolean>
     /** Send a generic completion notification when the window is out of focus. */
