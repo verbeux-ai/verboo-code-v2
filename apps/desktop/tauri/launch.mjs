@@ -16,10 +16,10 @@ const extensionId = process.env.VERBOO_CHROME_EXTENSION_ID
 if (extensionId && !/^[a-p]{32}$/u.test(extensionId)) {
   throw new Error('tauri: VERBOO_CHROME_EXTENSION_ID must match the published Chrome extension ID')
 }
-const packageManager = process.env.npm_execpath
-if (!packageManager) throw new Error('tauri: invoke through pnpm run dev:desktop or start:desktop')
+const packageManager = join(repository, 'node_modules/pnpm/bin/pnpm.cjs')
+if (!existsSync(packageManager)) throw new Error('tauri: install the workspace dependencies before launching the desktop')
 
-/** Run the same pnpm distribution as the parent and preserve nonzero child exits. */
+/** Run the workspace-pinned pnpm entry and preserve nonzero child exits. */
 async function pnpm(args, cwd = repository, env = process.env) {
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [packageManager, ...args], { cwd, env, stdio: 'inherit' })
