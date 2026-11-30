@@ -536,7 +536,10 @@
   cursor: pointer;
 }
 
-.historyEntry:is(:hover, [aria-selected="true"]) { background: var(--dsw-alias-interactive-bg-hover); }
+.historyEntry[aria-selected="true"] { background: var(--dsw-alias-interactive-bg-hover); }
+@media (hover: hover) {
+  .historyEntry:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
 .historyEntry :is(span, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .historyEntry small { color: var(--dsw-alias-label-secondary); }
 
