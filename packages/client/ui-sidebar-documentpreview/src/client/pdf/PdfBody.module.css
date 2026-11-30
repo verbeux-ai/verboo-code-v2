@@ -29,7 +29,7 @@
   padding: 5px 8px;
   color: var(--dsw-alias-label-secondary);
   background: var(--dsw-alias-bg-base);
-  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
   font: var(--dsw-font-xxs-12);
 }
 

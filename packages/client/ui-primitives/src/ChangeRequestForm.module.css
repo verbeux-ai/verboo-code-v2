@@ -5,7 +5,6 @@
   padding: 10px;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md);
   box-shadow: var(--dsw-elevation-prominent);
   font: var(--dsw-font-xxs-12);
@@ -30,7 +29,7 @@
   resize: vertical;
   color: inherit;
   background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   font: inherit;
 }
