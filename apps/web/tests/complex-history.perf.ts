@@ -994,6 +994,7 @@ async function continueConversation(
   },
 ): Promise<ConversationReport> {
   const composer = world.page.locator('[data-composer-input][contenteditable="true"]').last()
+  const send = world.page.locator('[data-composer-card]').getByRole('button', { name: 'Send message', exact: true })
   const userRows = world.page.locator('[data-chat-flow-kind="user"], [data-submission-echo]')
   const assistantRows = world.page.locator('[data-chat-flow-kind="assistant-step"]')
   const streamTimeoutMs = options.streamTimeoutMs ?? 15_000
@@ -1022,7 +1023,7 @@ async function continueConversation(
     const streamStarted = performance.now()
     const settled = world.scaffold.whenTurnSettled(options.settleTimeoutMs ?? 60_000)
     void settled.catch(() => {})
-    await world.page.getByRole('button', { name: 'Send message', exact: true }).click({ timeout: streamTimeoutMs })
+    await send.click({ timeout: streamTimeoutMs })
     await userRows.filter({ hasText: spec.userMarker }).last().waitFor({ timeout: streamTimeoutMs })
     const clickToUserEchoMs = performance.now() - streamStarted
     await assistantRows.filter({ hasText: spec.firstMarker }).last().waitFor({ timeout: streamTimeoutMs })
