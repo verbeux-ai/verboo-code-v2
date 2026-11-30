@@ -46,6 +46,7 @@ const degradedObservation = z.object({ structuredContent: z.object({
 
 type Args = z.infer<typeof input>
 type DriverCall = (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>
+const windowsAccessibilityTimeoutMs = 5000
 
 const messages = {
   windows: { en: 'Allow Computer Use to list open windows?', pt: 'Permitir que o Computer Use liste as janelas abertas?' },
@@ -195,8 +196,17 @@ ReturnType<typeof createMcpToolDefinition> {
         if (!isDeepStrictEqual(await currentWindow(), before)) throw new Error('The window changed during approval. Observe it again.')
         active.throwIfAborted()
         if (operation !== 'input') {
-          const observation = await call('get_window_state', { ...target, include_accessibility_tree: operation === 'observe',
-            include_screenshot: operation === 'screenshot', max_elements: 500, max_dimension: 1600 }, active)
+          const observation = await call('get_window_state', {
+            ...target,
+            include_accessibility_tree: operation === 'observe',
+            include_screenshot: operation === 'screenshot',
+            max_elements: 500,
+            max_dimension: 1600,
+            // Windows UI Automation may need extra time to read the first control in a cold app.
+            ...(operation === 'observe' && process.platform === 'win32'
+              ? { timeout_ms: windowsAccessibilityTimeoutMs }
+              : {}),
+          }, active)
           if (wayland && operation === 'observe' && degradedObservation.safeParse(observation).success) {
             throw new Error('Wayland could not read the window accessibility tree reliably. Observe the window again before taking or confirming another action.')
           }

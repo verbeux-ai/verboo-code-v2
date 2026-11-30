@@ -37,6 +37,22 @@ mod navigation;
 
 use navigation::{navigation_decision, NavigationDecision};
 
+const MAIN_WINDOW_SIZE: (f64, f64) = (1320.0, 860.0);
+const MAIN_WINDOW_MIN_SIZE: (f64, f64) = (900.0, 600.0);
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_main_window_sizes(
+    work_size: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+    // The work area excludes the taskbar. Leave space for the native window
+    // border, title and menu so the restored window also fits.
+    let available = ((work_size.0 - 24.0).max(1.0), (work_size.1 - 64.0).max(1.0));
+    (
+        (MAIN_WINDOW_SIZE.0.min(available.0), MAIN_WINDOW_SIZE.1.min(available.1)),
+        (MAIN_WINDOW_MIN_SIZE.0.min(available.0), MAIN_WINDOW_MIN_SIZE.1.min(available.1)),
+    )
+}
+
 #[derive(Default)]
 struct HostState {
     process: Mutex<Option<HostProcess>>,
@@ -441,8 +457,8 @@ fn main() {
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Verboo Code")
-                    .inner_size(1320.0, 860.0)
-                    .min_inner_size(900.0, 600.0)
+                    .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
+                    .min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)
                     // The document canvas before the page paints: a native
                     // window defaults to white, so a repaint that lands ahead
                     // of the boot style (a reopened window, a resumed view)
@@ -527,8 +543,20 @@ fn main() {
                             }
                             NewWindowResponse::Deny
                         }
-                    })
-                    .build()?;
+                    });
+            #[cfg(target_os = "windows")]
+            let window = match app.primary_monitor() {
+                Ok(Some(monitor)) => {
+                    let work_area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+                    let (size, minimum) = windows_main_window_sizes((work_area.width, work_area.height));
+                    window
+                        .inner_size(size.0, size.1)
+                        .min_inner_size(minimum.0, minimum.1)
+                        .maximized(size != MAIN_WINDOW_SIZE)
+                }
+                _ => window,
+            };
+            let window = window.build()?;
             let app = app.handle().clone();
             let setup_state = setup_state.clone();
             thread::spawn(move || {
@@ -750,6 +778,31 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod main_window_size_tests {
+    use super::{windows_main_window_sizes, MAIN_WINDOW_MIN_SIZE, MAIN_WINDOW_SIZE};
+
+    #[test]
+    fn retains_regular_bounds_when_the_default_window_fits() {
+        assert_eq!(
+            windows_main_window_sizes((1920.0, 1040.0)),
+            (MAIN_WINDOW_SIZE, MAIN_WINDOW_MIN_SIZE)
+        );
+    }
+
+    #[test]
+    fn constrains_default_and_minimum_to_the_logical_windows_work_area() {
+        assert_eq!(
+            windows_main_window_sizes((1280.0, 752.0)),
+            ((1256.0, 688.0), MAIN_WINDOW_MIN_SIZE)
+        );
+        assert_eq!(
+            windows_main_window_sizes((853.0, 501.0)),
+            ((829.0, 437.0), (829.0, 437.0))
+        );
+    }
 }
 
 #[cfg(test)]

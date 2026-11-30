@@ -10,6 +10,7 @@ import {
   IconQuestionOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
+  MenuSurface,
   SHIELD_OUTLINE_PATH,
   ICON_REGULAR_STROKE,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -304,14 +305,14 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           onClick={() => { setSandbox(tab.id, !sandboxed) }}
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
       </form>
-      {history.length > 0 && <div role="listbox" id={historyId} aria-label={t('history.recent')} className={css.history}>
+      {history.length > 0 && <MenuSurface compact role="listbox" id={historyId} aria-label={t('history.recent')} className={css.history}>
         {history.map((entry, index) => <div key={entry.url} role="option" tabIndex={-1} id={`${historyId}-${index}`}
           aria-selected={index === historyIndex} className={css.historyEntry} onPointerDown={(event) => { event.preventDefault() }}
           onClick={() => { openAddress(entry.url) }}>
           <span>{entry.title || entry.url}</span>
           {entry.title && <small>{entry.url}</small>}
         </div>)}
-      </div>}
+      </MenuSurface>}
       {downloadsOpen && revealDownload !== undefined && <BrowserDownloads entries={frame.downloads ?? []}
         reveal={id => revealDownload(tab.id, id)} t={t} />}
       {props.projectPreview !== undefined && <ProjectPreview services={props.projectPreview}
