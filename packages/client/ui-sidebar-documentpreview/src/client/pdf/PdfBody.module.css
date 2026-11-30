@@ -57,6 +57,7 @@
   background: var(--dsw-alias-state-business-primary);
   border: 2px solid white;
   border-radius: 50%;
+  corner-shape: round;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
