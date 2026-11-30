@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
+import { observeSidebarFocus } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/focus.ts'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
@@ -259,6 +260,33 @@ describe('BrowserBody', () => {
     fireEvent.change(input, { target: { value: 'file:///work/index.html' } })
     fireEvent.submit(input.closest('form')!)
     expect(mounted.view.getByRole('alert').textContent).toBe(zh['error.protocol'])
+  })
+
+  it('opens a history suggestion when the docked browser handles a pointer click', async () => {
+    const { view, store } = mountBrowser(undefined, { captureSelection: vi.fn() })
+    const panel = view.container
+    const sidebar = document.createElement('div')
+    sidebar.dataset.sidebarRightSession = SESSION
+    panel.dataset.dockkitPane = 'pane'
+    panel.tabIndex = -1
+    panel.before(sidebar)
+    sidebar.append(panel)
+    const dispose = observeSidebarFocus(document)
+    try {
+      const url = 'https://example.com/history'
+      act(() => { store.actions.visit({ url, title: 'Recent page' }, Date.now()) })
+      const address = view.getByRole('combobox')
+      address.focus()
+      fireEvent.change(address, { target: { value: 'Recent page' } })
+      const suggestion = view.getByRole('option')
+      fireEvent.pointerDown(suggestion)
+      expect(document.activeElement).toBe(address)
+      fireEvent.click(suggestion)
+      await waitFor(() => { expect(panel.querySelector('iframe')?.getAttribute('src')).toBe(url) })
+    } finally {
+      dispose()
+      sidebar.replaceWith(panel)
+    }
   })
 
   it('renders HTTPS in the fixed sandbox and follows controller history', async () => {

@@ -305,7 +305,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
       </form>
       {history.length > 0 && <div role="listbox" id={historyId} aria-label={t('history.recent')} className={css.history}>
-        {history.map((entry, index) => <div key={entry.url} role="option" id={`${historyId}-${index}`}
+        {history.map((entry, index) => <div key={entry.url} role="option" tabIndex={-1} id={`${historyId}-${index}`}
           aria-selected={index === historyIndex} className={css.historyEntry} onPointerDown={(event) => { event.preventDefault() }}
           onClick={() => { openAddress(entry.url) }}>
           <span>{entry.title || entry.url}</span>
