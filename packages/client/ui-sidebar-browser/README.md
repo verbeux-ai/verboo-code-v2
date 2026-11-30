@@ -50,7 +50,13 @@ In the Linux Tauri browser, select page text and choose **Use in conversation**.
 
 While the agent uses the shared tab, **Take over** puts the tab in manual control and prevents further agent dispatches. The controls distinguish an already-started action from a known last action. **Continue from here** releases manual control and requires a new page observation before the agent can act again.
 
-On Linux Tauri, **Request changes** activates the element picker. Select an element and describe the desired change. **Add to queue** appends the instruction and captured page context to the conversation’s queue. Review, edit, or remove requests before submitting one batch. Escape dismisses the picker.
+In Tauri, choose **Request changes** and click a visible element or drag across a region. Either gesture opens a natural-language comment. **Add to queue** saves the instruction and selection context without editing project files. Review, edit, or remove requests before submitting them to the agent in one batch. Escape dismisses the picker.
+
+In the Tauri browser, choose **Ask about this area** and click an element or drag a rectangle across the visible page. The sidebar previews the cropped image in a question form. **Send question** queues the image and question together in the current conversation. The existing chat draft stays editable. A text-only model leaves the form open so you can switch models and retry. A page change during capture or a selection covering a sensitive input asks you to select an area again.
+
+When a conversation needs multiple pages, the agent can open, list, and switch between its sidebar tabs. Each switch requires a new observation. The agent can capture the visible viewport for visual verification with an image-capable model. The capture uses the current tab and refuses pages with a detected sensitive input.
+
+Type a page title or address in the Tauri address bar to find recent pages from the current conversation. The list keeps up to 100 pages from the last 30 days and removes query strings and fragments. **Tab downloads** shows the transfers initiated in that tab. Completed files are stored under the system Downloads folder in **Verboo Code**. **Show in folder** reveals the selected file.
 
 For a submission or save, the agent checks for the expected text on the page after the click. A confirmed result includes the observed text, source URL, and check time. While that outcome is uncertain, the agent rechecks the same tab and cannot dispatch another action in that conversation through the sidebar tools.
 

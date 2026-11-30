@@ -3,6 +3,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState } from '../browser/BrowserFrame.ts'
 import { browserAddressCheckpoint } from '../browser/BrowserPersistence.ts'
+import type { BrowserDownload } from '../browser/BrowserFrame.ts'
 import type { BrowserPage, BrowserPageOptions } from '../browser/BrowserPage.ts'
 import { parseBrowserAddress, type BrowserTarget } from '../browser/url.ts'
 import type { BrowserPresentation } from '../view/BrowserPresentation.ts'
@@ -19,6 +20,7 @@ interface NativeSnapshot {
   readonly title: string
   readonly loading: boolean
   readonly blocked: boolean
+  readonly downloads?: readonly BrowserDownload[]
 }
 
 type NativeAction =
@@ -26,6 +28,7 @@ type NativeAction =
   | { readonly type: 'navigate'; readonly url: string }
   | { readonly type: 'bounds'; readonly bounds: Bounds | null }
   | { readonly type: 'control'; readonly epoch: number; readonly paused: boolean }
+  | { readonly type: 'revealDownload'; readonly index: number }
   | { readonly type: 'reload' | 'snapshot' | 'close' }
 
 /** The main renderer's scoped Tauri commands. */
@@ -134,6 +137,17 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
       }
     })
     return this.pending
+  }
+
+  /**
+   * Reveal a completed download from this tab.
+   * @param index - ID from the native download list.
+   * @returns Whether the OS accepted the request.
+   */
+  async revealDownload(index: number): Promise<boolean> {
+    if (!this.automationReady) return false
+    await this.bridge(this.id, { type: 'revealDownload', index })
+    return true
   }
 
   /** Expose agent controls after the conversation first attaches to the tab. */
@@ -327,6 +341,10 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
   private async refreshSnapshot(): Promise<void> {
     const info = await this.bridge(this.id, { type: 'snapshot' })
     if (this.disposed || info === null) return
+    const snapshot = this.store.getSnapshot()
+    if (info.downloads !== undefined && JSON.stringify(snapshot.downloads) !== JSON.stringify(info.downloads)) {
+      this.store.set({ ...snapshot, downloads: info.downloads })
+    }
     if (info.blocked || (info.loading && this.waitingForLoadUntil > 0 && Date.now() >= this.waitingForLoadUntil)) {
       this.fail()
       return

@@ -9,11 +9,14 @@ type Action = { readonly type: 'click'; readonly targetRef: string }
   | { readonly type: 'select'; readonly targetRef: string; readonly value: string }
 
 type GuestCommand = { readonly type: 'observe' }
+  | { readonly type: 'screenshot'; readonly observationRef: string }
   | { readonly type: 'checkStyles'; readonly url: string; readonly selector: string; readonly styles: AppearanceStyles }
   | { readonly type: 'verify'; readonly expectedText: string; readonly origin: string }
   | { readonly type: 'act'; readonly observationRef: string; readonly action: Action; readonly expectedText?: string }
 
-type Request = { readonly type: 'attach'; readonly url?: string; readonly reload?: boolean }
+type Request = { readonly type: 'listTabs' }
+  | { readonly type: 'attach'; readonly url?: string; readonly reload?: boolean; readonly newTab?: boolean; readonly tabRef?: string }
+  | { readonly type: 'listDownloads'; readonly handle: string }
   | ({ readonly handle: string } & GuestCommand)
 
 type Message = { readonly type: 'cancel'; readonly id: string }
@@ -22,7 +25,7 @@ type Message = { readonly type: 'cancel'; readonly id: string }
 type UserGuestCommand = { readonly type: 'selection'; readonly expectedUrl: string }
   | { readonly type: 'diagnostics'; readonly expectedUrl: string }
   | { readonly type: 'inspectPreview'; readonly expectedUrl: string; readonly expectedText?: string }
-  | { readonly type: 'picker'; readonly id: string; readonly expectedUrl: string; readonly phase: 'start' | 'check' | 'cancel' }
+  | { readonly type: 'picker'; readonly id: string; readonly expectedUrl: string; readonly phase: 'start' | 'check' | 'cancel' | 'capture'; readonly mode?: 'area' }
 
 /** Narrow native bridge available only in the application's main Tauri renderer. */
 export interface TauriSidebarAgent {
@@ -49,33 +52,50 @@ export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: Rea
   const requests = new Map<string, AbortController>()
   async function handle(message: Extract<Message, { type: 'request' }>, signal: AbortSignal): Promise<unknown> {
     const { sessionId, command } = message
-    const page = command.type === 'attach' ? undefined
-      : [...(pages.get(sessionId) ?? [])].find(candidate => candidate.handle === command.handle)
-    if (page?.agentPaused === true) return { status: 'paused', dispatched: false }
     if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'conversation-hidden', dispatched: false }
+    const sessionPages = (): readonly TauriPage[] => [...(pages.get(sessionId) ?? [])]
+    if (command.type === 'listTabs') {
+      const active = sidebar.active()?.id
+      return { status: 'listed', tabs: sidebar.openTabs.getSnapshot()
+        .filter(tab => tab.sessionId === sessionId && tab.kind === 'browser').slice(0, 24).map((tab) => {
+          const target = sessionPages().find(page => page.tabId === tab.tabId)?.getSnapshot().target
+          const url = target === undefined ? undefined : new URL(target.url)
+          return { tabRef: tab.tabId, active: tab.tabId === active, title: target?.title ?? '',
+            ...(url === undefined ? {} : { url: (url.origin + url.pathname).slice(0, 1024) }),
+          }
+        }) }
+    }
     if (command.type === 'attach') {
       const current = sidebar.active()
       const url = command.url === undefined ? undefined : parseBrowserAddress(command.url, location.origin)
       if (url !== undefined && !url.ok) return { status: 'address-blocked' }
       const existing = sidebar.openTabs.getSnapshot().filter(tab => tab.sessionId === sessionId && tab.kind === 'browser')
-      const selected = current?.kind === 'browser' ? current.id : existing.length === 1 ? existing[0]?.tabId : undefined
+      if (command.newTab && (command.tabRef !== undefined || url === undefined)) return { status: 'invalid-tab-request' }
+      const explicit = command.tabRef === undefined ? undefined : existing.find(tab => tab.tabId === command.tabRef)?.tabId
+      if (command.tabRef !== undefined && explicit === undefined) return { status: 'tab-unavailable' }
+      let selected = command.newTab ? undefined
+        : explicit ?? (current?.kind === 'browser' ? current.id : existing.length === 1 ? existing[0]?.tabId : undefined)
       if (selected !== undefined) {
         sidebar.focus(selected)
         if (!sidebar.isExpanded()) sidebar.toggleExpanded()
       } else {
-        if (existing.length > 0 || url === undefined) return { status: 'select-tab' }
-        sidebar.openTab('browser', { params: { url: url.target.url } })
+        if ((!command.newTab && existing.length > 0) || url === undefined) return { status: 'select-tab' }
+        if (existing.length >= 24) return { status: 'tab-limit' }
+        sidebar.openTab('browser', { params: { url: url.target.url }, revealIfOpened: false })
+        const opened = sidebar.active()
+        if (opened?.kind !== 'browser' || existing.some(tab => tab.tabId === opened.id)) return { status: 'tab-unavailable' }
+        selected = opened.id
       }
       const deadline = Date.now() + 5_000
       let addressRequested = false
       while (Date.now() < deadline && sidebar.mounted.getSnapshot() === sessionId) {
         signal.throwIfAborted()
-        const tab = selected ?? sidebar.active()?.id
-        const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tab)
+        if (sidebar.active()?.id !== selected) return { status: 'tab-changed' }
+        const page = sessionPages().find(candidate => candidate.tabId === selected)
         if (page !== undefined) {
           const snapshot = page.getSnapshot()
           if (snapshot.error !== undefined) return { status: 'page-unavailable' }
-          if (page.agentPaused) return { status: 'paused', handle: page.handle }
+          if (page.agentPaused) return { status: 'paused', handle: page.handle, tabRef: selected }
           if (!addressRequested && url !== undefined && snapshot.target?.url !== url.target.url) {
             addressRequested = true
             page.loadUrl(url.target)
@@ -84,7 +104,7 @@ export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: Rea
             page.reload()
           } else if (page.automationReady && snapshot.target !== undefined && !snapshot.loading) {
             page.markAgentAttached()
-            return { status: 'attached', handle: page.handle, url: snapshot.target.url }
+            return { status: 'attached', handle: page.handle, tabRef: selected, url: snapshot.target.url }
           } else if (url === undefined && snapshot.target === undefined) {
             return { status: 'enter-address' }
           }
@@ -93,6 +113,12 @@ export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: Rea
       }
       return { status: 'page-unavailable' }
     }
+    const page = sessionPages().find(candidate => candidate.handle === command.handle)
+    if (command.type === 'listDownloads') {
+      return page === undefined ? { status: 'tab-unavailable' }
+        : { status: 'listed', downloads: page.getSnapshot().downloads ?? [] }
+    }
+    if (page?.agentPaused === true) return { status: 'paused', dispatched: false }
     if (page?.automationReady !== true) return { status: 'tab-hidden', dispatched: false }
     signal.throwIfAborted()
     const { handle: _handle, ...guestCommand } = command

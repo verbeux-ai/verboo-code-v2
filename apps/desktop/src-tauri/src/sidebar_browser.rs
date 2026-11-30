@@ -10,6 +10,9 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse, Webvi
 use tauri::{LogicalPosition, LogicalSize, Manager, State, Webview, WebviewUrl};
 use url::{Host, Origin, Url};
 
+mod area_capture;
+mod downloads;
+pub(crate) use area_capture::MAX_VIEWPORT_BASE64;
 #[cfg(target_os = "windows")]
 mod windows_guest;
 #[cfg(target_os = "macos")]
@@ -22,6 +25,9 @@ pub(crate) struct BrowserSnapshot {
     loading: bool,
     blocked: bool,
     visible: bool,
+    downloads: Vec<downloads::Download>,
+    #[serde(skip)]
+    download_serial: u32,
     #[serde(skip)]
     agent_paused: bool,
     #[serde(skip)]
@@ -99,6 +105,7 @@ pub(crate) enum BrowserAction {
     Control { epoch: u32, paused: bool },
     Reload,
     Snapshot,
+    RevealDownload { index: u32 },
     Close,
 }
 
@@ -110,10 +117,17 @@ pub(crate) enum BrowserAction {
 )]
 pub(crate) enum GuestCommand {
     Observe,
+    Screenshot { observation_ref: String },
     Selection { expected_url: String },
     InspectPreview { expected_url: String, expected_text: Option<String> },
     Diagnostics { expected_url: String },
-    Picker { id: String, expected_url: String, phase: PickerPhase },
+    Picker {
+        id: String,
+        expected_url: String,
+        phase: PickerPhase,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mode: Option<PickerMode>,
+    },
     CheckStyles { url: String, selector: String, styles: BTreeMap<String, String> },
     Verify { expected_text: String, origin: String },
     Act {
@@ -123,12 +137,20 @@ pub(crate) enum GuestCommand {
     },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum PickerPhase {
     Start,
     Check,
     Cancel,
+    Capture,
+    ValidateCapture,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum PickerMode {
+    Area,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -145,7 +167,7 @@ pub(crate) enum GuestAction {
 
 impl GuestCommand {
     fn requires_agent_epoch(&self) -> bool {
-        matches!(self, Self::Observe | Self::Verify { .. } | Self::Act { .. } | Self::CheckStyles { .. })
+        matches!(self, Self::Observe | Self::Screenshot { .. } | Self::Verify { .. } | Self::Act { .. } | Self::CheckStyles { .. })
     }
 
     fn cancels_picker(&self) -> bool {
@@ -153,6 +175,9 @@ impl GuestCommand {
     }
 
     fn valid(&self) -> bool {
+        if let Self::Screenshot { observation_ref } = self {
+            return (1..=80).contains(&observation_ref.len());
+        }
         if let Self::Selection { expected_url } | Self::Diagnostics { expected_url } = self {
             return !expected_url.is_empty() && expected_url.len() <= 16 * 1024;
         }
@@ -326,6 +351,8 @@ pub(crate) async fn sidebar_browser(
         let navigation = page.clone();
         let loading = page.clone();
         let diagnostics = page.clone();
+        let downloads_page = page.clone();
+        let download_origin = origin.clone();
         let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External("about:blank".parse().expect("fixed blank URL")))
             .incognito(profile.is_none())
             .devtools(false);
@@ -358,7 +385,7 @@ pub(crate) async fn sidebar_browser(
                 }
             })
             .on_new_window(|_, _| NewWindowResponse::Deny)
-            .on_download(|_, _| false)
+            .on_download(move |guest, event| downloads::event(guest, &downloads_page, &download_origin, port, event))
             .on_permission_request(|_, _| PermissionResponse::Deny);
         let guest = webview.window().add_child(
             builder,
@@ -452,6 +479,7 @@ pub(crate) async fn sidebar_browser(
             }
             return Ok(Some(state));
         }
+        BrowserAction::RevealDownload { index } => downloads::reveal(&guest, &page, index)?,
         BrowserAction::Close => {
             guest.close().map_err(error)?;
             guests
@@ -524,6 +552,12 @@ pub(crate) async fn sidebar_guest_command(
             }
         }
         return Ok(response);
+    }
+    if let GuestCommand::Screenshot { observation_ref } = command {
+        return area_capture::capture_viewport(guest, page, observation_ref, epoch).await;
+    }
+    if let GuestCommand::Picker { id, expected_url, phase: PickerPhase::Capture, .. } = command {
+        return area_capture::capture(guest, page, id, expected_url).await;
     }
     run_guest(guest, page, command, epoch).await
 }

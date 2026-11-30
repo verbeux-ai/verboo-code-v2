@@ -55,7 +55,8 @@ it('reviews 30 requests and retries the same batch after losing its acknowledgem
   const [id, prompt] = firstCall
   expect(prompt).toContain('Change 1 with added detail')
   expect(prompt).not.toContain('Change 31')
-  expect(prompt.match(/"item":/gu)).toHaveLength(30)
+  expect(prompt.match(/^\d+\. Change /gmu)).toHaveLength(30)
+  expect(prompt).not.toContain('"requests"')
   first.reject(new Error('connection lost'))
   await screen.findByRole('alert')
   expect(store.getSnapshot().changes?.items).toHaveLength(30)

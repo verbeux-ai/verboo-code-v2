@@ -10,7 +10,7 @@ import { currentBrowserTarget, type BrowserTabState } from './BrowserPersistence
 import type { BrowserStore } from './store.ts'
 import { parseBrowserAddress, type BrowserAddressFailure, type BrowserTarget } from './url.ts'
 import type { PageSelection } from '../tauri/selection.ts'
-import type { PickedElement } from '../tauri/picker.ts'
+import type { PickedArea, PickedElement } from '../tauri/picker.ts'
 
 /** Live tab state; navigation comes from its provider and draft validation stays local. */
 export interface BrowserControllerState {
@@ -187,9 +187,26 @@ export interface BrowserMountRequest {
 export interface BrowserInjected {
   readonly projectPreview?: ProjectPreviewServices
   readonly readDiagnostics?: ReadPageDiagnostics
-  /** @param tabId - visible tab. @param signal - picker lifetime. @param onPick - selected element callback. @returns why picking ended. */
+  revealDownload?(tabId: TabId, index: number): Promise<boolean>
   submitChanges?(id: string, text: string): Promise<boolean>
-  pickChangeTarget?(tabId: TabId, signal: AbortSignal, onPick: (pick: PickedElement) => void): Promise<'cancelled' | 'changed' | 'unavailable'>
+  /** @param tabId - visible tab. @param signal - picker lifetime. @param onPick - selected element callback. @returns why picking ended. */
+  pickChangeTarget?(tabId: TabId, signal: AbortSignal, onPick: (pick: PickedElement) => void): Promise<'cancelled' | 'changed' | 'unavailable' | 'sensitive'>
+  /**
+   * Capture a user-selected part of the visible tab.
+   * @param tabId - Visible sidebar tab.
+   * @param signal - Selection lifetime.
+   * @returns The cropped PNG or the reason selection ended.
+   */
+  pickArea?(tabId: TabId, signal: AbortSignal): Promise<PickedArea>
+  /**
+   * Queue a captured PNG and question together, without editing the conversation draft.
+   * @param id - Stable request identity for retry.
+   * @param text - User's question.
+   * @param image - Base64 PNG returned by the picker.
+   * @param signal - Submission lifetime in the owning tab.
+   * @returns Admission, a refusal from a text-only model, or another failure.
+   */
+  submitAreaQuestion?(id: string, text: string, image: string, signal: AbortSignal): Promise<'sent' | 'model' | 'failed'>
   /** @param tabId - visible tab of this conversation. @returns the explicitly requested page selection. */
   captureSelection?(tabId: TabId): Promise<PageSelection>
   /** @param tabId - attached page. @param paused - whether the user is taking control. */

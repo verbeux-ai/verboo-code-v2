@@ -95,9 +95,11 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: desktop !== undefined || tauri !== undefined }), 'ui-sidebar-browser.type')
   const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory,
     nativeActions?: {
+      readonly revealDownload: (sessionId: string, tabId: string, index: number) => Promise<boolean>
       readonly readDiagnostics: (sessionId: string, tabId: string, expectedUrl: string) => ReturnType<typeof readPageDiagnostics>
       readonly captureSelection: (sessionId: string, tabId: string) => Promise<PageSelection>
-      readonly pickChangeTarget: ReturnType<typeof createPagePicker>
+      readonly pickChangeTarget: ReturnType<typeof createPagePicker>['pickChangeTarget']
+      readonly pickArea: ReturnType<typeof createPagePicker>['pickArea']
       readonly setManualControl: (sessionId: string, tabId: string, paused: boolean) => void
     }, projectPreview?: (sessionId: BrowserBodyProps['sessionId']) => ProjectPreviewServices): void => {
     const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected>()
@@ -134,11 +136,24 @@ export function apply(ctx: Context): void {
         const controller = { ...frames,
           ...(projectPreview === undefined ? {} : { projectPreview: projectPreview(sessionId) }),
           ...(nativeActions === undefined ? {} : {
+            revealDownload: (tabId: string, index: number) => nativeActions.revealDownload(sessionId, tabId, index),
             readDiagnostics: (tabId: string, expectedUrl: string) => nativeActions.readDiagnostics(sessionId, tabId, expectedUrl),
             captureSelection: (tabId: TabId) => nativeActions.captureSelection(sessionId, tabId),
             pickChangeTarget: (tabId: TabId, signal: AbortSignal, onPick: Parameters<NonNullable<BrowserInjected['pickChangeTarget']>>[2]) =>
               nativeActions.pickChangeTarget(sessionId, tabId, signal, onPick),
             submitChanges,
+            pickArea: (tabId: TabId, signal: AbortSignal) => nativeActions.pickArea(sessionId, tabId, signal),
+            async submitAreaQuestion(id: string, text: string, image: string, signal: AbortSignal) {
+              const session = scope.get('sessions')?.binding(sessionId)?.session
+              if (session === undefined || signal.aborted || ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return 'failed' as const
+              const result = await session.prompt([
+                { type: 'text', text },
+                { type: 'image', mediaType: 'image/png', name: 'browser-selection.png', data: image },
+              ], 'queue', signal, id as Parameters<typeof session.prompt>[3])
+              if (result.ok) return 'sent' as const
+              const details = result.error.details
+              return 'reason' in details && details.reason === 'MODEL_DOES_NOT_SUPPORT_IMAGES' ? 'model' as const : 'failed' as const
+            },
             setManualControl: (tabId: TabId, paused: boolean) => { nativeActions.setManualControl(sessionId, tabId, paused) },
           }),
         }
@@ -163,13 +178,18 @@ export function apply(ctx: Context): void {
       return page
     }
     const actions = agent?.available === true ? {
+      async revealDownload(sessionId: string, tabId: string, index: number) {
+        if (ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return false
+        const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
+        return page?.revealDownload(index) ?? false
+      },
       readDiagnostics: (sessionId: string, tabId: string, expectedUrl: string) => readPageDiagnostics(
         ctx.sidebarRight.mounted.getSnapshot() === sessionId
           ? [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
           : undefined,
         agent, expectedUrl),
       captureSelection: createSelectionCapture(ctx.sidebarRight, pages, agent),
-      pickChangeTarget: createPagePicker(ctx.sidebarRight, pages, agent),
+      ...createPagePicker(ctx.sidebarRight, pages, agent),
       setManualControl(sessionId: string, tabId: string, paused: boolean) {
         if (ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return
         const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)

@@ -4598,14 +4598,17 @@ dependencies = [
 name = "verboo-code-desktop"
 version = "0.2.2-alpha.45"
 dependencies = [
+ "base64 0.23.1",
  "block2",
  "dunce",
  "gtk",
  "javascriptcore-rs",
  "libc",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "png",
  "serde",
  "serde_json",
  "sha2",

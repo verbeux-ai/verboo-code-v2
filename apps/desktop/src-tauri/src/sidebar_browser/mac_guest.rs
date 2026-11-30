@@ -90,3 +90,35 @@ pub(super) async fn evaluate_guest(
         .map_err(|_| UNKNOWN)?;
     wait_reply(receive).await
 }
+
+pub(super) async fn snapshot(guest: &Webview, fence: GuestFence) -> Result<Vec<u8>, String> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::NSDictionary;
+
+    const FAILED: &str = "sidebar_area_capture_failed";
+    let (send, receive) = oneshot::channel();
+    guest.with_webview(move |platform| {
+        let view = unsafe { &*platform.inner().cast::<WKWebView>() };
+        let mut send = Some(send);
+        let dispatch = fence.dispatch(|| {
+            let Some(send) = send.take() else { return };
+            let send = RefCell::new(Some(send));
+            let reply = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+                let Some(send) = send.borrow_mut().take() else { return };
+                let png = unsafe { image.as_ref() }
+                    .and_then(|image| image.TIFFRepresentation())
+                    .and_then(|tiff| NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff))
+                    .and_then(|bitmap| unsafe {
+                        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+                    })
+                    .map(|data| data.to_vec())
+                    .ok_or(FAILED);
+                let _ = send.send(png);
+            });
+            unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &reply); }
+        });
+        if let (Err(_), Some(send)) = (dispatch, send) { let _ = send.send(Err(FAILED)); }
+    }).map_err(|_| FAILED)?;
+    wait_reply(receive).await
+}

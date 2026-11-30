@@ -48,6 +48,8 @@ function mountBrowser(navigation?: { readonly url?: string },
     running?: boolean
     pickChangeTarget?: BrowserInjected['pickChangeTarget']
     submitChanges?: BrowserInjected['submitChanges']
+    pickArea?: BrowserInjected['pickArea']
+    submitAreaQuestion?: BrowserInjected['submitAreaQuestion']
   } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
@@ -85,6 +87,7 @@ function mountBrowser(navigation?: { readonly url?: string },
   const renderBody = () => render(<BrowserBody {...{
     ...props, captureSelection: options.captureSelection, pickChangeTarget: options.pickChangeTarget,
     inputActions: { insertQuote: options.insertQuote }, submitChanges: options.submitChanges,
+    pickArea: options.pickArea, submitAreaQuestion: options.submitAreaQuestion,
     setManualControl: options.setManualControl, useSession: () => options.running ?? false,
   } as BrowserBodyProps} />)
   return {
@@ -134,6 +137,37 @@ describe('BrowserBody', () => {
     expect(mounted.view.queryByRole('textbox', { name: zh['change.describe'] })).not.toBeNull()
     releasePicker.resolve(undefined)
     await waitFor(() => { expect(mounted.view.queryByRole('textbox', { name: zh['change.describe'] })).toBeNull() })
+  })
+  it('keeps a captured question on model refusal and retries the same submission once', async () => {
+    const page = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
+      target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
+    const pending = Promise.withResolvers<'sent'>()
+    const pickArea = vi.fn<NonNullable<BrowserInjected['pickArea']>>()
+      .mockResolvedValue({ status: 'captured', image: 'sample' })
+    const submitAreaQuestion = vi.fn<NonNullable<BrowserInjected['submitAreaQuestion']>>()
+      .mockResolvedValueOnce('model').mockReturnValueOnce(pending.promise)
+    const { view } = mountBrowser(undefined, { pickArea, submitAreaQuestion, createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { ...page, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+    }) })
+    fireEvent.click(view.getByRole('button', { name: zh['area.ask'] }))
+    const question = await view.findByRole('textbox', { name: zh['area.placeholder'] })
+    const send = view.getByRole('button', { name: zh['area.send'] })
+    expect(view.getByRole('img', { name: zh['area.preview'] }).getAttribute('src')).toBe('data:image/png;base64,sample')
+    expect(send).toHaveProperty('disabled', true)
+    fireEvent.change(question, { target: { value: '  What is this?  ' } })
+    fireEvent.click(send)
+    expect((await view.findByRole('alert')).textContent).toBe(zh['area.model'])
+    expect(question).toHaveProperty('value', '  What is this?  ')
+    fireEvent.click(send)
+    fireEvent.submit(view.getByRole('form', { name: zh['area.ask'] }))
+    expect(submitAreaQuestion).toHaveBeenCalledTimes(2)
+    for (const [id, text, image] of submitAreaQuestion.mock.calls) {
+      expect(id).toBe(submitAreaQuestion.mock.calls[0]?.[0])
+      expect([text, image]).toEqual(['What is this?', 'sample'])
+    }
+    pending.resolve('sent')
+    await waitFor(() => { expect(view.queryByRole('form', { name: zh['area.ask'] })).toBeNull() })
   })
   it('offers explicit control of an attached page and resumes only from manual control', () => {
     const page = emptyBrowserFrame()

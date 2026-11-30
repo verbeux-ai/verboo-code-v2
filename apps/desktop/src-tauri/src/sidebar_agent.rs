@@ -80,7 +80,13 @@ pub(crate) async fn sidebar_agent_reply(
     result: Value,
 ) -> Result<(), String> {
     owned_main_view(&window, &host)?;
-    if result.to_string().len() > 48 * 1024 {
+    let limit = if result["status"] == "viewport-captured" {
+        if !result["image"].as_str().is_some_and(|image| image.len() <= crate::sidebar_browser::MAX_VIEWPORT_BASE64) {
+            return Err("sidebar_reply_invalid_image".into());
+        }
+        crate::sidebar_browser::MAX_VIEWPORT_BASE64 + 8 * 1024
+    } else { 48 * 1024 };
+    if result.to_string().len() > limit {
         return Err("sidebar_reply_too_large".into());
     }
     let deadline = requests

@@ -4,8 +4,10 @@ import type { FormEvent, ReactNode } from 'react'
 import {
   Button,
   IconChevronLeftOutlineRegular,
+  IconDownloadOutlineRegular,
   IconChevronRightOutlineRegular,
   IconLinkOutlineRegular,
+  IconQuestionOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
   SHIELD_OUTLINE_PATH,
@@ -15,13 +17,16 @@ import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepsee
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
+import { searchBrowserVisits } from '../browser/visits.ts'
 import type { BrowserStore } from '../browser/store.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { changeRequestLimit } from '../browser/changeRequests.ts'
 import { BrowserChangeQueue } from './BrowserChangeQueue.tsx'
+import { BrowserAreaQuestion } from './BrowserAreaQuestion.tsx'
 import { BrowserChangeRequest } from './BrowserChangeRequest.tsx'
 import type { PickedElement } from '../tauri/picker.ts'
 import { ProjectPreview } from './ProjectPreview.tsx'
+import { BrowserDownloads } from './BrowserDownloads.tsx'
 import { BrowserDiagnostics } from './BrowserDiagnostics.tsx'
 import css from './Browser.module.css'
 
@@ -62,14 +67,24 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const initial = useRef(saved)
   const initialUrl = useRef(tab.navigation.params?.url)
   const viewportId = useId()
+  const historyId = useId()
+  const visits = useStore(state => state.visits)
+  const [downloadsOpen, setDownloadsOpen] = useState(false)
+  const [addressSearching, setAddressSearching] = useState(false)
+  const [historyIndex, setHistoryIndex] = useState(-1)
   const [mountEpoch, setMountEpoch] = useState(0)
   const capturePending = useRef(false)
   const [selectionNotice, setSelectionNotice] = useState<{ revision: number; text: string }>()
   const state = useBrowserState(tab.id)
   const picker = useRef<AbortController>()
-  const [change, setChange] = useState<{ readonly revision: number; readonly element?: PickedElement }>()
+  const [area, setArea] = useState<{ readonly revision: number; readonly id: string; readonly image?: string }>()
+  const [change, setChange] = useState<{
+    readonly revision: number
+    readonly element?: PickedElement
+  }>()
   const revision = state?.addressRevision ?? 0
   const currentChange = tab.visible && picker.current && change?.revision === revision ? change : undefined
+  const currentArea = tab.visible && picker.current && area?.revision === revision ? area : undefined
   useEffect(() => () => { picker.current?.abort(); picker.current = undefined }, [tab.id, tab.visible, revision])
   const running = props.useSession(session => session.running)
   const frame = state?.frame ?? EMPTY_FRAME
@@ -97,8 +112,31 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const sandboxed = frame.sandboxEnabled
   const failure = state?.addressFailure
   const error = frame.error
-  const submit = (event: FormEvent): void => { event.preventDefault(); loadUrl(tab.id, draft) }
+  const history = addressSearching && visits !== undefined ? searchBrowserVisits(visits, draft, Date.now()) : []
+  const visit = frame.address === 'observed' && !frame.loading ? frame.target : undefined
+  const lastVisit = useRef<string>()
+  const selectedVisit = history[historyIndex]
+  const selectedVisitId = selectedVisit === undefined ? undefined : `${historyId}-${historyIndex}`
+  useLayoutEffect(() => {
+    if (selectedVisitId !== undefined) document.getElementById(selectedVisitId)?.scrollIntoView({ block: 'nearest' })
+  }, [selectedVisitId])
+  const recordHistory = props.captureSelection !== undefined
+  useEffect(() => {
+    if (!recordHistory || visit === undefined || lastVisit.current === visit.url + '\n' + visit.title) return
+    lastVisit.current = visit.url + '\n' + visit.title
+    props.actions.visit(visit, Date.now())
+  }, [recordHistory, props.actions, visit])
+  const openAddress = (url: string): void => {
+    setAddressSearching(false)
+    setHistoryIndex(-1)
+    loadUrl(tab.id, url)
+  }
+  const submit = (event: FormEvent): void => {
+    event.preventDefault()
+    openAddress(selectedVisit?.url ?? draft)
+  }
   const captureSelection = props.captureSelection
+  const revealDownload = props.revealDownload
   const cancelChange = (): void => {
     picker.current?.abort()
   }
@@ -107,6 +145,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     const controller = new AbortController()
     picker.current = controller
     setSelectionNotice(undefined)
+    setArea(undefined)
     setChange({ revision })
     void props.pickChangeTarget(tab.id, AbortSignal.any([controller.signal, tab.signal]), (element) => {
       if (picker.current === controller) setChange({ revision, element })
@@ -114,8 +153,40 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       if (picker.current !== controller) return
       picker.current = undefined
       setChange(undefined)
-      if (status !== 'cancelled') setSelectionNotice({ revision, text: t(`selection.${status}`) })
+      if (status !== 'cancelled') setSelectionNotice({ revision, text: status === 'sensitive' ? t('area.sensitive') : t(`selection.${status}`) })
     })
+  }
+  const cancelArea = (): void => {
+    picker.current?.abort()
+    picker.current = undefined
+    setArea(undefined)
+  }
+  const startArea = async (): Promise<void> => {
+    if (!props.pickArea || picker.current) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, tab.signal])
+    const id = randomUUID()
+    picker.current = controller
+    setChange(undefined)
+    setArea({ revision, id })
+    setSelectionNotice(undefined)
+    const result = await props.pickArea(tab.id, signal).catch(() => ({ status: 'unavailable' } as const))
+    if (picker.current !== controller || signal.aborted) return
+    if (result.status === 'captured') {
+      setArea({ revision, id, image: result.image })
+      return
+    }
+    cancelArea()
+    if (result.status !== 'cancelled') setSelectionNotice({ revision, text: t(`area.${result.status}`) })
+  }
+  const submitArea = async (question: string): Promise<'sent' | 'model' | 'failed'> => {
+    const controller = picker.current
+    if (!controller || !currentArea?.image || !props.submitAreaQuestion) return 'failed'
+    const signal = AbortSignal.any([controller.signal, tab.signal])
+    const result = await props.submitAreaQuestion(currentArea.id, question, currentArea.image, signal)
+      .catch(() => 'failed' as const)
+    if (result === 'sent' && picker.current === controller) cancelArea()
+    return result
   }
   const addChange = (element: PickedElement, instruction: string): boolean => {
     if (picker.current?.signal.aborted !== false || !canQueueChange) return false
@@ -148,7 +219,9 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
 
   return (
     <div className={css.root} onKeyDown={(event) => {
-      if (event.key === 'Escape' && currentChange) { event.stopPropagation(); cancelChange() }
+      if (event.key !== 'Escape') return
+      if (currentChange) { event.stopPropagation(); cancelChange() }
+      if (currentArea) { event.stopPropagation(); cancelArea() }
     }}>
       <form className={css.toolbar} onSubmit={submit}>
         <button type="button" className={css.tool} aria-label={t('back')} title={t('back')} disabled={!frame.canGoBack} onClick={() => { goBack(tab.id) }}><IconChevronLeftOutlineRegular /></button>
@@ -163,10 +236,36 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
             aria-label={t('address.placeholder')}
             placeholder={t('address.placeholder')}
             spellCheck={false}
-            onChange={(event) => { setDraft(event.currentTarget.value) }}
+            role={recordHistory ? 'combobox' : undefined}
+            aria-expanded={recordHistory ? history.length > 0 : undefined}
+            aria-controls={history.length > 0 ? historyId : undefined}
+            aria-activedescendant={selectedVisitId}
+            aria-autocomplete={recordHistory ? 'list' : undefined}
+            onBlur={() => { setAddressSearching(false) }}
+            onChange={(event) => {
+              setDraft(event.currentTarget.value)
+              setAddressSearching(true)
+              setHistoryIndex(-1)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && addressSearching) {
+                event.preventDefault()
+                event.stopPropagation()
+                setAddressSearching(false)
+                setHistoryIndex(-1)
+              }
+              if (history.length === 0) return
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                const direction = event.key === 'ArrowDown' ? 1 : -1
+                const start = historyIndex < 0 && direction === -1 ? 0 : historyIndex
+                setHistoryIndex((start + direction + history.length) % history.length)
+              }
+            }}
           />
           {unknown && <span className={css.addressChanged}>{t('address.changed')}</span>}
-          <button type="submit" className={[css.tool, css.addressGo].join(' ')} aria-label={t('go')} title={t('go')}><IconLinkOutlineRegular /></button>
+          <button type="submit" className={[css.tool, css.addressGo].join(' ')} aria-label={t('go')} title={t('go')}
+            onMouseDown={(event) => { event.preventDefault() }}><IconLinkOutlineRegular /></button>
         </div>
         <button type="button" className={css.tool} aria-label={t('external')} title={t('external')} disabled={externalUrl === undefined}
           onClick={externalUrl === undefined ? undefined : () => { openExternal(externalUrl) }}
@@ -178,10 +277,24 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         </button>}
         {props.pickChangeTarget !== undefined && frame.address === 'observed' && <button type="button"
           className={`${css.tool} ${css.selection} ${css.changeButton}`} title={t('change.request')} aria-pressed={currentChange !== undefined}
-          disabled={currentChange === undefined && !canQueueChange}
+          disabled={currentArea !== undefined || (currentChange === undefined && !canQueueChange)}
           onClick={currentChange === undefined ? startChange : cancelChange}>
           {t('change.request')}
         </button>}
+        {props.pickArea !== undefined && props.submitAreaQuestion !== undefined && frame.address === 'observed' &&
+          <Tooltip label={t('area.ask')} side="bottom" delayMs={400}>
+            <button type="button" className={`${css.tool} ${css.changeButton}`} aria-label={t('area.ask')}
+              aria-pressed={currentArea !== undefined} disabled={currentChange !== undefined || frame.loading}
+              onClick={currentArea === undefined ? () => { void startArea() } : cancelArea}>
+              <IconQuestionOutlineRegular size={16} />
+            </button>
+          </Tooltip>}
+        {revealDownload !== undefined && <Tooltip label={t('downloads.title')} side="bottom" delayMs={400}>
+          <button type="button" className={`${css.tool} ${css.changeButton}`} aria-label={t('downloads.title')}
+            aria-pressed={downloadsOpen} onClick={() => { setDownloadsOpen(!downloadsOpen) }}>
+            <IconDownloadOutlineRegular size={16} />
+          </button>
+        </Tooltip>}
         {sandboxed !== undefined && <button
           type="button"
           className={[css.tool, sandboxed ? '' : css.sandboxOff].join(' ')}
@@ -191,6 +304,16 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           onClick={() => { setSandbox(tab.id, !sandboxed) }}
         ><SandboxPolicyIcon sandboxed={sandboxed} /></button>}
       </form>
+      {history.length > 0 && <div role="listbox" id={historyId} aria-label={t('history.recent')} className={css.history}>
+        {history.map((entry, index) => <div key={entry.url} role="option" id={`${historyId}-${index}`}
+          aria-selected={index === historyIndex} className={css.historyEntry} onPointerDown={(event) => { event.preventDefault() }}
+          onClick={() => { openAddress(entry.url) }}>
+          <span>{entry.title || entry.url}</span>
+          {entry.title && <small>{entry.url}</small>}
+        </div>)}
+      </div>}
+      {downloadsOpen && revealDownload !== undefined && <BrowserDownloads entries={frame.downloads ?? []}
+        reveal={id => revealDownload(tab.id, id)} t={t} />}
       {props.projectPreview !== undefined && <ProjectPreview services={props.projectPreview}
         sessionId={props.sessionId} tabId={tab.id} visible={tab.visible} currentUrl={frame.target?.url} browserBusy={running}
         navigate={(url) => { loadUrl(tab.id, url) }} t={t} />}
@@ -205,6 +328,11 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
             onCancel={cancelChange}
             onAdd={instruction => currentChange.element !== undefined && addChange(currentChange.element, instruction)} />
         </div>)}
+      {currentArea && (currentArea.image === undefined
+        ? <div className={css.handoff}><span role="status">{t('area.pick')}</span>
+          <Button type="button" size="sm" onClick={cancelArea}>{t('change.cancel')}</Button></div>
+        : <BrowserAreaQuestion key={currentArea.id} image={currentArea.image} t={t}
+          onCancel={cancelArea} onSubmit={submitArea} />)}
       {changes !== undefined && props.submitChanges !== undefined && <BrowserChangeQueue
         key={changes.id} batch={changes} actions={props.actions} submit={props.submitChanges}
         picking={currentChange !== undefined} t={t} />}

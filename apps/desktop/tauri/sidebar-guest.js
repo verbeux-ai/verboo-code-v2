@@ -122,13 +122,28 @@
     }
     const ref = `${documentId}:${++serial}`
     observation = { ref, revision, url: location.href, refs, controlEpoch }
-    const credentialField = Array.from(document.querySelectorAll('input')).some(element => sensitive(element)
-      && element.type !== 'hidden' && element.type !== 'file' && intersects(element))
+    const credentialField = hasProtectedField()
     return {
       status: 'observed', observationRef: ref, url: location.origin + location.pathname,
       title: bounded(document.title, 200), text: bounded(document.body.innerText, 6000),
       needsHumanInput: credentialField, controlsTruncated,
       controls: Array.from(refs, ([targetRef, { facts }]) => ({ targetRef, ...facts })),
+    }
+  }
+
+  function hasProtectedField() {
+    return Array.from(document.querySelectorAll('input')).some(element => sensitive(element)
+      && element.type !== 'hidden' && element.type !== 'file' && intersects(element))
+  }
+
+  function inspectScreenshot(command, controlEpoch) {
+    if (picker) return { status: 'paused' }
+    if (!observation || observation.ref !== command.observationRef || observation.url !== location.href
+      || observation.revision !== revision || observation.controlEpoch !== controlEpoch) return { status: 'stale' }
+    if (hasProtectedField()) return { status: 'needs-human-input' }
+    return {
+      status: 'ready', url: location.origin + location.pathname, title: bounded(document.title, 200),
+      viewportWidth: innerWidth, viewportHeight: innerHeight, scrollX, scrollY, lastMutation: Number.isFinite(lastMutation) ? lastMutation : 0,
     }
   }
 
@@ -254,8 +269,7 @@
     picker = undefined
   }
 
-  function drawPick(element) {
-    const rect = element?.getBoundingClientRect()
+  function drawPick(rect) {
     if (!rect) { picker.outline.style.opacity = '0'; return }
     Object.assign(picker.outline.style, {
       left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px',
@@ -290,11 +304,88 @@
       x: Math.max(0, Math.min(100, (rect.left + rect.width / 2) / Math.max(1, innerWidth) * 100)),
       ...(selector ? { selector } : {}),
     }
-    drawPick(element)
+    drawPick(rect)
     picker.outline.style.backgroundColor = 'rgba(168,85,247,.2)'
   }
 
-  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'contextmenu', 'keydown']) {
+  function dragRect(start, event) {
+    const right = Math.max(start.x, event.clientX)
+    const bottom = Math.max(start.y, event.clientY)
+    const left = Math.min(start.x, event.clientX)
+    const top = Math.min(start.y, event.clientY)
+    return { left, top, right, bottom, width: right - left, height: bottom - top }
+  }
+
+  function areaBounds(rect) {
+    const width = innerWidth
+    const height = innerHeight
+    const left = Math.max(0, rect.left)
+    const top = Math.max(0, rect.top)
+    const right = Math.min(width, rect.right)
+    const bottom = Math.min(height, rect.bottom)
+    if (right - left < 1 || bottom - top < 1) return { status: 'changed' }
+    for (const field of document.querySelectorAll('input')) {
+      if (!sensitive(field) || !intersects(field)) continue
+      const bounds = field.getBoundingClientRect()
+      if (bounds.left < right && bounds.right > left && bounds.top < bottom && bounds.bottom > top) {
+        return { status: 'sensitive' }
+      }
+    }
+    return { status: 'ready', bounds: [left / width, top / height, right / width, bottom / height] }
+  }
+
+  function selectArea(rect, element) {
+    const area = areaBounds(rect)
+    if (area.status !== 'ready') { picker.result = area; return }
+    picker.element = element
+    picker.area = rect
+    picker.viewport = [innerWidth, innerHeight, scrollX, scrollY]
+    picker.result = { status: 'selected', url: location.origin + location.pathname }
+    drawPick(rect)
+  }
+
+  function selectChangeRegion(rect) {
+    const area = areaBounds(rect)
+    if (area.status !== 'ready') { picker.result = area; return }
+    const captions = new Set()
+    const candidates = document.querySelectorAll(
+      'h1,h2,h3,h4,h5,h6,p,label,li,img[alt],canvas,button,a,[aria-label],span,div')
+    for (const element of Array.from(candidates).slice(0, 3000)) {
+      const bounds = element.getBoundingClientRect()
+      if (bounds.left >= rect.right || bounds.right <= rect.left || bounds.top >= rect.bottom || bounds.bottom <= rect.top
+        || !pickable(element) || (element.matches('div,span') && element.children.length > 0)) continue
+      const caption = bounded(element.innerText || element.getAttribute('alt') || nameOf(element), 120)
+      if (caption) captions.add(caption)
+      if (captions.size >= 12) break
+    }
+    const [left, , right] = area.bounds
+    picker.result = {
+      status: 'selected', text: bounded(Array.from(captions).join(' · '), 1200), target: 'region',
+      title: bounded(document.title, 200), url: location.origin + location.pathname,
+      capturedAt: new Date().toISOString(), x: (left + right) * 50, region: area.bounds,
+    }
+    drawPick(rect)
+  }
+
+  function prepareArea(phase) {
+    if (!picker.area || (phase === 'validateCapture' && !picker.capturing)) return { status: 'changed' }
+    const viewport = [innerWidth, innerHeight, scrollX, scrollY]
+    if (picker.scrolled || viewport.some((size, index) => size !== picker.viewport[index])) return { status: 'changed' }
+    if (picker.element) {
+      const rect = picker.element.getBoundingClientRect()
+      if (['left', 'top', 'right', 'bottom'].some(edge => rect[edge] !== picker.area[edge])) return { status: 'changed' }
+    }
+    const area = areaBounds(picker.area)
+    if (area.status !== 'ready') return area
+    // Keep swallowing pointer events while the outline is excluded from the image.
+    picker.outline.style.visibility = 'hidden'
+    picker.capturing = true
+    return area
+  }
+
+  window.addEventListener('scroll', () => { if (picker?.area) picker.scrolled = true }, { capture: true, passive: true })
+
+  for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'auxclick', 'contextmenu', 'keydown']) {
     window.addEventListener(type, event => {
       if (!picker || !event.isTrusted) return
       if (event.type === 'keydown' && event.key !== 'Escape' && event.key !== 'Enter') return
@@ -303,9 +394,28 @@
       if (event.type === 'keydown' && event.key === 'Escape') { endPicker(); return }
       if (picker.result) return
       const element = pickTarget(event)
-      if (event.type === 'pointermove') drawPick(element)
-      if (element && (event.type === 'keydown' || (event.type === 'pointerup' && event.button === 0)
-        || (event.type === 'click' && event.detail === 0))) selectTarget(element)
+      if (event.type === 'pointerdown' && event.button === 0 && event.isPrimary) {
+        picker.start = { x: event.clientX, y: event.clientY, pointer: event.pointerId }
+        picker.cover.setPointerCapture(event.pointerId)
+      }
+      const start = picker.start?.pointer === event.pointerId ? picker.start : undefined
+      const drag = start && dragRect(start, event)
+      const region = drag && Math.max(drag.width, drag.height) >= 5
+      if (event.type === 'pointermove') drawPick(region ? drag : element?.getBoundingClientRect())
+      if (event.type === 'pointercancel' && start) { picker.start = undefined; drawPick(); return }
+      if (event.type === 'pointerup' && start) {
+        picker.start = undefined
+        if (region) {
+          if (picker.mode === 'area') selectArea(drag)
+          else selectChangeRegion(drag)
+          return
+        }
+      }
+      if (element && (event.type === 'keydown' || (event.type === 'pointerup' && start)
+        || (event.type === 'click' && event.detail === 0))) {
+        if (picker.mode === 'area') selectArea(element.getBoundingClientRect(), element)
+        else selectTarget(element)
+      }
     }, { capture: true })
   }
   window.addEventListener('pagehide', endPicker)
@@ -330,13 +440,14 @@
         outline.style.transition = 'opacity 120ms ease-out, background-color 120ms ease-out'
       }
       document.body.append(cover, outline)
-      picker = { id: command.id, cover, outline }
+      picker = { id: command.id, cover, outline, mode: command.mode }
       revision++
     }
     if (picker?.id !== command.id) return { status: 'cancelled' }
     if (picker.element && !pickable(picker.element)) { endPicker(); return { status: 'changed' } }
     clearTimeout(picker.timeout)
     picker.timeout = setTimeout(endPicker, 15_000)
+    if (command.phase === 'capture' || command.phase === 'validateCapture') return prepareArea(command.phase)
     return picker.result ?? { status: 'picking' }
   }
 
@@ -412,6 +523,7 @@
   Object.defineProperty(window, 'verbooSidebarGuest', {
     value: (command, controlEpoch) => {
       switch (command.type) {
+        case 'screenshot': return inspectScreenshot(command, controlEpoch)
         case 'observe': return observe(controlEpoch)
         case 'diagnostics':
           return location.href === command.expectedUrl

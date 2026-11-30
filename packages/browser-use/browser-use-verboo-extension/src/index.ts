@@ -14,6 +14,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PAGE_ACTION_SCHEMA, VISUAL_ACTION_SCHEMA } from './action-schemas.ts'
 import { BrowserCommandError, BrowserExtensionBridge } from './native-bridge.ts'
 import { registerSidebarTools } from './sidebar-tools.ts'
+import { requireVisionInput } from './vision.ts'
 import { registerTool } from './tool-registration.ts'
 
 /** Cordis identity for the Verboo Chrome extension provider. */
@@ -603,22 +604,6 @@ function requestedStartUrl(objective: string): string | undefined {
 /** Reject task identifiers that do not belong to the calling conversation. */
 function requireOwnedTask(tasks: ReadonlySet<string>, taskId: string): void {
   if (!tasks.has(taskId)) throw new Error('browser task does not belong to this conversation')
-}
-
-/** Resolve the request's actual model route and refuse screenshots without declared image input. */
-async function requireVisionInput(ctx: Context, agent: Agent | undefined, signal: AbortSignal): Promise<void> {
-  if (agent === undefined) throw new Error('visual fallback requires an agent-owned browser conversation')
-  const routed = agent.session.requestHeader()?.config
-  const provider = routed?.provider ?? agent.options.provider
-  const model = routed?.model ?? agent.options.model
-  if (provider === undefined || model === undefined) {
-    throw new Error('visual fallback could not resolve the selected model; select an image-capable model and retry')
-  }
-  const info = await ctx.llm.resolveModelInfo(provider, model, signal)
-  signal.throwIfAborted()
-  if (!info.inputModalities?.includes('image')) {
-    throw new Error(`visual fallback needs model "${model}" to accept image input; switch to an image-capable model and retry`)
-  }
 }
 
 /** Narrow wire or tool values before reading named fields. */

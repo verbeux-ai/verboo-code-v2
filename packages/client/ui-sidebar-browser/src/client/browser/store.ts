@@ -3,15 +3,18 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-sto
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { changeRequestLimit, type ChangeBatch, type ChangeRequest } from './changeRequests.ts'
+import { recordBrowserVisit, type BrowserVisit } from './visits.ts'
 import type { BrowserTabState } from './BrowserPersistence.ts'
 
 /** All Browser tabs in one Session-scoped store. */
 export interface BrowserState {
   byTab: Record<TabId, BrowserTabState>
   changes?: ChangeBatch
+  visits?: readonly BrowserVisit[]
 }
 
 type BrowserActions = {
+  visit: (draft: BrowserState, target: { url: string; title: string }, now: number) => void
   replace: (draft: BrowserState, tabId: TabId, state: BrowserTabState) => void
   addChange: (draft: BrowserState, item: ChangeRequest) => void
   editChange: (draft: BrowserState, id: string, instruction: string) => void
@@ -30,6 +33,7 @@ export function createBrowserStore(): EngineStoreHandle<BrowserState, BrowserAct
     init: (): BrowserState => ({ byTab: {} }),
     persist: 'dsh.sidebar-browser.v1',
     actions: {
+      visit: (draft, target, now) => { draft.visits = [...recordBrowserVisit(draft.visits ?? [], target, now)] },
       replace: (draft, tabId: TabId, state: BrowserTabState) => { draft.byTab[tabId] = state },
       addChange: (draft, item) => {
         const batch = draft.changes

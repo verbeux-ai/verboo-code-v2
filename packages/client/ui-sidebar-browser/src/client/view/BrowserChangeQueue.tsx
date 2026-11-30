@@ -30,7 +30,7 @@ export function BrowserChangeQueue({ batch, actions, submit, picking, t }: Props
     setFailed(false)
     actions.startBatch(batch.id)
     try {
-      if (await submit(batch.id, changeBatchPrompt(batch))) actions.clearBatch(batch.id)
+      if (await submit(batch.id, changeBatchPrompt(batch, t))) actions.clearBatch(batch.id)
       else setFailed(true)
     } catch (_error) {
       setFailed(true)

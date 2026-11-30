@@ -133,3 +133,15 @@ fn dispatch(
         core.CallDevToolsProtocolMethod(PCWSTR(method.as_ptr()), PCWSTR(params.as_ptr()), &callback)
     };
 }
+
+pub(super) async fn snapshot(guest: &Webview, fence: GuestFence) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let response = devtools(
+        guest,
+        "Page.captureScreenshot",
+        serde_json::json!({ "format": "png", "fromSurface": true, "captureBeyondViewport": false }),
+        Some(fence),
+    ).await?;
+    let image = response["data"].as_str().ok_or("sidebar_area_capture_failed")?;
+    STANDARD.decode(image).map_err(|_| "sidebar_area_capture_failed".into())
+}
