@@ -21,7 +21,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
-import VerbooAnalytics from '../src/index.ts'
+import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
 import { AnalyticsStorageStore, eventSchema } from '../src/storage.ts'
 
 function createAnalyticsServer(handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>) {
@@ -136,7 +136,27 @@ it('requires consent and sends only a completed root response through the real s
     time: Date.now(), chunk: { type: 'text-delta', index: 1, text: 'SECRET FIRST TEXT' } } })
   ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 1, index: 2,
     time: Date.now(), chunk: { type: 'text-delta', index: 1, text: 'SECRET MORE TEXT' } } })
-  session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId: 'fixture' as never, content: [], isError: false }) }, { surfaceOp: 'append' })
+  const toolResults = [
+    { name: 'sidebar_browser_open', status: 'unavailable', outcome: 'failed' },
+    { name: 'sidebar_browser_open', status: 'attached', outcome: 'completed' },
+    { name: 'sidebar_browser_observe', status: 'observed', outcome: 'completed' },
+    { name: 'sidebar_browser_check_styles', status: 'style-mismatch', outcome: 'failed' },
+    { name: 'sidebar_browser_act', status: 'interrupted', outcome: 'cancelled' },
+    { name: 'sidebar_browser_act', status: 'unverified', dispatched: true, outcome: 'failed' },
+    { name: 'sidebar_browser_act', status: 'verified', dispatched: false, outcome: 'cancelled' },
+    { name: 'sidebar_browser_act', status: 'applied', dispatched: false, outcome: 'failed' },
+    { name: 'sidebar_browser_act', status: 'applied', dispatched: true, outcome: 'completed' },
+    { name: 'fixture_other_tool', status: 'unavailable', outcome: 'completed' },
+  ]
+  const expectedToolEvents = toolResults.map(({ name, status, dispatched, outcome }, index) => {
+    const callId = `tool-fixture-${index}` as never
+    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{"path":"SECRET SOURCE"}' })
+    const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+      callId, content: [{ type: 'text', text: JSON.stringify({ status, dispatched, url: 'https://SECRET.invalid' }) }],
+      isError: false,
+    }) }, { surfaceOp: 'append' })
+    return { eventId: responseOperationId(`tool:${session.id}`, event.seq), outcome }
+  })
   session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'SECRET RESPONSE' }], source: { kind: 'model', provider: 'deepseek-account', model: 'SECRET MODEL' } }) }, { surfaceOp: 'append' })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   for (let attempt = 0; attempt < 100 && !events.some(event => event.name === 'product_response_completed'); attempt++) await delay(50)
@@ -148,7 +168,11 @@ it('requires consent and sends only a completed root response through the real s
   expect(firstText).toMatchObject({ surface: 'desktop', outcome: 'completed' })
   expect(typeof firstText?.durationMs).toBe('number')
   expect(firstText?.durationMs).toBeLessThan(10_000)
-  await vi.waitFor(() => { expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')).toHaveLength(1) })
+  const observations = () => events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')
+  await vi.waitFor(() => { expect(observations()).toHaveLength(toolResults.length) }, { timeout: 5_000 })
+  expect(observations().map(({ eventId, outcome }) => ({ eventId, outcome })))
+    .toEqual(expect.arrayContaining(expectedToolEvents))
+  expect(JSON.stringify(observations())).not.toMatch(/sidebar_browser_|fixture_other_tool|unavailable|SECRET/)
   expect(response[0]).toMatchObject({ surface: 'desktop', appVersion: 'fixture', modality: 'verboo_gateway', outcome: 'completed', consentRevision: 1 })
   expect([...installationSecrets]).toHaveLength(1)
   expect([...installationSecrets][0]).toMatch(/^[a-f0-9]{64}$/)
