@@ -275,7 +275,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         <label>
           {t(draft.kind === 'github' ? 'pluginsGitHub' : 'pluginsNpm')}
           <input type={draft.kind === 'github' ? 'url' : 'text'} required maxLength={512}
-            placeholder={draft.kind === 'github' ? 'https://github.com/owner/repository' : '@scope/package@1.0.0'} value={draft.value}
+            placeholder={t(draft.kind === 'github' ? 'pluginsGitHubExample' : 'pluginsNpmExample')} value={draft.value}
             disabled={busy} onChange={(event) => { setDraft({ kind: draft.kind, value: event.currentTarget.value }) }} />
         </label>
         <button type="submit" className={css.primary} aria-busy={formPending || undefined} disabled={busy || draft.value.trim() === ''}>

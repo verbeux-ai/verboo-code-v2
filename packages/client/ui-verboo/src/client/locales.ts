@@ -75,6 +75,11 @@ const billingEnglish = {
 }
 
 /** Default product language dictionary. */
+const pluginSourceExamples = {
+  pluginsGitHubExample: 'https://github.com/owner/repository',
+  pluginsNpmExample: '@scope/package@1.0.0',
+}
+
 export const en = {
   settingsFontPreview: 'Text, code and terminal',
   settingsFontVerySmall: 'Very small',
@@ -342,6 +347,7 @@ export const en = {
   pluginsInstalled: 'Installed',
   pluginsImport: 'Import plugin',
   pluginsGitHub: 'GitHub link',
+  ...pluginSourceExamples,
   pluginsNpm: 'npm package',
   pluginsIntegrityMismatch: 'The downloaded package does not match the registry integrity checksum.',
   pluginsFolder: 'Local folder',
@@ -1000,6 +1006,7 @@ export const pt: Record<Key, string> = {
   pluginsInstalled: 'Instalados',
   pluginsImport: 'Importar plugin',
   pluginsGitHub: 'Link do GitHub',
+  ...pluginSourceExamples,
   pluginsNpm: 'Pacote npm',
   pluginsIntegrityMismatch: 'O pacote baixado não corresponde à verificação de integridade do registro npm.',
   pluginsFolder: 'Pasta local',
@@ -1716,6 +1723,7 @@ export const zh: Record<Key, string> = {
   pluginsInstalled: '已安装',
   pluginsImport: '导入插件',
   pluginsGitHub: 'GitHub 链接',
+  ...pluginSourceExamples,
   pluginsNpm: 'npm 软件包',
   pluginsIntegrityMismatch: '下载的软件包与 npm 注册表的完整性校验值不匹配。',
   pluginsFolder: '本地文件夹',
@@ -2335,6 +2343,7 @@ export const ja: Record<Key, string> = {
   pluginsInstalled: 'インストール済み',
   pluginsImport: 'プラグインをインポート',
   pluginsGitHub: 'GitHub リンク',
+  ...pluginSourceExamples,
   pluginsNpm: 'npm パッケージ',
   pluginsFolder: 'ローカルフォルダー',
   pluginsReview: '詳細を見る',
@@ -2949,6 +2958,7 @@ export const es: Record<Key, string> = {
   pluginsInstalled: 'Instalados',
   pluginsImport: 'Importar plugin',
   pluginsGitHub: 'Enlace de GitHub',
+  ...pluginSourceExamples,
   pluginsNpm: 'Paquete npm',
   pluginsFolder: 'Carpeta local',
   pluginsReview: 'Ver detalles',
@@ -3554,6 +3564,7 @@ export const fr: Record<Key, string> = {
   pluginsInstalled: 'Installés',
   pluginsImport: 'Importer un plugin',
   pluginsGitHub: 'Lien GitHub',
+  ...pluginSourceExamples,
   pluginsNpm: 'Paquet npm',
   pluginsFolder: 'Dossier local',
   pluginsReview: 'Voir les détails',
@@ -4173,6 +4184,7 @@ export const de: Record<Key, string> = {
   pluginsInstalled: 'Installiert',
   pluginsImport: 'Plugin importieren',
   pluginsGitHub: 'GitHub-Link',
+  ...pluginSourceExamples,
   pluginsNpm: 'npm-Paket',
   pluginsFolder: 'Lokaler Ordner',
   pluginsReview: 'Details ansehen',
@@ -4787,6 +4799,7 @@ export const ru: Record<Key, string> = {
   pluginsInstalled: 'Установленные',
   pluginsImport: 'Импортировать плагин',
   pluginsGitHub: 'Ссылка GitHub',
+  ...pluginSourceExamples,
   pluginsNpm: 'Пакет npm',
   pluginsFolder: 'Локальная папка',
   pluginsReview: 'Посмотреть детали',
