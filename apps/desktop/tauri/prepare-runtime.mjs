@@ -8,6 +8,7 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
 import { prepareCuaDriver } from './prepare-cua-driver.mjs'
+import { writeInstallationResolution } from './installation-resolution.mjs'
 
 async function run(command, args, cwd) {
   await new Promise((resolve, reject) => {
@@ -156,11 +157,15 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     await rename(join(extracted, stem, ...(platform === 'win32' ? [] : ['bin']), node), join(staging, node))
     await chmod(join(staging, node), 0o755)
     const cliManifest = 'application/node_modules/@deepseek-ai/dsh/package.json'
-    if (platform === 'win32') await stageWindowsCrt(dirname(resolveWindowsKeyring(join(staging, cliManifest))))
+    if (platform === 'win32') {
+      await stageWindowsCrt(dirname(resolveWindowsKeyring(join(staging, cliManifest))))
+      await writeInstallationResolution(staging, join(staging, cliManifest))
+    }
     await copyFile(join(extracted, stem, 'LICENSE'), join(staging, 'NODE-LICENSE'))
     await rm(extracted, { recursive: true, force: true })
     await rm(archive)
     await copyFile(join(desktop, 'tauri/host.mjs'), join(staging, 'host.mjs'))
+    await copyFile(join(desktop, 'tauri/installation-resolution.mjs'), join(staging, 'installation-resolution.mjs'))
     await copyFile(join(desktop, 'tauri/desktop.patch.yml'), join(staging, 'desktop.patch.yml'))
     await writeFile(join(staging, 'manifest.json'), JSON.stringify({
       node, host: 'host.mjs', cliManifest, workingDirectory: 'application', home: null,
@@ -172,6 +177,7 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
         env: { ...process.env,
           VERBOO_TEST_CLI_MANIFEST: join(staging, cliManifest),
           VERBOO_TEST_HOST_MODULE: join(staging, 'host.mjs'),
+          ...(platform === 'win32' ? { VERBOO_TAURI_CAPTURE_STARTUP_FILES: '1' } : {}),
         },
       })
       child.once('error', reject)

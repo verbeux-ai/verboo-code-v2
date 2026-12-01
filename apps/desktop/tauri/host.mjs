@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises'
 import { delimiter, dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { prepareWindowsStartupFiles, readInstallationResolution } from './installation-resolution.mjs'
 
 const [cliManifest] = process.argv.slice(2)
 const protocol = 'VERBOO_HOST_V1\t'
@@ -13,6 +14,8 @@ const send = (message) => { if (outputOpen) process.stdout.write(`${protocol}${J
 let application
 let stopping
 let readyContext
+let finishStartupFileCapture
+const startupFiles = new AbortController()
 const quitReservations = new Map()
 const sidebarRequests = new Map()
 
@@ -46,6 +49,7 @@ function requestSidebar(sessionId, command, signal) {
 
 /** Dispose the profile before the parent terminates Node; repeated requests share the same shutdown. */
 function stop() {
+  startupFiles.abort()
   stopping ??= (async () => {
     const running = await application?.catch(() => undefined)
     await running?.shutdown.shutdown(0)
@@ -122,6 +126,11 @@ async function boot() {
   if (cliManifest === undefined) throw new Error('missing-cli-manifest')
   // createRequire accepts nonexistent paths and NODE_PATH can otherwise select an unrelated CLI.
   if (!(await stat(cliManifest)).isFile()) throw new Error('invalid-cli-manifest')
+  if (process.platform === 'win32') {
+    finishStartupFileCapture = await prepareWindowsStartupFiles(
+      process.env.VERBOO_TAURI_CAPTURE_STARTUP_FILES === '1', startupFiles.signal,
+    )
+  }
   const require = createRequire(pathToFileURL(cliManifest))
   const { runProfile } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh/profile-boot')).href)
   const { loadLayeredEnv } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
@@ -133,6 +142,7 @@ async function boot() {
     profile: 'verboo',
     patchFiles: [fileURLToPath(new URL('./desktop.patch.yml', import.meta.url))],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
+    installationEntries: await readInstallationResolution(cliManifest),
     packageManager: {
       command: process.execPath,
       args: [managerEntry],
@@ -144,6 +154,8 @@ async function boot() {
 application = boot()
 try {
   const { ctx } = await application
+  startupFiles.abort()
+  if (finishStartupFileCapture !== undefined) await finishStartupFileCapture()
   if (stopping !== undefined || input.closed) {
     await stop()
   } else {
@@ -155,6 +167,7 @@ try {
     send({ type: 'ready', url })
   }
 } catch (error) {
+  startupFiles.abort()
   // The parent displays its own localized failure; diagnostic payloads never contain configuration or credentials.
   send({ type: 'fatal', code: 'host_boot_failed' })
   const names = error instanceof Error ? [...new Set(error.message.match(/@deepseek-ai\/[a-z0-9-]+/g) ?? [])].slice(0, 5) : []
