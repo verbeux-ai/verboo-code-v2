@@ -129,7 +129,7 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
 
     if (config.desktop) {
       let cursorUnavailable = false
-      inner.tools.register(desktopComputerTool(inner, async (tool, args, signal) => {
+      inner.tools.register(desktopComputerTool(inner, async (tool, args, signal): Promise<unknown> => {
         const method = (async () => {
           signal.throwIfAborted()
           const activeDriver = await getDriver()
@@ -151,7 +151,7 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
         try {
           const result = await method
           signal.throwIfAborted()
-          return JSON.parse(result.rawJson) as unknown
+          return JSON.parse(result.rawJson)
         } finally {
           pending.delete(method)
         }
@@ -175,12 +175,12 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
         description: tool.description ?? '',
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
-        async call(args, execution) {
+        async call(args, execution): Promise<unknown> {
           const combined = AbortSignal.any([execution.signal, lifetime.signal])
           combined.throwIfAborted()
           const result = await activeDriver.callTool(tool.name, JSON.stringify(args), { signal: combined })
           combined.throwIfAborted()
-          return JSON.parse(result.rawJson) as unknown
+          return JSON.parse(result.rawJson)
         },
       })
       inner.tools.register(definition)

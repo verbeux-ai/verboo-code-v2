@@ -12,10 +12,10 @@ type SocketNotice =
 
 /** Serialized into a dedicated Worker. It has no imports or shared state. */
 function runSocketWorker() {
-  const scope = self as unknown as {
+  const scope: {
     onmessage: ((event: MessageEvent<SocketCommand>) => void) | null
     postMessage(notice: SocketNotice): void
-  }
+  } = self
   let socket: WebSocket | undefined
   scope.onmessage = ({ data }) => {
     switch (data.type) {

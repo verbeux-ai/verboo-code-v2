@@ -96,7 +96,7 @@ function harness() {
       useTabInfo: () => ({ tab: { id: tabId, signal: controller.signal, visible: true } }),
       inputActions: { insertText, captureInsertion: () => ({ start: 18, end: 18, draftRev: 1 }) },
       useStore, actions: instance.actions, retainTab: vi.fn(), t: makeTranslate(en),
-    } as unknown as PdfBodyProps
+    } as PdfBodyProps
     return <PdfBody {...props} filePath="report.pdf" loading={<LoadingIndicator label={en.loading} />} scrollportRef={scrollportRef}
       ZoomViewport={ZoomViewport} zoomSurfaceClass={zoomSurfaceClass} />
   }

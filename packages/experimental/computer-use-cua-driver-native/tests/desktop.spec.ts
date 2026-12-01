@@ -13,7 +13,7 @@ const list = (title = 'Draft') => ({ content: [], structuredContent: { windows: 
 it('requires approval and declines input without dispatching native input', async () => {
   const ctx = new Context()
   const request = vi.fn(async () => 'rejected')
-  ctx.provide('approval', { request } as unknown as Context['approval'])
+  ctx.provide('approval', { request })
   const call = vi.fn(async () => list())
   const tool = desktopComputerTool(ctx, call, signal)
   await expect(tool.execute(action, exec)).rejects.toThrow('declined')
@@ -35,7 +35,7 @@ it('refuses the Verboo Desktop process name on Windows before requesting approva
 
 it('rejects a changed approval target and sends input only to an exact, revalidated window', async () => {
   const ctx = new Context()
-  ctx.provide('approval', { request: async () => 'allowed-once' } as unknown as Context['approval'])
+  ctx.provide('approval', { request: async () => 'allowed-once' })
   const call = vi.fn().mockResolvedValueOnce(list()).mockResolvedValueOnce(list('Other document')).mockResolvedValue(list())
   const tool = desktopComputerTool(ctx, call, signal)
   await expect(tool.execute(action, exec)).rejects.toThrow('changed during approval')
@@ -46,28 +46,28 @@ it('rejects a changed approval target and sends input only to an exact, revalida
 
 it('does not capture a window if the conversation model cannot receive images', async () => {
   const ctx = new Context()
-  ctx.provide('llm', { resolveModelInfo: async () => ({ inputModalities: ['text'] }) } as unknown as Context['llm'])
+  ctx.provide('llm', { resolveModelInfo: async () => ({ inputModalities: ['text'] }) })
   const call = vi.fn(async () => list())
   const tool = desktopComputerTool(ctx, call, signal)
   const execution = {
     ...exec,
     agent: { session: { requestHeader: () => undefined }, options: { provider: 'fixture', model: 'text-only' } },
-  } as unknown as ToolRunContext
+  } as ToolRunContext
   await expect(tool.execute({ action: 'screenshot', pid: 9, window_id: 7 }, execution)).rejects.toThrow('model that accepts images')
   expect(call).not.toHaveBeenCalled()
 })
 
 it('reports a missing window capture when the driver returns only text', async () => {
   const ctx = new Context()
-  ctx.provide('llm', { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) } as unknown as Context['llm'])
-  ctx.provide('approval', { request: async () => 'allowed-once' } as unknown as Context['approval'])
+  ctx.provide('llm', { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) })
+  ctx.provide('approval', { request: async () => 'allowed-once' })
   const call = vi.fn().mockResolvedValueOnce(list()).mockResolvedValueOnce(list())
     .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Capture unavailable' }] })
   const tool = desktopComputerTool(ctx, call, signal, true)
   const execution = {
     ...exec,
     agent: { session: { requestHeader: () => undefined }, options: { provider: 'fixture', model: 'vision' } },
-  } as unknown as ToolRunContext
+  } as ToolRunContext
 
   await expect(tool.execute({ action: 'screenshot', pid: 9, window_id: 7 }, execution)).rejects.toThrow('did not return a window screenshot')
   expect(call).toHaveBeenLastCalledWith('get_window_state', expect.objectContaining({
@@ -84,7 +84,7 @@ it('drops a pending action if the conversation cancels while the approval is ope
       opened.resolve(undefined)
       return answer.promise
     },
-  } as unknown as Context['approval'])
+  })
   const call = vi.fn(async () => list())
   const tool = desktopComputerTool(ctx, call, signal)
   const controller = new AbortController()
@@ -99,7 +99,7 @@ it('drops a pending action if the conversation cancels while the approval is ope
 it('uses window-scoped accessibility input on Wayland and refuses raw input before approval', async () => {
   const ctx = new Context()
   const request = vi.fn(async () => 'allowed-once')
-  ctx.provide('approval', { request } as unknown as Context['approval'])
+  ctx.provide('approval', { request })
   const call = vi.fn(async () => list())
   const tool = desktopComputerTool(ctx, call, signal, true)
 
@@ -117,7 +117,7 @@ it('uses window-scoped accessibility input on Wayland and refuses raw input befo
 
 it('rejects a degraded Wayland tree as proof of a window state', async () => {
   const ctx = new Context()
-  ctx.provide('approval', { request: async () => 'allowed-once' } as unknown as Context['approval'])
+  ctx.provide('approval', { request: async () => 'allowed-once' })
   const call = vi.fn().mockResolvedValueOnce(list()).mockResolvedValueOnce(list())
     .mockResolvedValueOnce({ content: [{ type: 'text', text: 'Window' }], structuredContent: { degraded: true } })
   const tool = desktopComputerTool(ctx, call, signal, true)
