@@ -1048,16 +1048,17 @@ async function runQa() {
   if (!state.accounts.some(a => a.id === 'ca_work') || !state.accounts.some(a => a.id === 'ca_personal')) {
     throw new Error('Disconnecting one account changed another connection')
   }
-  await page.getByRole('button', { name: 'Meu plano', exact: true }).click()
+  const accountMenu = page.getByRole('button', { name: 'Conta Verboo', exact: true })
+  await accountMenu.click()
+  await page.getByRole('menuitem', { name: 'Meu plano', exact: true }).click()
   await page.locator('[data-verboo-page=plan]').waitFor()
   await page
     .getByRole('heading', { name: 'Verboo Pro', exact: true })
     .first()
     .waitFor()
-  await page
-    .getByRole('button', { name: 'Meu plano', exact: true })
-    .and(page.locator('[aria-current=page]'))
-    .waitFor()
+  await accountMenu.click()
+  await page.getByRole('menuitem', { name: 'Meu plano', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
   if (await page.getByText('Conexão removida.', { exact: true }).count()) throw new Error('Connection feedback survived page navigation')
   await capture('plan-light.png')
@@ -1099,7 +1100,6 @@ async function runQa() {
   await planTouch.detach()
   await page.setViewportSize({ width: 1366, height: 900 })
   const tabsBeforeBilling = context.pages().length
-  await planPage.getByRole('button', { name: 'Gerenciar assinatura: Verboo Pro', exact: true }).click()
   const changePlan = planPage.getByRole('button', { name: 'Trocar plano', exact: true })
   await changePlan.click()
   const management = page.getByRole('dialog', { name: 'Trocar plano' })
@@ -1113,7 +1113,8 @@ async function runQa() {
   await checkout.getByRole('button', { name: 'Confirmar compra com cartão', exact: true }).waitFor()
   if (context.pages().length !== tabsBeforeBilling) throw new Error('Billing review unexpectedly opened another tab')
   await capture('plan-inline-checkout.png')
-  await page.getByRole('button', { name: 'Preferências', exact: true }).click()
+  await accountMenu.click()
+  await page.getByRole('menuitem', { name: 'Preferências', exact: true }).click()
   await page.locator('[data-verboo-page=preferences]').waitFor()
   await capture('preferences-light.png')
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click()

@@ -118,12 +118,14 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   let page: Page
   let directory: string
   let failures = 0
-  async function navigate(name: RegExp) {
+  async function navigate(name: RegExp, accountMenu = false) {
     await page.setViewportSize({ width: 1280, height: 960 })
-    const open = page.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ }).first()
-    if (await open.isVisible()) await open.click()
-    const button = page.getByRole('button', { name }).first()
-    await button.click()
+    if (accountMenu) {
+      await page.getByRole('button', { name: /^(Verboo account|Conta Verboo)$/ }).click()
+      await page.getByRole('menuitem', { name }).click()
+    } else {
+      await page.getByRole('button', { name }).click()
+    }
   }
   async function showContent(width: number) {
     await page.setViewportSize({ width, height: 960 })
@@ -254,33 +256,27 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
 
   it('keeps stamina off plan, connection and preference pages across themes and viewport sizes', async () => {
     for (const locale of ['en', 'pt']) {
-      await navigate(/^(Preferences|Preferências)$/)
+      await navigate(/^(Preferences|Preferências)$/, true)
+      await page.getByRole('button', { name: /^(General|Geral)$/ }).click()
       await page.getByLabel(/^(Language|Idioma)$/).selectOption(locale)
-      await navigate(/^(My plan|Meu plano)$/)
+      await navigate(/^(My plan|Meu plano)$/, true)
       const region = page.locator('[data-verboo-page="plan"]')
       await region.waitFor()
       expect(await region.textContent()).not.toMatch(/Stamina|tok\/s/)
       expect(await page.locator('[data-verboo-stamina-liquid]:visible').count()).toBe(0)
       await compareOrRefreshGolden(join(EXPECTED, `plan-${locale}.expected.md`), await captureStableAria(page, '[data-verboo-page="plan"]', scaffold.workspaceCwd), MODE)
-      const detailsButton = locale === 'pt' ? 'Ver detalhes da assinatura: Unlimited' : 'View subscription details: Unlimited'
-      const disclosure = region.getByRole('button', { name: detailsButton })
-      const panelId = await disclosure.getAttribute('aria-controls')
-      const panel = region.locator(`[id="${panelId}"]`)
-      await disclosure.click()
       const details = region.getByRole('region', { name: 'Unlimited', exact: true })
       const readOnly = locale === 'pt'
         ? 'Esta assinatura não tem ações de cobrança disponíveis para sua conta.'
         : 'This subscription has no billing actions available for your account.'
       await details.getByText(readOnly, { exact: true }).waitFor()
-      expect(await details.getByRole('button', { name: locale === 'pt' ? 'Fechar' : 'Close', exact: true }).count()).toBe(0)
-      expect(await panel.evaluate(element => getComputedStyle(element).transitionProperty)).toContain('grid-template-rows')
-      await disclosure.click()
-      await details.waitFor({ state: 'hidden' })
-      expect(await disclosure.evaluate(element => element === document.activeElement)).toBe(true)
-      expect(await panel.getAttribute('inert')).toBe('')
-      await page.emulateMedia({ reducedMotion: 'reduce' })
-      expect(await panel.evaluate(element => getComputedStyle(element).transitionProperty)).toBe('none')
-      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      expect(await details.getByRole('heading', { name: 'Unlimited', level: 2 }).count()).toBe(1)
+      const select = details.getByRole('combobox')
+      await select.selectOption({ label: 'Testes' })
+      const alternate = region.getByRole('region', { name: 'Testes', exact: true })
+      await alternate.getByRole('heading', { name: 'Testes', level: 2 }).waitFor()
+      expect(await details.count()).toBe(0)
+      await alternate.getByRole('combobox').selectOption({ label: 'Unlimited' })
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme })
         for (const width of [1280, 390]) {
@@ -295,7 +291,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         }
       }
       for (const [name, id] of [[/^(Connections|Conexões)$/, 'connections'], [/^(Preferences|Preferências)$/, 'preferences']] as const) {
-        await navigate(name)
+        await navigate(name, id === 'preferences')
         await page.locator(`[data-verboo-page="${id}"]`).waitFor()
         expect(await page.locator('[data-verboo-stamina-liquid]:visible').count()).toBe(0)
         expect(await page.getByText('Stamina', { exact: true }).count()).toBe(0)
@@ -303,7 +299,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     }
   })
   it('surrounds Send with a purple ring while retaining the water inside', async () => {
-    await navigate(/^(Preferences|Preferências)$/)
+    await navigate(/^(Preferences|Preferências)$/, true)
     await page.getByLabel(/^(Language|Idioma)$/).selectOption('en')
     await openConversation()
     await chooseModel('Fixture model')
@@ -356,7 +352,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await primary.screenshot({ path: join(ARTIFACTS, `send-ring-${width}.png`), animations: 'disabled' })
       await page.locator('[data-composer-card]').screenshot({ path: join(ARTIFACTS, `composer-ring-${width}.png`), animations: 'disabled' })
     }
-    await navigate(/^(My plan|Meu plano)$/)
+    await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('shows empty and full liquid without preventing an otherwise valid send', async () => {
     await navigate(/^(Workspace|Área de trabalho)$/)
@@ -380,7 +376,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await page.emulateMedia({ reducedMotion: 'no-preference' })
     }
     await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
-    await navigate(/^(My plan|Meu plano)$/)
+    await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('preserves confirmed liquid during failure, automatically recovers, and hides an unselected account', async () => {
     await navigate(/^(Workspace|Área de trabalho)$/)
@@ -469,12 +465,12 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       expect(debugBox!.x + debugBox!.width).toBeLessThanOrEqual(390)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       await page.screenshot({ path: join(ARTIFACTS, 'debug-server-reading-compact.png'), animations: 'disabled' })
-      await navigate(/^(Preferences|Preferências)$/)
+      await navigate(/^(Preferences|Preferências)$/, true)
       const toggle = page.getByRole('checkbox', { name: 'Stamina (debug)' })
       await toggle.click()
       await expect.poll(() => toggle.isChecked(), { timeout: 5000 }).toBe(false)
       await page.reload({ waitUntil: 'load' })
-      await navigate(/^(Preferences|Preferências)$/)
+      await navigate(/^(Preferences|Preferências)$/, true)
       await expect.poll(() => toggle.isChecked(), { timeout: 5000 }).toBe(false)
       await toggle.click()
       await expect.poll(() => toggle.isChecked(), { timeout: 5000 }).toBe(true)

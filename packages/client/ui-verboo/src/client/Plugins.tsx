@@ -8,7 +8,7 @@ import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
-import { ConnectionsPage } from './Connections.tsx'
+import { ConnectionsPage, type McpCatalogPreset } from './Connections.tsx'
 import { Busy, Notice, PageHead } from './PageParts.tsx'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
@@ -18,6 +18,7 @@ export interface ConnectionsNavigation {
   tab: 'accounts' | 'plugins'
   projectId?: string
   importDraft?: PluginImportDraft
+  mcpPreset?: McpCatalogPreset
 }
 
 type PluginImportDraft = { kind: 'github' | 'npm'; value: string }
@@ -69,7 +70,16 @@ const errorLabels: Record<PluginErrorCode, Key> = {
 }
 
 const catalogDescriptions: Partial<Record<string, Key>> = {
+  'frontend-design': 'pluginsFrontendDesignDescription',
   superpowers: 'pluginsSuperpowersDescription',
+  'code-review': 'pluginsCodeReviewDescription',
+  context7: 'pluginsContext7Description',
+  'skill-creator': 'pluginsSkillCreatorDescription',
+  'code-simplifier': 'pluginsCodeSimplifierDescription',
+  playwright: 'pluginsPlaywrightDescription',
+  github: 'pluginsGitHubDescription',
+  vercel: 'pluginsVercelDescription',
+  'claude-md-management': 'pluginsClaudeMdDescription',
   'vercel-composition-patterns': 'pluginsVercelCompositionDescription',
   'vercel-web-guidelines': 'pluginsVercelWebDescription',
   'tanstack-router': 'pluginsTanStackDescription',
@@ -84,7 +94,7 @@ function ActionLabel({ pending, children }: { pending: boolean; children: ReactN
 }
 
 export function ConnectionsPanel(props: PanelProps) {
-  const { tab, projectId } = props.useConnectionsNavigation(value => value)
+  const { tab, projectId, mcpPreset } = props.useConnectionsNavigation(value => value)
   const { t } = props
   const selectedTab = useRef<HTMLButtonElement>(null)
   const restoreTabFocus = useRef(false)
@@ -111,12 +121,13 @@ export function ConnectionsPanel(props: PanelProps) {
     </nav>
   )
   return tab === 'accounts'
-    ? <ConnectionsPage {...props} sections={sections} />
+    ? <ConnectionsPage {...props} sections={sections} {...(mcpPreset === undefined ? {} : { mcpPreset })} />
     : <PluginsPage {...props} sections={sections} />
 }
 
 function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const { t, listPlugins, readPluginCatalog } = props
+  const locale = props.usePreferences(state => state.locale)
   const projects = props.usePluginWorkspaces(state => state.items)
   const preferredProject = props.useConnectionsNavigation(state => state.projectId)
   const initialDraft = props.useConnectionsNavigation(state => state.importDraft)
@@ -277,21 +288,36 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         setLoading(true)
         setRefresh(value => value + 1)
       }} />}
-      {installedMessage && <p className={styles.installedMessage} role="status">{t('pluginsInstalledNotice')}</p>}
+      {view === 'installed' && installedMessage && <p className={styles.installedMessage} role="status">{t('pluginsInstalledNotice')}</p>}
       {loading && <Busy label={t('loading')} />}
       {view === 'discover' && <div className={styles.rows}>
+        {catalog.some(entry => entry.installs !== undefined) && <p className={styles.rankSource}>{t('pluginsRankSource')}</p>}
         {catalog.map((entry) => {
           const pending = inspectionTarget !== null && inspectionTarget !== 'folder' && inspectionTarget.kind === 'catalog' && inspectionTarget.id === entry.id
           const description = catalogDescriptions[entry.id]
+          const mcp = entry.mcp
+          const metadata = [
+            entry.installs === undefined ? undefined : t('pluginsInstallCount', { count: Intl.NumberFormat(locale).format(entry.installs) }),
+            mcp === undefined ? undefined : 'MCP',
+            entry.adapted ? t('pluginsAdapted') : undefined,
+            entry.version,
+          ].filter(Boolean).join(' · ')
           return <article className={styles.row} key={entry.id}>
-            <span className={styles.mark}><Glyph name="sparkles" size={18} /></span>
+            <span className={styles.mark}><Glyph name={mcp ? 'blocks' : 'sparkles'} size={18} /></span>
             <div className={styles.rowCopy}>
               <h2>{entry.title}</h2>
-              <p>{description === undefined ? entry.version : `${t(description)} · ${entry.version}`}</p>
+              {description !== undefined && <p>{t(description)}</p>}
+              {metadata && <p className={styles.metadata}>{metadata}</p>}
             </div>
             <button type="button" className={css.secondary} disabled={busy} aria-busy={pending || undefined}
-              onClick={() => void start({ kind: 'catalog', id: entry.id })}>
-              <ActionLabel pending={pending}>{t('pluginsReview')}</ActionLabel>
+              onClick={() => {
+                if (mcp === undefined) void start({ kind: 'catalog', id: entry.id })
+                else props.showConnections({
+                  tab: 'accounts', mcpPreset: { name: entry.id, configuration: mcp },
+                  ...(preferredProject === undefined ? {} : { projectId: preferredProject }),
+                })
+              }}>
+              <ActionLabel pending={pending}>{t(mcp === undefined ? 'pluginsReview' : 'pluginsConfigureMcp')}</ActionLabel>
             </button>
           </article>
         })}

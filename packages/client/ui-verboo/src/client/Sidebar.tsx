@@ -38,11 +38,14 @@ export function AccountMenu({ name, wide, selected, go, t }: {
   t: SidebarProps['t']
 }) {
   const [open, setOpen] = useState(false)
+  const selectedItem = selected === panels.preferences ? 'preferences' : selected === panels.analytics ? 'analytics' :
+    selected === panels.plan ? 'plan' : undefined
   return <Menu
     open={open} onClose={() => { setOpen(false) }} side="top" portal align="start" autoFocus
     className={css.profileMenu} listClassName={css.profileMenuList}
+    selectedId={selectedItem}
     anchor={<Tooltip portal label={t('account')} disabled={wide}>
-      <button className={css.profileShortcut} data-active={selected === panels.preferences || selected === panels.analytics}
+      <button className={css.profileShortcut} data-active={selectedItem !== undefined}
         aria-label={t('account')} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
         <span className={css.avatar}>{name?.slice(0, 1).toLocaleUpperCase() ?? <Glyph name="circle-user-round" size={18} />}</span>
         {wide && <><span className={css.profileName}>{name ?? t('account')}</span><Glyph name="settings-2" size={17} /></>}
@@ -51,8 +54,9 @@ export function AccountMenu({ name, wide, selected, go, t }: {
     items={[
       { id: 'preferences', label: t('preferences'), icon: <Glyph name="settings-2" size={16} /> },
       { id: 'analytics', label: t('analytics'), icon: <Glyph name="chart-no-axes-combined" size={16} /> },
+      { id: 'plan', label: t('plan'), icon: <Glyph name="credit-card" size={16} /> },
     ]}
-    onSelect={(id) => { setOpen(false); if (id === 'preferences' || id === 'analytics') go(panels[id]) }}
+    onSelect={(id) => { setOpen(false); if (id === 'preferences' || id === 'analytics' || id === 'plan') go(panels[id]) }}
   />
 }
 
@@ -355,13 +359,6 @@ export function Sidebar(props: SidebarProps) {
     props.selectPanel(id)
     closeDrawer()
   }
-  const active = state.plans?.subscriptions.find(
-    s => s.status === 'active' || s.status === 'trialing',
-  )
-  const planLabel =
-    state.plans === null
-      ? t(state.plansFailed ? 'planUnavailable' : 'loading')
-      : (active?.name ?? t('noPlan'))
   const needle = query.trim().toLocaleLowerCase()
   const rows = (ids: readonly SessionId[]) =>
     sidebarConversationRows(ids, sessions, workspaces, current, archived)
@@ -568,26 +565,6 @@ export function Sidebar(props: SidebarProps) {
       <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate} retry={props.retryDesktopUpdate} />
       <footer className={css.sidebarFoot}>
         {props.renderSlot('sidebar.footer.row', { wide })}
-        <Tooltip portal label={t('plan')} disabled={wide}>
-          <button
-            className={css.planShortcut}
-            data-active={selected === panels.plan}
-            onClick={() =>{  go(panels.plan) }}
-            aria-label={t('plan')}
-            aria-current={selected === panels.plan ? 'page' : undefined}
-          >
-            <Glyph name="credit-card" />
-            {wide && (
-              <>
-                <span>
-                  <span className={css.planLabel}>{t('plan')}</span>
-                  <span className={css.planName}>{planLabel}</span>
-                </span>
-                <Glyph name="arrow-up-right" size={15} />
-              </>
-            )}
-          </button>
-        </Tooltip>
         <AccountMenu name={state.profile?.name} wide={wide} selected={selected} go={go} t={t} />
       </footer>
     </div>

@@ -228,6 +228,8 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
       await dialog.getByRole('button', { name: 'Instalar plugin' }).click()
       await plugins.getByText('Plugin instalado.', { exact: true }).waitFor()
       await plugins.getByRole('heading', { name: 'example-plugin' }).waitFor()
+      await plugins.getByRole('button', { name: 'Descobrir', exact: true }).click()
+      expect(await plugins.getByText('Plugin instalado.', { exact: true }).count()).toBe(0)
       await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
       await pageRegion().getByRole('button', { name: /Adicionar servidor MCP/ }).waitFor()
     } finally {
@@ -242,16 +244,25 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     await pageRegion().getByRole('button', { name: 'Plugins', exact: true }).click()
     const plugins = page.locator('[data-verboo-connections-section="plugins"]')
     const cards = plugins.locator('article')
-    await expect.poll(() => cards.count()).toBe(5)
+    await expect.poll(() => cards.count()).toBe(14)
+    expect((await cards.getByRole('heading').allTextContents()).slice(0, 10)).toEqual([
+      'Frontend Design', 'Superpowers', 'Code Review', 'Context7', 'Skill Creator',
+      'Code Simplifier', 'Playwright', 'GitHub', 'Vercel', 'Claude MD Management',
+    ])
     const superpowers = cards.filter({ has: page.getByRole('heading', { name: 'Superpowers', exact: true }) })
     const slidev = cards.filter({ has: page.getByRole('heading', { name: 'Slidev', exact: true }) })
     const review = superpowers.getByRole('button', { name: 'Ver detalhes' })
     const before = await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])
     const inspection = Promise.withResolvers<undefined>()
+    const finished = Promise.withResolvers<undefined>()
+    let intercepted = false
     const endpoint = '**/api/verboo/inspectPlugin'
     await page.route(endpoint, async (route) => {
-      await inspection.promise
-      await route.abort()
+      intercepted = true
+      try {
+        await inspection.promise
+        await route.abort()
+      } finally { finished.resolve(undefined) }
     })
     try {
       await review.click()
@@ -260,6 +271,7 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
       expect(await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])).toEqual(before)
     } finally {
       inspection.resolve(undefined)
+      if (intercepted) await finished.promise
       await page.unroute(endpoint)
       await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
     }

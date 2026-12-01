@@ -1,16 +1,13 @@
 - main:
   - heading "Planos e assinatura" [level=1]
   - button "Atualizar"
-  - region "Minha assinatura":
-    - heading "Minha assinatura" [level=2]
-    - article:
-      - heading "Unlimited" [level=3]
-      - text: Ativo
-      - 'button "Ver detalhes da assinatura: Unlimited"': Ver detalhes
-    - article:
-      - heading "Testes" [level=3]
-      - text: Ativo
-      - 'button "Ver detalhes da assinatura: Testes"': Ver detalhes
+  - region "Unlimited":
+    - heading "Unlimited" [level=2]
+    - text: Ativo
+    - combobox "Minha assinatura":
+      - option "Unlimited" [selected]
+      - option "Testes"
+    - paragraph: Esta assinatura não tem ações de cobrança disponíveis para sua conta.
   - region "Conheça os planos":
     - heading "Conheça os planos" [level=2]
     - paragraph: Nenhum plano disponível no momento.

@@ -5,6 +5,7 @@
  *
  * @module
  */
+import type { PluginCatalogMcp } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
 import { useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -231,6 +232,25 @@ interface McpDraft {
   env: DraftSetting[]
   enabled: boolean
   editing: boolean
+}
+
+export interface McpCatalogPreset {
+  name: string
+  configuration: PluginCatalogMcp
+}
+
+function catalogMcpDraft({ name, configuration }: McpCatalogPreset): McpDraft {
+  return {
+    name,
+    transport: configuration.transport,
+    auth: configuration.transport === 'streamable-http' && configuration.header ? 'headers' : 'none',
+    url: configuration.transport === 'streamable-http' ? configuration.url : '',
+    headers: configuration.transport === 'streamable-http' && configuration.header
+      ? [{ id: 'catalog-header', key: configuration.header, value: '', stored: false }] : [],
+    command: configuration.transport === 'stdio' ? configuration.command : '',
+    args: configuration.transport === 'stdio' ? configuration.args.join(' ') : '',
+    env: [], enabled: true, editing: false,
+  }
 }
 
 /** Field-level validation result; each entry is a locale key, never copy. */
@@ -464,7 +484,7 @@ function SettingRows({
  * @param props - product snapshot hook, commands, and the locale seat.
  * @returns the page, its confirmation dialogs, and its transient failure toast.
  */
-export function ConnectionsPage(props: PageProps & { sections?: ReactNode }) {
+export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPreset?: McpCatalogPreset }) {
   const externalStatus = props.useExternalStatus(state => state)
   const state = props.useProduct(s => s)
   const [query, setQuery] = useState('')
@@ -475,7 +495,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode }) {
   const [label, setLabel] = useState('')
   const [authorizing, setAuthorizing] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [draft, setDraft] = useState<McpDraft | null>(null)
+  const [draft, setDraft] = useState<McpDraft | null>(() => props.mcpPreset ? catalogMcpDraft(props.mcpPreset) : null)
   const [revealed, setRevealed] = useState<Record<string, boolean>>({})
   const [removing, setRemoving] = useState<CustomMcpServerView | null>(null)
   const [removingBusy, setRemovingBusy] = useState(false)

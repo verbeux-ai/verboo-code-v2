@@ -22,6 +22,14 @@ it.each([true, false])('opens account navigation from the sidebar, wide=%s', (wi
   expect(go).toHaveBeenLastCalledWith('verboo.preferences')
 })
 
+it('opens My plan from the account menu', () => {
+  const go = vi.fn()
+  render(<AccountMenu name="Savas" wide selected={null} go={go} t={t} />)
+  fireEvent.click(screen.getByRole('button', { name: pt.account }))
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.plan }))
+  expect(go).toHaveBeenCalledWith('verboo.plan')
+})
+
 it('dismisses the account menu with Escape', () => {
   const go = vi.fn()
   render(<AccountMenu name="Savas" wide selected={null} go={go} t={t} />)

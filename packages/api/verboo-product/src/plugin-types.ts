@@ -8,11 +8,18 @@ export type PluginSource =
 /** The same source can be installed independently in each project and the profile. */
 export type PluginScope = { kind: 'profile' } | { kind: 'project'; workspaceId: string }
 
+export type PluginCatalogMcp =
+  | { transport: 'streamable-http'; url: string; header?: string }
+  | { transport: 'stdio'; command: string; args: string[] }
+
 export interface PluginCatalogEntry {
   id: string
   title: string
   url: string
-  version: string
+  version?: string
+  installs?: number
+  adapted?: boolean
+  mcp?: PluginCatalogMcp
 }
 
 export interface PluginSkill {

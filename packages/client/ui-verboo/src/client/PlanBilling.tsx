@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { BillingSubscriptionId, Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, ProductProps } from './contracts.ts'
@@ -415,19 +415,19 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
  * @param props - selected subscription, current billing state, and account-bound actions.
  * @returns the selected subscription panel and its active dialog.
  */
-export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean }) {
-  const { subscription, state, locale, t, expanded } = props
+export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean; inline?: boolean; selector?: ReactNode }) {
+  const { subscription, state, locale, t, expanded, inline } = props
   const id = subscription.id as BillingSubscriptionId
   const allowed = subscription.permissions
   const heading = useRef<HTMLHeadingElement>(null)
   const [selectedAction, setAction] = useState<ManagementAction | null>(null)
   const wasExpanded = useRef(false)
   useEffect(() => {
-    if (expanded && !wasExpanded.current && !state.reviewingChange && state.changeOffer === null && state.lifecycle === null) {
+    if (!inline && expanded && !wasExpanded.current && !state.reviewingChange && state.changeOffer === null && state.lifecycle === null) {
       heading.current?.focus()
     }
     wasExpanded.current = expanded
-  }, [expanded, state.reviewingChange, state.changeOffer, state.lifecycle])
+  }, [inline, expanded, state.reviewingChange, state.changeOffer, state.lifecycle])
   useLayoutEffect(() => { if (!expanded) setAction(null) }, [expanded])
   const candidatePlans = props.catalog.filter(plan =>
     plan.id !== subscription.planId || plan.interval !== subscription.billing?.interval)
@@ -454,6 +454,7 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
   const showsActions = canOpenChange || canCancel || canReactivate || canUpdateCard || allowed?.invoices
   const openAction = (next: ManagementAction) => {
     if (state.busy) return
+    if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
     setAction(next)
     props.reviewSubscriptionAction(next === 'cancel' || next === 'reactivate' ? next : null)
     if (next === 'invoices') props.loadBillingInvoices(id)
@@ -466,11 +467,28 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
     props.reviewSubscriptionAction(null)
     setAction(null)
   }
-  return <section className={styles.billingPanel} aria-label={subscription.name} aria-busy={state.busy}>
+  return <section className={styles.billingPanel} data-inline={inline || undefined} aria-label={subscription.name} aria-busy={state.busy}>
     <div className={styles.billingPanelHeader}>
-      <h3 tabIndex={-1} ref={heading}>{subscription.name}</h3>
+      {inline ? <>
+        <span className={styles.planIcon}><Glyph name={subscription.billing ? 'credit-card' : 'layers'} size={20} /></span>
+        <div>
+          <h2 ref={heading} tabIndex={-1}>{subscription.name}</h2>
+          <span className={styles.status} data-tone={subscription.status === 'active' ? 'positive' :
+            ['past_due', 'unpaid', 'incomplete'].includes(subscription.status) ? 'attention' : 'neutral'}>
+            <span aria-hidden="true" />{props.statusLabel}
+          </span>
+        </div>
+        {props.selector}
+      </> : <h3 tabIndex={-1} ref={heading}>{subscription.name}</h3>}
     </div>
-    {!showsActions && <>
+    {inline && (subscription.billing || accessUntil) && <dl className={styles.subscriptionFacts}>
+      {subscription.billing && <div><dt>{t('billingCurrentPrice')}</dt>
+        <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
+          <span>{t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</span></dd>
+      </div>}
+      {accessUntil && <div><dt>{t(periodLabel)}</dt><dd><time dateTime={accessUntil}>{day(accessUntil, locale)}</time></dd></div>}
+    </dl>}
+    {!inline && !showsActions && <>
       <dl className={styles.billingFacts}>
         <dt>{t('status')}</dt><dd>{props.statusLabel}</dd>
         {accessUntil && <><dt>{t(periodLabel)}</dt><dd>{day(accessUntil, locale)}</dd></>}
@@ -481,12 +499,16 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
       </dl>
       {!pendingCancellation && !lifecyclePending && state.change === null && <p>{t('billingNoActions')}</p>}
     </>}
+    {inline && !showsActions && !pendingCancellation && !lifecyclePending && state.change === null && <p>{t('billingNoActions')}</p>}
     {action === null && <>
       <LifecycleResult {...props} />
       <ChangeResult state={state} locale={locale} t={t} />
       <CardResult state={state} t={t} />
       {(pendingCancellation || lifecyclePending) && <div className={styles.billingActions}>
-        <Button variant="outline" disabled={state.busy} onClick={props.refreshBilling}>{t('refresh')}</Button>
+        <Button variant="outline" disabled={state.busy} onClick={() => {
+          if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
+          else props.refreshBilling()
+        }}>{t('refresh')}</Button>
       </div>}
     </>}
     {showsActions && <div className={styles.billingActions}>

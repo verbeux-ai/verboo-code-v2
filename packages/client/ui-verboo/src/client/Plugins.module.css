@@ -50,3 +50,15 @@
   .sections button,.filters button,.toolbar > button,.sources > button,.linkForm > button,.linkForm input,.row > button { min-height:44px; }
   .linkForm input { font-size:16px; }
 }
+
+.rankSource {
+  margin: 0 0 2px;
+  color: var(--verboo-muted);
+  font-size: 12px;
+}
+
+.rowCopy .metadata {
+  margin-top: 3px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}

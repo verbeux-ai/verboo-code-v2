@@ -30,18 +30,69 @@ interface PinnedGitHubSource {
 
 type CatalogSource = PluginCatalogEntry & (
   | ({ kind: 'github' } & PinnedGitHubSource)
-  | { kind: 'npm'; packageName: string }
+  | { kind: 'npm'; packageName: string; version: string }
+  | { kind: 'adapted'; version: string; instructions: string }
+  | { kind: 'mcp'; mcp: NonNullable<PluginCatalogEntry['mcp']> }
 )
 
 const vercelSkillsCommit = '5a37a6329fbad3666c3207392a6a7c0110e92efb'
 const vercelSkillsUrl = `https://github.com/vercel-labs/agent-skills/tree/${vercelSkillsCommit}/skills`
 
-/** Catalog entries resolve immutable Git commits or exact versions from the npm registry. */
+const anthropicRepository = 'https://github.com/anthropics/claude-plugins-official'
+const frontendDesignCommit = '30202c767cfaf325212b3921ab484f83adaec850'
+const skillCreatorCommit = '2a40fd2e7c52207aa903bd33fc4c65716126966e'
+const claudeMdCommit = 'aecd4c852f10b466245f18383fa6aad8c0b10d57'
+const vercelCommit = '50af4780eed8b2f69bc2290d20c670744f1e739c'
+const externalCommit = '22d3def39e4a6ad96d4fffff7fce5fb28c8d6215'
+
+// Unique installs from Anthropic's official marketplace, snapshot of 2026-11-27.
 const catalog: readonly CatalogSource[] = [
   {
-    kind: 'github', id: 'superpowers', title: 'Superpowers', version: 'v7.0.2',
+    kind: 'github', id: 'frontend-design', title: 'Frontend Design', version: '1.1.1', installs: 1_303_185,
+    url: `${anthropicRepository}/tree/${frontendDesignCommit}/plugins/frontend-design`, commit: frontendDesignCommit,
+  },
+  {
+    kind: 'github', id: 'superpowers', title: 'Superpowers', version: 'v7.0.2', installs: 1_155_811,
     url: 'https://github.com/obra/superpowers', commit: '22f0b463e7a5e579904dd6211a520321035526f7',
     skills: ['writing-plans', 'systematic-debugging', 'test-driven-development'],
+  },
+  {
+    kind: 'adapted', id: 'code-review', title: 'Code Review', version: '1.0.0', installs: 481_779,
+    url: `${anthropicRepository}/tree/9780cf407f5593727b668bae95a0c4ae2e0de1ae/plugins/code-review`,
+    instructions: 'Review the supplied diff or the current local changes. Read the surrounding code, relevant tests and repository guidance. Report only findings with a concrete failure path, ordered by severity with file and line, impact and a suggested correction. If there are no findings, say so and state verification gaps. Keep the review read-only and return it in chat.',
+  },
+  {
+    kind: 'mcp', id: 'context7', title: 'Context7', installs: 444_092,
+    url: `${anthropicRepository}/tree/${externalCommit}/external_plugins/context7`,
+    mcp: { transport: 'streamable-http', url: 'https://mcp.context7.com/mcp' },
+  },
+  {
+    kind: 'github', id: 'skill-creator', title: 'Skill Creator', version: skillCreatorCommit.slice(0, 7), installs: 432_496,
+    url: `${anthropicRepository}/tree/${skillCreatorCommit}/plugins/skill-creator`, commit: skillCreatorCommit,
+  },
+  {
+    kind: 'adapted', id: 'code-simplifier', title: 'Code Simplifier', version: '1.0.0', installs: 373_394,
+    url: `${anthropicRepository}/tree/${claudeMdCommit}/plugins/code-simplifier`,
+    instructions: 'Simplify the requested code or the relevant recent changes. Preserve public interfaces, output, error handling and side effects. Follow repository conventions, prefer clear control flow, and keep edits within the requested scope. Exercise the affected behavior with existing focused checks and report the changes and verification. For a review-only request, propose the refactor in chat.',
+  },
+  {
+    kind: 'mcp', id: 'playwright', title: 'Playwright', version: '0.0.86', installs: 365_574,
+    url: `${anthropicRepository}/tree/${externalCommit}/external_plugins/playwright`,
+    mcp: { transport: 'stdio', command: 'npx', args: ['--yes', '--prefer-offline', '--package', '@playwright/mcp@0.0.86', 'playwright-mcp', '--headless'] },
+  },
+  {
+    kind: 'mcp', id: 'github', title: 'GitHub', installs: 347_133,
+    url: `${anthropicRepository}/tree/${externalCommit}/external_plugins/github`,
+    mcp: { transport: 'streamable-http', url: 'https://api.githubcopilot.com/mcp/', header: 'Authorization' },
+  },
+  {
+    kind: 'github', id: 'vercel', title: 'Vercel', version: '0.56.0', installs: 326_165,
+    url: 'https://github.com/vercel/vercel-plugin', commit: vercelCommit,
+    skills: ['deployments-cicd', 'routing-middleware', 'vercel-functions'],
+  },
+  {
+    kind: 'github', id: 'claude-md-management', title: 'Claude MD Management', version: '1.0.0', installs: 316_066,
+    url: `${anthropicRepository}/tree/${claudeMdCommit}/plugins/claude-md-management`, commit: claudeMdCommit,
   },
   {
     kind: 'github', id: 'vercel-composition-patterns', title: 'Vercel Composition Patterns',
@@ -61,7 +112,13 @@ const catalog: readonly CatalogSource[] = [
   },
 ]
 
-export const pluginCatalog: readonly PluginCatalogEntry[] = catalog.map(({ id, title, version, url }) => ({ id, title, version, url }))
+export const pluginCatalog: readonly PluginCatalogEntry[] = catalog.map(entry => ({
+  id: entry.id, title: entry.title, url: entry.url,
+  ...(entry.version === undefined ? {} : { version: entry.version }),
+  ...(entry.installs === undefined ? {} : { installs: entry.installs }),
+  ...(entry.kind === 'adapted' ? { adapted: true } : {}),
+  ...(entry.kind === 'mcp' ? { mcp: entry.mcp } : {}),
+}))
 
 export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode) {
@@ -378,15 +435,31 @@ export async function inspectPlugin(input: PluginSource, signal: AbortSignal): P
   if (input.kind === 'catalog') {
     const entry = catalog.find(candidate => candidate.id === input.id)
     if (entry === undefined) throw new PluginError('invalid-source')
+    if (entry.kind === 'mcp') throw new PluginError('no-skills')
     if (entry.kind === 'github') from = await githubSource(entry.url, signal, entry)
-    else {
+    else if (entry.kind === 'adapted') {
+      const document = Buffer.from(`---
+name: ${entry.id}
+description: ${entry.title} workflow adapted for Verboo Code.
+---
+
+${entry.instructions}
+`)
+      from = {
+        title: entry.title, source: entry.url, key: `catalog:${entry.id}`, version: entry.version,
+        files: [{ path: 'SKILL.md', size: document.byteLength, read: () => Promise.resolve(document) }],
+      }
+    } else {
       from = await npmSource(`${entry.packageName}@${entry.version}`, signal)
       if (from.version !== entry.version) throw new PluginError('source-unavailable')
     }
   } else if (input.kind === 'npm') from = await npmSource(input.spec, signal)
   else if (input.kind === 'github') from = await githubSource(input.url, signal)
   else from = await folderSource(input.path, signal)
-  const definitions = from.files.filter(file => skillRoot(file.path) !== undefined)
+  const definitions = from.files.filter((file) => {
+    const root = skillRoot(file.path)
+    return root !== undefined && (from.selectedSkills === undefined || from.selectedSkills.some(name => root === `skills/${name}`))
+  })
   limited(definitions.length, MAX_SKILLS)
   const skills: PluginSnapshot['skills'] = []
   const files = new Map<string, Buffer>()
@@ -409,7 +482,6 @@ export async function inspectPlugin(input: PluginSource, signal: AbortSignal): P
   }
   for (const file of definitions.sort((left, right) => left.path.localeCompare(right.path))) {
     const root = skillRoot(file.path) ?? ''
-    if (from.selectedSkills && !from.selectedSkills.some(name => root === `skills/${name}`)) continue
     const raw = await read(file)
     let parsed
     try {

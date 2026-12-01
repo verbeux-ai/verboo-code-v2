@@ -2,6 +2,7 @@
 /** The review tab type: its addresses, its store, the row pairing of the split view, and the states its body draws. */
 import { renderFileActions } from './file-actions.tsx'
 import { useSyncExternalStore } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -20,7 +21,7 @@ import { PresentedOpenController } from '../src/client/present-open.ts'
 import {
   ReviewTab, type ReviewInjected, type ReviewTabProps,
 } from '../src/client/ReviewTab.tsx'
-import { hunkRows, MAX_RENDERED_LINES, renderedHunks, splitRows } from '../src/client/FileDiff.tsx'
+import { FileDiff, hunkRows, MAX_RENDERED_LINES, renderedHunks, splitRows } from '../src/client/FileDiff.tsx'
 import { changesReviewDefinition } from '../src/client/review-definition.ts'
 import { createReviewStore } from '../src/client/review-store.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -133,6 +134,17 @@ describe('hunk rows', () => {
     expect(two.hunks).toHaveLength(1)
     expect(two.truncated).toBe(true)
   })
+})
+
+it('renders the line cap and localized truncation notice for a large comparison', () => {
+  const lines = Array.from({ length: MAX_RENDERED_LINES + 1 }, (_, index) => `+line ${index}`)
+  const markup = renderToStaticMarkup(<FileDiff
+    state={{ ...text, path: 'notes.txt', hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: lines.length, lines }] }}
+    split={true} wrap={false} retry={() => {}} t={makeTranslate(zh)}
+  />)
+  expect(markup).toContain('data-review-view="unified"')
+  expect(markup.match(/data-diff-line="add"/g)).toHaveLength(MAX_RENDERED_LINES)
+  expect(markup).toMatch(new RegExp(`<p[^>]* data-diff-truncated="true">只显示前 ${MAX_RENDERED_LINES} 行</p>`))
 })
 
 describe('ReviewTab', () => {
@@ -383,13 +395,11 @@ describe('ReviewTab', () => {
     expect(view.getByText(zh['diff.deleted'])).toBeTruthy()
     act(() => { diffs.state.set({ [url]: { ...text, hunks: [] } }) })
     expect(view.getByText(zh['diff.unchanged'])).toBeTruthy()
-    const long = Array.from({ length: MAX_RENDERED_LINES + 1 }, (_, at) => `+line ${at}`)
     act(() => {
-      diffs.state.set({ [url]: { ...text, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: long.length, lines: long }] } })
+      diffs.state.set({ [url]: { ...text, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ['+added'] }] } })
     })
     expect(view.container.querySelector('[data-review-view]')?.getAttribute('data-review-view')).toBe('unified')
-    expect(view.container.querySelectorAll('[data-diff-line]')).toHaveLength(MAX_RENDERED_LINES)
-    expect(view.container.querySelector('[data-diff-truncated]')?.textContent).toBe(`只显示前 ${MAX_RENDERED_LINES} 行`)
+    expect(view.container.querySelectorAll('[data-diff-line]')).toHaveLength(1)
   })
 
   it('falls back to the first file for an index the summary does not list, and forgets its state with the tab', () => {

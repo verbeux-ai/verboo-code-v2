@@ -258,6 +258,7 @@
 }
 
 .interval {
+  box-sizing: border-box;
   min-width: 168px;
   min-height: 36px;
 }
@@ -421,7 +422,7 @@
 
 .history > button:focus-visible,
 .billingPanelHeader h3:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--verboo-accent));
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 3px;
 }
 
@@ -430,6 +431,42 @@
   min-width: 0;
   gap: 14px;
   padding: 18px;
+  border-top: 1px solid var(--verboo-border);
+}
+
+.billingPanel[data-inline] {
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid var(--verboo-border);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--verboo-surface);
+}
+
+.billingPanel[data-inline] .billingPanelHeader {
+  flex-wrap: wrap;
+}
+
+.page .billingPanel[data-inline] h2 {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.subscriptionSelect {
+  margin-inline-start: auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid var(--verboo-border);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--verboo-bg);
+  color: var(--verboo-ink);
+  font: inherit;
+}
+
+.billingPanel[data-inline] .billingActions {
+  padding-top: 14px;
   border-top: 1px solid var(--verboo-border);
 }
 
@@ -617,11 +654,12 @@
 }
 
 @media (pointer: coarse) {
-  .action, .subscriptionAction, .choose, .refresh, .interval,
+  .action, .subscriptionAction, .choose, .refresh, .subscriptionSelect,
   .billingActions > button, .billingChoices > button, .billingInvoices button {
     min-height: 44px;
   }
   .refresh { min-width: 44px; }
+  .interval > [role="tab"] { height: 36px; }
 }
 
 .cardName {

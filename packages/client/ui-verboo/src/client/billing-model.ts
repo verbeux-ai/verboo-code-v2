@@ -72,7 +72,8 @@ export interface BillingState {
   notice: Key | null
 }
 
-const initial: BillingState = {
+/** Resting billing presentation for an account or an unselected subscription. */
+export const initialBillingState: BillingState = {
   selectedPlan: null, recommendation: null, offer: null, purchase: null, selectedSubscription: null,
   changeOffer: null, change: null, invoices: null, lifecycle: null, cancellation: null, busy: false, notice: null,
 }
@@ -86,7 +87,7 @@ function intervalFor(plan: Plan): BillingInterval {
 /** Coordinate one account's billing presentation and fence all late replies. */
 export class BillingModel {
   /** Observable presentation for the authenticated Plans page. */
-  readonly state = createSnapshotStore(initial)
+  readonly state = createSnapshotStore(initialBillingState)
   private owner: string | null = null
   private revision: string | null = null
   private generation = 0
@@ -119,7 +120,7 @@ export class BillingModel {
     this.generation++
     this.owner = owner
     this.revision = revision
-    this.state.set(initial)
+    this.state.set(initialBillingState)
   }
 
   /** Pause the current polling read without losing the last server state. */

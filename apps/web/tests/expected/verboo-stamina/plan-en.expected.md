@@ -1,16 +1,13 @@
 - main:
   - heading "Plans & subscription" [level=1]
   - button "Refresh"
-  - region "My subscription":
-    - heading "My subscription" [level=2]
-    - article:
-      - heading "Unlimited" [level=3]
-      - text: Active
-      - 'button "View subscription details: Unlimited"': View details
-    - article:
-      - heading "Testes" [level=3]
-      - text: Active
-      - 'button "View subscription details: Testes"': View details
+  - region "Unlimited":
+    - heading "Unlimited" [level=2]
+    - text: Active
+    - combobox "My subscription":
+      - option "Unlimited" [selected]
+      - option "Testes"
+    - paragraph: This subscription has no billing actions available for your account.
   - region "Explore plans":
     - heading "Explore plans" [level=2]
     - paragraph: No plans are available right now.
