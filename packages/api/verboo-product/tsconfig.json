@@ -8,6 +8,10 @@
     "src"
   ],
   "references": [
+    { "path": "../../boot/app-boot" },
+    { "path": "../../skill/skill" },
+    { "path": "../../skill/skill-filesystem" },
+    { "path": "../../workspace/workspace" },
     {
       "path": "../../../vendor/cosmokit"
     },

@@ -14,6 +14,9 @@ import {
   observe,
 } from '@deepseek-ai/dsh-verboo-account'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import { VerbooSkillPlugins } from './skill-plugins.ts'
+import { pluginCatalog } from './plugin-sources.ts'
+import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
 import type { AgentBilling } from './agent-billing.ts'
@@ -341,6 +344,7 @@ export class VerbooProduct extends TypertRemoteService {
   /** Deadline for one provider tool search, which answers past the general ceiling. */
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
+  private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooProduct', { namespace: 'verboo' })
     this.deployment = deploymentOf(config)
@@ -359,6 +363,43 @@ export class VerbooProduct extends TypertRemoteService {
         return session.sessionId
       },
     )
+    ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
+      const plugins = new VerbooSkillPlugins(scope)
+      this.plugins = plugins
+      scope.effect(() => () => {
+        if (this.plugins === plugins) delete this.plugins
+      }, 'Verboo skill plugin storage')
+    })
+  }
+
+  /** Read the curated catalog for this product release. */
+  @Remote
+  pluginCatalog(): PluginCatalogEntry[] {
+    return [...pluginCatalog]
+  }
+
+  /** List the installed skill bundles in the current desktop profile. */
+  @Remote
+  listPlugins(): Promise<PluginResult<InstalledPlugin[]>> {
+    return this.plugins?.list() ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /** Resolve and stage the exact files shown in the installation preview. */
+  @Remote
+  inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginResult<PluginPreview>> {
+    return this.plugins?.preview(input, signal) ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /** Commit the preview to one project or the entire local profile. */
+  @Remote
+  installPlugin(token: string, scope: PluginScope): Promise<PluginResult<InstalledPlugin>> {
+    return this.plugins?.install(token, scope) ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /** Remove the selected installation and withdraw its skills. */
+  @Remote
+  removePlugin(id: string): Promise<PluginResult<boolean>> {
+    return this.plugins?.remove(id) ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
   private async request<T = unknown>(
     path: string,

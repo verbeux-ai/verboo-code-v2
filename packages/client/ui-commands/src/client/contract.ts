@@ -81,11 +81,14 @@ export interface PopupSelectSpec {
  */
 export interface ActionSpec {
   readonly kind: 'action'
+  /** Opt in to handling these arguments on Enter. Other argued lines remain ordinary messages. */
+  readonly acceptsArguments?: (args: string) => boolean
   /**
    * Run the action for one session.
    * @param session - the ClientSessionContext captured at invocation.
+   * @param args - the accepted arguments for an explicit Enter invocation.
    */
-  run(session: ClientSessionContext): void
+  run(session: ClientSessionContext, args?: string): void
 }
 
 /** The UI behavior of a contribution or decoration. */

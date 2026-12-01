@@ -65,7 +65,7 @@ import { BillingToolRow, billingToolNames } from './BillingToolRow.tsx'
 import type { BillingInjected } from './contracts.ts'
 import type { Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
-import { ConnectionsPage } from './Connections.tsx'
+import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type PluginsInjected } from './Plugins.tsx'
 import { installPanes } from './panes/install.ts'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
@@ -731,17 +731,18 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       unsubscribePreferences(); unsubscribeStatus(); unsubscribeModel()
     }
   }, 'Verboo: preference analytics')
-  const addProject = async (): Promise<void> => {
-    const consent = captureProductConsent()
-    observeFeature('project_add', 'started', consent)
+  const pickDirectory = () => {
     const picker = globalThis as typeof globalThis & {
       __DSH_DIRECTORY_PICKER__?: { pick(): Promise<string | null> }
     }
+    return picker.__DSH_DIRECTORY_PICKER__?.pick() ?? ctx.uiWorkspace.pickDirectory()
+  }
+  const addProject = async (): Promise<void> => {
+    const consent = captureProductConsent()
+    observeFeature('project_add', 'started', consent)
     let created = false
     try {
-      const path = picker.__DSH_DIRECTORY_PICKER__
-        ? await picker.__DSH_DIRECTORY_PICKER__.pick()
-        : await ctx.uiWorkspace.pickDirectory()
+      const path = await pickDirectory()
       if (path === null) {
         observeFeature('project_add', 'cancelled', consent)
         return
@@ -1248,6 +1249,57 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       SubscriptionUsage,
     ),
   )
+  const connectionsNavigation = createSnapshotStore<ConnectionsNavigation>({ tab: 'accounts' })
+  const showConnections = (target: ConnectionsNavigation) => {
+    connectionsNavigation.set(target)
+    ctx.layout.selectPanel('verboo.connections' as MainPanelId)
+  }
+  const pluginsFace: PluginsInjected = {
+    hooks: { connectionsNavigation, pluginWorkspaces: ctx.workspaces.list },
+    showConnections,
+    pickPluginFolder: pickDirectory,
+    readPluginCatalog: async () => {
+      const r = await ctx.remote.verboo.pluginCatalog()
+      if (!r.ok) throw r.error
+      return r.value
+    },
+    listPlugins: async () => {
+      const r = await ctx.remote.verboo.listPlugins()
+      return r.ok ? r.value : { ok: false, code: 'storage-error' }
+    },
+    inspectPlugin: async (source, signal) => {
+      const r = await ctx.remote.verboo.inspectPlugin(source, signal)
+      return r.ok ? r.value : { ok: false, code: 'source-unavailable' }
+    },
+    installPlugin: async (token, scope) => {
+      const r = await ctx.remote.verboo.installPlugin(token, scope)
+      return r.ok ? r.value : { ok: false, code: 'storage-error' }
+    },
+    removePlugin: async id => {
+      const r = await ctx.remote.verboo.removePlugin(id)
+      return r.ok ? r.value : { ok: false, code: 'storage-error' }
+    },
+  }
+  const t = ctx.locale.bind('verboo')
+  ctx.effect(() => ctx.commandUi.register({
+    name: 'plugin',
+    label: () => t('plugins'),
+    description: () => t('pluginsCommandDescription'),
+    available: () => true,
+    ui: {
+      kind: 'action',
+      acceptsArguments: args => pluginImportDraft(args) !== undefined,
+      run: ({ sessionId }, args) => {
+        const projectId = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))?.workspaceId
+        const importDraft = args === undefined ? undefined : pluginImportDraft(args)
+        showConnections({
+          tab: 'plugins',
+          ...(projectId === undefined ? {} : { projectId }),
+          ...(importDraft === undefined ? {} : { importDraft }),
+        })
+      },
+    },
+  }), 'Verboo: /plugin')
   ctx.slots.inject('main', function* () {
     const analyticsFace = (): ProductInjected & AnalyticsActions => ({
       ...face(),
@@ -1274,9 +1326,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         name: 'main',
         key: 'verboo.connections',
         locale: 'verboo',
-        inject: face,
+        inject: () => {
+          const base = face()
+          return { ...base, ...pluginsFace, hooks: { ...base.hooks, ...pluginsFace.hooks } }
+        },
       },
-      ConnectionsPage,
+      ConnectionsPanel,
     )
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.plan', locale: 'verboo',

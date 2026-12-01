@@ -814,32 +814,38 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
   if (raw === undefined) {
     return undefined
   }
+  const skill = parseSkillDocument(raw.content, reason => ctx.logger.warn(`skill file ${path} ignored: ${reason}`))
+  return skill === undefined ? undefined : { ...skill, path: raw.path }
+}
+
+/** Parse a local or imported SKILL.md using the same invocation metadata rules. */
+export function parseSkillDocument(raw: string, warn: (reason: string) => void = () => {}): Omit<ParsedSkill, 'path'> | undefined {
   let parsed
   try {
-    parsed = parseFrontmatter(raw.content)
+    parsed = parseFrontmatter(raw)
   } catch (error) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid YAML frontmatter: ${errorMessage(error)}`)
+    warn(`invalid YAML frontmatter: ${errorMessage(error)}`)
     return undefined
   }
   if (!parsed) {
-    ctx.logger.warn(`skill file ${path} ignored: missing YAML frontmatter`)
+    warn('missing YAML frontmatter')
     return undefined
   }
   const name = stringField(parsed.data, 'name')
   const description = stringField(parsed.data, 'description')
   if (name === undefined || description === undefined) {
-    ctx.logger.warn(`skill file ${path} ignored: frontmatter requires name and description`)
+    warn('frontmatter requires name and description')
     return undefined
   }
   if (!isSkillName(name)) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid skill name "${name}"`)
+    warn(`invalid skill name "${name}"`)
     return undefined
   }
   let invocation
   try {
     invocation = parseInvocationPolicy(parsed.data)
   } catch (error) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid invocation frontmatter: ${errorMessage(error)}`)
+    warn(`invalid invocation frontmatter: ${errorMessage(error)}`)
     return undefined
   }
   return {
@@ -848,7 +854,6 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
     ...optionalString(parsed.data, 'whenToUse'),
     invocation,
     ...optionalMetadata(parsed.data),
-    path: raw.path,
     content: parsed.body.trim(),
   }
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 /**
  * Connections page: owned service accounts, user-defined MCP servers, and the
  * service catalog. Every section reports its own live state; destructive
@@ -464,7 +465,7 @@ function SettingRows({
  * @param props - product snapshot hook, commands, and the locale seat.
  * @returns the page, its confirmation dialogs, and its transient failure toast.
  */
-export function ConnectionsPage(props: PageProps & Pick<PageProps, 'openOpenAiDialog'>) {
+export function ConnectionsPage(props: PageProps & { sections?: ReactNode }) {
   const externalStatus = props.useExternalStatus(state => state)
   const state = props.useProduct(s => s)
   const [query, setQuery] = useState('')
@@ -735,6 +736,7 @@ export function ConnectionsPage(props: PageProps & Pick<PageProps, 'openOpenAiDi
           {t('mcpAdd')}
         </button>}
       />
+      {props.sections}
       {state.connectionsFailed && (
         <ReadFailure kind="connections" reason={state.connectionsFailureReason} hasPrevious={data !== null && data.available}
           retry={props.loadConnections} signIn={props.start} t={t} />

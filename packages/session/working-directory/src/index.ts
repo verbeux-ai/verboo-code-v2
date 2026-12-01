@@ -206,7 +206,7 @@ export class WorkingDirectoryService extends Service {
    * @param agent - Agent whose Session project is requested.
    * @returns the project directory, or undefined when no registry is mounted.
    */
-  private projectOf(agent: Agent): string | undefined {
+  projectOf(agent: Agent): string | undefined {
     return this.ctx.get('workspaceRegistry')?.projectPathOf(agent.session.id)
   }
 

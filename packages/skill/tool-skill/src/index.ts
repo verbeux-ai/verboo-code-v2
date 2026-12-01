@@ -187,7 +187,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     const names = invokedSkillNames(messages)
     if (names.length === 0) return decision
     signal.throwIfAborted()
-    const lookup = { cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }
+    const lookup = {
+      cwd: await ctx.workingDirectory.ensure(agent, signal),
+      projectPath: ctx.workingDirectory.projectOf(agent),
+      signal,
+      scope: agent,
+    }
     const injections: UserMessage[] = []
     for (const name of names) {
       const skill = await ctx.skills.get(name, lookup)
