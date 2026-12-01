@@ -196,6 +196,8 @@ Full definitions are not cached by the registry. Each `get()` calls the winning 
 interface SkillLookupOptions {
   /** Workspace selector for the current lookup. */
   readonly cwd?: string | undefined
+  /** Durable project directory, independent of the Agent's current working directory. */
+  readonly projectPath?: string | undefined
   /** Abort discovery or loading work for the current caller. */
   readonly signal?: AbortSignal | undefined
 }

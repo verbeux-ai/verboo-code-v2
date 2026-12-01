@@ -14,6 +14,9 @@ import {
   observe,
 } from '@deepseek-ai/dsh-verboo-account'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import { VerbooSkillPlugins } from './skill-plugins.ts'
+import { pluginCatalog } from './plugin-sources.ts'
+import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
 import type { AgentBilling } from './agent-billing.ts'
@@ -341,6 +344,7 @@ export class VerbooProduct extends TypertRemoteService {
   /** Deadline for one provider tool search, which answers past the general ceiling. */
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
+  private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooProduct', { namespace: 'verboo' })
     this.deployment = deploymentOf(config)
@@ -359,6 +363,63 @@ export class VerbooProduct extends TypertRemoteService {
         return session.sessionId
       },
     )
+    ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
+      const plugins = new VerbooSkillPlugins(scope)
+      this.plugins = plugins
+      scope.effect(() => () => {
+        if (this.plugins === plugins) delete this.plugins
+      }, 'Verboo skill plugin storage')
+    })
+  }
+
+  /**
+   * Read the curated catalog for this product release.
+   * @returns The catalog entries available for discovery.
+   */
+  @Remote
+  pluginCatalog(): PluginCatalogEntry[] {
+    return [...pluginCatalog]
+  }
+
+  /**
+   * List the installed skill bundles in the current desktop profile.
+   * @returns The installations or a storage failure.
+   */
+  @Remote
+  listPlugins(): Promise<PluginResult<InstalledPlugin[]>> {
+    return this.plugins?.list() ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /**
+   * Resolve and stage the exact files shown in the installation preview.
+   * @param input - The catalog entry, GitHub repository, local folder, or npm package.
+   * @param signal - Cancellation for source inspection.
+   * @returns The preview and its installation token, or the source failure.
+   */
+  @Remote
+  inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginResult<PluginPreview>> {
+    return this.plugins?.preview(input, signal) ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /**
+   * Commit the preview to one project or the entire local profile.
+   * @param token - The token from a successful inspection.
+   * @param scope - The project or profile that can use the skills.
+   * @returns The installed plugin or the installation failure.
+   */
+  @Remote
+  installPlugin(token: string, scope: PluginScope): Promise<PluginResult<InstalledPlugin>> {
+    return this.plugins?.install(token, scope) ?? Promise.resolve({ ok: false, code: 'storage-error' })
+  }
+
+  /**
+   * Remove the selected installation and withdraw its skills.
+   * @param id - The identifier of the installed plugin.
+   * @returns Whether an installation was removed, or the removal failure.
+   */
+  @Remote
+  removePlugin(id: string): Promise<PluginResult<boolean>> {
+    return this.plugins?.remove(id) ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
   private async request<T = unknown>(
     path: string,
@@ -567,13 +628,20 @@ export class VerbooProduct extends TypertRemoteService {
     return this.result(() => this.readPlans())
   }
 
-  /** Read the current account's editable settings without exposing credentials. */
+  /**
+   * Read the current account's editable settings without exposing credentials.
+   * @returns The editable settings or the product error.
+   */
   @Remote
   getProfileSettings(): Promise<Result<ProfileSettings>> {
     return this.result(async () => profileSettings.parse(await this.request('/api/me')).data)
   }
 
-  /** Apply one explicit profile change for the active account. */
+  /**
+   * Apply one explicit profile change for the active account.
+   * @param input - The account ID and profile fields to change.
+   * @returns The updated settings or the product error.
+   */
   @Remote
   updateProfileSettings(input: { owner: string; name?: string; publicProfile?: boolean }): Promise<Result<ProfileSettings>> {
     return this.result(async () => {
@@ -589,7 +657,11 @@ export class VerbooProduct extends TypertRemoteService {
     })
   }
 
-  /** Change or set a password without recording its value or mistaking an incorrect password for an expired grant. */
+  /**
+   * Change or set a password without recording its value or mistaking an incorrect password for an expired grant.
+   * @param input - The account ID, password to set and current password if required.
+   * @returns Whether the update succeeded and why it failed otherwise.
+   */
   @Remote
   async updateAccountPassword(input: { owner: string; currentPassword?: string; newPassword: string }): Promise<PasswordResult> {
     try {
@@ -610,7 +682,11 @@ export class VerbooProduct extends TypertRemoteService {
     }
   }
 
-  /** Revoke every server session for the currently displayed account. */
+  /**
+   * Revoke every server session for the currently displayed account.
+   * @param owner - The account ID whose sessions should be revoked.
+   * @returns A null success value or a product error.
+   */
   @Remote
   signOutAll(owner: string): Promise<Result<null>> {
     return this.result(async () => {

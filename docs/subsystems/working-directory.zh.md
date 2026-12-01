@@ -58,6 +58,16 @@ ensure(agent: Agent, signal?: AbortSignal): Promise<string>
  * @throws when the requested path is not an existing directory.
  */
 set(agent: Agent, path: string, signal?: AbortSignal): Promise<string>
+
+/**
+ * The durable project directory of one Session, when the deployment mounts
+ * the Workspace registry. The registry resolves an explicit project
+ * assignment first and the immutable header cwd second, so a conversation
+ * moved to another project works in its destination.
+ * @param agent - Agent whose Session project is requested.
+ * @returns the project directory, or undefined when no registry is mounted.
+ */
+projectOf(agent: Agent): string | undefined
 ```
 
 Types: [Agent](core.zh.md) · [Session](session.zh.md)

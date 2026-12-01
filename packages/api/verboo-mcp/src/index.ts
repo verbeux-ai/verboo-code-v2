@@ -55,7 +55,7 @@ export const Config = Schema.object({
   /** Budget for one tool call on a user-defined server. */
   toolCallTimeoutMs: Schema.number().min(1000).max(600000).default(60000),
   /** Budget for one "test connection" probe, including tool listing. */
-  probeTimeoutMs: Schema.number().min(1000).max(60000).default(15000),
+  probeTimeoutMs: Schema.number().min(1000).max(60000),
   /** Most tool names one probe reports back. */
   probeMaxToolNames: Schema.number().min(1).max(512).default(120),
   /** Highest number of definitions one account may store. */
@@ -126,7 +126,8 @@ export default class VerbooMcpServers extends TypertRemoteService {
   /** Schema for {@link Config}; a service class reads its configuration from here. */
   static Config = Config
 
-  private readonly budgets: Required<Config>
+  private readonly budgets: Required<Omit<Config, 'probeTimeoutMs'>>
+  private readonly probeTimeoutMs: number | undefined
   /** Disposer per mounted definition, keyed by server name. */
   private readonly mounted = new Map<string, () => void>()
   /** Serialized reconciliation, so two writes never mount the same server twice. */
@@ -141,13 +142,12 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooMcp', { namespace: 'verbooMcp' })
-    // The Loader applies Config before construction, so every budget is
-    // defined here; the defaults cover a hand-constructed service.
-    /* v8 ignore next 7 -- the schema supplies each field before this runs */
+    this.probeTimeoutMs = config.probeTimeoutMs
+    // The schema supplies these defaults for the Loader.
+    /* v8 ignore next 6 -- defaults cover a hand-constructed service */
     this.budgets = {
       startupTimeoutMs: config.startupTimeoutMs ?? 30000,
       toolCallTimeoutMs: config.toolCallTimeoutMs ?? 60000,
-      probeTimeoutMs: config.probeTimeoutMs ?? 15000,
       probeMaxToolNames: config.probeMaxToolNames ?? 120,
       maxServers: config.maxServers ?? 24,
     }
@@ -572,7 +572,8 @@ export default class VerbooMcpServers extends TypertRemoteService {
     return this.read(async () => {
       const definition = normalizeDefinition(input)
       const probe = await probeServer(this.ctx, await this.probeConfig(definition), {
-        timeoutMs: this.budgets.probeTimeoutMs,
+        // Protocol negotiation can launch an npm-based stdio server twice.
+        timeoutMs: this.probeTimeoutMs ?? (definition.transport === 'stdio' ? 30000 : 15000),
         maxToolNames: this.budgets.probeMaxToolNames,
         signal,
       })

@@ -79,7 +79,7 @@ describe('subscription comparison', () => {
   it('keeps management and acquisition addressed to the selected server plan', () => {
     const { props } = fixture()
     render(<PlanPage {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Gerenciar assinatura: Pro' }))
+    fireEvent.click(screen.getByRole('button', { name: pt.billingChangePlan }))
     expect(props.manageSubscription).toHaveBeenLastCalledWith(subscription())
     fireEvent.click(screen.getByRole('button', { name: 'Escolher plano: Max' }))
     expect(props.choosePurchase).toHaveBeenLastCalledWith(max)
@@ -121,11 +121,14 @@ describe('subscription comparison', () => {
     expect(history.hasAttribute('inert')).toBe(true)
     expect(history.textContent).toContain('Old')
     expect(history.textContent).not.toContain('Próxima renovação')
-    const owned = screen.getByRole('region', { name: 'Minha assinatura' })
-    expect(within(owned).getByText('Pagamento pendente')).toBeTruthy()
-    expect(within(owned).getByText('Pagamento necessário')).toBeTruthy()
-    expect(within(owned).getByText('Verificar assinatura')).toBeTruthy()
-    expect(within(owned).queryByText('Old')).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Pro' })).getByText('Pagamento pendente')).toBeTruthy()
+    for (const [name, status] of [['Unpaid', 'Pagamento necessário'], ['Unknown', 'Verificar assinatura']] as const) {
+      const entry = state.plans!.subscriptions.find(row => row.name === name)!
+      fireEvent.change(screen.getByRole('combobox', { name: pt.yourSubscriptions }), { target: { value: entry.id } })
+      expect(props.manageSubscription).toHaveBeenLastCalledWith(entry)
+      expect(within(screen.getByRole('region', { name })).getByText(status)).toBeTruthy()
+      expect(screen.queryByRole('region', { name: 'Pro' })).toBeNull()
+    }
   })
 
   it('keeps historical invoice controls with the ended subscription that opened them', () => {
@@ -148,7 +151,7 @@ describe('subscription comparison', () => {
     fireEvent.click(within(details).getByRole('button', { name: pt.billingInvoices }))
     expect(props.loadBillingInvoices).toHaveBeenCalledWith(ended.id)
     expect(within(screen.getByRole('dialog', { name: pt.billingInvoices })).getByText(ended.name)).toBeTruthy()
-    expect(within(screen.getByRole('region', { name: 'Minha assinatura' })).queryByRole('region', { name: 'Old' })).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Pro' })).queryByRole('region', { name: 'Old' })).toBeNull()
   })
 
   it('retries a failed invoice refresh while keeping the last loaded invoices visible', () => {
@@ -310,30 +313,17 @@ describe('subscription comparison', () => {
   })
 
   it('shows the plan details when billing actions are unavailable', () => {
-    const { props, state, billingState } = fixture()
+    const { props, state } = fixture()
     const access = { ...subscription('active', 'Ultra'), canUpgrade: false, billing: null }
     state.plans!.subscriptions = [access]
-    const view = render(<PlanPage {...props} />)
-    const disclosure = screen.getByRole('button', { name: 'Ver detalhes da assinatura: Ultra' })
-    fireEvent.click(disclosure)
-    expect(props.manageSubscription).toHaveBeenCalledWith(access)
-
-    billingState.selectedSubscription = access.id
-    view.rerender(<PlanPage {...props} />)
+    render(<PlanPage {...props} />)
     const details = within(screen.getByRole('region', { name: 'Ultra' }))
+    expect(details.getByRole('heading', { name: 'Ultra', level: 2 })).toBeTruthy()
     expect(details.getByText('Ativo')).toBeTruthy()
     expect(details.getByText(pt.billingPeriodEnd)).toBeTruthy()
     expect(details.getByText(pt.billingNoActions)).toBeTruthy()
     expect(details.queryByRole('button', { name: pt.billingCancelSubscription })).toBeNull()
-    expect(details.queryByRole('button', { name: pt.close })).toBeNull()
-    fireEvent.click(disclosure)
-    expect(props.manageSubscription).toHaveBeenLastCalledWith(null)
-    expect(document.activeElement).toBe(disclosure)
-    billingState.selectedSubscription = null
-    view.rerender(<PlanPage {...props} />)
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false')
-    expect(document.getElementById(disclosure.getAttribute('aria-controls')!)?.hasAttribute('inert')).toBe(true)
-    expect(screen.queryByRole('region', { name: 'Ultra' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: pt.yourSubscriptions })).toBeNull()
   })
 
   it('shows invoices and cancellation access only for the selected subscription', () => {

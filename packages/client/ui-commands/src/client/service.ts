@@ -334,9 +334,9 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
 
   /**
    * Decision table, enter column. Strong-waits the session's catalog (a
-   * warmup failure rejects — never a silent downgrade). Contributions and
-   * bare host commands act on the bare token only; leadingInput claims
-   * args-tolerant.
+   * warmup failure rejects — never a silent downgrade). Bare commands and
+   * popup contributions act on the token alone. Client actions can opt in
+   * to arguments, and leadingInput claims are argument-tolerant.
    *
    * Envelope policy: an enter submission carrying attachments resolves only
    * through a command declaring attachment acceptance. Every other submitting
@@ -366,9 +366,12 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     }
     const contribution = this.live.contributions.get(typedName)
     if (contribution !== undefined && contribution.available(session)) {
-      if (!bare) return undefined
+      const args = bare ? undefined : trimmed.slice(ws).trimStart()
+      if (args !== undefined && (contribution.ui.kind !== 'action' || contribution.ui.acceptsArguments?.(args) !== true)) {
+        return undefined
+      }
       if (envelope.attachments > 0 && contribution.ui.kind !== 'action') refuseAttachments()
-      this.invoke(typedName, contribution.ui, session, { via: 'enter', token })
+      this.invoke(typedName, contribution.ui, session, { via: 'enter', token: trimmed }, args)
       return 'handled'
     }
     await this.directory.ensureReady(session.sessionId, signal)
@@ -406,10 +409,12 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
     ui: CommandContribution['ui'],
     session: ClientSessionContext,
     segment: TokenSegment,
+    args?: string,
   ): void {
     if (ui.kind === 'action') {
       this.consumeVia(session.sessionId, segment)
-      ui.run(session)
+      if (args === undefined) ui.run(session)
+      else ui.run(session, args)
       return
     }
     const actx = this.scopeFor(session.sessionId)

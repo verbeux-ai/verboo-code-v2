@@ -10,12 +10,47 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { launchWebScaffold, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 
 const ACCOUNT_A = '00000000-0000-4000-8000-000000000002'
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const MODE = webSnapshotMode()
 const ARTIFACTS = process.env.CONNECTIONS_QA_DIR ?? join(tmpdir(), 'verboo-connections-qa')
+const LIVE_PLUGIN_SOURCES = process.env.VERBOO_PLUGIN_LIVE_SOURCES === '1'
+const PLUGIN_TEST_PROVIDER = 'verboo-plugin-proof'
+const PLUGIN_TEST_MODEL = 'plugin-proof'
+const AUTHOR_SKILL = 'nota-de-release-clara'
+const GITHUB_SKILL = 'vercel-composition-patterns'
+const NPM_SKILL = 'react-router'
+const GITHUB_PLUGIN = 'https://github.com/vercel-labs/agent-skills/tree/5a37a6329fbad3666c3207392a6a7c0110e92efb/skills/composition-patterns'
+const NPM_PLUGIN = '@tanstack/react-router@1.170.46'
+
+class PluginProofAdapter extends LlmAdapter {
+  readonly checks: { name: string; body?: string }[] = []
+
+  override async listModels(provider: string) {
+    return [{ provider, id: PLUGIN_TEST_MODEL, name: 'Plugin proof fixture' }]
+  }
+
+  override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    const invocation = options.messages.findLastIndex(message => message.content.some(block =>
+      block.type === 'text' && /^\/[a-z-]+ validar plugin/.test(block.text),
+    ))
+    const question = options.messages[invocation]?.content.find(block => block.type === 'text' && block.text.startsWith('/'))
+    const name = question?.type === 'text' ? /^\/([a-z-]+)/.exec(question.text)?.[1] : undefined
+    if (name === undefined) throw new Error('Plugin QA request did not reach the configured model')
+    const body = options.messages.slice(invocation).flatMap(message => message.content)
+      .find(block => block.type === 'text' && block.text.includes(`<skill_content name="${name}">`))
+    const content = body?.type === 'text' ? body.text : undefined
+    this.checks.push({ name, ...(content === undefined ? {} : { body: content }) })
+    const reply = content === undefined ? `Skill indisponível (${name}).` : `Skill aplicada (${name}).`
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text: reply }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
 
 const TOOLKITS: ReadonlyArray<readonly [string, string]> = [
   ['github', 'GitHub'], ['gitlab', 'GitLab'], ['linear', 'Linear'], ['jira', 'Jira'],
@@ -96,6 +131,7 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
   let browser: Browser
   let page: Page
   let directory: string
+  const pluginModel = new PluginProofAdapter()
 
   const pageRegion = () => page.locator('[data-verboo-page="connections"]')
   const mcpSection = () => pageRegion().locator('[data-verboo-mcp]')
@@ -127,8 +163,8 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     allowLoopbackHttp: true
 - id: agent-default-model
   config:
-    provider: deepseek-official
-    model: deepseek-v4-flash
+    provider: ${LIVE_PLUGIN_SOURCES ? PLUGIN_TEST_PROVIDER : 'deepseek-official'}
+    model: ${LIVE_PLUGIN_SOURCES ? PLUGIN_TEST_MODEL : 'deepseek-v4-flash'}
 - insert:
     - id: connections-fixture-account
       name: ${JSON.stringify(fileURLToPath(new URL('./fixtures/verboo-stamina/account.mjs', import.meta.url)))}
@@ -149,10 +185,11 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
       ],
       extraInstallAnchors: [join(ROOT, 'packages/bundle/verboo-app/package.json')],
     })
+    if (LIVE_PLUGIN_SOURCES) scaffold.ctx.llm.registerAdapter([PLUGIN_TEST_PROVIDER], pluginModel)
     browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {})
     page = await browser.newPage({ viewport: { width: 1280, height: 1000 }, locale: 'pt-BR' })
     page.setDefaultTimeout(15000)
-    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load', timeout: 45000 })
     await page.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
     await page.getByRole('button', { name: /Conexões/ }).first().click()
     await pageRegion().waitFor()
@@ -165,6 +202,175 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     await platform?.close()
     if (directory) await rm(directory, { recursive: true, force: true })
   })
+
+  it('opens Plugins directly from /plugin and installs a local skill for the profile', async () => {
+    const skillFolder = join(directory, 'example-plugin')
+    const projectFolder = join(directory, 'example-project')
+    await Promise.all([mkdir(skillFolder), mkdir(projectFolder)])
+    await writeFile(join(skillFolder, 'SKILL.md'), '---\nname: example-plugin\ndescription: Fixture skill\n---\n\nFixture body.\n')
+    await page.evaluate((folders) => {
+      const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: { pick(): Promise<string | null> } }
+      fixture.__DSH_DIRECTORY_PICKER__ = { pick: async () => folders.shift() ?? null }
+    }, [projectFolder, skillFolder])
+    try {
+      await page.getByRole('button', { name: 'Adicionar projeto', exact: true }).click()
+      const input = page.locator('[data-composer-input]').first()
+      await input.fill('/plugin')
+      await input.press('Enter')
+      const plugins = page.locator('[data-verboo-connections-section="plugins"]')
+      await plugins.waitFor()
+      await plugins.getByRole('heading', { name: 'Superpowers' }).waitFor()
+      await plugins.getByRole('button', { name: 'Importar plugin' }).click()
+      await plugins.getByRole('button', { name: 'Pasta local' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Instalar plugin' })
+      await dialog.getByText('/example-plugin', { exact: true }).waitFor()
+      await dialog.getByRole('radio', { name: 'Perfil' }).check()
+      await dialog.getByRole('button', { name: 'Instalar plugin' }).click()
+      await plugins.getByText('Plugin instalado.', { exact: true }).waitFor()
+      await plugins.getByRole('heading', { name: 'example-plugin' }).waitFor()
+      await plugins.getByRole('button', { name: 'Descobrir', exact: true }).click()
+      expect(await plugins.getByText('Plugin instalado.', { exact: true }).count()).toBe(0)
+      await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
+      await pageRegion().getByRole('button', { name: /Adicionar servidor MCP/ }).waitFor()
+    } finally {
+      await page.evaluate(() => {
+        const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: unknown }
+        delete fixture.__DSH_DIRECTORY_PICKER__
+      })
+    }
+  })
+
+  it('keeps Discover cards in place while reviewing a catalog plugin', async () => {
+    await pageRegion().getByRole('button', { name: 'Plugins', exact: true }).click()
+    const plugins = page.locator('[data-verboo-connections-section="plugins"]')
+    const cards = plugins.locator('article')
+    await expect.poll(() => cards.count()).toBe(14)
+    expect((await cards.getByRole('heading').allTextContents()).slice(0, 10)).toEqual([
+      'Frontend Design', 'Superpowers', 'Code Review', 'Context7', 'Skill Creator',
+      'Code Simplifier', 'Playwright', 'GitHub', 'Vercel', 'Claude MD Management',
+    ])
+    const superpowers = cards.filter({ has: page.getByRole('heading', { name: 'Superpowers', exact: true }) })
+    const slidev = cards.filter({ has: page.getByRole('heading', { name: 'Slidev', exact: true }) })
+    const review = superpowers.getByRole('button', { name: 'Ver detalhes' })
+    const before = await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])
+    const inspection = Promise.withResolvers<undefined>()
+    const finished = Promise.withResolvers<undefined>()
+    let intercepted = false
+    const endpoint = '**/api/verboo/inspectPlugin'
+    await page.route(endpoint, async (route) => {
+      intercepted = true
+      try {
+        await inspection.promise
+        await route.abort()
+      } finally { finished.resolve(undefined) }
+    })
+    try {
+      await review.click()
+      await expect.poll(() => review.getAttribute('aria-busy')).toBe('true')
+      expect(await slidev.getByRole('button', { name: 'Ver detalhes' }).getAttribute('aria-busy')).toBeNull()
+      expect(await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])).toEqual(before)
+    } finally {
+      inspection.resolve(undefined)
+      if (intercepted) await finished.promise
+      await page.unroute(endpoint)
+      await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
+    }
+  })
+
+  it.skipIf(!LIVE_PLUGIN_SOURCES)('installs, invokes and manages three different plugins from the folder, slash and npm flows', async () => {
+    const project = join(directory, 'plugins-project')
+    await mkdir(project)
+    const authorFolder = fileURLToPath(new URL('./fixtures/verboo-plugins/nota-de-release-clara/', import.meta.url))
+    await page.evaluate((folders) => {
+      const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: { pick(): Promise<string | null> } }
+      fixture.__DSH_DIRECTORY_PICKER__ = { pick: async () => folders.shift() ?? null }
+    }, [project, authorFolder])
+    const plugins = page.locator('[data-verboo-connections-section="plugins"]')
+    const installDialog = page.getByRole('dialog', { name: 'Instalar plugin' })
+    const input = page.locator('[data-composer-input]').first()
+    const type = async (line: string) => {
+      await input.fill(line)
+      await input.press('Enter')
+    }
+    const openPlugins = async () => {
+      await page.getByRole('button', { name: 'Conexões', exact: true }).click()
+      if (!await plugins.isVisible()) await pageRegion().getByRole('button', { name: 'Plugins', exact: true }).click()
+      await plugins.waitFor()
+    }
+    const openChat = async () => {
+      await page.getByRole('button', { name: 'Área de trabalho', exact: true }).click()
+      await input.waitFor()
+    }
+    const installedCard = (name: string) => plugins.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) })
+    const install = async (skill: string, name: string, target: 'Projeto' | 'Perfil') => {
+      await installDialog.getByText('/' + skill, { exact: true }).waitFor({ timeout: 50000 })
+      await installDialog.getByRole('radio', { name: target, exact: true }).check()
+      await installDialog.getByRole('button', { name: 'Instalar plugin' }).click()
+      await installedCard(name).waitFor()
+      await installedCard(name).getByText(target === 'Projeto' ? 'Projeto · plugins-project' : 'Perfil', { exact: true }).waitFor()
+    }
+    const invoke = async (name: string, expected: string | undefined) => {
+      await openChat()
+      const before = pluginModel.checks.length
+      const turn = scaffold.whenTurnSettled()
+      void turn.catch(() => {})
+      await type(`/${name} validar plugin`)
+      await turn
+      await page.getByText(expected === undefined ? `Skill indisponível (${name}).` : `Skill aplicada (${name}).`, { exact: true }).waitFor()
+      expect(pluginModel.checks).toHaveLength(before + 1)
+      const call = pluginModel.checks.at(-1)
+      expect(call?.name).toBe(name)
+      if (expected === undefined) expect(call).not.toHaveProperty('body')
+      else expect(call?.body).toContain(expected)
+    }
+    try {
+      await page.getByRole('button', { name: 'Adicionar projeto', exact: true }).click()
+      await input.waitFor()
+      await openPlugins()
+      await plugins.getByRole('button', { name: 'Importar plugin' }).click()
+      await plugins.getByRole('button', { name: 'Pasta local' }).click()
+      // A prior scenario may have left another project in the same fixture.
+      await installDialog.getByText('/' + AUTHOR_SKILL, { exact: true }).waitFor()
+      await installDialog.getByRole('radio', { name: 'Projeto' }).check()
+      await installDialog.getByRole('combobox', { name: 'Projeto' }).selectOption({ label: 'plugins-project' })
+      await install(AUTHOR_SKILL, AUTHOR_SKILL, 'Projeto')
+      await invoke(AUTHOR_SKILL, 'Mudança confirmada')
+
+      await type(`/plugin install ${GITHUB_PLUGIN}`)
+      await expect.poll(() => plugins.getByRole('textbox', { name: 'Link do GitHub' }).inputValue()).toBe(GITHUB_PLUGIN)
+      await plugins.getByRole('button', { name: 'Ver detalhes', exact: true }).first().click()
+      await install(GITHUB_SKILL, 'composition-patterns', 'Perfil')
+      await invoke(GITHUB_SKILL, 'compound components')
+
+      await openPlugins()
+      await plugins.getByRole('button', { name: 'Importar plugin' }).click()
+      await plugins.getByRole('button', { name: 'Pacote npm' }).click()
+      await plugins.getByRole('textbox', { name: 'Pacote npm' }).fill(NPM_PLUGIN)
+      await plugins.getByRole('button', { name: 'Ver detalhes', exact: true }).first().click()
+      await install(NPM_SKILL, '@tanstack/react-router', 'Perfil')
+      await installedCard('@tanstack/react-router').getByText('npm:@tanstack/react-router · 1.170.46', { exact: true }).waitFor()
+      await invoke(NPM_SKILL, 'RouterProvider')
+
+      await page.reload({ waitUntil: 'load' })
+      await openPlugins()
+      await plugins.getByRole('button', { name: 'Instalados' }).click()
+      for (const title of [AUTHOR_SKILL, 'composition-patterns', '@tanstack/react-router']) {
+        const card = installedCard(title)
+        await card.getByRole('button', { name: 'Remover plugin' }).click()
+        await page.getByRole('dialog', { name: 'Remover plugin' }).getByRole('button', { name: 'Remover plugin' }).click()
+        await card.waitFor({ state: 'hidden' })
+      }
+      await invoke(AUTHOR_SKILL, undefined)
+    } finally {
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => {
+        const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: unknown }
+        delete fixture.__DSH_DIRECTORY_PICKER__
+      })
+      await page.getByRole('button', { name: 'Conexões', exact: true }).click()
+      if (await plugins.isVisible()) await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
+    }
+  }, 160000)
 
   it('separates owned accounts, an empty MCP section and a grouped catalog', async () => {
     const accounts = pageRegion().locator('section').filter({ hasText: 'Contas conectadas' }).first()

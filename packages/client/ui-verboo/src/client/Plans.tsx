@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
-import type { BillingState } from './billing-model.ts'
+import { initialBillingState, type BillingState } from './billing-model.ts'
 import { billingMotionMs, useBillingPresence } from './billing-motion.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
@@ -160,7 +160,7 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
 }
 
 /**
- * Compare plans, purchase with card, and manage each subscription under its own summary.
+ * Compare plans, purchase with card, and manage the current subscription.
  * @param props - account, presentation preferences, and account-scoped billing actions.
  * @returns the Plans and subscription page.
  */
@@ -174,8 +174,10 @@ export function PlanPage(props: PlanPageProps) {
   const billing = props.useBillingPanel(s => s)
   const [selectedInterval, setSelectedInterval] = useState('month')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [subscriptionId, setSubscriptionId] = useState('')
   const historyId = useId()
   const purchaseTrigger = useRef<HTMLButtonElement | null>(null)
+  const subscriptionSelect = useRef<HTMLSelectElement>(null)
   const checkoutOpen = billing.selectedPlan !== null || billing.purchase !== null
   const checkout = useBillingPresence(checkoutOpen ? billing : null)
   const intervals = [...new Set(plans?.catalog.map(plan => plan.interval))]
@@ -188,6 +190,9 @@ export function PlanPage(props: PlanPageProps) {
   )
   const unpriced = catalog.filter(plan => plan.priceCents === null || plan.priceCents === 0 || plan.currency === null)
   const owned = plans?.subscriptions.filter(subscription => !historical(subscription)) ?? []
+  const subscription = owned.find(row => row.id === subscriptionId) ??
+    owned.find(row => row.id === billing.selectedSubscription) ??
+    owned.find(row => row.status === 'active' || row.status === 'trialing') ?? owned[0]
   const history = plans?.subscriptions.filter(historical) ?? []
   const activeCatalog = plans?.catalog.filter(plan => !plan.unavailable) ?? []
   const choose = (plan: Plan, trigger: HTMLButtonElement) => {
@@ -216,14 +221,33 @@ export function PlanPage(props: PlanPageProps) {
     {failed && <ReadFailure kind="plans" reason={failureReason} hasPrevious={plans !== null} retry={props.loadPlans} signIn={props.start} t={props.t} />}
     {handoff === 'billing' && <Notice text={props.t('purchasePending')} retry={props.loadPlans} label={props.t('refresh')} />}
     {plans === null ? loading && <Busy label={props.t('loading')} /> : <>
-      <section className={plansCss.owned} aria-labelledby="verboo-subscriptions-heading">
+      {subscription === undefined ? <section className={plansCss.owned} aria-labelledby="verboo-subscriptions-heading">
         <h2 id="verboo-subscriptions-heading">{props.t('yourSubscriptions')}</h2>
-        {owned.length === 0 && <div className={plansCss.noPlan}>
+        <div className={plansCss.noPlan}>
           <span className={plansCss.planIcon}><Glyph name="credit-card" size={20} /></span>
           <div><h3>{props.t('noPlan')}</h3><p>{props.t('noPlanDescription')}</p></div>
-        </div>}
-        {owned.map(renderSubscription)}
-      </section>
+        </div>
+      </section> : <div className={plansCss.owned}>
+        <SubscriptionPanel key={subscription.id} {...panel} inline expanded
+          subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={activeCatalog}
+          state={billing.selectedSubscription === subscription.id ? billing : {
+            ...initialBillingState, busy: billing.busy,
+            change: subscription.activeChangeId === undefined || subscription.activeChangeId === null
+              ? null : { id: subscription.activeChangeId, status: 'verifying', effectiveAt: null, url: null },
+          }}
+          selector={owned.length > 1 && <select className={plansCss.subscriptionSelect} ref={subscriptionSelect}
+            aria-label={props.t('yourSubscriptions')} value={subscription.id} disabled={billing.busy}
+            onChange={(event) => {
+              const next = owned.find(row => row.id === event.currentTarget.value)
+              if (next !== undefined) {
+                setSubscriptionId(next.id)
+                props.manageSubscription(next)
+                requestAnimationFrame(() => { subscriptionSelect.current?.focus() })
+              }
+            }}>
+            {owned.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+          </select>} />
+      </div>}
       {owned.length > 0 && <PlanUsage {...props} subscriptions={owned} />}
       <section className={plansCss.catalog} aria-labelledby="verboo-plans-heading">
         <div className={plansCss.catalogHead}>
@@ -260,7 +284,8 @@ export function PlanPage(props: PlanPageProps) {
                   onClick={(event) => {
                     const subscription = owned.find(row => row.planId === plan.id)
                     if (current(plan) && subscription) {
-                      props.manageSubscription(subscription.id === billing.selectedSubscription ? null : subscription)
+                      setSubscriptionId(subscription.id)
+                      props.manageSubscription(subscription)
                     } else {
                       choose(plan, event.currentTarget)
                     }

@@ -22,6 +22,10 @@
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
     },
+    "./plugin-types": {
+      "types": "./lib/types/plugin-types.d.ts",
+      "default": "./lib/types/plugin-types.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./typert": {
@@ -46,6 +50,10 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "tar": "^7.5.22",
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/dsh-skill-filesystem": "workspace:*",
+    "@deepseek-ai/dsh-workspace": "workspace:*",
     "@deepseek-ai/dsh-verboo-account": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
@@ -58,6 +66,7 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:*"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-app-boot": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",

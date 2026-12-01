@@ -904,7 +904,7 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
  * Describe every currently routable model for Host-generation selectors.
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */
-@Remote('modelCatalog') modelCatalog(): Promise<ModelCatalog>
+@Remote('modelCatalog') async modelCatalog(): Promise<ModelCatalog>
 
 /**
  * Report whether this deployment can hand a Session workspace path to a native desktop.
@@ -1322,6 +1322,25 @@ One Agent changed running state.
  * @param running - whether the Agent is running.
  */
 'api-session/status'(sessionId: SessionId, running: boolean): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessionturn-completed--emit"></a>
+
+#### `api-session/turn-completed` — emit
+
+A live top-level turn completed successfully.
+
+```ts cordis-catalog
+/**
+ * A live top-level turn completed successfully.
+ * @mode emit
+ * @param sessionId - completed Session identity.
+ */
+'api-session/turn-completed'(sessionId: SessionId): void
 ```
 
 Types: [SessionId](core.md)
