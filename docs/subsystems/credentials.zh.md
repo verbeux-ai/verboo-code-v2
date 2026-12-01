@@ -434,6 +434,41 @@ Every request captures its owning login before I/O and fences its response.
 
 ```ts cordis-catalog
 /**
+ * Read the curated catalog for this product release.
+ * @returns The catalog entries available for discovery.
+ */
+@Remote pluginCatalog(): PluginCatalogEntry[]
+
+/**
+ * List the installed skill bundles in the current desktop profile.
+ * @returns The installations or a storage failure.
+ */
+@Remote listPlugins(): Promise<PluginResult<InstalledPlugin[]>>
+
+/**
+ * Resolve and stage the exact files shown in the installation preview.
+ * @param input - The catalog entry, GitHub repository, local folder, or npm package.
+ * @param signal - Cancellation for source inspection.
+ * @returns The preview and its installation token, or the source failure.
+ */
+@Remote inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginResult<PluginPreview>>
+
+/**
+ * Commit the preview to one project or the entire local profile.
+ * @param token - The token from a successful inspection.
+ * @param scope - The project or profile that can use the skills.
+ * @returns The installed plugin or the installation failure.
+ */
+@Remote installPlugin(token: string, scope: PluginScope): Promise<PluginResult<InstalledPlugin>>
+
+/**
+ * Remove the selected installation and withdraw its skills.
+ * @param id - The identifier of the installed plugin.
+ * @returns Whether an installation was removed, or the removal failure.
+ */
+@Remote removePlugin(id: string): Promise<PluginResult<boolean>>
+
+/**
  * Read account-scoped connections for an Agent tool.
  * @param signal - tool cancellation.
  * @returns safe JSON text recorded by the tool pipeline.
@@ -462,6 +497,33 @@ async executeAgentConnection( input: { connectionId: string slug: string version
  * @returns display-safe plan projections.
  */
 @Remote getPlans(): Promise<Result<Plans>>
+
+/**
+ * Read the current account's editable settings without exposing credentials.
+ * @returns The editable settings or the product error.
+ */
+@Remote getProfileSettings(): Promise<Result<ProfileSettings>>
+
+/**
+ * Apply one explicit profile change for the active account.
+ * @param input - The account ID and profile fields to change.
+ * @returns The updated settings or the product error.
+ */
+@Remote updateProfileSettings(input: { owner: string; name?: string; publicProfile?: boolean }): Promise<Result<ProfileSettings>>
+
+/**
+ * Change or set a password without recording its value or mistaking an incorrect password for an expired grant.
+ * @param input - The account ID, password to set and current password if required.
+ * @returns Whether the update succeeded and why it failed otherwise.
+ */
+@Remote async updateAccountPassword(input: { owner: string; currentPassword?: string; newPassword: string }): Promise<PasswordResult>
+
+/**
+ * Revoke every server session for the currently displayed account.
+ * @param owner - The account ID whose sessions should be revoked.
+ * @returns A null success value or a product error.
+ */
+@Remote signOutAll(owner: string): Promise<Result<null>>
 
 /**
  * Read owned subscriptions independently of the commercial catalog.
@@ -499,6 +561,13 @@ async executeAgentConnection( input: { connectionId: string slug: string version
  * @returns public percentages and next-request ceilings; older APIs without stamina return an empty list.
  */
 @Remote getStamina(signal: AbortSignal): Promise<Result<StaminaStatus[]>>
+
+/**
+ * Read only the current account's allowance windows for the Plans page.
+ * @param signal - cancellation of the owning Client read.
+ * @returns the public allowance, usage percentage, and renewal time.
+ */
+@Remote getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>>
 
 /**
  * Read server-decided trial attention; an unavailable API never means expired.
