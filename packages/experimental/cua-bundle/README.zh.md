@@ -1,5 +1,5 @@
 ---
-description: "开启可选 macOS Computer Use 及权限页面。"
+description: "启用可选 Computer Use 及桌面权限。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-从插件页为已有和新建 PTC 会话开启 macOS Computer Use。Windows 支持正在开发中。本组合包暂放在 `experimental`，待 Windows 支持完成后迁回 `computer-use` 组。随 DSH 提供且默认关闭，在 macOS Host 的实验性插件列表中显示；关闭时不准备本机组件、不注册 CUA 工具或添加其模型指引。
+此扩展包在 Tauri 桌面应用之外的 macOS 环境启用 PTC 权限流程。Verboo Code 桌面版通过原生启动配置提供限定到窗口的 Computer Use 工具。
 
 ## 目录
 
@@ -37,7 +37,7 @@ pnpm dsh web
 
 关闭会卸载提供方，并从其 Agent 作用域中撤回 CUA 工具。执行器配置、新会话默认值和已保存的授权保留。
 
-Computer Use 仅支持 macOS DSH Host。原生提供方是仅在 macOS 安装的可选依赖，共享 CUA 和 Client 包仍随安装提供。其他 Host 默认不在插件列表和模型推荐中展示此组合包，并在保存设置前拒绝启用。profile 显式安装的依赖和已保存的选择仍保留管理入口。已选中的组合包会在启动时跳过并报告原因，仍可取消选择；已保存的用户设置保留。其他操作系统上的浏览器可以连接受支持的 Mac Host。
+在 Verboo Code 桌面版中，可要求普通会话操作已打开的应用。请按[桌面版 Computer Use 设置](../../../apps/desktop/tauri/README.zh.md#computer-use)授予系统权限。
 
 准备失败时，已保存的选择保留，CUA 操作不可用。刷新或重新打开插件页查看组件诊断，修复后重启 DSH。
 

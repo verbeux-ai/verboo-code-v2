@@ -1,4 +1,5 @@
 /** Physical socket selection for browser, desktop, and authenticated Node connections. */
+import { openBrowserSocket } from './socket-worker.ts'
 
 /** Socket events consumed by the Gateway on browser and Node carriers. */
 export interface ConnectionWebSocketEventMap {
@@ -55,7 +56,7 @@ export type ConnectionWebSocketFactory = (url: string) => ConnectionWebSocket
  */
 export function openConnectionWebSocket(
   path: string,
-  factory: ConnectionWebSocketFactory = url => new WebSocket(url),
+  factory: ConnectionWebSocketFactory = openBrowserSocket,
   baseUrl?: string,
 ): ConnectionWebSocket {
   const base = baseUrl ?? (typeof document === 'undefined' ? undefined : document.baseURI)

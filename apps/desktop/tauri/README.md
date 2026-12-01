@@ -32,9 +32,49 @@ The development home is `apps/desktop/.desktop-build/tauri/home`; `DSH_HOME` ove
 
 After sign-in, **Help → View tour** opens the guided tour again, including for profiles with existing conversations. Clicking outside the welcome dialog keeps it open. An explicit dismissal or completion of the initial tour records that it was seen in the local profile. A replay leaves that preference and first-use telemetry untouched.
 
+## Project preview
+
+In the right Sidebar, open Browser and choose **Project preview**. Start the detected `dev` script, or `start` when the project provides only that script. The package manager is resolved from the workspace’s package manifest and lockfile. The command receives a local address and port. Vite and Next.js receive explicit arguments, and other scripts can use `HOST` and `PORT`.
+
+An optional `.verboo/preview.json` in the workspace configures the local route, port, or visible text to verify. For example:
+
+```json
+{ "path": "/settings", "expectedText": "Profile settings" }
+```
+
+The app checks the HTTP response and verifies the rendered page in the open tab. A completed conversation turn rechecks that preview while its tab is visible. If the page is under manual control or contains edits, the app preserves it and lets you verify again. **Stop server** ends the process started by the app.
+
+### Visual adjustments
+
+In the sidebar browser, choose **Request changes**, select a page element, and describe the change in the comment bubble. Select **Add to queue** and repeat as needed. Open the request list to edit or remove entries. **Submit requests** sends the whole list to the agent in one conversation turn. The agent uses the captured page context to locate the code, verify edits in the preview, and report each outcome.
+
+### Page diagnostics
+
+Open **Page diagnostics** on the current sidebar tab to see JavaScript errors and HTTP failures reported by its system WebView. The panel keeps recent entries for the current page, omits URL queries and fragments, and discards the entries when the document changes. **Add to chat** inserts the selected issue and its route into the current draft.
+
+### Project browser sessions
+
+The sidebar browser opens normal sites and local project previews in the same tab shared with the agent on Linux, macOS and Windows. The app uses the sidebar when a task needs a live page. For a site that requires a separate browser, use **Open in browser**.
+
+The sidebar starts with temporary storage. Persistent project stores are available on Linux, Windows and macOS 14 or later. Turn on **Remember session for this project** under **Project browser session** to use an isolated browser store on this device. Existing tabs in the project reopen at their current URLs using the selected store. Sign in to the site after enabling it. Persistent cookies and site storage are available to browser tabs in that project after a restart.
+
+**Clear project browser data** signs sites out of the selected project by clearing the underlying store. Switching back to temporary storage closes the persistent guests. The saved store can be opened again by re-enabling the option.
+
+## Computer Use
+
+Name an open app in a regular Desktop conversation on Linux, macOS or Windows. Computer Use is built in and starts the driver on the first approved request. On macOS, use the **Computer Use** menu to request Accessibility for input or Screen Capture for screenshots. Approve those permissions in macOS and reopen Verboo Code if the system asks. Screenshot analysis requires an image-capable model.
+
+Desktop supplies a native process flag for provider activation. The Host resolves the target before each approval and checks the same window again before dispatch. Listing windows, capturing content, and sending input each have a one-time approval in the conversation. Foreground delivery is an explicit action option. The provider serializes its operations, cancels pending work on unload, and projects images through the existing attachment store. Shell commands use the workspace executor and its approvals.
+
+The bundled native helper draws the Verboo cursor during supported interactions. The overlay belongs to the Computer Use session and disappears after inactivity. If the helper is unavailable, the embedded driver still processes approved actions.
+
+On Wayland, including XWayland windows, the provider uses AT-SPI to inspect accessible controls and send a background click or text to a control using its element token. Observe the window again to verify the result. A degraded accessibility tree is reported as a failed observation. Coordinate input and foreground delivery are unavailable in Wayland sessions. Window capture requires compositor support and reports an error when no image is available.
+
 ## Native distribution
 
 `pnpm run build:desktop` builds a Tauri application for the current host platform. It packs the workspace dependency and peer closure, preserves reviewed patches and build-script permissions, verifies the official standalone Node archive against its SHA-256, and runs real-profile smoke tests before invoking the Tauri bundler. Workspace package archives are discarded after the locked installation; only the installed dependency tree ships, so notarization never encounters unsigned copies inside build tarballs. The runtime contains no development home or model credentials. Outputs live under `apps/desktop/.desktop-build/tauri/target/release/bundle`.
+
+The build also creates the Chrome Native Messaging executable. Set the public repository variable `VERBOO_CHROME_EXTENSION_ID` to the published Chrome Web Store extension ID to enable registration in packaged builds. Development may use the ID assigned to the unpacked extension. Startup registers a per-user manifest and, on Windows, a Chrome registry entry when an ID is provided. The sidebar and Computer Use work independently of Chrome Native Messaging. The extension source and Web Store workflow live in the [verboo-code-browser-extension repository](https://github.com/verbeux-ai/verboo-code-browser-extension).
 
 Linux desktop uses the official glibc Node runtime. Staging keeps the glibc system and FFI addons and host PTY prebuild before AppImage scans ELF dependencies, preserving the static Landlock launcher. Unused musl and foreign PTY binaries are excluded only from staging; source packages remain intact.
 
@@ -65,6 +105,10 @@ Operator-approved publication without one or both macOS targets uses [Publish ve
 With a [Windows code-signing certificate](https://v2.tauri.app/distribute/sign/windows/) available in the build user's personal certificate store, set `VERBOO_WINDOWS_SIGNING_THUMBPRINT` to its SHA-1 thumbprint before running `pnpm run build:desktop`. The thumbprint selects the certificate. Tauri signs with SHA-256 and an RFC 3161 timestamp before generating the updater signature.
 
 For hosted Actions, set `WINDOWS_CERTIFICATE` to the Base64-encoded PFX for a supported importable certificate and `WINDOWS_CERTIFICATE_PASSWORD` to its password. The Windows job imports it into the disposable runner, deletes the temporary PFX and checks the installer and installed application for a valid signature, expected certificate and timestamp. Publication requires that verification. Authenticode and the Tauri updater key are independent.
+
+The [SignPath QA workflow](../../../.github/workflows/verboo-windows-signing-qa.yml) is manually dispatched in a private repository approved by SignPath for this build. Link the repository as a [trusted build system](https://docs.signpath.io/trusted-build-systems/github) and configure `SIGNPATH_API_TOKEN` as a secret in the `windows-signing-qa` environment. Set `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG` and `SIGNPATH_SIGNER_THUMBPRINT` to the approved organization, project, signing policy and certificate. Set `SIGNPATH_PAYLOAD_CONFIG` and `SIGNPATH_INSTALLER_CONFIG` to the slugs for the [payload](signpath/payload.xml) and [installer](signpath/installer.xml) configurations.
+
+The Windows runner builds the selected revision, signs the application, native Chrome host and uninstaller, bundles their signed bytes, and submits the finished NSIS installer for a second signing request. The workflow checks Authenticode, timestamps, product metadata and the exact installed payload, then runs the installed Host smoke test and uninstalls. The private `verboo-windows-signed-qa` artifact contains the installer and a manifest with its source SHA, publisher and SHA-256 hashes. The workflow omits updater credentials, release assets and feed updates. Smart App Control acceptance requires a separate installation, first launch and uninstallation in the Windows 11 VM with the setting turned on.
 
 ### Apple distribution signing
 
@@ -108,3 +152,9 @@ The product Client entry is required during boot, and native readiness requires 
 Set `VERBOO_QA_SIGNIN=1` to exercise the desktop sign-in appearance, a refused browser handoff, reopening, the OAuth callback and the delivered diagnostic events with local fixtures.
 
 The browser QA exercises subscription tools through the composed conversation, including a rejected approval, a lost response, and cancellation. On Linux, set `VERBOO_QA_NATIVE_BILLING=1` to repeat the scenario in the debug Tauri build with the same loopback fixture. The native check uses Python GI and AT-SPI to enter prompts and answer the app's approval cards, then verifies that each accepted operation reached the fixture once. Wayland systems that do not deliver editor input through AT-SPI also need `ydotool` with access to the current user's input device. The runner types only while the isolated test window and composer have focus.
+
+### Shared browser acceptance
+
+- Select rows in the native sidebar and add them to a draft that already contains an instruction. The draft keeps the instruction and adds only the selected rows with the source and collection time. Submit the draft and use the shipped terminal tool to compare the rows with a workspace CSV. Read the generated file independently to verify values, source, and CSV line numbers. An empty selection leaves the draft unchanged.
+- Take control after the agent observes a form and before it acts. Change a field, collapse and reopen the sidebar, and wait longer than one native request deadline. Confirm that the form still contains the manual edit and the site received no submission during the pause. Resume in the same tab and verify a fresh observation and one submission. Repeat by editing the form directly without the explicit pause and check automatic reconciliation.
+- Submit against a test site that acknowledges one write with a delayed protocol and another write without visible confirmation. A verified receipt contains the rendered protocol, page URL, and check time. A form submission without an expected confirmation does not dispatch. Verify the server recorded the uncertain write exactly once even when the agent attempts it again in a subsequent turn.

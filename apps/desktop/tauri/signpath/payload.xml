@@ -1,0 +1,16 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="verboo-code-desktop.exe" product-name="Verboo Code" product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="uninstall.exe" product-name="Verboo Code" product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="verboo-browser-native-host.exe" product-name="Verboo Code" product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

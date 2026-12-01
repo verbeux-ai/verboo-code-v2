@@ -15,3 +15,15 @@
     printUrl: false
     publicUrl: null
     surfaceContext: true
+- id: ui-sidebar-browser
+  disabled: false
+# The Desktop tool asks per action and is available in normal conversations.
+- insert:
+    - id: desktop-cua-registry
+      name: '@deepseek-ai/dsh-computer-use'
+      disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE !== '1'
+    - id: desktop-cua-provider
+      name: '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+      disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE !== '1'
+      config:
+        desktop: true

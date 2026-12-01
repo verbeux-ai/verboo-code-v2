@@ -30,32 +30,32 @@ function decode(raw: string | undefined) {
   }
 }
 
-function message(data: Record<string, unknown> | null): Key {
+function message(data: Record<string, unknown> | null, t: PropsLocale<'verboo'>['t']): string {
   const operation = record(data?.operation)
-  if (operation?.requiresCustomerAction === true) return 'billingConversationPayment'
+  if (operation?.requiresCustomerAction === true) return t('billingConversationPayment')
   switch (operation?.status) {
-    case 'scheduled': return 'billingChangeScheduled'
-    case 'completed': return 'billingChangeComplete'
-    case 'confirmed': return 'billingCancellationConfirmed'
-    case 'expired': return 'billingExpired'
-    case 'failed': return 'billingChangeFailed'
+    case 'scheduled': return t('billingChangeScheduled')
+    case 'completed': return t('billingChangeComplete')
+    case 'confirmed': return t('billingCancellationConfirmed')
+    case 'expired': return t('billingExpired')
+    case 'failed': return t('billingChangeFailed')
     case 'cancelled':
-    case 'canceled': return 'canceled'
-    case 'reconciliation_required': return 'billingReview'
-    case 'unconfirmed': return 'billingUnknown'
+    case 'canceled': return t('canceled')
+    case 'reconciliation_required': return t('billingReview')
+    case 'unconfirmed': return t('billingUnknown')
   }
-  if (operation) return 'billingProcessing'
-  if (data?.ok === true) return data.operation === null ? 'billingConversationNoOperation' : 'billingConversationReady'
+  if (operation) return t('billingProcessing')
+  if (data?.ok === true) return data.operation === null ? t('billingConversationNoOperation') : t('billingConversationReady')
   switch (data?.code) {
     case 'not_approved':
-    case 'cancelled': return 'billingConversationDeclined'
+    case 'cancelled': return t('billingConversationDeclined')
     case 'not_allowed':
-    case 'not_found': return 'billingNoActions'
-    case 'account_changed': return 'billingConversationAccountChanged'
-    case 'operation_pending': return 'billingProcessing'
-    case 'quote_changed': return 'billingExpired'
-    case 'terms_required': return 'billingTermsRequired'
-    default: return 'billingUnavailable'
+    case 'not_found': return t('billingNoActions')
+    case 'account_changed': return t('billingConversationAccountChanged')
+    case 'operation_pending': return t('billingProcessing')
+    case 'quote_changed': return t('billingExpired')
+    case 'terms_required': return t('billingTermsRequired')
+    default: return t('billingUnavailable')
   }
 }
 
@@ -68,9 +68,9 @@ export function BillingToolRow({ toolName, phase, block, t }: ToolCallViewProps 
   const title = titles[toolName as keyof typeof titles]
   const settled = phase === 'result'
   const text = settled ? block.content.find(item => item.type === 'text')?.text : undefined
-  const detail = settled ? message(decode(text)) : 'loading'
+  const detail = settled ? message(decode(text), t) : t('loading')
   return <div className={css.billingToolRow} data-tool={toolName} data-state={settled ? 'settled' : 'pending'}>
     <Glyph name="credit-card" size={15} />
-    <span><strong>{t(title)}</strong><span>{t(detail)}</span></span>
+    <span><strong>{t(title)}</strong><span>{detail}</span></span>
   </div>
 }

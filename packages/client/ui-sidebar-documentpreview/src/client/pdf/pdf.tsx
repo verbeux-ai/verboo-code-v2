@@ -1,9 +1,11 @@
 /** PDF page presentation; binary content and tab information come from the document owner. */
-import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent,
+  type MouseEvent, type ReactNode } from 'react'
+import { Button, ChangeRequestForm, formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { DocumentPreviewProps } from '../document/contract.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PdfStore, PdfView } from './store.ts'
 import { renderPdfPage, type PdfDocument } from './document.ts'
 import { openPdf } from './runtime.ts'
@@ -37,12 +39,20 @@ type LoadState =
 
 const DEFAULT_PDF_VIEW: PdfView = { page: 1 }
 const FIT_WIDTH: ZoomPreference = { kind: 'fit-width' }
+
+interface PdfPick {
+  readonly page: number
+  readonly x: number
+  readonly y: number
+  readonly text: string
+}
+
 /**
  * Present a PDF with tab-local viewing preferences and component-owned rendering resources.
  * @param props - complete bytes, framework-owned tab/store/locale seats, and main-bundle loading content.
  * @returns the PDF reader.
  */
-export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): ReactNode {
+export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode; readonly filePath: string | undefined }): ReactNode {
   const { tab } = props.useTabInfo()
   const view = props.useStore(state => state.byTab[tab.id] ?? DEFAULT_PDF_VIEW)
   const data = props.content.kind === 'bytes' ? props.content.data : undefined
@@ -50,6 +60,7 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
   const [attempt, setAttempt] = useState(0)
   const [pageWidth, setPageWidth] = useState<number>()
   const [renderZoom, setRenderZoom] = useState(1)
+  const [request, setRequest] = useState<{ readonly data: Uint8Array<ArrayBuffer>; readonly pick?: PdfPick }>()
   const { retainTab, actions, t, ZoomViewport, zoomSurfaceClass } = props
   const preference = view.zoom ?? FIT_WIDTH
   const labels: ZoomLabels = {
@@ -89,20 +100,61 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
       <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
     </div>
   }
-  const pages = <section className={css.body} data-pdf-preview>
+  const active = tab.visible && request?.data === data ? request : undefined
+  const cancel = (): void => { setRequest(undefined) }
+  const onPick = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>): void => {
+    if (active === undefined || active.pick || !(event.target instanceof Element)) return
+    if ('key' in event ? event.key !== 'Enter' && event.key !== ' ' : event.button !== 0) return
+    const surface = event.target.closest('[data-document-zoom-surface]')
+    const page = Number(surface?.closest<HTMLElement>('[data-pdf-page]')?.dataset.pdfPage)
+    const box = surface?.getBoundingClientRect()
+    if (!surface || !Number.isSafeInteger(page) || !box?.width || !box.height) return
+    const selection = document.getSelection()
+    const withinPage = selection && !selection.isCollapsed
+      && surface.contains(selection.anchorNode) && surface.contains(selection.focusNode)
+    const text = (withinPage ? selection.toString() : event.target.closest('[data-pdf-text] span')?.textContent ?? '').trim().slice(0, 3000)
+    const percent = (offset: number, size: number): number => Math.round(Math.max(0, Math.min(100, offset / size * 100)))
+    if ('key' in event) event.preventDefault()
+    setRequest({ data, pick: { page, text,
+      x: 'clientX' in event ? percent(event.clientX - box.left, box.width) : 50,
+      y: 'clientY' in event ? percent(event.clientY - box.top, box.height) : 50,
+    } })
+  }
+  const addChange = (pick: PdfPick, instruction: string): boolean => {
+    const source = t('change.source', { file: props.filePath ?? tab.title, page: pick.page, x: pick.x, y: pick.y })
+    const excerpt = formatQuoteText(pick.text ? `${source}\n${pick.text}` : source)
+    const accepted = props.inputActions.insertText(`\n\n${instruction}\n\n${excerpt}\n\n`, props.inputActions.captureInsertion('end'))
+    if (accepted) cancel()
+    return accepted
+  }
+  const picking = active !== undefined && !active.pick
+  const pages = <section className={css.body} data-pdf-preview data-picking={picking} onMouseUp={onPick} onKeyDown={onPick}>
     {Array.from({ length: load.document.numPages }, (_, index) => (
       <PdfPage key={index} document={load.document} page={index + 1}
         requested={index === 0 || view.page === index + 1} onVisible={pageVisible} signal={tab.signal}
-        onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t} />
+        onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t}
+        picking={picking} pick={active?.pick?.page === index + 1 ? active.pick : undefined} onCancel={cancel} onAdd={addChange} />
     ))}
   </section>
-  return <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
-    signal={tab.signal} scrollportRef={props.scrollportRef} onPreference={setPreference} onRenderZoom={setRenderZoom}>
-    {pages}
-  </ZoomViewport>
+  return <div className={css.reader} onKeyDown={(event) => {
+    if (event.key === 'Escape' && active) { event.stopPropagation(); cancel() }
+  }}>
+    <div className={css.requestBar}>
+      <Button size="sm" variant="outline" aria-pressed={active !== undefined}
+        onClick={() => { if (active) cancel(); else setRequest({ data }) }}>{t('change.request')}</Button>
+      {active !== undefined && !active.pick && <span role="status">{t('change.pick')}</span>}
+    </div>
+    <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
+      signal={tab.signal} scrollportRef={props.scrollportRef} onPreference={setPreference} onRenderZoom={setRenderZoom}>
+      {pages}
+    </ZoomViewport>
+  </div>
 }
 
-function PdfPage({ document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass, t }: {
+function PdfPage({
+  document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass,
+  t, picking, pick, onCancel, onAdd,
+}: {
   readonly document: PdfDocument
   readonly page: number
   readonly requested: boolean
@@ -111,6 +163,10 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
   readonly onWidth: ((width: number) => void) | undefined
   readonly zoom: number
   readonly zoomSurfaceClass: string
+  readonly picking: boolean
+  readonly pick: PdfPick | undefined
+  readonly onCancel: () => void
+  readonly onAdd: (pick: PdfPick, instruction: string) => boolean
 } & PropsLocale<'sidebarPdf'>): ReactNode {
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -200,8 +256,16 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
     <div className={`${css.surface} ${zoomSurfaceClass}`} data-document-zoom-surface
       style={{ '--document-zoom-width': `${width ?? 0}px` } as CSSProperties}
       hidden={state !== 'ready'}>
-      <canvas ref={canvas} className={css.canvas} role="img" aria-label={t('pageImage', { page })} />
+      <canvas ref={canvas} className={css.canvas} role="img" tabIndex={picking ? 0 : undefined} aria-label={t('pageImage', { page })} />
       <div ref={text} className={css.text} data-pdf-text />
+      {pick && <div style={{ '--verboo-pick-x': `${pick.x}%`, '--verboo-pick-y': `${pick.y}%` } as CSSProperties}>
+        <div className={css.requestMarker} aria-hidden />
+        <div className={css.requestBubble}>
+          <ChangeRequestForm title={t('change.request')} selection={pick.text || t('pageImage', { page })}
+            placeholder={t('change.describe')} add={t('change.add')} cancel={t('change.cancel')}
+            unavailable={t('change.unavailable')} onCancel={onCancel} onAdd={instruction => onAdd(pick, instruction)} />
+        </div>
+      </div>}
     </div>
   </div>
 }

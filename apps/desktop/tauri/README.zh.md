@@ -32,9 +32,49 @@ pnpm run start:desktop
 
 登录后可以通过 **帮助 → 查看导览** 重新打开导览，即使配置中已有对话。点击欢迎窗口外部会保持窗口打开。主动关闭或完成首次导览后，本地配置会记录已看过导览。重复查看不会修改该偏好或计入首次使用遥测。
 
+## 项目预览
+
+在右侧栏打开浏览器并选择**项目预览**。启动检测到的 `dev` 脚本；若项目仅提供 `start`，则使用该脚本。包管理器由工作区的包清单和锁文件决定。命令接收本地地址和端口。Vite 和 Next.js 接收显式参数，其他脚本可使用 `HOST` 和 `PORT`。
+
+工作区中的可选文件 `.verboo/preview.json` 可配置本地路由、端口或需要验证的可见文本。例如：
+
+```json
+{ "path": "/settings", "expectedText": "Profile settings" }
+```
+
+应用检查 HTTP 响应，并在受支持的平台验证当前标签页渲染的页面。对话轮次完成后，如果该标签页可见，应用会重新检查预览。如果页面由用户控制或包含编辑，应用会保留其状态，允许稍后重试。**停止服务器**会结束由应用启动的进程。
+
+### 实时外观调整
+
+在侧栏浏览器中选择**请求修改**，选中页面元素并在对话气泡中描述修改要求。选择**添加到队列**，按需重复操作。打开请求列表即可编辑或移除条目。选择**提交请求**后，整个列表将发送给代理，在一轮对话中处理。代理根据采集的页面上下文定位代码，在预览中验证编辑结果并报告每项结果。
+
+### 网页诊断
+
+在当前侧栏标签页打开**网页诊断**，查看系统 WebView 报告的 JavaScript 错误和 HTTP 请求失败。面板保存当前页面最近的问题，省略 URL 查询参数和片段，并在切换文档时清除。选择**添加到对话**可将选中的问题及所在路由写入当前草稿。
+
+### 项目浏览器会话
+
+在 Linux、macOS 和 Windows 上，侧栏浏览器与代理共享标签页，可打开网站和本地项目预览。任务需要访问页面时，应用使用侧栏浏览器。网站需要单独的浏览器时，请选择**在浏览器中打开**。
+
+侧栏默认使用临时存储。Linux、Windows 和 macOS 14 或更高版本支持持久的项目存储。打开**项目浏览器会话**中的**记住此项目的会话**，即可使用此设备上的独立浏览器存储。项目的现有标签页将使用选定的存储重新打开当前 URL。请在启用后登录网站。重启后，此项目的浏览器标签页仍可使用持久 Cookie 和站点存储。
+
+**清除项目浏览器数据**会清除选定项目的存储并退出网站。切回临时存储会关闭持久浏览器页面；重新启用选项可再次打开保存的存储。
+
+## Computer Use
+
+在 Linux、macOS 或 Windows 的普通桌面会话中，指定已打开的应用。桌面版内置 Computer Use，并在首次批准请求时启动驱动。在 macOS 的 **Computer Use** 菜单中请求辅助功能权限来输入，或请求屏幕录制权限来截图。请在 macOS 中批准权限，并在系统提示时重新打开 Verboo Code。分析截图需要接受图像输入的模型。
+
+桌面端通过原生进程标记激活提供方。Host 在每次审批前解析目标，并在派发操作前复核同一个窗口。列出窗口、截图和发送输入均需在会话中一次性批准。前台输入需要在操作中明确选择。提供方串行执行操作，在卸载时取消待处理任务，并通过现有的附件存储交付图像。Shell 命令使用工作区执行器及其审批流程。
+
+随应用分发的原生辅助进程会在支持的交互中绘制 Verboo 指针。覆盖层属于 Computer Use 会话，并会在一段时间无操作后隐藏。如果辅助进程不可用，嵌入式驱动仍会处理获批的操作。
+
+在 Wayland 会话中（包括 XWayland 窗口），提供方通过 AT-SPI 检查可访问控件，并使用元素令牌向控件发送后台点击或文本输入。请再次观察窗口以核实结果。如果可访问性树降级，则会报告观察失败。Wayland 会话不支持坐标输入和前台输入。窗口截图需要合成器支持；未取得图像时会报告错误。
+
 ## 原生分发
 
 `pnpm run build:desktop` 为当前主机平台构建 Tauri 应用。它打包工作区依赖与 peer 闭包，保留经过审核的补丁和构建脚本权限，使用 SHA-256 验证官方独立 Node 压缩包，并在调用 Tauri 打包器前运行真实配置冒烟测试。锁定依赖安装完成后会丢弃工作区包归档，只分发已安装的依赖树，避免公证扫描到构建 tarball 中未签名的副本。运行时不包含开发目录或模型凭据。产物位于 `apps/desktop/.desktop-build/tauri/target/release/bundle`。
+
+构建还会生成 Chrome Native Messaging 可执行文件。将公开仓库变量 `VERBOO_CHROME_EXTENSION_ID` 设置为已发布的 Chrome Web Store 扩展 ID，可在打包版启用注册。开发环境可使用未打包扩展的 ID。设置 ID 后，应用启动时会注册每用户清单，并在 Windows 上写入 Chrome 注册表项。侧栏浏览器和 Computer Use 独立于 Chrome Native Messaging。扩展源码与 Web Store 工作流位于 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)。
 
 Linux 桌面使用官方 glibc Node 运行时。在 AppImage 扫描 ELF 依赖前，暂存目录会保留 glibc 系统和 FFI 插件、主机 PTY 预构建文件以及静态 Landlock launcher。未使用的 musl 和其他平台 PTY 二进制文件仅从暂存目录中移除，源代码包保持完整。
 
@@ -65,6 +105,10 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 构建用户的个人证书存储中有 [Windows 代码签名证书](https://v2.tauri.app/distribute/sign/windows/)时，在运行 `pnpm run build:desktop` 前将 `VERBOO_WINDOWS_SIGNING_THUMBPRINT` 设置为证书的 SHA-1 指纹。指纹用于选择证书。Tauri 使用 SHA-256 和 RFC 3161 时间戳签名，随后生成更新器签名。
 
 对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并检查安装包与已安装应用是否有有效签名、预期证书和时间戳。发布要求通过此验证。Authenticode 和 Tauri 更新器使用独立密钥。
+
+[SignPath QA 工作流](../../../.github/workflows/verboo-windows-signing-qa.yml)在经 SignPath 批准用于此构建的私有仓库中手动触发。将仓库关联为[受信任的构建系统](https://docs.signpath.io/trusted-build-systems/github)，并在 `windows-signing-qa` 环境中将 `SIGNPATH_API_TOKEN` 配置为机密。将 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG`、`SIGNPATH_POLICY_SLUG` 和 `SIGNPATH_SIGNER_THUMBPRINT` 分别设为已批准的组织、项目、签名策略和证书。将 `SIGNPATH_PAYLOAD_CONFIG` 和 `SIGNPATH_INSTALLER_CONFIG` 分别设为[有效负载](signpath/payload.xml)和[安装包](signpath/installer.xml)配置的标识。
+
+Windows 运行器构建选定的修订版本，为应用、Chrome 原生宿主和卸载程序签名，将已签名的文件打包，再为最终 NSIS 安装程序提交第二次签名请求。工作流验证 Authenticode、时间戳、产品元数据和已安装文件的字节，然后对已安装的 Host 运行冒烟测试并卸载。私有的 `verboo-windows-signed-qa` 产物包含安装程序和清单，记录源码提交 SHA、发布者及 SHA-256 哈希。此工作流不使用更新器凭据，不上传发布附件，也不更新 feed。智能应用控制的验收需要在开启该设置的 Windows 11 虚拟机中另行完成安装、首次启动和卸载。
 
 ### Apple 分发签名
 
@@ -108,3 +152,9 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 设置 `VERBOO_QA_SIGNIN=1` 可通过本地测试服务验证桌面登录界面、打开浏览器失败后的重试、OAuth 回调以及诊断事件送达。
 
 浏览器验证在真实对话流程中覆盖订阅工具，包括拒绝批准、响应丢失和取消续订。在 Linux 上设置 `VERBOO_QA_NATIVE_BILLING=1`，可在调试版 Tauri 应用中使用同一个回环测试服务重复验证。原生检查通过 Python GI 和 AT-SPI 输入提示并操作应用内的批准卡片，然后确认服务端仅收到一次获批的操作。若 Wayland 上的 AT-SPI 无法向编辑器输入，还需要有当前用户输入设备权限的 `ydotool`。运行器只在独立的测试窗口及输入框获得焦点时输入。
+
+### 共享浏览器验收
+
+- 在原生侧栏中选择表格行并加入已有指令的草稿。草稿保留指令，只附加选中的内容、来源和采集时间。发送后用实际终端工具与工作区 CSV 对照，并独立读取输出文件，核查字段值、来源和 CSV 行号。未选中文本时，草稿保持不变。
+- 在代理读取表单后、执行操作前接管。修改字段，收起并重新打开侧栏，等待时间超过一次原生命令的超时上限。确认字段保留人工修改，且暂停期间没有提交。交还控制后，验证代理在同一标签页中重新读取并只提交一次。直接编辑表单而不主动暂停时，另行验证自动恢复。
+- 测试站点对一次写入延迟显示凭据，另一次写入不显示确认。已核验的凭据包含网页展示的编号、网页地址和核验时间。没有指定预期确认的表单提交不会执行。即使代理在下一轮尝试重发，服务端也只记录一次结果未确认的写入。

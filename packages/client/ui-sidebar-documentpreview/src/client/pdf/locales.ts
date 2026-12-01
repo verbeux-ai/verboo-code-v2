@@ -2,6 +2,13 @@ import { zoomEn, zoomJa, zoomEs, zoomFr, zoomDe, zoomRu, zoomPt, zoomZh } from '
 
 /** Copy owned by the PDF renderer. */
 export const zh = {
+  'change.request': '请求修改',
+  'change.pick': '在页面上选择要修改的部分，按 Esc 取消。',
+  'change.describe': '描述你想要的修改',
+  'change.add': '添加到对话',
+  'change.cancel': '取消',
+  'change.unavailable': '当前无法编辑草稿，请重试。',
+  'change.source': '文件 {file} · 第 {page} 页 · 位置 {x}%, {y}%',
   ...zoomZh,
   title: 'PDF',
   pageImage: 'PDF 第 {page} 页',
@@ -19,6 +26,13 @@ export type PdfLocaleKey = keyof typeof zh
 
 /** English PDF-renderer dictionary. */
 export const en = {
+  'change.request': 'Request changes',
+  'change.pick': 'Select an area on the page. Press Esc to cancel.',
+  'change.describe': 'Describe the change you want',
+  'change.add': 'Add to conversation',
+  'change.cancel': 'Cancel',
+  'change.unavailable': 'The draft is busy. Try again when it is editable.',
+  'change.source': 'File {file} · page {page} · position {x}%, {y}%',
   ...zoomEn,
   title: 'PDF',
   pageImage: 'PDF page {page}',
@@ -40,6 +54,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'change.request': '変更をリクエスト',
+  'change.pick': 'ページ上で範囲を選択してください。Esc でキャンセル。',
+  'change.describe': '希望する変更を入力',
+  'change.add': '会話に追加',
+  'change.cancel': 'キャンセル',
+  'change.unavailable': '下書きが編集可能になってから再試行してください。',
+  'change.source': 'ファイル {file} · {page} ページ · 位置 {x}%, {y}%',
   ...zoomJa,
   'title': 'PDF',
   'pageImage': 'PDFページ {page}',
@@ -54,6 +75,13 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'change.request': 'Solicitar cambios',
+  'change.pick': 'Selecciona un área de la página. Pulsa Esc para cancelar.',
+  'change.describe': 'Describe el cambio que quieres',
+  'change.add': 'Añadir a la conversación',
+  'change.cancel': 'Cancelar',
+  'change.unavailable': 'Espera a poder editar el borrador y vuelve a intentarlo.',
+  'change.source': 'Archivo {file} · página {page} · posición {x}%, {y}%',
   ...zoomEs,
   title: 'PDF',
   pageImage: 'Página PDF {page}',
@@ -68,6 +96,13 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'change.request': 'Demander des modifications',
+  'change.pick': 'Sélectionnez une zone de la page. Appuyez sur Échap pour annuler.',
+  'change.describe': 'Décrivez la modification souhaitée',
+  'change.add': 'Ajouter à la conversation',
+  'change.cancel': 'Annuler',
+  'change.unavailable': 'Attendez de pouvoir modifier le brouillon et réessayez.',
+  'change.source': 'Fichier {file} · page {page} · position {x} %, {y} %',
   ...zoomFr,
   title: 'PDF',
   pageImage: 'Page PDF {page}',
@@ -82,6 +117,13 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'change.request': 'Änderungen anfragen',
+  'change.pick': 'Wähle einen Bereich auf der Seite. Drücke Esc zum Abbrechen.',
+  'change.describe': 'Beschreibe die gewünschte Änderung',
+  'change.add': 'Zum Gespräch hinzufügen',
+  'change.cancel': 'Abbrechen',
+  'change.unavailable': 'Versuche es erneut, sobald der Entwurf bearbeitet werden kann.',
+  'change.source': 'Datei {file} · Seite {page} · Position {x} %, {y} %',
   ...zoomDe,
   title: 'PDF',
   pageImage: 'PDF-Seite {page}',
@@ -96,6 +138,13 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'change.request': 'Запросить изменения',
+  'change.pick': 'Выберите область страницы. Нажмите Esc для отмены.',
+  'change.describe': 'Опишите нужное изменение',
+  'change.add': 'Добавить в беседу',
+  'change.cancel': 'Отмена',
+  'change.unavailable': 'Повторите попытку, когда черновик снова можно будет редактировать.',
+  'change.source': 'Файл {file} · страница {page} · позиция {x}%, {y}%',
   ...zoomRu,
   title: 'PDF',
   pageImage: 'PDF-страница {page}',
@@ -110,6 +159,13 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'change.request': 'Solicitar alterações',
+  'change.pick': 'Selecione uma parte da página. Pressione Esc para cancelar.',
+  'change.describe': 'Descreva a alteração desejada',
+  'change.add': 'Adicionar à conversa',
+  'change.cancel': 'Cancelar',
+  'change.unavailable': 'Aguarde até poder editar o rascunho e tente novamente.',
+  'change.source': 'Arquivo {file} · página {page} · posição {x}%, {y}%',
   ...zoomPt,
   title: 'PDF',
   pageImage: 'Página PDF {page}',

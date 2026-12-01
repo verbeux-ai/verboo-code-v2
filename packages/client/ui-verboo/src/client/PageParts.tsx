@@ -62,7 +62,9 @@ export function ReadFailure({ kind, reason, hasPrevious, retry, signIn, t }: {
 }) {
   const signedOut = reason === 'signed_out'
   const title = signedOut ? t('readAuthTitle') : kind === 'plans' ? t('readPlansTitle') : t('readConnectionsTitle')
-  const description = signedOut ? t('readAuthDescription') : reason === 'account_changed' ? t('readInterrupted') : t('readRetryDescription')
+  const description = signedOut ? t('readAuthDescription')
+    : reason === 'account_changed' ? t('readInterrupted')
+      : kind === 'connections' && reason === 'unavailable' ? t('connectionUnavailable') : t('readRetryDescription')
   return <div className={css.readFailure} role="alert">
     <img src={signedOut ? sadBoo : thinkingBoo} alt="" />
     <div>

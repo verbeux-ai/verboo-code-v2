@@ -1,7 +1,7 @@
 [[permission]]
 identifier = "desktop-native"
 description = "Native directory selection, deliberate quit, update state, notifications and startup diagnostics for the owned local application window."
-commands.allow = ["pick_directory", "desktop_info", "client_ready", "desktop_layout_read", "desktop_layout_write", "desktop_startup_take_diagnostic", "client_diagnostic", "quit_after_hold", "quit_confirmation_response", "update_snapshot", "update_restart", "update_retry", "open_card_setup", "close_card_setup", "desktop_notification_permission", "desktop_notification_send"]
+commands.allow = ["sidebar_browser", "sidebar_guest_command", "sidebar_agent_reply", "project_preview", "project_browser_profile", "pick_directory", "desktop_info", "client_ready", "desktop_layout_read", "desktop_layout_write", "desktop_startup_take_diagnostic", "client_diagnostic", "quit_after_hold", "quit_confirmation_response", "update_snapshot", "update_restart", "update_retry", "open_card_setup", "close_card_setup", "desktop_notification_permission", "desktop_notification_send"]
 
 [[permission]]
 identifier = "update-window"

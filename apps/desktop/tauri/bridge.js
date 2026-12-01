@@ -123,7 +123,22 @@
   })
   Object.defineProperty(window, '__VERBOO_DESKTOP__', {
     value: Object.freeze({
-      framework: 'tauri', protocolVersion: 1, deviceInfo: () => invoke('desktop_info'),
+      framework: 'tauri', protocolVersion: 1,
+      sidebarBrowser: (id, action) => invoke('sidebar_browser', { id, action }),
+      projectPreview: (workspace, action) => invoke('project_preview', { workspace, action }),
+      projectBrowserProfile: typeof sidebarProfileAvailable !== 'undefined' && sidebarProfileAvailable
+        ? (workspace, action) => invoke('project_browser_profile', { workspace, action }) : undefined,
+      sidebarAgent: Object.freeze({
+        available: true,
+        command: (id, command, epoch) => invoke('sidebar_guest_command', { id, command, epoch }),
+        reply: (id, result) => invoke('sidebar_agent_reply', { id, result }),
+        subscribe(listener) {
+          const onMessage = event => listener(event.detail)
+          window.addEventListener('verboo-sidebar-agent', onMessage)
+          return () => window.removeEventListener('verboo-sidebar-agent', onMessage)
+        },
+      }),
+      deviceInfo: () => invoke('desktop_info'),
       takeStartupDiagnostic: () => invoke('desktop_startup_take_diagnostic'),
       notificationPermission: () => invoke('desktop_notification_permission'),
       notifyTaskComplete: (title, body) => invoke('desktop_notification_send', { title, body }),

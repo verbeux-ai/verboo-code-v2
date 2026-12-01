@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
+import { observeSidebarFocus } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/focus.ts'
 import { createBrowserControllers, type BrowserControllerState, type BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { BrowserBodyProps } from '../src/client/view/BrowserBody.tsx'
@@ -38,7 +39,19 @@ const absentState = {
 }
 
 function mountBrowser(navigation?: { readonly url?: string },
-  options: { initial?: BrowserTabState; createPage?: BrowserPageFactory; refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut'] } = {}) {
+  options: {
+    initial?: BrowserTabState
+    createPage?: BrowserPageFactory
+    refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut']
+    captureSelection?: BrowserInjected['captureSelection']
+    insertQuote?: BrowserBodyProps['inputActions']['insertQuote']
+    setManualControl?: BrowserInjected['setManualControl']
+    running?: boolean
+    pickChangeTarget?: BrowserInjected['pickChangeTarget']
+    submitChanges?: BrowserInjected['submitChanges']
+    pickArea?: BrowserInjected['pickArea']
+    submitAreaQuestion?: BrowserInjected['submitAreaQuestion']
+  } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
   const lifetime = new AbortController()
@@ -72,7 +85,12 @@ function mountBrowser(navigation?: { readonly url?: string },
         return useSyncExternalStore(state.subscribe, state.getSnapshot)
       },
     }
-  const renderBody = () => render(<BrowserBody {...props as BrowserBodyProps} />)
+  const renderBody = () => render(<BrowserBody {...{
+    ...props, captureSelection: options.captureSelection, pickChangeTarget: options.pickChangeTarget,
+    inputActions: { insertQuote: options.insertQuote }, submitChanges: options.submitChanges,
+    pickArea: options.pickArea, submitAreaQuestion: options.submitAreaQuestion,
+    setManualControl: options.setManualControl, useSession: () => options.running ?? false,
+  } as BrowserBodyProps} />)
   return {
     view: renderBody(), remount: renderBody, store, lifetime, injected, tabActions, external,
   }
@@ -88,6 +106,110 @@ afterEach(async () => {
 })
 
 describe('BrowserBody', () => {
+  it('adds the pointed element once and closes the form after the browser releases the picker', async () => {
+    const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
+      target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
+    let signal: AbortSignal | undefined
+    const releasePicker = Promise.withResolvers()
+    const submitChanges = vi.fn(async () => true)
+    const mounted = mountBrowser(undefined, { submitChanges, pickChangeTarget: async (_tabId, lifetime, onPick) => {
+      signal = lifetime
+      onPick({ text: 'Order summary', target: 'h2#summary', title: 'Orders', url: 'https://fixture.example/orders',
+        capturedAt: '2026-11-28T18:00:00.000Z', x: 50 })
+      await new Promise<void>((resolve) => {
+        lifetime.addEventListener('abort', () => { resolve() }, { once: true })
+      })
+      await releasePicker.promise
+      return 'cancelled'
+    }, createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { ...state, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+    }) })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['change.request'] }))
+    const comment = mounted.view.getByRole('textbox', { name: zh['change.describe'] })
+    fireEvent.change(comment, { target: { value: 'Move this heading' } })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['change.add'] }))
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['change.add'] }))
+    expect(mounted.store.getSnapshot().changes?.items).toMatchObject([
+      { instruction: 'Move this heading', element: { target: 'h2#summary', text: 'Order summary' } },
+    ])
+    expect(submitChanges).not.toHaveBeenCalled()
+    expect(signal?.aborted).toBe(true)
+    expect(mounted.view.queryByRole('textbox', { name: zh['change.describe'] })).not.toBeNull()
+    releasePicker.resolve(undefined)
+    await waitFor(() => { expect(mounted.view.queryByRole('textbox', { name: zh['change.describe'] })).toBeNull() })
+  })
+  it('keeps a captured question on model refusal and retries the same submission once', async () => {
+    const page = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
+      target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
+    const pending = Promise.withResolvers<'sent'>()
+    const pickArea = vi.fn<NonNullable<BrowserInjected['pickArea']>>()
+      .mockResolvedValue({ status: 'captured', image: 'sample' })
+    const submitAreaQuestion = vi.fn<NonNullable<BrowserInjected['submitAreaQuestion']>>()
+      .mockResolvedValueOnce('model').mockReturnValueOnce(pending.promise)
+    const { view } = mountBrowser(undefined, { pickArea, submitAreaQuestion, createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { ...page, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+    }) })
+    fireEvent.click(view.getByRole('button', { name: zh['area.ask'] }))
+    const question = await view.findByRole('textbox', { name: zh['area.placeholder'] })
+    const send = view.getByRole('button', { name: zh['area.send'] })
+    expect(view.getByRole('img', { name: zh['area.preview'] }).getAttribute('src')).toBe('data:image/png;base64,sample')
+    expect(send).toHaveProperty('disabled', true)
+    fireEvent.change(question, { target: { value: '  What is this?  ' } })
+    fireEvent.click(send)
+    expect((await view.findByRole('alert')).textContent).toBe(zh['area.model'])
+    expect(question).toHaveProperty('value', '  What is this?  ')
+    fireEvent.click(send)
+    fireEvent.submit(view.getByRole('form', { name: zh['area.ask'] }))
+    expect(submitAreaQuestion).toHaveBeenCalledTimes(2)
+    for (const [id, text, image] of submitAreaQuestion.mock.calls) {
+      expect(id).toBe(submitAreaQuestion.mock.calls[0]?.[0])
+      expect([text, image]).toEqual(['What is this?', 'sample'])
+    }
+    pending.resolve('sent')
+    await waitFor(() => { expect(view.queryByRole('form', { name: zh['area.ask'] })).toBeNull() })
+  })
+  it('offers explicit control of an attached page and resumes only from manual control', () => {
+    const page = emptyBrowserFrame()
+    const state = createSnapshotStore<BrowserFrameState>({ ...page, agentControl: { mode: 'agent', actionInFlight: false } })
+    const setManualControl = vi.fn()
+    const mounted = mountBrowser(undefined, { running: true, setManualControl, createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { ...state, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+    }) })
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['control.take'] }))
+    expect(setManualControl).toHaveBeenLastCalledWith(TAB, true)
+    act(() => { state.set({ ...page, agentControl: { mode: 'taking', actionInFlight: true } }) })
+    expect(mounted.view.getByRole('button', { name: zh['control.resume'] })).toHaveProperty('disabled', true)
+    expect(mounted.view.getByText(zh['control.in-flight'])).toBeDefined()
+    act(() => { state.set({ ...page, agentControl: { mode: 'user', actionInFlight: false, lastAction: 'type' } }) })
+    expect(mounted.view.getByText(zh['control.last-type'])).toBeDefined()
+    fireEvent.click(mounted.view.getByRole('button', { name: zh['control.resume'] }))
+    expect(setManualControl.mock.calls).toEqual([[TAB, true], [TAB, false]])
+  })
+  it('queues one quoted excerpt with its source and keeps the action available after an empty selection', async () => {
+    const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
+      target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
+    const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
+      .mockResolvedValueOnce({ status: 'empty' }).mockResolvedValueOnce({ status: 'selected',
+        title: 'Orders', url: 'https://fixture.example/orders', capturedAt: '2026-11-28T12:00:00.000Z', text: 'Order\tTotal\n4821\t129.90' })
+    const insertQuote = vi.fn(() => true)
+    const mounted = mountBrowser(undefined, { captureSelection, insertQuote, createPage: () => ({
+      presentation: { mount: () => () => {} },
+      frame: { ...state, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
+    }) })
+    const attach = mounted.view.getByRole('button', { name: zh['selection.use'] })
+    fireEvent.click(attach)
+    expect((await mounted.view.findByRole('status')).textContent).toBe(zh['selection.empty'])
+    expect(insertQuote).not.toHaveBeenCalled()
+    fireEvent.click(attach)
+    fireEvent.click(attach)
+    await waitFor(() => { expect(insertQuote).toHaveBeenCalledExactlyOnceWith(
+      '网页选段：Orders · https://fixture.example/orders · 采集于 2026-11-28T12:00:00.000Z\n\nOrder\tTotal\n4821\t129.90',
+    ) })
+    expect(captureSelection.mock.calls).toEqual([[TAB], [TAB]])
+  })
   it('displays the effective browser refresh accelerator', () => {
     const mounted = mountBrowser(undefined, { refreshShortcut: { id: 'page.refresh' as never,
       label: 'Refresh', aliases: [], binding: null, keys: ['Ctrl', 'R'], aria: 'Control+R',
@@ -138,6 +260,33 @@ describe('BrowserBody', () => {
     fireEvent.change(input, { target: { value: 'file:///work/index.html' } })
     fireEvent.submit(input.closest('form')!)
     expect(mounted.view.getByRole('alert').textContent).toBe(zh['error.protocol'])
+  })
+
+  it('opens a history suggestion when the docked browser handles a pointer click', async () => {
+    const { view, store } = mountBrowser(undefined, { captureSelection: vi.fn() })
+    const panel = view.container
+    const sidebar = document.createElement('div')
+    sidebar.dataset.sidebarRightSession = SESSION
+    panel.dataset.dockkitPane = 'pane'
+    panel.tabIndex = -1
+    panel.before(sidebar)
+    sidebar.append(panel)
+    const dispose = observeSidebarFocus(document)
+    try {
+      const url = 'https://example.com/history'
+      act(() => { store.actions.visit({ url, title: 'Recent page' }, Date.now()) })
+      const address = view.getByRole('combobox')
+      address.focus()
+      fireEvent.change(address, { target: { value: 'Recent page' } })
+      const suggestion = view.getByRole('option')
+      fireEvent.pointerDown(suggestion)
+      expect(document.activeElement).toBe(address)
+      fireEvent.click(suggestion)
+      await waitFor(() => { expect(panel.querySelector('iframe')?.getAttribute('src')).toBe(url) })
+    } finally {
+      dispose()
+      sidebar.replaceWith(panel)
+    }
   })
 
   it('renders HTTPS in the fixed sandbox and follows controller history', async () => {

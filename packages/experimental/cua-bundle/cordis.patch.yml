@@ -1,10 +1,12 @@
 - insert:
     - id: cua-provider-registry
       name: '@deepseek-ai/dsh-computer-use'
+      disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE === '1'
     - id: cua
       name: '@deepseek-ai/dsh-experimental-cua-macos'
-      disabled: !!js process.platform !== 'darwin'
+      disabled: !!js process.platform !== 'darwin' || process.env.VERBOO_TAURI_COMPUTER_USE === '1'
       config:
         agentPreset: ptc
     - id: ui-cua
       name: '@deepseek-ai/dsh-cua'
+      disabled: !!js process.platform !== 'darwin' || process.env.VERBOO_TAURI_COMPUTER_USE === '1'

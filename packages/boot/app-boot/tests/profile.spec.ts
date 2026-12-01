@@ -536,6 +536,10 @@ describe('createRuntimeResolution', () => {
     await expect(createRuntimeResolution({ installAnchor: installationAnchor, profile: profileA, home }))
       .resolves.toEqual(resolutionA)
     const resolutionB = await createRuntimeResolution({ installAnchor: installationAnchor, profile: profileB, home })
+    const shipped = await createRuntimeResolution({ installAnchor: installationAnchor, home })
+    await expect(createRuntimeResolution({
+      installAnchor: installationAnchor, profile: profileA, home, installationEntries: shipped.entries,
+    })).resolves.toEqual(resolutionA)
 
     for (const resolution of [resolutionA, resolutionB]) {
       expect(resolution.entries.find(entry => entry.name === 'shared')).toMatchObject({

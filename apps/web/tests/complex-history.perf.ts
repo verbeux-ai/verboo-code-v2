@@ -37,13 +37,17 @@ import {
 import { connectFreshWorkspace, newEnglishPage } from './support.ts'
 
 const SIDEBAR_SESSION_COUNT = 1_000
+const SIDEBAR_SESSION_BATCH = 5
 const LONG_SESSION_ID = 'perf-long-history'
 const LONG_SESSION_TITLE = 'LONG_PERF_SENTINEL 500-turn session'
 const LONG_HISTORY_TURNS = 500
 const TOOL_TURN_INTERVAL = 10
 const TOOLS_PER_TOOL_TURN = 10
-const EXPECTED_TOOL_CALLS = LONG_HISTORY_TURNS / TOOL_TURN_INTERVAL * TOOLS_PER_TOOL_TURN
-const EXPECTED_TRAJECTORY_ROWS = 2_100
+const TOOL_TURNS = LONG_HISTORY_TURNS / TOOL_TURN_INTERVAL
+const EXPECTED_TOOL_CALLS = TOOL_TURNS * TOOLS_PER_TOOL_TURN
+// Initial system prompt, one input and final response per turn, plus the
+// earlier assistant step and one combined call/result row for each tool call.
+const EXPECTED_TRAJECTORY_ROWS = 1 + LONG_HISTORY_TURNS * 2 + TOOL_TURNS + EXPECTED_TOOL_CALLS
 const DEFAULT_HISTORY_TURNS = 24
 const PERF_REPLAY_CONTEXT_WINDOW = 10_000_000
 const STREAM_PACE_MS = 8
@@ -990,6 +994,9 @@ async function continueConversation(
   },
 ): Promise<ConversationReport> {
   const composer = world.page.locator('[data-composer-input][contenteditable="true"]').last()
+  const send = world.page.locator('[data-composer-card]').getByRole('button', { name: 'Send message', exact: true })
+  const userRows = world.page.locator('[data-chat-flow-kind="user"], [data-submission-echo]')
+  const assistantRows = world.page.locator('[data-chat-flow-kind="assistant-step"]')
   const streamTimeoutMs = options.streamTimeoutMs ?? 15_000
   await composer.waitFor({ timeout: 15_000 })
   if (options.startingTurns > 100) {
@@ -1016,10 +1023,10 @@ async function continueConversation(
     const streamStarted = performance.now()
     const settled = world.scaffold.whenTurnSettled(options.settleTimeoutMs ?? 60_000)
     void settled.catch(() => {})
-    await world.page.getByRole('button', { name: 'Send message', exact: true }).click({ timeout: streamTimeoutMs })
-    await world.page.getByText(spec.userMarker, { exact: false }).last().waitFor({ timeout: streamTimeoutMs })
+    await send.click({ timeout: streamTimeoutMs })
+    await userRows.filter({ hasText: spec.userMarker }).last().waitFor({ timeout: streamTimeoutMs })
     const clickToUserEchoMs = performance.now() - streamStarted
-    await world.page.getByText(spec.firstMarker, { exact: false }).last().waitFor({ timeout: streamTimeoutMs })
+    await assistantRows.filter({ hasText: spec.firstMarker }).last().waitFor({ timeout: streamTimeoutMs })
     const clickToFirstChunkMs = performance.now() - streamStarted
     const settledSessionId = await settled
     if (liveSessionId === undefined) {
@@ -1031,7 +1038,7 @@ async function continueConversation(
       () => world.page.locator('[data-streaming="true"]').count(),
       { timeout: streamTimeoutMs },
     ).toBe(0)
-    await world.page.getByText(spec.doneMarker, { exact: false }).last().waitFor({ timeout: streamTimeoutMs })
+    await assistantRows.filter({ hasText: spec.doneMarker }).last().waitFor({ timeout: streamTimeoutMs })
     const clickToSettledMs = performance.now() - streamStarted
     const streamAfter = await chromiumMetrics(cdp)
     const mutations = await stopMutationProbe(world.page)
@@ -1277,15 +1284,26 @@ describe('manual web performance: complex workspace and history', () => {
         await group.click()
         return stableCount(
           page.getByRole('treeitem'),
+          count => count === SIDEBAR_SESSION_BATCH + 1,
+        )
+      })
+      const sidebarReveal = await measure(cdp, async () => {
+        for (let hidden = SIDEBAR_SESSION_COUNT + 1 - SIDEBAR_SESSION_BATCH;
+          hidden > 0; hidden -= SIDEBAR_SESSION_BATCH) {
+          await page.getByRole('button', { name: `Show ${hidden} more sessions`, exact: true }).click()
+        }
+        return stableCount(
+          page.getByRole('treeitem'),
           count => count === SIDEBAR_SESSION_COUNT + 2,
         )
       })
-      expect(sidebar.value).toBe(SIDEBAR_SESSION_COUNT + 2)
+      expect(sidebarReveal.value).toBe(SIDEBAR_SESSION_COUNT + 2)
       await group.click()
       await expect.poll(() => page.getByRole('treeitem').count()).toBe(1)
 
       const contentSearch = await measure(cdp, async () => {
-        await page.getByRole('textbox', { name: 'Search name, keywords...', exact: true })
+        await page.getByRole('button', { name: 'Search sessions', exact: true }).click()
+        await page.getByRole('textbox', { name: 'Search session names', exact: true })
           .fill('LONG_PERF_SENTINEL')
         const results = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
         await expect.poll(() => results.count(), { timeout: 60_000 }).toBe(1)
@@ -1299,50 +1317,78 @@ describe('manual web performance: complex workspace and history', () => {
       })
       expect(opened.value).toBe(DEFAULT_HISTORY_TURNS)
 
-      const trajectoryRows = page.getByRole('row')
-      const coldTrajectory = await measure(cdp, async () => {
+      const trajectory = page.locator('[data-trajectory-scroll]').getByRole('table')
+      const trajectoryRows = trajectory.getByRole('row')
+      const projectedTrajectoryRows = async () => Number(await trajectory.getAttribute('aria-rowcount'))
+      const openTrajectory = async () => {
         await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
-        return stableCount(trajectoryRows, count => count === EXPECTED_TRAJECTORY_ROWS)
-      })
-      expect(coldTrajectory.value).toBe(EXPECTED_TRAJECTORY_ROWS)
+        await stableCount(trajectoryRows, count => count > 1 && count < EXPECTED_TRAJECTORY_ROWS)
+        return projectedTrajectoryRows()
+      }
+      const loadTrajectoryHistory = async () => {
+        const pages: { rows: number; measurement: Measurement }[] = []
+        const olderButton = trajectory.locator('[data-history-load] button')
+        while (await olderButton.count() > 0) {
+          const previousRows = await projectedTrajectoryRows()
+          const older = await measure(cdp, async () => {
+            await expect.poll(() => olderButton.isEnabled()).toBe(true)
+            await olderButton.dispatchEvent('click')
+            await expect.poll(projectedTrajectoryRows, { timeout: 30_000 }).toBeGreaterThan(previousRows)
+            return projectedTrajectoryRows()
+          })
+          pages.push({ rows: older.value, measurement: older.measurement })
+        }
+        expect(await projectedTrajectoryRows()).toBe(EXPECTED_TRAJECTORY_ROWS)
+        expect(await trajectoryRows.count()).toBeLessThan(EXPECTED_TRAJECTORY_ROWS)
+        return pages
+      }
+      const coldTrajectory = await measure(cdp, openTrajectory)
+      expect(coldTrajectory.value).toBeGreaterThan(1)
+      const trajectoryPages = await loadTrajectoryHistory()
 
       const collapseTurns = await measure(cdp, async () => {
         await page.getByRole('button', { name: 'Collapse turns', exact: true }).click()
-        return stableCount(trajectoryRows, count => count > 0 && count < EXPECTED_TRAJECTORY_ROWS)
+        await expect.poll(projectedTrajectoryRows).toBeLessThan(EXPECTED_TRAJECTORY_ROWS)
+        return projectedTrajectoryRows()
       })
       expect(collapseTurns.value).toBeLessThan(EXPECTED_TRAJECTORY_ROWS)
+      const trajectoryQuery = page.getByRole('searchbox', { name: 'Search trajectory', exact: true })
       const trajectorySearch = await measure(cdp, async () => {
-        await page.getByRole('searchbox', { name: 'Search trajectory', exact: true }).fill('turn 499')
+        await trajectoryQuery.fill('turn 499')
         return stableCount(trajectoryRows, count => count > 0 && count < 20)
       })
       expect(trajectorySearch.value).toBeLessThan(20)
+      await trajectoryQuery.fill('')
+      await page.getByRole('button', { name: 'Expand turns', exact: true }).click()
 
       await page.getByRole('tab', { name: 'Chat', exact: true }).click()
-      const historyPages: { turns: number; measurement: Measurement }[] = []
-      let turns = await conversationTurns(page)
-      while (turns < LONG_HISTORY_TURNS) {
-        const previousTurns = turns
-        await scrollToHistoryStart(world.page)
-        const older = await measure(cdp, async () => {
-          await page.getByRole('button', { name: 'Load earlier', exact: true }).click()
-          await expect.poll(() => conversationTurns(page), { timeout: 30_000 })
-            .toBeGreaterThan(previousTurns)
-          return conversationTurns(page)
-        })
-        turns = older.value
-        historyPages.push({ turns, measurement: older.measurement })
+      const loadChatHistory = async (initialTurns: number) => {
+        const pages: { turns: number; measurement: Measurement }[] = []
+        let turns = initialTurns
+        while (turns < LONG_HISTORY_TURNS) {
+          const previousTurns = turns
+          await scrollToHistoryStart(page)
+          const older = await measure(cdp, async () => {
+            await page.getByRole('button', { name: 'Load earlier', exact: true }).click()
+            await expect.poll(() => conversationTurns(page), { timeout: 30_000 })
+              .toBeGreaterThan(previousTurns)
+            return conversationTurns(page)
+          })
+          turns = older.value
+          pages.push({ turns, measurement: older.measurement })
+        }
+        expect(turns).toBe(LONG_HISTORY_TURNS)
+        return pages
       }
-
-      const warmTrajectory = await measure(cdp, async () => {
-        await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
-        return stableCount(trajectoryRows, count => count === EXPECTED_TRAJECTORY_ROWS)
-      })
-      expect(warmTrajectory.value).toBe(EXPECTED_TRAJECTORY_ROWS)
+      const historyPages = await loadChatHistory(await conversationTurns(page))
+      const warmTrajectory = await measure(cdp, openTrajectory)
+      expect(warmTrajectory.value).toBeGreaterThan(1)
+      const warmTrajectoryPages = await loadTrajectoryHistory()
       const warmConversation = await measure(cdp, async () => {
         await page.getByRole('tab', { name: 'Chat', exact: true }).click()
         return conversationTurns(page)
       })
-      expect(warmConversation.value).toBe(LONG_HISTORY_TURNS)
+      const warmHistoryPages = await loadChatHistory(warmConversation.value)
 
       console.info(`WEB_PERF_RESULT ${JSON.stringify({
         scenario: 'workspace-history-trajectory',
@@ -1360,15 +1406,19 @@ describe('manual web performance: complex workspace and history', () => {
             ? null
             : rounded(firstContentfulPaintMs),
         },
-        sidebarExpand: sidebar.measurement,
+        sidebarExpand: { rows: sidebar.value, ...sidebar.measurement },
+        sidebarReveal: { rows: sidebarReveal.value, ...sidebarReveal.measurement },
         contentSearch: contentSearch.measurement,
         openLongHistory: { initialTurns: opened.value, ...opened.measurement },
         coldTrajectory: { rows: coldTrajectory.value, ...coldTrajectory.measurement },
+        trajectoryPages,
         collapseTurns: { rows: collapseTurns.value, ...collapseTurns.measurement },
         trajectorySearch: { rows: trajectorySearch.value, ...trajectorySearch.measurement },
         historyPages,
         warmTrajectory: { rows: warmTrajectory.value, ...warmTrajectory.measurement },
+        warmTrajectoryPages,
         warmConversation: { turns: warmConversation.value, ...warmConversation.measurement },
+        warmHistoryPages,
       }, null, 2)}`)
       expect(world.tripwire.warnings).toEqual([])
       expect(world.tripwire.pageErrors).toEqual([])

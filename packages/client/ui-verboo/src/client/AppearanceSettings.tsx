@@ -11,7 +11,6 @@ const fontPresets = [
   { text: 18, code: 13, terminal: 16 },
   { text: 22, code: 16, terminal: 20 },
 ] as const
-const fontLabels = ['settingsFontVerySmall', 'settingsFontSmall', 'settingsFontMedium', 'settingsFontLarge', 'settingsFontVeryLarge'] as const
 const widthOptions = [
   ['narrow', 'settingsWidthNarrow'],
   ['standard', 'settingsWidthStandard'],
@@ -34,7 +33,11 @@ export function AppearanceSettings({ props, preference }: { props: PageProps; pr
   const [widthFailed, setWidthFailed] = useState(false)
   const width = pendingWidth ?? preference.conversationWidth
   const fontLevel = closestFontPreset(preference.fontSizes)
-  const fontLabel = t(fontLabels[fontLevel] ?? fontLabels[2])
+  const fontLabels = [
+    t('settingsFontVerySmall'), t('settingsFontSmall'), t('settingsFontMedium'),
+    t('settingsFontLarge'), t('settingsFontVeryLarge'),
+  ] as const
+  const fontLabel = fontLabels[fontLevel] ?? fontLabels[2]
   const applyFontPreset = (preset: PreferenceSnapshot['fontSizes']) => {
     setFontSize('text', preset.text)
     setFontSize('code', preset.code)
@@ -81,7 +84,7 @@ export function AppearanceSettings({ props, preference }: { props: PageProps; pr
         <div className={css.fontScale}>
           <div className={css.fontScaleHeading}><span>{t('settingsFontPreview')}</span><span>{fontLabel}</span></div>
           <div className={css.fontScaleControl} style={{ '--font-scale-progress': `${fontLevel * 25}%` } as CSSProperties}>
-            <span className={css.fontScaleSmall} aria-hidden="true">A</span>
+            <span className={css.fontScaleSmall} aria-hidden="true">{t('settingsFontSampleGlyph')}</span>
             <div className={css.fontScaleTrack}>
               <div className={css.fontScaleStops} aria-hidden="true">
                 {fontPresets.map((_, i) => <span key={i} data-passed={i <= fontLevel} />)}
@@ -92,7 +95,7 @@ export function AppearanceSettings({ props, preference }: { props: PageProps; pr
                   if (preset) applyFontPreset(preset)
                 }} />
             </div>
-            <span className={css.fontScaleLarge} aria-hidden="true">A</span>
+            <span className={css.fontScaleLarge} aria-hidden="true">{t('settingsFontSampleGlyph')}</span>
           </div>
         </div>
         <button className={css.secondary} type="button" onClick={() => { applyFontPreset(fontPresets[2]) }}>
@@ -116,8 +119,8 @@ export function AppearanceSettings({ props, preference }: { props: PageProps; pr
       <div className={css.appearancePreview} style={previewStyle}>
         <div className={css.appearanceSample}>
           <p>{t('settingsPreviewMessage')}</p>
-          <pre aria-label={t('settingsCodeSize')}><code>const ready = true</code></pre>
-          <pre aria-label={t('settingsTerminalSize')}><code><span aria-hidden="true">$</span> pnpm test</code></pre>
+          <pre aria-label={t('settingsCodeSize')}><code>{t('settingsCodeSample')}</code></pre>
+          <pre aria-label={t('settingsTerminalSize')}><code><span aria-hidden="true">$</span> {t('settingsTerminalSample')}</code></pre>
         </div>
       </div>
     </section>

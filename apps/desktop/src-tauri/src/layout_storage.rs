@@ -16,6 +16,7 @@ fn allowed(key: &str) -> bool {
             || key == "dsh.verboo.notifications.v1"
             || key == "dsh.terminal.shell"
             || key.starts_with("dsh.sidebar-right.v1.")
+            || key.starts_with("dsh.browser-profile.v1.")
             || key.starts_with("dsh.terminal.binding.v1.")
             || key.starts_with("dsh.terminal.close.v1."))
 }

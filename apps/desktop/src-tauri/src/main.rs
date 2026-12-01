@@ -4,7 +4,15 @@ mod card_setup;
 mod host;
 mod locale;
 mod layout_storage;
+#[cfg(target_os = "macos")]
+mod mac_permissions;
 mod menu;
+mod native_messaging;
+mod notifications;
+mod sidebar_browser;
+mod sidebar_agent;
+mod project_preview;
+mod browser_profile;
 mod startup_diagnostics;
 mod update;
 mod update_logic;
@@ -20,7 +28,7 @@ use std::{
 };
 use tauri::{
     ipc::CapabilityBuilder, webview::NewWindowResponse, Manager, RunEvent, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    Webview, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -28,6 +36,22 @@ use tauri_plugin_opener::OpenerExt;
 mod navigation;
 
 use navigation::{navigation_decision, NavigationDecision};
+
+const MAIN_WINDOW_SIZE: (f64, f64) = (1320.0, 860.0);
+const MAIN_WINDOW_MIN_SIZE: (f64, f64) = (900.0, 600.0);
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_main_window_sizes(
+    work_size: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+    // The work area excludes the taskbar. Leave space for the native window
+    // border, title and menu so the restored window also fits.
+    let available = ((work_size.0 - 24.0).max(1.0), (work_size.1 - 64.0).max(1.0));
+    (
+        (MAIN_WINDOW_SIZE.0.min(available.0), MAIN_WINDOW_SIZE.1.min(available.1)),
+        (MAIN_WINDOW_MIN_SIZE.0.min(available.0), MAIN_WINDOW_MIN_SIZE.1.min(available.1)),
+    )
+}
 
 #[derive(Default)]
 struct HostState {
@@ -87,6 +111,10 @@ impl HostState {
 }
 
 fn owned_window(window: &WebviewWindow, state: &HostState) -> Result<(), String> {
+    owned_main_view(window.as_ref(), state)
+}
+
+fn owned_main_view(window: &Webview, state: &HostState) -> Result<(), String> {
     let origin = window.url().map_err(|_| "window_url_unavailable")?.origin();
     if window.label() != "main" || state.origin.get() != Some(&origin) {
         return Err("desktop_access_denied".into());
@@ -95,31 +123,31 @@ fn owned_window(window: &WebviewWindow, state: &HostState) -> Result<(), String>
 }
 
 #[tauri::command]
-fn desktop_notification_permission(window: WebviewWindow, state: tauri::State<'_, Arc<HostState>>) -> Result<bool, String> {
+fn desktop_notification_permission(window: Webview, state: tauri::State<'_, Arc<HostState>>) -> Result<bool, String> {
     use tauri_plugin_notification::NotificationExt;
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     let permission = window.app_handle().notification().request_permission().map_err(|_| "notification_unavailable")?;
     Ok(permission == tauri::plugin::PermissionState::Granted)
 }
 
 #[tauri::command]
-fn desktop_notification_send(window: WebviewWindow, state: tauri::State<'_, Arc<HostState>>, title: String, body: String) -> Result<bool, String> {
+fn desktop_notification_send(window: Webview, state: tauri::State<'_, Arc<HostState>>, title: String, body: String) -> Result<bool, String> {
     use tauri_plugin_notification::NotificationExt;
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     if title.is_empty() || title.len() > 160 || body.is_empty() || body.len() > 320 {
         return Err("notification_invalid".into());
     }
-    if window.is_focused().map_err(|_| "notification_focus_unavailable")? { return Ok(false); }
+    if window.window().is_focused().map_err(|_| "notification_focus_unavailable")? { return Ok(false); }
     window.app_handle().notification().builder().title(title).body(body).show().map_err(|_| "notification_unavailable")?;
     Ok(true)
 }
 
 #[tauri::command]
 fn quit_after_hold(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
 ) -> Result<(), String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     eprintln!("Verboo Code: quit_hold_confirmed");
     window.app_handle().exit(0);
     Ok(())
@@ -127,11 +155,11 @@ fn quit_after_hold(
 
 #[tauri::command]
 fn quit_confirmation_response(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
     confirmed: bool,
 ) -> Result<(), String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     let sender = state.quit_response.lock().map_err(|_| "quit_state_unavailable")?.take()
         .ok_or("quit_confirmation_not_pending")?;
     sender.send(confirmed).map_err(|_| "quit_confirmation_expired".into())
@@ -139,12 +167,12 @@ fn quit_confirmation_response(
 
 #[tauri::command]
 async fn pick_directory(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
 ) -> Result<Option<String>, String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     let app = window.app_handle().clone();
-    let parent = window.clone();
+    let parent = window.window();
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -163,10 +191,10 @@ async fn pick_directory(
 
 #[tauri::command]
 fn desktop_info(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
 ) -> Result<String, String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     eprintln!("Verboo Code: native_bridge_ready");
     Ok(format!(
         "Verboo Code / Tauri 2 / {} / {}",
@@ -176,25 +204,25 @@ fn desktop_info(
 }
 
 #[tauri::command]
-fn desktop_layout_read(window: WebviewWindow, state: tauri::State<'_, Arc<HostState>>) -> Result<std::collections::BTreeMap<String, String>, String> {
-    owned_window(&window, &state)?;
+fn desktop_layout_read(window: Webview, state: tauri::State<'_, Arc<HostState>>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    owned_main_view(&window, &state)?;
     let root = window.app_handle().path().app_data_dir().map_err(|_| "layout_storage_unavailable")?;
     layout_storage::read(&root).map_err(str::to_owned)
 }
 
 #[tauri::command]
-fn desktop_layout_write(window: WebviewWindow, state: tauri::State<'_, Arc<HostState>>, key: String, value: Option<String>) -> Result<(), String> {
-    owned_window(&window, &state)?;
+fn desktop_layout_write(window: Webview, state: tauri::State<'_, Arc<HostState>>, key: String, value: Option<String>) -> Result<(), String> {
+    owned_main_view(&window, &state)?;
     let root = window.app_handle().path().app_data_dir().map_err(|_| "layout_storage_unavailable")?;
     layout_storage::write(&root, &key, value).map_err(str::to_owned)
 }
 
 #[tauri::command]
 fn client_ready(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
 ) -> Result<(), String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     if !state.client_ready.swap(true, Ordering::SeqCst) {
         eprintln!("Verboo Code: native_client_ready");
     }
@@ -225,12 +253,12 @@ struct ClientFrame {
 
 #[tauri::command]
 fn client_diagnostic(
-    window: WebviewWindow,
+    window: Webview,
     state: tauri::State<'_, Arc<HostState>>,
     frames: Vec<ClientFrame>,
     entries: Vec<String>,
 ) -> Result<(), String> {
-    owned_window(&window, &state)?;
+    owned_main_view(&window, &state)?;
     if frames.len() > 5
         || frames.iter().any(|frame| {
             frame.asset.len() > 160
@@ -307,7 +335,7 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
                 .build()
         });
         if recovery.is_ok() {
-            if let Some(main) = app.get_webview_window("main") { let _ = main.hide(); }
+            if let Some(main) = app.get_window("main") { let _ = main.hide(); }
         } else {
             app.dialog().message(locale::startup_failure()).title("Verboo Code").blocking_show();
             app.exit(1);
@@ -330,7 +358,7 @@ fn startup_retry(app: tauri::AppHandle, window: WebviewWindow, state: tauri::Sta
 fn quit_check_failure(app: &tauri::AppHandle, code: &str) {
     eprintln!("Verboo Code: {code}");
     let dialog = app.dialog().message(locale::quit_check_failure()).title("Verboo Code");
-    let dialog = match app.get_webview_window("main") {
+    let dialog = match app.get_window("main") {
         Some(window) => dialog.parent(&window),
         None => dialog,
     };
@@ -354,6 +382,8 @@ fn main() {
     let app = tauri::Builder::default()
         .menu(menu::build)
         .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            if mac_permissions::handle(app, event.id().as_ref()) { return; }
             if event.id().as_ref() == menu::QUIT {
                 app.exit(0);
                 return;
@@ -363,7 +393,7 @@ fn main() {
                 menu::VIEW_TOUR => ("window.dispatchEvent(new Event('verboo-view-tour'))", "view_tour_failed"),
                 _ => return,
             };
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview("main") {
                 if window.eval(script).is_err() {
                     eprintln!("Verboo Code: {failure}");
                 }
@@ -387,9 +417,17 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_notification::init())
+        .plugin(notifications::NativeNotifications::new())
         .manage(state.clone())
+        .manage(sidebar_browser::BrowserGuests::default())
+        .manage(sidebar_agent::SidebarRequests::default())
+        .manage(project_preview::ProjectPreviews::default())
         .invoke_handler(tauri::generate_handler![
+            sidebar_browser::sidebar_browser,
+            sidebar_browser::sidebar_guest_command,
+            sidebar_agent::sidebar_agent_reply,
+            project_preview::project_preview,
+            browser_profile::project_browser_profile,
             pick_directory,
             desktop_info,
             desktop_notification_permission,
@@ -412,12 +450,15 @@ fn main() {
         ])
         .setup(move |app| {
             update::install(&app.handle());
+            if let Err(code) = native_messaging::register(&app.handle()) {
+                eprintln!("Verboo Code: {code}");
+            }
             setup_state.startup_install_phase.store(1, Ordering::SeqCst);
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Verboo Code")
-                    .inner_size(1320.0, 860.0)
-                    .min_inner_size(900.0, 600.0)
+                    .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
+                    .min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)
                     // The document canvas before the page paints: a native
                     // window defaults to white, so a repaint that lands ahead
                     // of the boot style (a reopened window, a resumed view)
@@ -431,11 +472,18 @@ fn main() {
                     .background_throttling(
                         tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
                     )
-                    .initialization_script(include_str!("../../tauri/bridge.js"))
+                    .initialization_script(format!(
+                        "(() => {{ const sidebarProfileAvailable = {}; \n{}\n}})();",
+                        browser_profile::supported(),
+                        include_str!("../../tauri/bridge.js")
+                    ))
                     .disable_drag_drop_handler()
                     .on_page_load({
                         let state = setup_state.clone();
                         move |window, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                                sidebar_browser::close_guests(window.app_handle());
+                            }
                             if payload.event() != tauri::webview::PageLoadEvent::Finished
                                 || state.origin.get() != Some(&payload.url().origin())
                             {
@@ -495,8 +543,20 @@ fn main() {
                             }
                             NewWindowResponse::Deny
                         }
-                    })
-                    .build()?;
+                    });
+            #[cfg(target_os = "windows")]
+            let window = match app.primary_monitor() {
+                Ok(Some(monitor)) => {
+                    let work_area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+                    let (size, minimum) = windows_main_window_sizes((work_area.width, work_area.height));
+                    window
+                        .inner_size(size.0, size.1)
+                        .min_inner_size(minimum.0, minimum.1)
+                        .maximized(size != MAIN_WINDOW_SIZE)
+                }
+                _ => window,
+            };
+            let window = window.build()?;
             let app = app.handle().clone();
             let setup_state = setup_state.clone();
             thread::spawn(move || {
@@ -541,6 +601,9 @@ fn main() {
                 let ready = match events.recv_timeout(STARTUP_DEADLINE) {
                     Ok(HostEvent::Ready { url }) => authenticated_url(&url),
                     Ok(HostEvent::Fatal { code }) => Err(code),
+                    Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {
+                        Err("host_startup_failed".into())
+                    }
                     Err(mpsc::RecvTimeoutError::Timeout) => Err("host_ready_timeout".into()),
                     Ok(HostEvent::Stopped) | Err(mpsc::RecvTimeoutError::Disconnected) => Err("host_exited_before_ready".into()),
                 };
@@ -562,7 +625,7 @@ fn main() {
                 }
                 let capability = CapabilityBuilder::new("desktop-host")
                     .local(false)
-                    .window("main")
+                    .webview("main")
                     .remote(format!("{}/*", url.origin().ascii_serialization()))
                     .permission("desktop-native")
                     .permission("opener:allow-open-url")
@@ -577,7 +640,9 @@ fn main() {
                 }
                 eprintln!("Verboo Code: tauri_host_ready");
                 update::spawn(&app);
-                while events.recv().is_ok() {}
+                for event in events {
+                    sidebar_agent::receive(&app, &state, event);
+                }
                 state.host_disconnected.store(true, Ordering::SeqCst);
                 if !state.quitting.load(Ordering::SeqCst) {
                     startup_failure(&app, &state, "host_disconnected");
@@ -596,6 +661,10 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Verboo Code: native application initialization failed");
     app.run(move |app, event| {
+        if matches!(event, RunEvent::Exit) {
+            project_preview::stop_all(app);
+            return;
+        }
         if let RunEvent::ExitRequested { api, code, .. } = event {
             if !state.exit_ready.load(Ordering::SeqCst) {
                 api.prevent_exit();
@@ -660,7 +729,7 @@ fn main() {
                     if code != Some(tauri::RESTART_EXIT_CODE) && !finalized_idle {
                         eprintln!("Verboo Code: quit_confirmation_requested");
                         let confirmed = if state.client_ready.load(Ordering::SeqCst) {
-                            if let Some(window) = app.get_webview_window("main") {
+                            if let Some(window) = app.get_webview("main") {
                                 let (sender, receiver) = mpsc::channel();
                                 if let Ok(mut pending) = state.quit_response.lock() {
                                     *pending = Some(sender);
@@ -709,6 +778,31 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod main_window_size_tests {
+    use super::{windows_main_window_sizes, MAIN_WINDOW_MIN_SIZE, MAIN_WINDOW_SIZE};
+
+    #[test]
+    fn retains_regular_bounds_when_the_default_window_fits() {
+        assert_eq!(
+            windows_main_window_sizes((1920.0, 1040.0)),
+            (MAIN_WINDOW_SIZE, MAIN_WINDOW_MIN_SIZE)
+        );
+    }
+
+    #[test]
+    fn constrains_default_and_minimum_to_the_logical_windows_work_area() {
+        assert_eq!(
+            windows_main_window_sizes((1280.0, 752.0)),
+            ((1256.0, 688.0), MAIN_WINDOW_MIN_SIZE)
+        );
+        assert_eq!(
+            windows_main_window_sizes((853.0, 501.0)),
+            ((829.0, 437.0), (829.0, 437.0))
+        );
+    }
 }
 
 #[cfg(test)]

@@ -76,7 +76,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
   onTestFinished(() => { menuRegistry.dispose() })
   ctx.provide('contextMenus', { register: menuRegistry.register.bind(menuRegistry), resolve: menuRegistry.resolve.bind(menuRegistry), active: createSnapshotStore(null), open: vi.fn(), close: vi.fn() } as never)
   ctx.provide('uiConversation', {
-    beginProductAction: () => () => {},
+    beginProductAction: vi.fn(() => vi.fn()),
   } satisfies Pick<Context['uiConversation'], 'beginProductAction'>)
   await ctx.plugin(SlotRegistry).await()
   const accessSource = vi.fn((_kind: string, _id: string, _action: string): HostObservable<boolean> => ALLOWED)

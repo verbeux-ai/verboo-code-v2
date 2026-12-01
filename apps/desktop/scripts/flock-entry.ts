@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
+import { pnpmCommand } from '../../../scripts/release/process.ts'
 
 type FlockEntry = typeof import('@deepseek-ai/node-addon-system/flock')
 
@@ -72,12 +73,9 @@ function hostAddonBuilt(): boolean {
 }
 
 async function buildNativeSystem(): Promise<void> {
-  const pnpmEntry = process.env.npm_execpath
-  if (pnpmEntry === undefined || pnpmEntry === '') {
-    throw new Error(`desktop package: flock addon is not built; run ${BUILD_COMMAND_TEXT} or invoke this script through a pnpm package command`)
-  }
+  const [command, ...prefix] = pnpmCommand()
   for (const args of BUILD_COMMANDS) {
-    const child = spawn(process.execPath, [pnpmEntry, ...args], { cwd: REPOSITORY_ROOT, stdio: 'inherit' })
+    const child = spawn(command, [...prefix, ...args], { cwd: REPOSITORY_ROOT, stdio: 'inherit' })
     const [code, signal] = await once(child, 'close') as [number | null, NodeJS.Signals | null]
     if (code !== 0) throw new Error(`desktop package: pnpm ${args.join(' ')} exited with ${String(code ?? signal)}`)
   }
@@ -85,7 +83,7 @@ async function buildNativeSystem(): Promise<void> {
 
 /**
  * Load `@deepseek-ai/node-addon-system/flock`, building the host addon and the entry's JavaScript through pnpm when either is missing.
- * @returns The flock entry; rejects when a build fails or the script did not run under pnpm.
+ * @returns The flock entry; rejects when pnpm cannot be resolved or a build fails.
  */
 export const loadFlockEntry = createFlockEntryLoader({
   importEntry: () => import('@deepseek-ai/node-addon-system/flock'),

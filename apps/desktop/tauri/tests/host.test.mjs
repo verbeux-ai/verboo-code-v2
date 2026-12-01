@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -21,7 +21,9 @@ async function start(t, cli = manifest, profilePatch) {
   if (profilePatch !== undefined) await writeFile(join(home, 'cordis.patch.yml'), profilePatch)
   const probe = pathToFileURL(fileURLToPath(new URL('./fixtures/browser-opener-probe.mjs', import.meta.url))).href
   const child = spawn(process.execPath, ['--import', probe, host, cli], {
-    cwd: repository, env: { ...process.env, DSH_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: repository,
+    env: { ...process.env, DSH_HOME: home, VERBOO_TAURI_COMPUTER_USE: '1', VERBOO_TAURI_SIDEBAR_AGENT: '1' },
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   const events = []
   const waiters = []
@@ -69,6 +71,36 @@ test('the packaged Windows runtime carries the CRT and loads the sign-in credent
   const { AsyncEntry } = createRequire(import.meta.url)(binding)
   const entry = new AsyncEntry('Verboo Code packaging smoke', 'runtime-load')
   await entry.getSecret()
+})
+
+test('the startup source archive relocates and gives ordinary module loading back control after readiness', async (t) => {
+  const stage = await mkdtemp(join(tmpdir(), 'verboo-startup-source-'))
+  const relocated = stage + '-relocated'
+  t.after(async () => {
+    await rm(stage, { recursive: true, force: true })
+    await rm(relocated, { recursive: true, force: true })
+  })
+  const helper = 'installation-resolution.mjs'
+  await copyFile(new URL('../' + helper, import.meta.url), join(stage, helper))
+  await writeFile(join(stage, 'entry.mjs'), 'export const value = "packaged"')
+  const capture = await import(pathToFileURL(join(stage, helper)).href)
+  const record = await capture.prepareWindowsStartupFiles(true, new AbortController().signal)
+  assert.equal(typeof record, 'function')
+  await import(pathToFileURL(join(stage, 'entry.mjs')).href)
+  await record()
+
+  await rename(stage, relocated)
+  await writeFile(join(relocated, 'entry.mjs'), 'export const value = "disk"')
+  await writeFile(join(relocated, 'extension.mjs'), 'export const value = "extension"')
+  const load = await import(pathToFileURL(join(relocated, helper)).href)
+  const abort = new AbortController()
+  t.after(() => { abort.abort() })
+  await load.prepareWindowsStartupFiles(false, abort.signal)
+  const entry = pathToFileURL(join(relocated, 'entry.mjs')).href
+  assert.equal((await import(entry)).value, 'packaged')
+  assert.equal((await import(pathToFileURL(join(relocated, 'extension.mjs')).href)).value, 'extension')
+  abort.abort()
+  assert.equal((await import(entry + '?after')).value, 'disk')
 })
 
 test('idle exit admission can be cancelled without terminating the Host', { timeout: 45_000 }, async (t) => {

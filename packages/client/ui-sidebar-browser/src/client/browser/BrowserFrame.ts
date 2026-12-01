@@ -8,6 +8,20 @@ export interface BrowserLoadError {
   readonly description: string | undefined
 }
 
+/** Live control of an attached browser, scoped to its current tab. */
+export interface BrowserAgentControl {
+  readonly mode: 'agent' | 'taking' | 'user' | 'resuming' | 'blocked'
+  readonly actionInFlight: boolean
+  readonly lastAction?: 'click' | 'type' | 'select'
+}
+
+/** A download initiated in this native browser tab. */
+export interface BrowserDownload {
+  readonly id: number
+  readonly name: string
+  readonly status: 'downloading' | 'complete' | 'failed'
+}
+
 /** State consumed by common browser chrome, without DOM or carrier identifiers. */
 export interface BrowserFrameState {
   readonly target: BrowserTarget | undefined
@@ -18,6 +32,8 @@ export interface BrowserFrameState {
   readonly error: BrowserLoadError | undefined
   /** Undefined when this provider does not expose a sandbox control. */
   readonly sandboxEnabled: boolean | undefined
+  readonly agentControl?: BrowserAgentControl
+  readonly downloads?: readonly BrowserDownload[]
 }
 
 /** Optional iframe policy control, not an Electron process-sandbox switch. */
