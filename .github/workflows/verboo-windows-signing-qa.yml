@@ -1,0 +1,140 @@
+name: Sign Windows installer for private QA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sign:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    environment: windows-signing-qa
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+      VERBOO_CHROME_EXTENSION_ID: ${{ vars.VERBOO_CHROME_EXTENSION_ID }}
+    steps:
+      - name: Require a private repository and SignPath configuration
+        shell: pwsh
+        env:
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          SIGNPATH_PAYLOAD_CONFIG: ${{ vars.SIGNPATH_PAYLOAD_CONFIG }}
+          SIGNPATH_INSTALLER_CONFIG: ${{ vars.SIGNPATH_INSTALLER_CONFIG }}
+          SIGNPATH_SIGNER_THUMBPRINT: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+        run: |
+          if ($env:PRIVATE_REPOSITORY -ne 'true') { throw 'Windows signing QA requires a private repository' }
+          foreach ($name in 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_POLICY_SLUG',
+              'SIGNPATH_PAYLOAD_CONFIG', 'SIGNPATH_INSTALLER_CONFIG', 'SIGNPATH_SIGNER_THUMBPRINT') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Configure $name in the windows-signing-qa environment"
+            }
+          }
+          if ($env:SIGNPATH_SIGNER_THUMBPRINT -notmatch '^[A-Fa-f0-9]{40}$') {
+            throw 'Set SIGNPATH_SIGNER_THUMBPRINT to the approved Authenticode certificate thumbprint'
+          }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the exact revision under a short Windows path
+        shell: pwsh
+        run: |
+          if (Test-Path 'D:\v') { throw 'The Windows build directory already exists' }
+          git clone --no-hardlinks $env:GITHUB_WORKSPACE 'D:\v'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C 'D:\v' checkout --detach $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - uses: pnpm/action-setup@v4
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Read the committed product version
+        id: version
+        shell: pwsh
+        working-directory: D:\v
+        run: |
+          $product = Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          if ($product.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            throw 'Invalid committed desktop version'
+          }
+          "value=$($product.version)" >> $env:GITHUB_OUTPUT
+      - name: Test the NSIS signing hook
+        shell: pwsh
+        working-directory: D:\v
+        run: node --test apps/desktop/tauri/tests/windows-signpath-hook.test.mjs
+      - name: Install the locked dependency graph
+        shell: pwsh
+        working-directory: D:\v
+        run: pnpm install --frozen-lockfile
+      - name: Build the product
+        shell: pwsh
+        working-directory: D:\v
+        run: pnpm run build:artifacts
+      - name: Export the Windows application, native host and uninstaller
+        shell: pwsh
+        working-directory: D:\v
+        run: ./apps/desktop/tauri/windows-signpath-qa.ps1 -Phase Export
+      - uses: actions/upload-artifact@v4
+        id: payload
+        with:
+          name: signpath-unsigned-payload
+          path: ${{ runner.temp }}/verboo-signpath-qa/unsigned-payload/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Request SignPath approval and sign the payload
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_PAYLOAD_CONFIG }}
+          github-artifact-id: ${{ steps.payload.outputs.artifact-id }}
+          output-artifact-directory: ${{ runner.temp }}/verboo-signpath-qa/signed-payload
+          wait-for-completion-timeout-in-seconds: 3600
+          parameters: 'version: ${{ toJSON(steps.version.outputs.value) }}'
+      - name: Bundle and verify the signed payload
+        shell: pwsh
+        working-directory: D:\v
+        env:
+          SIGNPATH_SIGNER_THUMBPRINT: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+        run: ./apps/desktop/tauri/windows-signpath-qa.ps1 -Phase Bundle
+      - uses: actions/upload-artifact@v4
+        id: installer
+        with:
+          name: signpath-unsigned-installer
+          path: ${{ runner.temp }}/verboo-signpath-qa/unsigned-installer/installer.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Request SignPath approval and sign the NSIS installer
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIG }}
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          output-artifact-directory: ${{ runner.temp }}/verboo-signpath-qa/signed-installer
+          wait-for-completion-timeout-in-seconds: 3600
+          parameters: 'version: ${{ toJSON(steps.version.outputs.value) }}'
+      - name: Verify signatures, installation, runtime and uninstallation
+        shell: pwsh
+        working-directory: D:\v
+        env:
+          SIGNPATH_SIGNER_THUMBPRINT: ${{ vars.SIGNPATH_SIGNER_THUMBPRINT }}
+        run: ./apps/desktop/tauri/windows-signpath-qa.ps1 -Phase Verify
+      - name: Retain the verified Windows installer for private QA
+        uses: actions/upload-artifact@v4
+        with:
+          name: verboo-windows-signed-qa
+          path: ${{ runner.temp }}/verboo-signpath-qa/qa/
+          if-no-files-found: error
+          retention-days: 7

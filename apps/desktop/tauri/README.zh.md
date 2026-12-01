@@ -106,6 +106,10 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并检查安装包与已安装应用是否有有效签名、预期证书和时间戳。发布要求通过此验证。Authenticode 和 Tauri 更新器使用独立密钥。
 
+[SignPath QA 工作流](../../../.github/workflows/verboo-windows-signing-qa.yml)在经 SignPath 批准用于此构建的私有仓库中手动触发。将仓库关联为[受信任的构建系统](https://docs.signpath.io/trusted-build-systems/github)，并在 `windows-signing-qa` 环境中将 `SIGNPATH_API_TOKEN` 配置为机密。将 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG`、`SIGNPATH_POLICY_SLUG` 和 `SIGNPATH_SIGNER_THUMBPRINT` 分别设为已批准的组织、项目、签名策略和证书。将 `SIGNPATH_PAYLOAD_CONFIG` 和 `SIGNPATH_INSTALLER_CONFIG` 分别设为[有效负载](signpath/payload.xml)和[安装包](signpath/installer.xml)配置的标识。
+
+Windows 运行器构建选定的修订版本，为应用、Chrome 原生宿主和卸载程序签名，将已签名的文件打包，再为最终 NSIS 安装程序提交第二次签名请求。工作流验证 Authenticode、时间戳、产品元数据和已安装文件的字节，然后对已安装的 Host 运行冒烟测试并卸载。私有的 `verboo-windows-signed-qa` 产物包含安装程序和清单，记录源码提交 SHA、发布者及 SHA-256 哈希。此工作流不使用更新器凭据，不上传发布附件，也不更新 feed。智能应用控制的验收需要在开启该设置的 Windows 11 虚拟机中另行完成安装、首次启动和卸载。
+
 ### Apple 分发签名
 
 两个 macOS 发布任务都要求提供 [Developer ID Application 证书](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)和具有 Developer 权限的 [App Store Connect 团队 API 密钥](https://v2.tauri.app/distribute/sign/macos/#notarization)。发布前需配置以下仓库 Actions secrets：

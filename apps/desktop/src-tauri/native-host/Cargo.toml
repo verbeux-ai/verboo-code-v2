@@ -10,3 +10,8 @@ build = "build.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+semver = "1"
+serde_json = "1"
+tauri-winres = "0.3.7"
