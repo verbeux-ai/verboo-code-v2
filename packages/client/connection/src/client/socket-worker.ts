@@ -45,7 +45,11 @@ function runSocketWorker() {
   scope.postMessage({ type: 'worker-ready' })
 }
 
-/** Construct the default browser transport, retaining native sockets on older surfaces. */
+/**
+ * Connect the browser transport through a worker when the environment supports it.
+ * @param url - WebSocket address of the Host.
+ * @returns A connection socket with the browser WebSocket event interface.
+ */
 export function openBrowserSocket(url: string): ConnectionWebSocket {
   if (typeof document === 'undefined' || typeof Worker !== 'function') return new WebSocket(url)
   const source = URL.createObjectURL(new Blob([`(${runSocketWorker.toString()})()`], { type: 'text/javascript' }))

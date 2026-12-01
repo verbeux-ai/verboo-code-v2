@@ -74,12 +74,12 @@ const billingEnglish = {
   billingViewInvoice: 'View invoice',
 }
 
-/** Default product language dictionary. */
 const pluginSourceExamples = {
   pluginsGitHubExample: 'https://github.com/owner/repository',
   pluginsNpmExample: '@scope/package@1.0.0',
 }
 
+/** Default product language dictionary. */
 export const en = {
   settingsFontPreview: 'Text, code and terminal',
   settingsFontVerySmall: 'Very small',
