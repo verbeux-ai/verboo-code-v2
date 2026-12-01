@@ -9,7 +9,7 @@ const execute = promisify(execFile)
 const phases = new Set([
   'native_host_spawned', 'host_runtime_starting', 'host_profile_starting',
   'host_profile_ready', 'native_host_ready', 'native_bridge_ready',
-  'native_page_loaded', 'native_client_ready',
+  'native_page_loaded', 'native_client_ready', 'host_shutdown_complete',
 ])
 const startupFailures = new Set([
   'runtime_artifact_missing', 'runtime_config_unreadable', 'runtime_config_invalid',
@@ -19,13 +19,36 @@ const startupFailures = new Set([
   'update_lock_unavailable', 'update_recovery_unavailable',
 ])
 
-async function stop(child, closed) {
+async function closeWindowsWindow(pid) {
+  const command = [
+    '$app = Get-Process -Id ([int]$env:VERBOO_SMOKE_PID) -ErrorAction SilentlyContinue',
+    'if ($null -eq $app) { exit 0 }',
+    'if (!$app.CloseMainWindow()) { exit 2 }',
+    'if (!$app.WaitForExit(15000)) { exit 3 }',
+  ].join('\n')
+  try {
+    await execute('pwsh', ['-NoProfile', '-NonInteractive', '-Command', command], {
+      env: { ...process.env, VERBOO_SMOKE_PID: String(pid) },
+      timeout: 20_000,
+    })
+    return true
+  } catch (error) {
+    if (error.code === 2 || error.code === 3) return false
+    throw error
+  }
+}
+
+async function stop(child, closed, verifyExitCode) {
+  let closedWindow = false
   if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     if (process.platform === 'win32') {
+      // WebView can own protected descendants that taskkill cannot terminate on Windows ARM.
       try {
-        await execute('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 10_000 })
-      } catch (error) {
-        if (child.exitCode === null && child.signalCode === null) throw error
+        closedWindow = await closeWindowsWindow(child.pid)
+      } finally {
+        if (!closedWindow && child.exitCode === null && child.signalCode === null) {
+          await execute('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 10_000 })
+        }
       }
     } else {
       child.kill('SIGTERM')
@@ -33,12 +56,15 @@ async function stop(child, closed) {
   }
   let timer
   try {
-    await Promise.race([
+    const { code } = await Promise.race([
       closed,
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Installed app did not stop after the startup check')), 10_000)
       }),
     ])
+    if (closedWindow && verifyExitCode && code !== 0) {
+      throw new Error('Installed app did not close cleanly after readiness (' + code + ')')
+    }
   } finally {
     clearTimeout(timer)
   }
@@ -55,7 +81,7 @@ export async function verifyInstalledFirstLaunch(executable, { args = [], timeou
   const start = performance.now()
   const trace = []
   const child = spawn(executable, args, { cwd: dirname(executable), stdio: ['ignore', 'ignore', 'pipe'] })
-  const closed = new Promise(resolve => child.once('close', resolve))
+  const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
   const ready = Promise.withResolvers()
   child.once('error', ready.reject)
   child.once('close', (code, signal) => ready.reject(new Error('Installed app exited before readiness (' + (code ?? signal) + ')')))
@@ -78,7 +104,7 @@ export async function verifyInstalledFirstLaunch(executable, { args = [], timeou
   } finally {
     clearTimeout(timer)
     try {
-      await stop(child, closed)
+      await stop(child, closed, failure === undefined)
     } catch (error) {
       throw new AggregateError(failure ? [failure, error] : [error], 'Could not verify and stop the installed app')
     } finally {
