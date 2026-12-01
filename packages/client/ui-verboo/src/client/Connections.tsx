@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 /**
  * Connections page: owned service accounts, user-defined MCP servers, and the
  * service catalog. Every section reports its own live state; destructive
@@ -7,7 +6,7 @@ import type { ReactNode } from 'react'
  * @module
  */
 import { useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { Connection, Toolkit } from '@deepseek-ai/dsh-api-verboo-product/types'

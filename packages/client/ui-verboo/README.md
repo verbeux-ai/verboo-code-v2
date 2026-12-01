@@ -29,6 +29,8 @@ ChatGPT login and usage require the injected `remote.openaiAccountLogin` and `re
 
 Failed plan or connection reads retain previous data with a stale-data notice and a retry action; signed-out accounts also offer sign-in. Update failures open a sidebar speech bubble with a retry action.
 
+Open **Connections → Plugins** or run `/plugin` in the chat. Discover lists curated skill bundles. **Review** shows the skills before you choose Project or Profile and install. The import menu accepts a GitHub link, an npm package, or a local folder. `/plugin install <source>` opens a prefilled GitHub or npm import.
+
 The `verboo` profile mounts this plugin. `refreshIntervalMs` controls visible-window account and trial refresh (5000ms); `staminaRefreshIntervalMs` controls stamina reads (2000ms); `handoffTimeoutMs` bounds authorization and checkout reconciliation (180000ms). [Config](src/config.ts) validates these settings.
 
 Server-selected accounts see stamina as water inside the Send/Stop button, surrounded by a thin purple ring. The liquid follows the accepted composer model, matching its routing slug from subscriptions or the catalog to the server group ID. Other enrollments never supply a fallback percentage. Missing or ambiguous group metadata leaves the reading unknown. Its decoration preserves the original arrow, actions, disabled state and keyboard focus. Reduced-motion preferences stop the waves. The account-addressed resource pauses reads while hidden or offline, retains the last confirmed value after failures and discards old responses on account changes. The composer does not expose generation speeds or rate ceilings. The stamina indicator exposes no server budget or pricing data. Stamina also appears by plan on the Analytics page.

@@ -208,7 +208,7 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     const projectFolder = join(directory, 'example-project')
     await Promise.all([mkdir(skillFolder), mkdir(projectFolder)])
     await writeFile(join(skillFolder, 'SKILL.md'), '---\nname: example-plugin\ndescription: Fixture skill\n---\n\nFixture body.\n')
-    await page.evaluate(folders => {
+    await page.evaluate((folders) => {
       const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: { pick(): Promise<string | null> } }
       fixture.__DSH_DIRECTORY_PICKER__ = { pick: async () => folders.shift() ?? null }
     }, [projectFolder, skillFolder])
@@ -235,6 +235,33 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
         const fixture = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: unknown }
         delete fixture.__DSH_DIRECTORY_PICKER__
       })
+    }
+  })
+
+  it('keeps Discover cards in place while reviewing a catalog plugin', async () => {
+    await pageRegion().getByRole('button', { name: 'Plugins', exact: true }).click()
+    const plugins = page.locator('[data-verboo-connections-section="plugins"]')
+    const cards = plugins.locator('article')
+    await expect.poll(() => cards.count()).toBe(5)
+    const superpowers = cards.filter({ has: page.getByRole('heading', { name: 'Superpowers', exact: true }) })
+    const slidev = cards.filter({ has: page.getByRole('heading', { name: 'Slidev', exact: true }) })
+    const review = superpowers.getByRole('button', { name: 'Ver detalhes' })
+    const before = await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])
+    const inspection = Promise.withResolvers<undefined>()
+    const endpoint = '**/api/verboo/inspectPlugin'
+    await page.route(endpoint, async (route) => {
+      await inspection.promise
+      await route.abort()
+    })
+    try {
+      await review.click()
+      await expect.poll(() => review.getAttribute('aria-busy')).toBe('true')
+      expect(await slidev.getByRole('button', { name: 'Ver detalhes' }).getAttribute('aria-busy')).toBeNull()
+      expect(await Promise.all([superpowers.boundingBox(), slidev.boundingBox(), review.boundingBox()])).toEqual(before)
+    } finally {
+      inspection.resolve(undefined)
+      await page.unroute(endpoint)
+      await plugins.getByRole('button', { name: 'Contas e MCP' }).click()
     }
   })
 

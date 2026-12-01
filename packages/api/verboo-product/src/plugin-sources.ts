@@ -22,19 +22,46 @@ const bareName = /^[a-zA-Z0-9_.-]{1,100}$/
 const sha = /^[0-9a-f]{40}$/
 const text = new TextDecoder('utf-8', { fatal: true })
 
-/** The reviewed release and its commit stay fixed even if an upstream tag moves. */
-const superpowers = {
-  id: 'superpowers',
-  title: 'Superpowers',
-  version: 'v7.0.2',
-  url: 'https://github.com/obra/superpowers',
-  commit: '22f0b463e7a5e579904dd6211a520321035526f7',
-  skills: ['writing-plans', 'systematic-debugging', 'test-driven-development'],
+interface PinnedGitHubSource {
+  title: string
+  commit: string
+  skills?: readonly string[]
 }
 
-export const pluginCatalog: readonly PluginCatalogEntry[] = [
-  { id: superpowers.id, title: superpowers.title, version: superpowers.version, url: superpowers.url },
+type CatalogSource = PluginCatalogEntry & (
+  | ({ kind: 'github' } & PinnedGitHubSource)
+  | { kind: 'npm'; packageName: string }
+)
+
+const vercelSkillsCommit = '5a37a6329fbad3666c3207392a6a7c0110e92efb'
+const vercelSkillsUrl = `https://github.com/vercel-labs/agent-skills/tree/${vercelSkillsCommit}/skills`
+
+/** Catalog entries resolve immutable Git commits or exact versions from the npm registry. */
+const catalog: readonly CatalogSource[] = [
+  {
+    kind: 'github', id: 'superpowers', title: 'Superpowers', version: 'v7.0.2',
+    url: 'https://github.com/obra/superpowers', commit: '22f0b463e7a5e579904dd6211a520321035526f7',
+    skills: ['writing-plans', 'systematic-debugging', 'test-driven-development'],
+  },
+  {
+    kind: 'github', id: 'vercel-composition-patterns', title: 'Vercel Composition Patterns',
+    version: vercelSkillsCommit.slice(0, 7), url: `${vercelSkillsUrl}/composition-patterns`, commit: vercelSkillsCommit,
+  },
+  {
+    kind: 'github', id: 'vercel-web-guidelines', title: 'Vercel Web Interface Guidelines',
+    version: vercelSkillsCommit.slice(0, 7), url: `${vercelSkillsUrl}/web-design-guidelines`, commit: vercelSkillsCommit,
+  },
+  {
+    kind: 'npm', id: 'tanstack-router', title: 'TanStack Router', version: '1.170.46',
+    url: 'https://tanstack.com/router', packageName: '@tanstack/react-router',
+  },
+  {
+    kind: 'npm', id: 'slidev', title: 'Slidev', version: '53.2.1',
+    url: 'https://sli.dev', packageName: '@slidev/cli',
+  },
 ]
+
+export const pluginCatalog: readonly PluginCatalogEntry[] = catalog.map(({ id, title, version, url }) => ({ id, title, version, url }))
 
 export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode) {
@@ -251,7 +278,7 @@ function parseGitHub(raw: string): { owner: string; repo: string; ref?: string; 
   return { owner, repo, ref, subtree: subtree.join('/') }
 }
 
-async function githubSource(url: string, signal: AbortSignal, trusted?: typeof superpowers): Promise<SourceSnapshot> {
+async function githubSource(url: string, signal: AbortSignal, trusted?: PinnedGitHubSource): Promise<SourceSnapshot> {
   const { owner, repo, ref, subtree } = parseGitHub(url)
   const api = `https://api.github.com/repos/${owner}/${repo}`
   // HEAD resolves the repository default branch. Raw files are fetched only
@@ -285,7 +312,7 @@ async function githubSource(url: string, signal: AbortSignal, trusted?: typeof s
     key: `github:${owner.toLowerCase()}/${repo.toLowerCase()}/${subtree}`,
     revision: commit.sha,
     files,
-    ...(trusted ? { selectedSkills: trusted.skills } : {}),
+    ...(trusted?.skills === undefined ? {} : { selectedSkills: trusted.skills }),
   }
 }
 
@@ -349,8 +376,13 @@ async function folderSource(path: string, signal: AbortSignal): Promise<SourceSn
 export async function inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginSnapshot> {
   let from: SourceSnapshot
   if (input.kind === 'catalog') {
-    if (input.id !== superpowers.id) throw new PluginError('invalid-source')
-    from = await githubSource(superpowers.url, signal, superpowers)
+    const entry = catalog.find(candidate => candidate.id === input.id)
+    if (entry === undefined) throw new PluginError('invalid-source')
+    if (entry.kind === 'github') from = await githubSource(entry.url, signal, entry)
+    else {
+      from = await npmSource(`${entry.packageName}@${entry.version}`, signal)
+      if (from.version !== entry.version) throw new PluginError('source-unavailable')
+    }
   } else if (input.kind === 'npm') from = await npmSource(input.spec, signal)
   else if (input.kind === 'github') from = await githubSource(input.url, signal)
   else from = await folderSource(input.path, signal)

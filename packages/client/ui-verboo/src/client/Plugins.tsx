@@ -68,6 +68,21 @@ const errorLabels: Record<PluginErrorCode, Key> = {
   'storage-error': 'pluginsStorageError',
 }
 
+const catalogDescriptions: Partial<Record<string, Key>> = {
+  superpowers: 'pluginsSuperpowersDescription',
+  'vercel-composition-patterns': 'pluginsVercelCompositionDescription',
+  'vercel-web-guidelines': 'pluginsVercelWebDescription',
+  'tanstack-router': 'pluginsTanStackDescription',
+  slidev: 'pluginsSlidevDescription',
+}
+
+function ActionLabel({ pending, children }: { pending: boolean; children: ReactNode }) {
+  return <span className={styles.actionLabel} data-pending={pending || undefined}>
+    <span>{children}</span>
+    {pending && <Glyph name="loader-circle" size={16} className={css.spin} />}
+  </span>
+}
+
 export function ConnectionsPanel(props: PanelProps) {
   const { tab, projectId } = props.useConnectionsNavigation(value => value)
   const { t } = props
@@ -117,7 +132,8 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const [project, setProject] = useState('')
   const [scope, setScope] = useState<'project' | 'profile'>('project')
   const [pendingRemoval, setPendingRemoval] = useState<InstalledPlugin | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [inspectionTarget, setInspectionTarget] = useState<PluginSource | 'folder' | null>(null)
+  const [mutating, setMutating] = useState(false)
   const [error, setError] = useState<PluginErrorCode | null>(null)
   const [installedMessage, setInstalledMessage] = useState(false)
   const inspection = useRef<AbortController | null>(null)
@@ -155,7 +171,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
     inspection.current?.abort()
     const controller = new AbortController()
     inspection.current = controller
-    setBusy(true)
+    setInspectionTarget(source ?? 'folder')
     setError(null)
     setInstalledMessage(false)
     setSourceMenu(false)
@@ -169,12 +185,12 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
     } catch {
       if (!controller.signal.aborted) setError('source-unavailable')
     } finally {
-      if (!controller.signal.aborted) setBusy(false)
+      if (!controller.signal.aborted) setInspectionTarget(null)
     }
   }
   const install = async () => {
     if (preview === null || (scope === 'project' && !projects.some(item => item.workspaceId === project))) return
-    setBusy(true)
+    setMutating(true)
     setError(null)
     try {
       const result = await props.installPlugin(preview.token, scope === 'project' ? { kind: 'project', workspaceId: project } : { kind: 'profile' })
@@ -190,12 +206,12 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
     } catch {
       setError('storage-error')
     } finally {
-      setBusy(false)
+      setMutating(false)
     }
   }
   const remove = async () => {
     if (pendingRemoval === null) return
-    setBusy(true)
+    setMutating(true)
     try {
       const result = await props.removePlugin(pendingRemoval.id)
       if (!result.ok) { setError(result.code); return }
@@ -204,9 +220,13 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
     } catch {
       setError('storage-error')
     } finally {
-      setBusy(false)
+      setMutating(false)
     }
   }
+  const busy = inspectionTarget !== null || mutating
+  const folderPending = inspectionTarget === 'folder'
+  const sourcePending = folderPending ? undefined : inspectionTarget?.kind
+  const formPending = sourcePending === 'github' || sourcePending === 'npm'
   const installReady = scope === 'profile' || projects.some(item => item.workspaceId === project)
   return (
     <main className={`${css.page} ${styles.pluginsPage}`} data-verboo-page="connections" data-verboo-connections-section="plugins">
@@ -220,9 +240,9 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
             </button>
           ))}
         </nav>
-        <button className={css.secondary} type="button" disabled={busy} aria-expanded={sourceMenu}
+        <button className={css.secondary} type="button" disabled={busy} aria-expanded={sourceMenu} aria-busy={folderPending || undefined}
           onClick={() => { setSourceMenu(open => !open) }}>
-          <Glyph name="plus" size={15} />{t('pluginsImport')}
+          <ActionLabel pending={folderPending}><Glyph name="plus" size={15} />{t('pluginsImport')}</ActionLabel>
         </button>
       </div>
       {sourceMenu && <div className={styles.sources}>
@@ -247,7 +267,9 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
             placeholder={draft.kind === 'github' ? 'https://github.com/owner/repository' : '@scope/package@1.0.0'} value={draft.value}
             disabled={busy} onChange={(event) => { setDraft({ kind: draft.kind, value: event.currentTarget.value }) }} />
         </label>
-        <button type="submit" className={css.primary} disabled={busy || draft.value.trim() === ''}>{t('pluginsReview')}</button>
+        <button type="submit" className={css.primary} aria-busy={formPending || undefined} disabled={busy || draft.value.trim() === ''}>
+          <ActionLabel pending={formPending}>{t('pluginsReview')}</ActionLabel>
+        </button>
         <button type="button" className={css.secondary} disabled={busy} onClick={() => { setDraft(undefined) }}>{t('cancel')}</button>
       </form>}
       {error !== null && pendingRemoval === null && preview === null && <Notice error text={t(errorLabels[error])} />}
@@ -256,20 +278,23 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         setRefresh(value => value + 1)
       }} />}
       {installedMessage && <p className={styles.installedMessage} role="status">{t('pluginsInstalledNotice')}</p>}
-      {(loading || (busy && preview === null && pendingRemoval === null)) && <Busy label={t('loading')} />}
+      {loading && <Busy label={t('loading')} />}
       {view === 'discover' && <div className={styles.rows}>
-        {catalog.map(entry => (
-          <article className={styles.row} key={entry.id}>
+        {catalog.map((entry) => {
+          const pending = inspectionTarget !== null && inspectionTarget !== 'folder' && inspectionTarget.kind === 'catalog' && inspectionTarget.id === entry.id
+          const description = catalogDescriptions[entry.id]
+          return <article className={styles.row} key={entry.id}>
             <span className={styles.mark}><Glyph name="sparkles" size={18} /></span>
             <div className={styles.rowCopy}>
               <h2>{entry.title}</h2>
-              <p>{t('pluginsSuperpowersDescription')} · {entry.version}</p>
+              <p>{description === undefined ? entry.version : `${t(description)} · ${entry.version}`}</p>
             </div>
-            <button type="button" className={css.secondary} disabled={busy} onClick={() => void start({ kind: 'catalog', id: entry.id })}>
-              {t('pluginsReview')}
+            <button type="button" className={css.secondary} disabled={busy} aria-busy={pending || undefined}
+              onClick={() => void start({ kind: 'catalog', id: entry.id })}>
+              <ActionLabel pending={pending}>{t('pluginsReview')}</ActionLabel>
             </button>
           </article>
-        ))}
+        })}
       </div>}
       {view === 'installed' && <div className={styles.rows}>
         {!loading && !loadError && installed.length === 0 && <p className={styles.empty}>{t('pluginsEmpty')}</p>}

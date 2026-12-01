@@ -5,6 +5,10 @@
 .sections button { min-height:36px; padding:8px 0; border-bottom:2px solid transparent; }
 .sections button[aria-current='page'] { color:var(--verboo-accent); border-bottom-color:var(--verboo-accent); }
 .toolbar { justify-content:space-between; gap:8px 16px; margin-block:16px 12px; }
+.actionLabel { position:relative; display:inline-grid; place-items:center; }
+.actionLabel > span { display:inline-flex; align-items:center; gap:8px; }
+.actionLabel > svg { position:absolute; }
+.actionLabel[data-pending] > span { opacity:0; }
 .filters { gap:4px; }
 .filters button { min-height:34px; padding:6px 12px; border-radius:var(--dsw-radius-sm); }
 .filters button[aria-pressed='true'] { color:var(--verboo-accent); background:var(--verboo-active); }
