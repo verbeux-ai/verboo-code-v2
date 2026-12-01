@@ -1,0 +1,72 @@
+name: Diagnose the installed Windows first launch
+
+on:
+  push:
+    branches: [codex/windows-first-launch-ci-probe]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.9.0
+      - name: Exercise the launch verifier with success and failure fixtures
+        run: node --test apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-Windows-x64
+          run-id: 46206475814
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Observe the first start of the exact previously built candidate
+        id: first_launch
+        shell: pwsh
+        run: |
+          $manifest = Get-Content 'candidate/manifest-Windows-x64.json' -Raw | ConvertFrom-Json
+          if ($manifest.source -ne '40e4298dbf087d914855cefa5ead83fa667b892f' -or
+              $manifest.installers.Count -ne 1 -or
+              $manifest.installers[0].name -ne 'Verboo-Code-v2-0.2.2-alpha.44-Windows-x64-Setup.exe') {
+            throw 'The candidate is not the expected verify-only artifact'
+          }
+          $installer = (Resolve-Path ('candidate/' + $manifest.installers[0].name)).Path
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.installers[0].sha256) {
+            throw 'The installer digest differs from its verified build manifest'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          "signature_status=$($signature.Status)" >> $env:GITHUB_OUTPUT
+          $product = Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $profile = Join-Path ([Environment]::GetFolderPath('ApplicationData')) $product.identifier
+          if (Test-Path -LiteralPath $profile) { throw 'The runner application profile is already present' }
+          $target = Join-Path $env:RUNNER_TEMP ('verboo-cold-start-' + [guid]::NewGuid().ToString('N'))
+          try {
+            $process = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$target" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+            node apps/desktop/tauri/verify-installed-first-launch.mjs (Join-Path $target 'verboo-code-desktop.exe')
+            if ($LASTEXITCODE -ne 0) { throw 'First native launch failed' }
+          } finally {
+            $uninstaller = Join-Path $target 'uninstall.exe'
+            if (Test-Path -LiteralPath $uninstaller) {
+              $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+              if ($process.ExitCode -ne 0) { throw "Uninstaller exited with code $($process.ExitCode)" }
+            }
+          }
+      - name: Fail the diagnostic run for an unsigned candidate
+        if: always()
+        shell: pwsh
+        env:
+          SIGNATURE_STATUS: ${{ steps.first_launch.outputs.signature_status }}
+        run: |
+          if ($env:SIGNATURE_STATUS -ne 'Valid') { throw 'The previous candidate lacks valid Windows Authenticode' }
