@@ -8,10 +8,12 @@ export type PluginSource =
 /** The same source can be installed independently in each project and the profile. */
 export type PluginScope = { kind: 'profile' } | { kind: 'project'; workspaceId: string }
 
+/** Transport configuration for a curated MCP connection. */
 export type PluginCatalogMcp =
   | { transport: 'streamable-http'; url: string; header?: string }
   | { transport: 'stdio'; command: string; args: string[] }
 
+/** Public metadata for a curated plugin. */
 export interface PluginCatalogEntry {
   id: string
   title: string
@@ -22,11 +24,13 @@ export interface PluginCatalogEntry {
   mcp?: PluginCatalogMcp
 }
 
+/** Display metadata for a skill included in a plugin. */
 export interface PluginSkill {
   name: string
   description: string
 }
 
+/** Source and skill metadata shared by previews and installations. */
 export interface PluginDetails {
   title: string
   source: string
@@ -35,15 +39,18 @@ export interface PluginDetails {
   skills: PluginSkill[]
 }
 
+/** Reviewed source metadata with a token for installing its staged files. */
 export interface PluginPreview extends PluginDetails {
   token: string
 }
 
+/** A stored skill bundle and the scope that can use it. */
 export interface InstalledPlugin extends PluginDetails {
   id: string
   scope: PluginScope
 }
 
+/** Failure codes the client can translate into actionable messages. */
 export type PluginErrorCode =
   | 'invalid-source'
   | 'source-unavailable'
@@ -57,4 +64,5 @@ export type PluginErrorCode =
   | 'already-installed'
   | 'storage-error'
 
+/** Success or failure returned by a plugin operation. */
 export type PluginResult<T> = { ok: true; value: T } | { ok: false; code: PluginErrorCode }

@@ -818,7 +818,12 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
   return skill === undefined ? undefined : { ...skill, path: raw.path }
 }
 
-/** Parse a local or imported SKILL.md using the same invocation metadata rules. */
+/**
+ * Parse a local or imported SKILL.md using the same invocation metadata rules.
+ * @param raw - The contents of the skill document.
+ * @param warn - Receives the reason a document was rejected.
+ * @returns The parsed metadata and body, or undefined for an unusable document.
+ */
 export function parseSkillDocument(raw: string, warn: (reason: string) => void = () => {}): Omit<ParsedSkill, 'path'> | undefined {
   let parsed
   try {

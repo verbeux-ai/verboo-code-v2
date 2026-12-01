@@ -372,31 +372,51 @@ export class VerbooProduct extends TypertRemoteService {
     })
   }
 
-  /** Read the curated catalog for this product release. */
+  /**
+   * Read the curated catalog for this product release.
+   * @returns The catalog entries available for discovery.
+   */
   @Remote
   pluginCatalog(): PluginCatalogEntry[] {
     return [...pluginCatalog]
   }
 
-  /** List the installed skill bundles in the current desktop profile. */
+  /**
+   * List the installed skill bundles in the current desktop profile.
+   * @returns The installations or a storage failure.
+   */
   @Remote
   listPlugins(): Promise<PluginResult<InstalledPlugin[]>> {
     return this.plugins?.list() ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
 
-  /** Resolve and stage the exact files shown in the installation preview. */
+  /**
+   * Resolve and stage the exact files shown in the installation preview.
+   * @param input - The catalog entry, GitHub repository, local folder, or npm package.
+   * @param signal - Cancellation for source inspection.
+   * @returns The preview and its installation token, or the source failure.
+   */
   @Remote
   inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginResult<PluginPreview>> {
     return this.plugins?.preview(input, signal) ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
 
-  /** Commit the preview to one project or the entire local profile. */
+  /**
+   * Commit the preview to one project or the entire local profile.
+   * @param token - The token from a successful inspection.
+   * @param scope - The project or profile that can use the skills.
+   * @returns The installed plugin or the installation failure.
+   */
   @Remote
   installPlugin(token: string, scope: PluginScope): Promise<PluginResult<InstalledPlugin>> {
     return this.plugins?.install(token, scope) ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
 
-  /** Remove the selected installation and withdraw its skills. */
+  /**
+   * Remove the selected installation and withdraw its skills.
+   * @param id - The identifier of the installed plugin.
+   * @returns Whether an installation was removed, or the removal failure.
+   */
   @Remote
   removePlugin(id: string): Promise<PluginResult<boolean>> {
     return this.plugins?.remove(id) ?? Promise.resolve({ ok: false, code: 'storage-error' })
@@ -608,13 +628,20 @@ export class VerbooProduct extends TypertRemoteService {
     return this.result(() => this.readPlans())
   }
 
-  /** Read the current account's editable settings without exposing credentials. */
+  /**
+   * Read the current account's editable settings without exposing credentials.
+   * @returns The editable settings or the product error.
+   */
   @Remote
   getProfileSettings(): Promise<Result<ProfileSettings>> {
     return this.result(async () => profileSettings.parse(await this.request('/api/me')).data)
   }
 
-  /** Apply one explicit profile change for the active account. */
+  /**
+   * Apply one explicit profile change for the active account.
+   * @param input - The account ID and profile fields to change.
+   * @returns The updated settings or the product error.
+   */
   @Remote
   updateProfileSettings(input: { owner: string; name?: string; publicProfile?: boolean }): Promise<Result<ProfileSettings>> {
     return this.result(async () => {
@@ -630,7 +657,11 @@ export class VerbooProduct extends TypertRemoteService {
     })
   }
 
-  /** Change or set a password without recording its value or mistaking an incorrect password for an expired grant. */
+  /**
+   * Change or set a password without recording its value or mistaking an incorrect password for an expired grant.
+   * @param input - The account ID, password to set and current password if required.
+   * @returns Whether the update succeeded and why it failed otherwise.
+   */
   @Remote
   async updateAccountPassword(input: { owner: string; currentPassword?: string; newPassword: string }): Promise<PasswordResult> {
     try {
@@ -651,7 +682,11 @@ export class VerbooProduct extends TypertRemoteService {
     }
   }
 
-  /** Revoke every server session for the currently displayed account. */
+  /**
+   * Revoke every server session for the currently displayed account.
+   * @param owner - The account ID whose sessions should be revoked.
+   * @returns A null success value or a product error.
+   */
   @Remote
   signOutAll(owner: string): Promise<Result<null>> {
     return this.result(async () => {

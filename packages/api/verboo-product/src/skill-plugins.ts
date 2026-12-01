@@ -48,6 +48,7 @@ interface SkillLocator {
   name: string
 }
 
+/** Store reviewed plugin bundles and expose visible skills to the skill registry. */
 export class VerbooSkillPlugins {
   private readonly previews = new Map<string, PreviewEntry>()
   private installations?: Promise<Map<string, InstalledPlugin>>
@@ -114,10 +115,20 @@ export class VerbooSkillPlugins {
     return run
   }
 
+  /**
+   * Read the installations in this profile.
+   * @returns The installed bundles or a storage error.
+   */
   list(): Promise<PluginResult<InstalledPlugin[]>> {
     return this.result(async () => [...(await this.rows()).values()], 'storage-error')
   }
 
+  /**
+   * Capture a source revision for review.
+   * @param input - The source to inspect.
+   * @param caller - Cancellation from the caller.
+   * @returns Display metadata and a temporary installation token, or a source error.
+   */
   preview(input: PluginSource, caller: AbortSignal): Promise<PluginResult<PluginPreview>> {
     return this.result(async () => {
       const signal = AbortSignal.any([caller, AbortSignal.timeout(45_000)])
@@ -137,6 +148,12 @@ export class VerbooSkillPlugins {
     }, 'source-unavailable')
   }
 
+  /**
+   * Install the exact bundle captured during review.
+   * @param token - The token returned by inspection.
+   * @param requestedScope - Where the installed skills should be visible.
+   * @returns The created installation or an installation error.
+   */
   install(token: string, requestedScope: PluginScope): Promise<PluginResult<InstalledPlugin>> {
     return this.result(() => this.serial(async () => {
       const entry = this.previews.get(token)
@@ -190,6 +207,11 @@ export class VerbooSkillPlugins {
     }), 'storage-error')
   }
 
+  /**
+   * Remove an installation and invalidate its registered skills.
+   * @param id - The installed bundle identifier.
+   * @returns Whether removal found an installation, or a storage error.
+   */
   remove(id: string): Promise<PluginResult<boolean>> {
     return this.result(() => this.serial(async () => {
       if (!installationId.test(id)) throw new PluginError('invalid-source')

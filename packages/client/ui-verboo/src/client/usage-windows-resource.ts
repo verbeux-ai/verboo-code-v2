@@ -15,14 +15,25 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-/** Cache isolation includes both the account and its accepted credential revision. */
-export function usageWindowsAddress({ view, profile }: Account): string {
+/**
+ * Address the cache entry for one account and credential revision.
+ * @param account - The current credential and profile snapshots.
+ * @returns A resource address or an empty string while no account is addressable.
+ */
+export function usageWindowsAddress(account: Account): string {
+  const { view, profile } = account
   return view?.status === 'credential-stored' && view.credentialRevision !== undefined && profile?.id != null
     ? `dsh-resource://verboo-usage-windows/${encodeURIComponent(view.credentialRevision)}/${encodeURIComponent(profile.id)}`
     : ''
 }
 
-/** Build the Plans-only poller and its explicit retry. */
+/**
+ * Build the Plans-only poller and its explicit retry.
+ * @param read - Fetches allowances from the Host.
+ * @param account - The observed credential and profile snapshots.
+ * @param intervalMs - The delay between allowance reads.
+ * @returns The resource provider and its refresh action.
+ */
 export function createUsageWindowsResource(read: ClientRemote['verboo']['getUsageWindows'],
   account: ObservableSnapshot<Account>, intervalMs: number): { provider: ResourceProvider<'verboo-usage-windows'>; refresh(): void } {
   const refreshers = new Set<() => void>()

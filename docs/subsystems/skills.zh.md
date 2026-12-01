@@ -196,6 +196,8 @@ skill 查找对 cwd 敏感，因为提供方可能暴露工作区本地的 skill
 interface SkillLookupOptions {
   /** Workspace selector for the current lookup. */
   readonly cwd?: string | undefined
+  /** Durable project directory, independent of the Agent's current working directory. */
+  readonly projectPath?: string | undefined
   /** Abort discovery or loading work for the current caller. */
   readonly signal?: AbortSignal | undefined
 }

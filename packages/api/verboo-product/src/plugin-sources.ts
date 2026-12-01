@@ -112,6 +112,7 @@ const catalog: readonly CatalogSource[] = [
   },
 ]
 
+/** Public catalog metadata stripped of internal source resolution fields. */
 export const pluginCatalog: readonly PluginCatalogEntry[] = catalog.map(entry => ({
   id: entry.id, title: entry.title, url: entry.url,
   ...(entry.version === undefined ? {} : { version: entry.version }),
@@ -120,6 +121,7 @@ export const pluginCatalog: readonly PluginCatalogEntry[] = catalog.map(entry =>
   ...(entry.kind === 'mcp' ? { mcp: entry.mcp } : {}),
 }))
 
+/** A plugin failure carrying a code safe to return to the client. */
 export class PluginError extends Error {
   constructor(readonly code: PluginErrorCode) {
     super(code)
@@ -142,12 +144,17 @@ interface SourceSnapshot {
   selectedSkills?: readonly string[]
 }
 
+/** Validated metadata and files captured together for review and installation. */
 export interface PluginSnapshot extends PluginDetails {
   key: string
   files: Map<string, Buffer>
 }
 
-/** Portable path segments make the same snapshot safe to install on each desktop OS. */
+/**
+ * Validate a path segment for use across supported desktop platforms.
+ * @param value - The proposed path segment.
+ * @returns Whether the segment is portable.
+ */
 export function portableName(value: string): boolean {
   return value.length > 0 && value.length <= 160 && !value.startsWith('.') &&
     !/[<>:"/\\|?*\u0000-\u001f\u007f]/u.test(value) && !/[. ]$/.test(value) &&
@@ -430,6 +437,12 @@ async function folderSource(path: string, signal: AbortSignal): Promise<SourceSn
   return { title: basename(root), source: root, key: `folder:${root}`, files: await enumerateLocal(root, signal) }
 }
 
+/**
+ * Resolve a source and capture its validated skills and companion files.
+ * @param input - The plugin source to inspect.
+ * @param signal - Cancellation for network and filesystem reads.
+ * @returns The files and metadata associated with the reviewed source revision.
+ */
 export async function inspectPlugin(input: PluginSource, signal: AbortSignal): Promise<PluginSnapshot> {
   let from: SourceSnapshot
   if (input.kind === 'catalog') {
