@@ -591,6 +591,7 @@ fn main() {
             };
             let (process, events) =
                 HostProcess::start(&config, &home, &app.package_info().version.to_string())?;
+            eprintln!("Verboo Code: native_host_spawned");
             *setup_state
                 .process
                 .lock()
@@ -619,6 +620,7 @@ fn main() {
                 if state.quitting.load(Ordering::SeqCst) {
                     return;
                 }
+                eprintln!("Verboo Code: native_host_ready");
                 if state.origin.set(url.origin()).is_err() {
                     startup_failure(&app, &state, "host_origin_already_set");
                     return;

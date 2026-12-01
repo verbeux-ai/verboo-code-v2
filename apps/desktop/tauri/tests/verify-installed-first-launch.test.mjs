@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { verifyInstalledFirstLaunch } from '../verify-installed-first-launch.mjs'
+
+test('accepts the native product shell and waits for the owned process to close', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'verboo-native-launch-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const pidFile = join(root, 'pid')
+  const trace = await verifyInstalledFirstLaunch(process.execPath, {
+    args: ['--eval', [
+      "require('node:fs').writeFileSync(" + JSON.stringify(pidFile) + ', String(process.pid))',
+      "console.error('Verboo Code: host_profile_ready')",
+      "console.error('Verboo Code: native_client_ready')",
+      'setInterval(() => {}, 1000)',
+    ].join('\n')],
+  })
+  assert.deepEqual(trace.map(entry => entry.phase), ['host_profile_ready', 'native_client_ready'])
+  const pid = Number(await readFile(pidFile, 'utf8'))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+})
+
+test('reports the cold startup failure and the last phase without copying stderr', async () => {
+  await assert.rejects(verifyInstalledFirstLaunch(process.execPath, {
+    args: ['--eval', [
+      "console.error('Verboo Code: host_profile_starting')",
+      "console.error('Verboo Code: host_ready_timeout opaque-diagnostic-text')",
+      'setInterval(() => {}, 1000)',
+    ].join('\n')],
+  }), error => error.message.includes('host_ready_timeout')
+    && error.message.includes('Last phase: host_profile_starting')
+    && !error.message.includes('opaque-diagnostic-text'))
+})
+
+test('rejects a clean process exit after only the Host is ready', async () => {
+  await assert.rejects(verifyInstalledFirstLaunch(process.execPath, {
+    args: ['--eval', "console.error('Verboo Code: native_host_ready')"],
+  }), /exited before readiness.*Last phase: native_host_ready/)
+})
+
+test('bounds a live launch that never reports the native shell', async () => {
+  await assert.rejects(verifyInstalledFirstLaunch(process.execPath, {
+    args: ['--eval', 'setInterval(() => {}, 1000)'],
+    timeoutMs: 500,
+  }), /did not reach native readiness on first launch/)
+})

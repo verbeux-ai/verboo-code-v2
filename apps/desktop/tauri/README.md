@@ -134,7 +134,7 @@ DMG notarization uploads once and records the submission ID before polling that 
 
 Disk-image creation streams progress and allows 30 minutes to copy and compress the complete runtime filesystem on hosted Intel machines. The enclosing installer process has a 60-minute budget for image creation, notarization and assessment; timeouts still block publication.
 
-For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. A rehearsal can exercise an unsigned build while provisioning is pending. Publication requires a new build with Authenticode evidence.
+For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. The Windows job requires Authenticode credentials for every run, verifies the installer and installed executable, and launches the installed application once with a fresh profile before retaining artifacts. The job records the startup phases and fails unless the native product shell mounts on that first launch.
 
 Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The updater uses the canonical asset names.
 

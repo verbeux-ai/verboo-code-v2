@@ -123,6 +123,7 @@ input.on('line', (line) => {
 input.once('close', () => { void stop() })
 
 async function boot() {
+  console.error('Verboo Code: host_runtime_starting')
   if (cliManifest === undefined) throw new Error('missing-cli-manifest')
   // createRequire accepts nonexistent paths and NODE_PATH can otherwise select an unrelated CLI.
   if (!(await stat(cliManifest)).isFile()) throw new Error('invalid-cli-manifest')
@@ -137,6 +138,7 @@ async function boot() {
   const managerManifest = require.resolve('pnpm')
   const manager = require('pnpm')
   const managerEntry = resolve(dirname(managerManifest), manager.bin.pnpm)
+  console.error('Verboo Code: host_profile_starting')
   return runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'verboo',
@@ -154,6 +156,7 @@ async function boot() {
 application = boot()
 try {
   const { ctx } = await application
+  console.error('Verboo Code: host_profile_ready')
   startupFiles.abort()
   if (finishStartupFileCapture !== undefined) await finishStartupFileCapture()
   if (stopping !== undefined || input.closed) {
