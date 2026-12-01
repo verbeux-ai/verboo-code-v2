@@ -1,9 +1,11 @@
 /** Run the shared profile under Node and expose readiness and bounded shutdown to the Tauri parent. */
 import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { delimiter, dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { prepareWindowsStartupFiles, readInstallationResolution } from './installation-resolution.mjs'
 
 const [cliManifest] = process.argv.slice(2)
 const protocol = 'VERBOO_HOST_V1\t'
@@ -12,10 +14,42 @@ const send = (message) => { if (outputOpen) process.stdout.write(`${protocol}${J
 let application
 let stopping
 let readyContext
+let finishStartupFileCapture
+const startupFiles = new AbortController()
 const quitReservations = new Map()
+const sidebarRequests = new Map()
+
+function requestSidebar(sessionId, command, signal) {
+  signal.throwIfAborted()
+  if (!outputOpen || stopping !== undefined || sidebarRequests.size >= 24) {
+    throw new Error('The desktop browser is unavailable.')
+  }
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const clean = () => {
+      sidebarRequests.delete(id)
+      signal.removeEventListener('abort', abort)
+      clearTimeout(timeout)
+    }
+    const cancel = (reason) => {
+      clean()
+      send({ type: 'sidebar-cancel', id })
+      reject(reason)
+    }
+    const abort = () => cancel(signal.reason)
+    const timeout = setTimeout(() => cancel(new Error(command.type === 'act'
+      ? 'The sidebar action outcome is unknown. Observe the tab before acting again.'
+      : 'The sidebar browser did not respond. Open the conversation and browser tab to continue.')), 15_000)
+    signal.addEventListener('abort', abort, { once: true })
+    sidebarRequests.set(id, result => { clean(); resolve(result) })
+    send({ type: 'sidebar-request', id, sessionId, command })
+  })
+}
+
 
 /** Dispose the profile before the parent terminates Node; repeated requests share the same shutdown. */
 function stop() {
+  startupFiles.abort()
   stopping ??= (async () => {
     const running = await application?.catch(() => undefined)
     await running?.shutdown.shutdown(0)
@@ -37,6 +71,12 @@ input.on('line', (line) => {
   try { request = JSON.parse(line) } catch (error) {
     // A malformed parent message cannot become a command.
     send({ type: 'invalid-command' })
+    return
+  }
+  if (request?.type === 'sidebar-reply') {
+    if (typeof request.id === 'string' && Object.hasOwn(request, 'result')) {
+      sidebarRequests.get(request.id)?.(request.result)
+    }
     return
   }
   if (request?.type === 'shutdown') { void stop(); return }
@@ -83,20 +123,28 @@ input.on('line', (line) => {
 input.once('close', () => { void stop() })
 
 async function boot() {
+  console.error('Verboo Code: host_runtime_starting')
   if (cliManifest === undefined) throw new Error('missing-cli-manifest')
   // createRequire accepts nonexistent paths and NODE_PATH can otherwise select an unrelated CLI.
   if (!(await stat(cliManifest)).isFile()) throw new Error('invalid-cli-manifest')
+  if (process.platform === 'win32') {
+    finishStartupFileCapture = await prepareWindowsStartupFiles(
+      process.env.VERBOO_TAURI_CAPTURE_STARTUP_FILES === '1', startupFiles.signal,
+    )
+  }
   const require = createRequire(pathToFileURL(cliManifest))
   const { runProfile } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh/profile-boot')).href)
   const { loadLayeredEnv } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
   const managerManifest = require.resolve('pnpm')
   const manager = require('pnpm')
   const managerEntry = resolve(dirname(managerManifest), manager.bin.pnpm)
+  console.error('Verboo Code: host_profile_starting')
   return runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'verboo',
     patchFiles: [fileURLToPath(new URL('./desktop.patch.yml', import.meta.url))],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
+    installationEntries: await readInstallationResolution(cliManifest),
     packageManager: {
       command: process.execPath,
       args: [managerEntry],
@@ -108,14 +156,21 @@ async function boot() {
 application = boot()
 try {
   const { ctx } = await application
+  console.error('Verboo Code: host_profile_ready')
+  startupFiles.abort()
+  if (finishStartupFileCapture !== undefined) await finishStartupFileCapture()
   if (stopping !== undefined || input.closed) {
     await stop()
   } else {
     readyContext = ctx
+    if (process.env.VERBOO_TAURI_SIDEBAR_AGENT === '1') {
+      ctx.reflect.provide('desktopSidebarBrowser', { request: requestSidebar })
+    }
     const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`)
     send({ type: 'ready', url })
   }
 } catch (error) {
+  startupFiles.abort()
   // The parent displays its own localized failure; diagnostic payloads never contain configuration or credentials.
   send({ type: 'fatal', code: 'host_boot_failed' })
   const names = error instanceof Error ? [...new Set(error.message.match(/@deepseek-ai\/[a-z0-9-]+/g) ?? [])].slice(0, 5) : []

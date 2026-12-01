@@ -83,6 +83,7 @@ function harness() {
     return selector(useSyncExternalStore(subscribe, snapshot))
   }
   const scrollportRef = vi.fn()
+  const insertText = vi.fn(() => true)
   function View({ data = 'one', kind = 'bytes' }: {
     readonly data?: string
     readonly kind?: 'bytes' | 'text'
@@ -92,18 +93,52 @@ function harness() {
     const props = {
       resourceAddress: 'dsh-resource://file/session/s/report.pdf',
       content: kind === 'bytes' ? { kind, data: bytes } : { kind, text: '', pages: [], eof: true }, wrap: false,
-      useTabInfo: () => ({ tab: { id: tabId, signal: controller.signal } }),
+      useTabInfo: () => ({ tab: { id: tabId, signal: controller.signal, visible: true } }),
+      inputActions: { insertText, captureInsertion: () => ({ start: 18, end: 18, draftRev: 1 }) },
       useStore, actions: instance.actions, retainTab: vi.fn(), t: makeTranslate(en),
-    } as unknown as PdfBodyProps
-    return <PdfBody {...props} loading={<LoadingIndicator label={en.loading} />} scrollportRef={scrollportRef}
+    } as PdfBodyProps
+    return <PdfBody {...props} filePath="report.pdf" loading={<LoadingIndicator label={en.loading} />} scrollportRef={scrollportRef}
       ZoomViewport={ZoomViewport} zoomSurfaceClass={zoomSurfaceClass} />
   }
-  return { instance, controller, tabId, scrollportRef, View }
+  return { instance, controller, tabId, scrollportRef, View, insertText }
 }
 
 const documentOf = (numPages = 3): PdfDocument => ({ numPages, getPage: vi.fn() })
 
 describe('PDF body', () => {
+  it('anchors the comment to the PDF page and adds only the selected text with its file position', async () => {
+    const h = harness()
+    const view = render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(1)) })
+    const image = screen.getByRole('img', { name: 'PDF page 1' })
+    const surface = image.closest('[data-document-zoom-surface]')!
+    vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 100, 200, 400))
+    fireEvent.click(screen.getByRole('button', { name: en['change.request'] }))
+    fireEvent.mouseUp(image, { clientX: 100, clientY: 200, button: 0 })
+    const comment = screen.getByRole('textbox', { name: en['change.describe'] })
+    expect(surface.contains(comment)).toBe(true)
+    fireEvent.keyDown(comment, { key: 'Escape' })
+    expect(h.insertText).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en['change.request'] }))
+    const span = document.createElement('span')
+    span.textContent = 'Before diagram text after'
+    surface.querySelector('[data-pdf-text]')!.append(span)
+    const range = document.createRange()
+    range.setStart(span.firstChild!, 7)
+    range.setEnd(span.firstChild!, 19)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    expect(selection.toString()).toBe('diagram text')
+    fireEvent.mouseUp(span, { clientX: 100, clientY: 200, button: 0 })
+    fireEvent.change(screen.getByRole('textbox', { name: en['change.describe'] }), { target: { value: 'Clarify the diagram' } })
+    fireEvent.click(screen.getByRole('button', { name: en['change.add'] }))
+    expect(h.insertText.mock.calls).toEqual([[
+      '\n\nClarify the diagram\n\n> File report.pdf · page 1 · position 25%, 25%\n> diagram text\n\n',
+      { start: 18, end: 18, draftRev: 1 },
+    ]])
+    expect(view.queryByRole('textbox', { name: en['change.describe'] })).toBeNull()
+  })
   it('reports non-byte contents without starting PDF.js', () => {
     const h = harness()
     render(<h.View kind="text" />)

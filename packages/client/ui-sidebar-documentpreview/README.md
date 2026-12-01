@@ -132,11 +132,11 @@ Document path labels expose a file [context menu](../ui-context-menu/README.md),
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as the preview is a browser-only viewer that registers no tool, prompt section, or session event.
+Indirectly, through the conversation composer, which sends a PDF change request with its file, page, position, and any selected text when the user submits the draft.
 
 #### KV Cache effect
 
-No direct effect; what the user reads here never enters a model request.
+Only the added request and its selected context enter the submitted user message.
 
 ## Known Limitations and Deferred Work
 

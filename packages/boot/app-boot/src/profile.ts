@@ -317,12 +317,7 @@ function profileDependencyNames(manifest: ProfileManifest): string[] {
 /** Resolve the installation packages that the runtime resolver supplies to every profile. */
 function collectInstallationScopePackages(
   installAnchor: string, skippedBundles: ReadonlySet<string>,
-): {
-  packageNames: ReadonlySet<string>
-  packageDirs: ReadonlyMap<string, string>
-  declarers: ReadonlyMap<string, string>
-  versions: ReadonlyMap<string, string | undefined>
-} {
+): RuntimeResolutionEntry[] {
   // Real declaring paths keep workspace symlinks under node_modules from disabling tsx path mappings.
   const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor))
   const appManifest = readPackageManifest(canonicalAnchor)
@@ -365,13 +360,17 @@ function collectInstallationScopePackages(
       queue.push({ anchor: manifestPath, manifest })
     }
   }
-  return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
+  return [...links].map(([name, packageDir]) => ({
+    name, packageDir, version: versions.get(name), declarer: declarers.get(name) as string, scope: 'installation',
+  }))
 }
 
 /** Inputs for {@link createRuntimeResolution}. */
 export interface RuntimeResolutionOptions {
   /** Absolute package.json path of the running dsh installation. */
   installAnchor: string
+  /** Build-time inventory of an application-owned, packaged installation. */
+  installationEntries?: RuntimeResolution['entries'] | undefined
   /** Loaded profile whose selected bundles may carry profile-local plugins. */
   profile?: Profile
   /** Harness home; defaults to {@link resolveDshHome}. */
@@ -389,9 +388,10 @@ export async function createRuntimeResolution(
   const { installAnchor, profile, home = resolveDshHome() } = options
   const profilesDir = join(home, PROFILES_DIR)
   const manifest = readOptionalProfileManifest(profile)
-  const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(
+  const installationEntries = options.installationEntries ?? collectInstallationScopePackages(
     installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)),
   )
+  const packageNames = new Set(installationEntries.map(entry => entry.name))
   const profileDeclarers = new Map<string, string>()
   const profileVersions = new Map<string, string | undefined>()
   const localPackageNames = profile === undefined ? [] : installedProfilePackageNames(profile, manifest)
@@ -406,10 +406,7 @@ export async function createRuntimeResolution(
     localPackageNames: Object.freeze(localPackageNames),
     linkedRoots: Object.freeze(linkedRoots.map(root => Object.freeze(root))),
     entries: Object.freeze([
-      ...[...packageDirs].map(([name, packageDir]) => Object.freeze({
-        name, packageDir, version: versions.get(name),
-        declarer: declarers.get(name) as string, scope: 'installation' as const,
-      })),
+      ...installationEntries.map(entry => Object.freeze({ ...entry })),
       ...[...profilePackages].map(([name, packageDir]) => Object.freeze({
         name, packageDir, version: profileVersions.get(name),
         declarer: profileDeclarers.get(name) as string, scope: 'profile' as const,

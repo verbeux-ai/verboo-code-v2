@@ -83,6 +83,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             ],
         )?)?;
     }
+    #[cfg(target_os = "macos")]
+    menu.append(&crate::mac_permissions::menu(app)?)?;
     Ok(menu)
 }
 

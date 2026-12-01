@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { productResponseProjection, type ProductResponseState } from './projection.ts'
 import { scheduleObservation, scheduleOutcome, type ScheduleObservation } from './schedule-observation.ts'
+import { observesSidebarOutcome, toolOutcome, type ToolOutcome } from './sidebar-outcome.ts'
 import { AnalyticsStorageStore, consentSchema, eventSchema, type AnalyticsIdentity, type AnalyticsStorage } from './storage.ts'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject, ProductConsentResult, ProductFeature, ProductModelDetails, ProductSurface } from './types.ts'
 export type * from './types.ts'
@@ -156,6 +157,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private readonly turnOwners = new WeakMap<Session, TurnOwner>()
   private readonly turnCheckpoints = new WeakMap<Session, TurnCheckpoint>()
   private readonly firstTextTurns = new WeakMap<Session, { turn: number; attemptId?: string; revision?: number; reported: boolean }>()
+  private readonly sidebarCalls = new WeakMap<Session, Map<string, string>>()
   private readonly scheduleCalls = new WeakMap<Session, Map<string, {
     feature: ScheduleObservation
     startedAt: number
@@ -207,6 +209,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         this.turnCheckpoints.set(session, { turn: event.data.turn, reference: this.lastReference })
         this.firstTextTurns.set(session, { turn: event.data.turn, reported: false })
         this.scheduleCalls.set(session, new Map())
+        if (this.config.surface === 'desktop') this.sidebarCalls.set(session, new Map())
         return
       }
       if (event.type === 'user/message' && event.data.source.kind === 'user' && facts.root && facts.turn !== null) {
@@ -234,6 +237,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
         return
       }
       if (event.type === 'tool/call' && this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped && event.data.turn === facts.turn) {
+        const sidebar = this.sidebarCalls.get(session)
+        if (sidebar !== undefined && sidebar.size < 1000 && observesSidebarOutcome(event.data.name)) {
+          sidebar.set(event.data.callId, event.data.name)
+        }
         const feature = scheduleObservation(event.data.name, event.data.arguments)
         const capture = this.turnOwners.get(session)
         const calls = this.scheduleCalls.get(session)
@@ -256,8 +263,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
           }
         }
         const capture = this.turnOwners.get(session)
+        const sidebar = this.sidebarCalls.get(session)
+        const sidebarTool = sidebar?.get(event.data.message.toolCallId)
+        sidebar?.delete(event.data.message.toolCallId)
         if (capture?.turn === event.data.turn) {
-          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, event.data.message.isError === true, capture))
+          const outcome = toolOutcome(event.data.message, sidebarTool)
+          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, outcome, capture, sidebarTool !== undefined))
         }
         return
       }
@@ -267,6 +278,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.turnCheckpoints.delete(session)
       this.firstTextTurns.delete(session)
       this.scheduleCalls.delete(session)
+      this.sidebarCalls.delete(session)
       if (this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped &&
         event.data.reason.kind === 'error' && capture?.turn === event.data.turn) {
         const category = responseErrorCategories.get(event.data.reason.error.code) ?? 'unknown'
@@ -579,13 +591,18 @@ export default class VerbooAnalytics extends TypertRemoteService {
   }
 
   private async completedTool(
-    session: Session, seq: number, at: number, startedAt: number, failed: boolean, capture: TurnOwner,
+    session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner, fromSidebar: boolean,
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`tool:${session.id}`, seq)
-    await this.enqueue('product_feature_used', { feature: 'tool', outcome: failed ? 'failed' : 'completed' },
+    await this.enqueue('product_feature_used', { feature: 'tool', outcome },
       at, id, startedAt, current, capture.reference?.proof)
+    if (fromSidebar) {
+      const browserId = responseOperationId(`browser-tool:${session.id}`, seq)
+      await this.enqueue('product_feature_used', { feature: 'browser', outcome },
+        at, browserId, startedAt, current, capture.reference?.proof)
+    }
   }
 
   private async scheduleEvent(session: Session, seq: number, at: number, startedAt: number, feature: ScheduleObservation,

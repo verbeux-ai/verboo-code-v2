@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/cua-bundle/README.md
 /:
-  en: cc518dcd97629a96
-  zh: 465e999011282dc3
+  en: a71b2618feaf341a
+  zh: 95d9ce416f804ca1
 /deepseek-ai-dsh-cua-bundle:
   en: 9084fb48d0f6489c
   zh: ce692972d91cf663
 /deepseek-ai-dsh-cua-bundle/summary:
-  en: 0d93f44a8ce7404c
-  zh: 6a73ed42d0efc9ea
+  en: a2a4163b0cbe85c5
+  zh: b3386e715e1d8a30
 /deepseek-ai-dsh-cua-bundle/table-of-contents:
   en: b563e4ec4727d0de
   zh: d0228da978238e05
 /deepseek-ai-dsh-cua-bundle/use-this-package:
-  en: 5c025a58990bb2eb
-  zh: c3d1280ccbdfe214
+  en: 0782709831df689d
+  zh: b813ed6c0a119a65
 /deepseek-ai-dsh-cua-bundle/understand-the-implementation:
   en: b1011db52cfc17cd
   zh: 6fa8798fedc5c0b6

@@ -144,7 +144,10 @@ export class SessionInputShell implements SessionInput {
   /** The public provide-channel action face (one stable identity per session). */
   readonly actions: InputActions = {
     insertQuote: text => this.insertQuote(text),
-    captureInsertion: () => ({ ...this.caretSpan(), draftRev: this.rev }),
+    captureInsertion: (position) => {
+      const end = this.projection.detectText.length
+      return { ...(position === 'end' ? { start: end, end } : this.caretSpan()), draftRev: this.rev }
+    },
     insertText: (text, span) => {
       if (frozen(this.snapshot.phase) || this.disposed) return false
       if (span.draftRev !== this.rev) return false

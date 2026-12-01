@@ -1,0 +1,17 @@
+[package]
+name = "verboo-browser-native-host"
+version = "0.1.0"
+description = "Chrome Native Messaging bridge for Verboo Code"
+edition = "2021"
+rust-version = "1.97"
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+semver = "1"
+serde_json = "1"
+tauri-winres = "0.3.7"

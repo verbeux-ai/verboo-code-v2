@@ -1,5 +1,5 @@
 ---
-description: "Enable optional macOS Computer Use and its permission page."
+description: "Enable optional Computer Use and desktop permissions."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Enable macOS Computer Use from Plugins for existing and new PTC sessions. Windows support is in development. This bundle remains in `experimental` until that support is complete, then moves to the `computer-use` group. It ships with DSH switched off and appears in the Experimental plugins list on macOS Hosts; disabled profiles prepare no native components and register neither CUA tools nor their model guidance.
+This bundle enables the PTC permission flow on macOS outside the Tauri Desktop application. Verboo Code Desktop supplies its own window-scoped Computer Use tool through its native startup configuration.
 
 ## Table of Contents
 
@@ -37,7 +37,7 @@ The switch saves bundle selection in the profile’s `package.json`. Computer Us
 
 Disabling unloads the provider and withdraws CUA tools from its Agent scopes. Runtime configuration, the new-session default and saved grants remain.
 
-Computer Use is available only on a macOS DSH Host. The native provider is an optional dependency installed only on macOS; shared CUA and Client packages remain in the installation. Other Hosts hide the bundle from default plugin lists and model recommendations and refuse enablement before saving settings. Explicit profile dependencies and saved selections remain visible for management. An already selected bundle is skipped at startup with a diagnostic and remains available for deselection; saved user settings remain. A browser on another operating system can connect to a supported Mac Host.
+In Verboo Code Desktop, ask a regular conversation to work in an open app. Follow the [desktop Computer Use setup](../../../apps/desktop/tauri/README.md#computer-use) for operating-system permissions.
 
 If preparation fails, the saved selection remains and CUA operations stay unavailable. Refresh or reopen the plugin page to read the component diagnostic, correct its cause, then restart DSH.
 
