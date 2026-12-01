@@ -268,7 +268,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         sidebar?.delete(event.data.message.toolCallId)
         if (capture?.turn === event.data.turn) {
           const outcome = toolOutcome(event.data.message, sidebarTool)
-          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, outcome, capture))
+          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, outcome, capture, sidebarTool !== undefined))
         }
         return
       }
@@ -591,13 +591,18 @@ export default class VerbooAnalytics extends TypertRemoteService {
   }
 
   private async completedTool(
-    session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner,
+    session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner, fromSidebar: boolean,
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`tool:${session.id}`, seq)
     await this.enqueue('product_feature_used', { feature: 'tool', outcome },
       at, id, startedAt, current, capture.reference?.proof)
+    if (fromSidebar) {
+      const browserId = responseOperationId(`browser-tool:${session.id}`, seq)
+      await this.enqueue('product_feature_used', { feature: 'browser', outcome },
+        at, browserId, startedAt, current, capture.reference?.proof)
+    }
   }
 
   private async scheduleEvent(session: Session, seq: number, at: number, startedAt: number, feature: ScheduleObservation,

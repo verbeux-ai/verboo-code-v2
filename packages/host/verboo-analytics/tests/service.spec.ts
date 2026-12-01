@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-verboo-account'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { createMessage, createToolResultMessage, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
 import { AnalyticsStorageStore, eventSchema } from '../src/storage.ts'
 
@@ -140,6 +140,12 @@ it('requires consent and sends only a completed root response through the real s
     { name: 'sidebar_browser_open', status: 'unavailable', outcome: 'failed' },
     { name: 'sidebar_browser_open', status: 'attached', outcome: 'completed' },
     { name: 'sidebar_browser_observe', status: 'observed', outcome: 'completed' },
+    { name: 'sidebar_browser_tabs', status: 'listed', outcome: 'completed' },
+    { name: 'sidebar_browser_downloads', status: 'tab-unavailable', outcome: 'failed' },
+    { name: 'sidebar_browser_downloads', status: 'listed', outcome: 'completed' },
+    { name: 'sidebar_browser_screenshot', status: 'needs-human-input', outcome: 'cancelled' },
+    { name: 'sidebar_browser_screenshot', status: 'viewport-captured', outcome: 'failed' },
+    { name: 'sidebar_browser_screenshot', status: 'viewport-captured', screenshot: true, outcome: 'completed' },
     { name: 'sidebar_browser_check_styles', status: 'style-mismatch', outcome: 'failed' },
     { name: 'sidebar_browser_act', status: 'interrupted', outcome: 'cancelled' },
     { name: 'sidebar_browser_act', status: 'unverified', dispatched: true, outcome: 'failed' },
@@ -148,14 +154,17 @@ it('requires consent and sends only a completed root response through the real s
     { name: 'sidebar_browser_act', status: 'applied', dispatched: true, outcome: 'completed' },
     { name: 'fixture_other_tool', status: 'unavailable', outcome: 'completed' },
   ]
-  const expectedToolEvents = toolResults.map(({ name, status, dispatched, outcome }, index) => {
+  const observedToolResults = toolResults.map(({ name, status, dispatched, screenshot, outcome }, index) => {
     const callId = `tool-fixture-${index}` as never
     session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{"path":"SECRET SOURCE"}' })
+    const metadata = { type: 'text' as const, text: JSON.stringify({ status, dispatched, url: 'https://SECRET.invalid' }) }
+    const content: ToolResultMessage['content'] = screenshot ? [metadata, {
+      type: 'image', attachment: { attachmentId: 'SECRET_ATTACHMENT' as never, mediaType: 'image/png', bytes: 12, width: 1, height: 1 },
+    }] : [metadata]
     const event = session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
-      callId, content: [{ type: 'text', text: JSON.stringify({ status, dispatched, url: 'https://SECRET.invalid' }) }],
-      isError: false,
+      callId, content, isError: false,
     }) }, { surfaceOp: 'append' })
-    return { eventId: responseOperationId(`tool:${session.id}`, event.seq), outcome }
+    return { name, seq: event.seq, outcome }
   })
   session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'SECRET RESPONSE' }], source: { kind: 'model', provider: 'deepseek-account', model: 'SECRET MODEL' } }) }, { surfaceOp: 'append' })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -168,11 +177,17 @@ it('requires consent and sends only a completed root response through the real s
   expect(firstText).toMatchObject({ surface: 'desktop', outcome: 'completed' })
   expect(typeof firstText?.durationMs).toBe('number')
   expect(firstText?.durationMs).toBeLessThan(10_000)
-  const observations = () => events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')
-  await vi.waitFor(() => { expect(observations()).toHaveLength(toolResults.length) }, { timeout: 5_000 })
-  expect(observations().map(({ eventId, outcome }) => ({ eventId, outcome })))
-    .toEqual(expect.arrayContaining(expectedToolEvents))
-  expect(JSON.stringify(observations())).not.toMatch(/sidebar_browser_|fixture_other_tool|unavailable|SECRET/)
+  const observations = (feature: 'browser' | 'tool') => events.filter(event => event.name === 'product_feature_used' && event.feature === feature)
+  const expectedToolEvents = observedToolResults.map(({ seq, outcome }) => ({ eventId: responseOperationId(`tool:${session.id}`, seq), outcome }))
+  const expectedBrowserEvents = observedToolResults.filter(({ name }) => name.startsWith('sidebar_browser_'))
+    .map(({ seq, outcome }) => ({ eventId: responseOperationId(`browser-tool:${session.id}`, seq), outcome }))
+  await vi.waitFor(() => {
+    expect(observations('tool')).toHaveLength(expectedToolEvents.length)
+    expect(observations('browser')).toHaveLength(expectedBrowserEvents.length)
+  }, { timeout: 5_000 })
+  expect(observations('tool').map(({ eventId, outcome }) => ({ eventId, outcome }))).toEqual(expect.arrayContaining(expectedToolEvents))
+  expect(observations('browser').map(({ eventId, outcome }) => ({ eventId, outcome }))).toEqual(expect.arrayContaining(expectedBrowserEvents))
+  expect(JSON.stringify([...observations('browser'), ...observations('tool')])).not.toMatch(/sidebar_browser_|fixture_other_tool|unavailable|SECRET/)
   expect(response[0]).toMatchObject({ surface: 'desktop', appVersion: 'fixture', modality: 'verboo_gateway', outcome: 'completed', consentRevision: 1 })
   expect([...installationSecrets]).toHaveLength(1)
   expect([...installationSecrets][0]).toMatch(/^[a-f0-9]{64}$/)
@@ -221,14 +236,16 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'preference_coding_tools_on' }))
     expect(events).toContainEqual(expect.objectContaining({ feature: 'preference_preset_other' }))
   }, { timeout: 3000 })
+  const earlierBrowserCount = observations('browser').length
+  const recentBrowserEvents = () => observations('browser').slice(earlierBrowserCount)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>('b'.repeat(64)), consent.revision, oldProof)
   await delay(1200)
-  expect(events.some(event => event.name === 'product_feature_used' && event.feature === 'browser')).toBe(false)
+  expect(recentBrowserEvents()).toHaveLength(0)
   rejectEvents = true
   const oldRevision = consent.revision
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), oldRevision, oldProof)
-  for (let attempt = 0; attempt < 100 && !events.some(event => event.name === 'product_feature_used' && event.feature === 'browser'); attempt++) await delay(50)
-  const failed = events.find(event => event.name === 'product_feature_used' && event.feature === 'browser')
+  for (let attempt = 0; attempt < 100 && recentBrowserEvents().length === 0; attempt++) await delay(50)
+  const [failed] = recentBrowserEvents()
   expect(failed).toBeDefined()
   expect((await ctx.verbooAnalytics.choose('denied')).ok).toBe(true)
   rejectEvents = false
@@ -240,10 +257,10 @@ it('requires consent and sends only a completed root response through the real s
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), 0, newProof)
   await delay(1500)
   expect(events.filter(event => event.eventId === failed?.eventId)).toHaveLength(1)
-  expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'browser')).toHaveLength(1)
+  expect(recentBrowserEvents()).toHaveLength(1)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, newProof)
-  for (let attempt = 0; attempt < 100 && events.filter(event => event.name === 'product_feature_used' && event.feature === 'browser').length < 2; attempt++) await delay(50)
-  expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'browser')).toHaveLength(2)
+  for (let attempt = 0; attempt < 100 && recentBrowserEvents().length < 2; attempt++) await delay(50)
+  expect(recentBrowserEvents()).toHaveLength(2)
 
   // The account can grant consent elsewhere while the Host is still reading
   // the owner for a turn that began with no grant. The local device is ahead.
