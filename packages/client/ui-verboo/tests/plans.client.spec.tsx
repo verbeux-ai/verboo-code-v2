@@ -504,6 +504,102 @@ describe('subscription comparison', () => {
     expect(props.openBillingLink).not.toHaveBeenCalled()
   })
 
+  it('manages the matching current subscription from an unpriced offer with several periods', () => {
+    const { props, state } = fixture()
+    const older = { ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' } }
+    const unpaid = { ...subscription('unpaid'), id: 'unpaid-copy' }
+    const current = { ...subscription('trialing'), id: 'current-monthly' }
+    state.plans = {
+      subscriptions: [older, unpaid, current],
+      catalog: [{ ...pro, priceCents: null, currency: null, unavailable: true }],
+    }
+    render(<PlanPage {...props} />)
+    const manage = screen.getByRole('button', { name: 'Gerenciar assinatura: Pro' })
+    fireEvent.click(manage)
+    expect(props.manageSubscription).toHaveBeenCalledExactlyOnceWith(current)
+    expect(props.choosePurchase).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole('combobox', { name: pt.yourSubscriptions }), { target: { value: 'retired-option' } })
+    expect(props.manageSubscription).toHaveBeenCalledOnce()
+  })
+
+  it('displays confirmed access dates in read-only history and closes the same details row', () => {
+    const { props, state, billingState } = fixture()
+    const until = '2026-12-20T12:00:00Z'
+    const expired: Subscription = {
+      ...subscription('incomplete_expired', 'Expired annual'), canUpgrade: false,
+      billing: { amountMinor: 1_119, currency: 'BRL', interval: 'year' }, renewsAt: null,
+      permissions: { invoices: false, cancel: false, reactivate: false, paymentMethod: false },
+      cancellation: { collectionStatus: 'stopped', localStatus: 'complete', accessUntil: until },
+    }
+    const archived: Subscription = {
+      ...subscription('canceled', 'Legacy access'), billing: null, renewsAt: null, canUpgrade: false,
+      permissions: expired.permissions!,
+      cancellation: { collectionStatus: 'stopped', localStatus: 'pending', accessUntil: until },
+    }
+    state.plans = { subscriptions: [expired, archived], catalog: [] }
+    const view = render(<PlanPage {...props} />)
+    const history = screen.getByRole('button', { name: new RegExp(pt.subscriptionHistory) })
+    fireEvent.click(history)
+    const trigger = screen.getByRole('button', { name: 'Ver detalhes da assinatura: Expired annual' })
+    const annual = within(trigger.closest('article')!)
+    expect(annual.getByText(pt.planExpired)).toBeTruthy()
+    expect(annual.getByText(pt.yearly)).toBeTruthy()
+    expect(annual.getByText(pt.ends).nextElementSibling?.querySelector('time')?.dateTime).toBe(until)
+    const legacy = screen.getByRole('button', { name: 'Ver detalhes da assinatura: Legacy access' })
+    expect(legacy.closest('article')?.querySelector('dl')).toBeNull()
+    fireEvent.click(trigger)
+    expect(props.manageSubscription).toHaveBeenLastCalledWith(expired)
+    billingState.selectedSubscription = expired.id
+    view.rerender(<PlanPage {...props} />)
+    fireEvent.click(trigger)
+    expect(props.manageSubscription).toHaveBeenLastCalledWith(null)
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(history)
+    expect(history.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(history)
+  })
+
+  it('keeps optional limits and remaining models tied to the plan that published them', () => {
+    const { props, state } = fixture()
+    const detailed: Plan = {
+      ...plan('Detailed plan', 1_000), apiAccessEnabled: true, apiRateLimitRpm: 0, concurrentRequests: 0,
+      models: ['A', 'B', 'C', 'D', 'E'].map(name => ({ name: `Model ${name}`, temporary: name === 'D' })),
+    }
+    const none: Plan = { ...plan('No models', 2_000), models: [], apiAccessEnabled: false, structuredOutputEnabled: false }
+    state.plans = { subscriptions: [], catalog: [detailed, none] }
+    const view = render(<PlanPage {...props} />)
+    const details = screen.getByRole('heading', { name: detailed.name }).closest('article')!
+    expect(within(details).getByText(/Model D/).textContent).toContain(pt.planModelTemporary)
+    expect(within(details).getByText('Model E')).toBeTruthy()
+    expect(within(details).queryByText(/0 requisições/)).toBeNull()
+    const empty = view.container.querySelector('[data-plan-id="No models"]')
+    expect(empty?.textContent).toContain(pt.planFeatureApi)
+    expect(empty?.textContent).toContain(pt.planFeatureStructuredOutput)
+    expect(empty?.textContent).not.toContain(pt.planIncludedModels)
+  })
+
+  it('restores focus to the selected catalog offer when closing a checkout preview', () => {
+    const { props, billingState } = fixture()
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
+    const view = render(<PlanPage {...props} />)
+    const active = screen.getByRole('button', { name: pt.choosePlanNamed.replace('{name}', max.name) })
+    fireEvent.click(active)
+    billingState.selectedPlan = max
+    view.rerender(<PlanPage {...props} />)
+    const checkout = within(screen.getByRole('region', { name: /Compra do plano/ }))
+    fireEvent.click(checkout.getByRole('button', { name: pt.close }))
+    expect(props.closePurchase).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(active)
+  })
+
+  it('shows an outstanding subscription change as pending even before opening its billing panel', () => {
+    const { props, state } = fixture()
+    const owned: Subscription = { ...subscription(), activeChangeId: 'change-in-progress' as PlanChangeId }
+    state.plans = { subscriptions: [owned], catalog: [pro] }
+    render(<PlanPage {...props} />)
+    expect(within(screen.getByRole('region', { name: owned.name })).getByText(pt.billingProcessing)).toBeTruthy()
+  })
+
   it.each(['pt', 'en', 'zh'])('localizes the comparison and billing controls in %s', (locale) => {
     const { props, state } = fixture(locale)
     state.plans!.catalog.push(annual)
