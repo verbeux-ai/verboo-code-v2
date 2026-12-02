@@ -342,7 +342,7 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
   const cardConfirmed = cardStarted && state.cardUpdate?.status === 'confirmed' && !state.busy && !state.notice
   const isLifecycle = action === 'cancel' || action === 'reactivate'
   return <Modal headless backdropBlur={false} open={props.open} title={title} onClose={props.close}
-    motion={{ durationMs: billingMotionMs, closing: !props.open }} className={styles.managementModal}>
+    motion={{ durationMs: billingMotionMs, closing: !props.open }} className={styles.managementModal as string}>
     <header className={styles.modalHeader}>
       <span className={styles.planIcon}><Glyph name={actionIcons[action]} size={20} /></span>
       <div>
