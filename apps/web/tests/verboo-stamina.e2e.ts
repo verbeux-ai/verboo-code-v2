@@ -10,6 +10,7 @@ import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession,
   selectedSessionFixture, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
+import { expandVerbooNavigation } from './support.ts'
 
 const ACCOUNT_A = '00000000-0000-4000-8000-000000000002'
 const ACCOUNT_B = '00000000-0000-4000-8000-000000000003'
@@ -135,6 +136,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   }
   async function openConversation(id = 'stamina-history') {
     await navigate(/^(Workspace|Área de trabalho)$/)
+    await expandVerbooNavigation(page)
     const row = page.locator(`[data-verboo-session="${id}"]`)
     await row.getByRole('button').first().click()
     await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
@@ -216,8 +218,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       })
       await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
-      const open = desktop.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ })
-      if (await open.isVisible()) await open.click()
+      await expandVerbooNavigation(desktop)
       const start = desktop.locator('[data-verboo-session="stamina-history"]')
       const target = desktop.locator('[data-verboo-session="switch-history"]')
       await start.getByRole('button').first().click()
