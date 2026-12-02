@@ -112,7 +112,7 @@ export function AccountSettings({ props, owner }: {
       onClose={closePassword}
       title={passwordAction}
       closeLabel={props.t('close')}
-      className={css.confirmDialog ?? ''}
+      className={css.confirmDialog as string}
       footer={<>
         <button className={css.secondary} type="button" onClick={closePassword} disabled={busy}>{props.t('cancel')}</button>
         <button className={css.primary} type="submit" form={passwordFormId} disabled={busy}>{props.t('settingsSavePassword')}</button>
