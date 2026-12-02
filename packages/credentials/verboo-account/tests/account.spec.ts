@@ -705,7 +705,7 @@ it.each([403, 503])('surfaces catalog failure %s without using expired or denied
   expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
 })
 
-it('shares discovery with the picker when the initiating turn is cancelled', async () => {
+it('keeps discovery available to a parallel turn and the picker when the initiating turn is cancelled', async () => {
   const app = await fixture()
   await app.login()
   const catalog = Promise.withResolvers<undefined>()
@@ -717,10 +717,12 @@ it('shares discovery with the picker when the initiating turn is cancelled', asy
   const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   try {
     await until(async () => app.requests.some(req => req.path === '/router/v1/models'))
+    const parallel = app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
     const picker = app.ctx.llm.listModels('deepseek-account')
     controller.abort()
     await cancelled
     catalog.resolve(undefined)
+    expect((await parallel).config.model).toBe('max/qwen3.6-27b')
     expect(await picker).toHaveLength(1)
     expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(1)
   } finally {

@@ -58,6 +58,7 @@ it('requires consent and sends only a completed root response through the real s
   const installationSecrets = new Set<string>()
   let rejectEvents = false
   let includeServerProof = true
+  let supportsTurnErrorReason = false
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -73,6 +74,9 @@ it('requires consent and sends only a completed root response through the real s
       }
       const issued = String(++serverOrder)
       res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
+        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
+          ? { desktopTurnErrorReasonSupported: true }
+          : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -224,6 +228,32 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_response_error', errorCategory: 'unknown' }))
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
+  const observeFailure = async (turn: number, code: string, message: string) => {
+    session.append('turn/start', { turn })
+    session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    session.append('step/start', { turn, step: 1 })
+    session.append('turn/end', { turn, reason: { kind: 'error', error: { code, message } } })
+    const eventId = responseOperationId(`response-error:${session.id}`, turn)
+    await vi.waitFor(() => {
+      expect(events.some(item => item.eventId === eventId), `missing error telemetry for turn ${turn}`).toBe(true)
+    }, { timeout: 5000 })
+    return events.find(item => item.eventId === eventId)
+  }
+  const legacyError = await observeFailure(5, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
+  expect(legacyError).toMatchObject({ errorCategory: 'service' })
+  expect(legacyError).not.toHaveProperty('errorReason')
+  supportsTurnErrorReason = true
+  await ctx.verbooAnalytics.status()
+  const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
+  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
+  const stream = await observeFailure(7, 'PI_AI_ERROR', 'stream interrupted')
+  expect(stream).toMatchObject({ errorReason: 'stream_interrupted', errorCategory: 'connection' })
+  const timeout = await observeFailure(8, 'UNKNOWN', 'Verboo Code: request_timeout')
+  expect(timeout).toMatchObject({ errorReason: 'request_timeout', errorCategory: 'timeout' })
+  const unknown = await observeFailure(9, 'PI_AI_ERROR', 'SECRET error that mentions stream interrupted')
+  expect(unknown).toMatchObject({ errorCategory: 'unknown' })
+  expect(unknown).not.toHaveProperty('errorReason')
+  expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high' })
