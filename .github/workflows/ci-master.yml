@@ -141,8 +141,10 @@ jobs:
   # would poison the hosted cache namespace with self-hosted paths).
   serial-linux-selfhosted:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    name: serial / linux (self-hosted standby)
-    runs-on: [self-hosted, linux, x64, vm-backup]
+    name: serial / linux
+    runs-on: >-
+      ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404'
+          || fromJSON('["self-hosted", "linux", "x64", "vm-backup"]') }}
     steps:
       # DSH_ARCHIVE_BASE_REF below compares the frozen-archive gate against
       # github.event.before, so full history is required: depth 2 would miss it
@@ -175,7 +177,12 @@ jobs:
       # The persistent VM image owns Playwright's Linux system packages; this
       # step also proves that browser provisioning remains usable for failover.
       - name: Install Playwright Chromium and WebKit
+        if: vars.DSH_CI_FAILOVER_LINUX != 'blacksmith'
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit
+
+      - name: Install browser dependencies on the hosted runner
+        if: vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'
+        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit
 
       - name: Prepare bubblewrap (unrestrict userns)
         run: bash scripts/prepare-ci-bubblewrap.sh
@@ -235,8 +242,10 @@ jobs:
   # paths).
   serial-windows:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    name: serial / windows (self-hosted standby)
-    runs-on: [self-hosted, dsh-win-ci, windows]
+    name: serial / windows
+    runs-on: >-
+      ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'blacksmith' && 'blacksmith-16vcpu-windows-2025'
+          || fromJSON('["self-hosted", "dsh-win-ci", "windows"]') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1

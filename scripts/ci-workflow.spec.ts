@@ -518,10 +518,23 @@ describe('CI workflow', () => {
     expect(report?.run).toContain('::warning::')
     expect(report?.run).toContain('Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append')
 
-    // serial-windows: master-only standby, self-hosted, non-blocking, lives in ci-master.
+    // The serial inventory runs after merge and honors the configured runner provider.
     expect(serialWindows.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
-    expect(serialWindows['runs-on']).toEqual(['self-hosted', 'dsh-win-ci', 'windows'])
-    expect(serialWindows.name).toBe('serial / windows (self-hosted standby)')
+    const serialLinux = workflowJob(masterWorkflow, 'serial-linux-selfhosted')
+    for (const [job, variable, hosted, standby] of [
+      [serialLinux, 'DSH_CI_FAILOVER_LINUX', 'blacksmith-8vcpu-ubuntu-2404', ['self-hosted', 'linux', 'x64', 'vm-backup']],
+      [serialWindows, 'DSH_CI_FAILOVER_WINDOWS', 'blacksmith-16vcpu-windows-2025', ['self-hosted', 'dsh-win-ci', 'windows']],
+    ] as const) {
+      const selector = job['runs-on']
+      expect(evaluateRunsOn(selector, { vars: { [variable]: 'blacksmith' }, fromJSON: JSON.parse })).toBe(hosted)
+      expect(evaluateRunsOn(selector, { vars: { [variable]: 'selfhosted' }, fromJSON: JSON.parse })).toEqual(standby)
+    }
+    expect(serialWindows.name).toBe('serial / windows')
+    expect(serialLinux.steps).toContainEqual({
+      name: 'Install browser dependencies on the hosted runner',
+      if: "vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'",
+      run: 'pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit',
+    })
     // Its store must share the ReFS workspace volume for clone; the install
     // must carry the same filesystem branch as the PR jobs.
     const serialSteps = serialWindows.steps as unknown[]
