@@ -6,6 +6,7 @@ import { ResourceRegistry } from '@deepseek-ai/dsh-client-resources/src/client/r
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { StaminaStatus, PlanId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { createStaminaResource, staminaAddress } from '../src/client/stamina-resource.ts'
 
 const reading: StaminaStatus = {
@@ -81,6 +82,23 @@ describe('account-scoped stamina resource', () => {
     expect(f.source.getSnapshot()).toMatchObject({ status: 'failed', value: [reading] })
     f.stamina.refresh()
     await vi.advanceTimersByTimeAsync(0)
+    expect(f.source.getSnapshot()).toMatchObject({ status: 'live', value: [reading], failure: undefined })
+  })
+  it('preserves the last reading through rejected calls and Host protocol failures', async () => {
+    const f = fixture()
+    f.hold()
+    await vi.advanceTimersByTimeAsync(0)
+    f.read.mockRejectedValueOnce(new Error('unstructured read failure'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(f.source.getSnapshot()).toMatchObject({
+      status: 'failed', value: [reading], failure: { details: { reason: 'contract_error' } },
+    })
+    const transport = new RemoteError('verboo/stamina-unavailable', 'Host disconnected', { reason: 'offline' })
+    f.read.mockResolvedValueOnce({ ok: false, error: transport })
+    f.stamina.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.source.getSnapshot()).toMatchObject({ status: 'failed', value: [reading], failure: transport })
+    await vi.advanceTimersByTimeAsync(2000)
     expect(f.source.getSnapshot()).toMatchObject({ status: 'live', value: [reading], failure: undefined })
   })
   it('hides a disabled selection instead of treating it as full stamina', async () => {
