@@ -186,7 +186,6 @@ export class PaneController {
     if (leaves(snapshot.layout.root).length === leaves(root).length) return
     this.request++
     const first = leaves(root)[0]
-    if (first === undefined) throw new Error('Pane layout has no surviving leaf')
     const focused = snapshot.layout.focused === id ? first.id : snapshot.layout.focused
     this.commit({ ...snapshot.layout, root, focused })
     this.state.update((s) => {
@@ -232,8 +231,10 @@ export class PaneController {
    * @param sessionId - chosen conversation. */
   select(id: string, sessionId: SessionId): void {
     const { layout } = this.state.getSnapshot()
-    if (!leaves(layout.root).some(p => p.id === id)) return
-    const existing = leaves(layout.root).find(p => p.sessionId === sessionId)
+    const panes = leaves(layout.root)
+    const pane = panes.find(p => p.id === id)
+    if (pane === undefined) return
+    const existing = panes.find(p => p.sessionId === sessionId)
     this.choose(null)
     if (existing !== undefined) {
       this.focus(existing.id)
@@ -242,9 +243,7 @@ export class PaneController {
     this.commit({
       ...layout,
       focused: id,
-      root: mapNode(layout.root, id, node =>
-        node.kind === 'pane' ? { ...node, sessionId, workspaceId: this.navigation.workspace(sessionId) } : node,
-      ),
+      root: mapNode(layout.root, id, () => ({ ...pane, sessionId, workspaceId: this.navigation.workspace(sessionId) })),
     })
     this.focus(id)
   }
@@ -254,6 +253,7 @@ export class PaneController {
    * @param workspaceId - selected project.
    * @returns completion. */
   async create(id: string, workspaceId: WorkspaceId): Promise<void> {
+    if (!leaves(this.state.getSnapshot().layout.root).some(p => p.id === id)) return
     const attempt = ++this.request
     this.state.update((s) => {
       s.busy = id
@@ -328,7 +328,7 @@ export class PaneController {
         let root = layout.root
         for (const pane of leaves(root)) {
           if (pane.sessionId !== null && catalog.byId[pane.sessionId] === undefined)
-            root = mapNode(root, pane.id, node => (node.kind === 'pane' ? { ...node, sessionId: null } : node))
+            root = mapNode(root, pane.id, () => ({ ...pane, sessionId: null }))
         }
         this.commit({ ...layout, root })
         const focused = this.focused()
@@ -342,16 +342,13 @@ export class PaneController {
       this.lastMain = main
       const { layout } = this.state.getSnapshot()
       const existing = leaves(layout.root).find(p => p.sessionId === main)
+      const pane = existing ?? this.focused()
       this.commit({
         ...layout,
-        focused: existing?.id ?? layout.focused,
+        focused: pane.id,
         root:
           existing === undefined
-            ? mapNode(layout.root, layout.focused, node =>
-              node.kind === 'pane'
-                ? { ...node, sessionId: main, workspaceId: this.navigation.workspace(main) }
-                : node,
-            )
+            ? mapNode(layout.root, pane.id, () => ({ ...pane, sessionId: main, workspaceId: this.navigation.workspace(main) }))
             : layout.root,
       })
       this.choose(null)
