@@ -158,7 +158,7 @@ export class VerbooHttp {
             const aborted = () => {
               clearTimeout(timer)
               waitSignal.removeEventListener('abort', aborted)
-              reject(new AccountRequestError('request_cancelled'))
+              reject(new AccountRequestError(init.signal?.aborted ? 'request_cancelled' : 'request_timeout'))
             }
             function done() {
               waitSignal.removeEventListener('abort', aborted)

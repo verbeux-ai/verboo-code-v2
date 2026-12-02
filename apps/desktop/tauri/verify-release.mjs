@@ -121,14 +121,19 @@ const platformNote = omitted.length
   ? `\n\nEsta versão não inclui ${omitted.join(' e ')}; esses sistemas não receberão a atualização nesta versão.`
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
+const highlights = [
+  'Descubra e gerencie plugins em Conexões ou abra a aba com /plugin.',
+  'Importe plugins por pasta local, GitHub ou npm, para o projeto ou para o perfil. Use as skills instaladas durante a conversa.',
+  'Navegue com o painel de navegador do Desktop, acesse o histórico e gerencie downloads.',
+  'Use o controle de aplicativos pelo chat no Desktop, com revisão antes de ações que exigem aprovação.',
+  'Acesse seu plano no menu da conta e veja os detalhes da assinatura em uma tela simplificada.',
+  'A lista de modelos se recupera de falhas temporárias e tenta renovar a sessão quando o gateway rejeita o token.',
+  'Correções na abertura do aplicativo e na interface do Desktop.',
+]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,
   '',
-  '- Tela de Planos redesenhada, com comparação de ofertas e indicação do uso limitado no Lite.',
-  '- Compra por cartão iniciada e acompanhada no app, com retomada da mesma tentativa.',
-  '- Troca de plano, cancelamento, reativação e histórico de faturas na tela de assinatura.',
-  '- Troca de cartão no modal nativo, com autenticação da Stripe quando necessária.',
-  '- Consulta e gestão do plano pela conversa, com revisão e confirmação das ações disponíveis.',
+  ...highlights.map(highlight => '- ' + highlight),
   '',
   'Instaladores para ' + availablePlatforms + '.' + platformNote,
   '',

@@ -1,4 +1,4 @@
-/** Sign the packaged Node runtime and require Apple's distribution checks before publication. */
+/** Sign embedded executables and require Apple's distribution checks before publication. */
 import { execFile } from 'node:child_process'
 import { createHash, createPrivateKey } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -96,6 +96,20 @@ async function nativeFiles(root) {
   return files.sort()
 }
 
+/** Discover and require the Mach-O executables in the two Tauri resource roots. */
+async function resourceNativeFiles(resources) {
+  const runtime = join(resources, 'runtime')
+  const node = join(runtime, 'node')
+  const runtimeFiles = existsSync(runtime) ? await nativeFiles(runtime) : []
+  if (!runtimeFiles.includes(node)) throw new Error('macOS release: the native Node runtime is missing')
+  const integration = join(resources, 'native-host')
+  const integrationFiles = existsSync(integration) ? await nativeFiles(integration) : []
+  if (!integrationFiles.includes(join(integration, 'verboo-browser-native-host'))) {
+    throw new Error('macOS release: the native messaging executable is missing or is not Mach-O')
+  }
+  return [...runtimeFiles, ...integrationFiles]
+}
+
 /** Verify every architecture's signature, company identity, timestamp and hardened runtime. */
 async function verifyCode(path, expected, run, deep = false) {
   await run('/usr/bin/codesign', ['--verify', '--all-architectures', '--strict', ...(deep ? ['--deep'] : []), path])
@@ -116,29 +130,29 @@ async function diagnoseGatekeeperRejection(application, run) {
 
 /**
  * Sign each embedded Mach-O before Tauri seals the application, preserving Node's JIT and native addons.
- * @param root - Private, materialized runtime directory.
+ * @param resources - Private directory with the runtime and native-host resources.
  * @param environment - Public signing identity and the owned signing keychain.
  * @param run - Bounded Apple command executor.
  * @returns The number of native files signed and verified.
  */
-export async function signRuntime(root, environment, run = apple) {
+export async function signApplicationResources(resources, environment, run = apple) {
   const expected = releaseIdentity(environment)
   if (!environment.CSC_KEYCHAIN) throw new Error('macOS release: the temporary signing keychain is required')
-  if (existsSync(join(root, 'application/packages'))) throw new Error('macOS release: discard workspace package archives before Apple signing')
-  const files = await nativeFiles(root)
-  if (!files.includes(join(root, 'node'))) throw new Error('macOS release: the native Node runtime is missing')
+  const runtime = join(resources, 'runtime')
+  if (existsSync(join(runtime, 'application/packages'))) throw new Error('macOS release: discard workspace package archives before Apple signing')
+  const files = await resourceNativeFiles(resources)
   for (const path of files) {
-    const identifier = `ai.verbeux.verboo-code.runtime.${createHash('sha256').update(relative(root, path)).digest('hex')}`
+    const identifier = `ai.verbeux.verboo-code.runtime.${createHash('sha256').update(relative(runtime, path)).digest('hex')}`
     await run('/usr/bin/codesign', ['--force', '--sign', environment.APPLE_SIGNING_IDENTITY, '--keychain', environment.CSC_KEYCHAIN,
       '--timestamp', '--options', 'runtime', '--identifier', identifier,
-      ...(path === join(root, 'node') || path.endsWith('/libreoffice-kit') ? ['--entitlements', entitlements] : []), path])
+      ...(path === join(runtime, 'node') || path.endsWith('/libreoffice-kit') ? ['--entitlements', entitlements] : []), path])
     await verifyCode(path, expected, run)
   }
   return files.length
 }
 
 /**
- * Require the sealed application, every runtime binary, a stapled ticket and Gatekeeper acceptance.
+ * Require the sealed application, all embedded signatures, a stapled ticket and Gatekeeper acceptance.
  * @param application - Built or extracted application bundle.
  * @param environment - Expected public release identity.
  * @param run - Bounded Apple command executor.
@@ -147,9 +161,7 @@ export async function signRuntime(root, environment, run = apple) {
 export async function verifyApplication(application, environment, run = apple) {
   const expected = releaseIdentity(environment)
   await verifyCode(application, expected, run, true)
-  const runtime = join(application, 'Contents/Resources/runtime')
-  const files = await nativeFiles(runtime)
-  if (!files.includes(join(runtime, 'node'))) throw new Error('macOS release: the installed Node runtime is missing')
+  const files = await resourceNativeFiles(join(application, 'Contents/Resources'))
   for (const path of files) await verifyCode(path, expected, run)
   await run('/usr/bin/xcrun', ['stapler', 'validate', application], { stream: true })
   try {

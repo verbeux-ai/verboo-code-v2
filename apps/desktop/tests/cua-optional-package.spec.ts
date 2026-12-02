@@ -10,7 +10,7 @@ import { pnpmCommand } from '../../../scripts/release/process.ts'
 
 const repository = resolve(import.meta.dirname, '../../..')
 const providerName = '@deepseek-ai/dsh-experimental-cua-macos'
-const driverName = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+const desktopDriverName = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
 const bundleName = '@deepseek-ai/dsh-cua-bundle'
 const readManifest = async (path: string): Promise<Record<string, unknown>> =>
   JSON.parse(await readFile(join(repository, path, 'package.json'), 'utf8')) as Record<string, unknown>
@@ -38,11 +38,9 @@ it('fetches the macOS optional tarball only for Darwin, with an empty cache for 
   const cli = await readManifest('apps/cli')
   const bundle = await readManifest('packages/experimental/cua-bundle')
   const native = await readManifest('packages/experimental/cua-macos')
-  const driver = await readManifest('packages/experimental/computer-use-cua-driver-native')
   expect(cli.dependencies).toHaveProperty(bundleName)
   expect(bundle.dependencies).not.toHaveProperty(providerName)
-  expect(driver.name).toBe(driverName)
-  expect(bundle.optionalDependencies).toEqual({ [providerName]: 'workspace:*', [driverName]: 'workspace:*' })
+  expect(bundle.optionalDependencies).toEqual({ [providerName]: 'workspace:*' })
   expect(native.os).toEqual(['darwin'])
   const version = '1.0.0'
   const bundleDependencies = Object.fromEntries(Object.keys(bundle.dependencies as Record<string, string>).map(name => [name, version]))
@@ -50,11 +48,10 @@ it('fetches the macOS optional tarball only for Darwin, with an empty cache for 
     { name: cli.name, version, dependencies: { [bundleName]: version } },
     {
       name: bundleName, version, dependencies: bundleDependencies,
-      optionalDependencies: { [providerName]: version, [driverName]: version },
+      optionalDependencies: { [providerName]: version },
     },
     ...Object.keys(bundleDependencies).map(name => ({ name, version })),
     { name: providerName, version, os: native.os, files: native.files },
-    { name: driverName, version, os: driver.os, cpu: driver.cpu },
   ]
   const generation = 'a'.repeat(64)
   const nativePayload = `native/bin/darwin-arm64/${generation}/DSH Computer Use.app/Contents/MacOS/dsh-cua-native`
@@ -126,7 +123,7 @@ it('fetches the macOS optional tarball only for Darwin, with an empty cache for 
     ], project)
     expect(requests).toContain(`/${bundleName}.tgz`)
     expect(requests).toContain('/@deepseek-ai/dsh-cua.tgz')
-    expect(requests).toContain(`/${driverName}.tgz`)
+    expect(requests.some(request => request.startsWith(`/${desktopDriverName}`))).toBe(false)
     expect(requests.includes(`/${providerName}.tgz`), `${target}: ${JSON.stringify(requests)}\n${output}`)
       .toBe(target === 'darwin' || unrestricted)
   }

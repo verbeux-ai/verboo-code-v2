@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { apple, notarizeDiskImage, releaseIdentity, signRuntime, validateAppleCredentials, verifyApplication, waitForNotarization } from '../macos-signing.mjs'
+import { apple, notarizeDiskImage, releaseIdentity, signApplicationResources, validateAppleCredentials, verifyApplication, waitForNotarization } from '../macos-signing.mjs'
 
 const desktop = fileURLToPath(new URL('../..', import.meta.url))
 const run = promisify(execFile)
@@ -73,46 +73,53 @@ test('runs the credential preflight on a clean checkout without packaging depend
   assert.ok(!result.stdout.includes(privateKey))
 })
 
-test('signs Node, extensionless helpers and native addons before the application seal', async t => {
+test('signs Node, the browser bridge and native addons before the application seal', async t => {
   const root = await fixture(t)
-  for (const path of ['node', 'application/node_modules/addon/extension.node', 'application/helper']) await native(join(root, path))
-  await writeFile(join(root, 'application/index.js'), 'export const value = 1')
-  if (process.platform !== 'win32') await symlink(join(root, 'node'), join(root, 'node-alias'))
+  const node = join(root, 'runtime/node')
+  const browserHost = join(root, 'native-host/verboo-browser-native-host')
+  for (const path of [node, browserHost, join(root, 'runtime/application/node_modules/addon/extension.node'), join(root, 'runtime/application/helper')]) await native(path)
+  await writeFile(join(root, 'runtime/application/index.js'), 'export const value = 1')
+  if (process.platform !== 'win32') await symlink(node, join(root, 'runtime/node-alias'))
   const f = appleFixture()
-  assert.equal(await signRuntime(root, credentials, f.run), 3)
+  assert.equal(await signApplicationResources(root, credentials, f.run), 4)
   const signed = f.calls.filter(call => call.args.includes('--sign'))
-  assert.equal(signed.length, 3)
+  assert.equal(signed.length, 4)
+  assert.ok(signed.some(call => call.args.at(-1) === browserHost))
   assert.ok(signed.every(call => call.args.includes('--timestamp') && call.args.includes('runtime') && call.args.includes(credentials.CSC_KEYCHAIN)))
   assert.equal(signed.filter(call => call.args.includes('--entitlements')).length, 1)
-  assert.equal(signed.find(call => call.args.includes('--entitlements')).args.at(-1), join(root, 'node'))
-  assert.equal(f.calls.filter(call => call.args.includes('--all-architectures')).length, 3)
+  assert.equal(signed.find(call => call.args.includes('--entitlements')).args.at(-1), node)
+  assert.equal(f.calls.filter(call => call.args.includes('--all-architectures')).length, 4)
   assert.ok(!signed.some(call => call.args.at(-1).endsWith('node-alias')))
 })
 
 test('stops native signing on the first failure and rejects a missing Node runtime', async t => {
   const root = await fixture(t)
   const f = appleFixture()
-  await assert.rejects(signRuntime(root, credentials, f.run), /Node runtime is missing/)
+  await assert.rejects(signApplicationResources(root, credentials, f.run), /Node runtime is missing/)
   assert.equal(f.calls.length, 0)
-  await native(join(root, 'node'))
-  await native(join(root, 'addon.node'))
-  const archives = join(root, 'application/packages')
+  await native(join(root, 'runtime/node'))
+  await assert.rejects(signApplicationResources(root, credentials, f.run), /native messaging executable is missing/)
+  assert.equal(f.calls.length, 0)
+  await native(join(root, 'runtime/addon.node'))
+  await native(join(root, 'native-host/verboo-browser-native-host'))
+  const archives = join(root, 'runtime/application/packages')
   await mkdir(archives, { recursive: true })
   await writeFile(join(archives, 'unsigned-native.tgz'), 'packed build input')
-  await assert.rejects(signRuntime(root, credentials, f.run), /discard workspace package archives/)
+  await assert.rejects(signApplicationResources(root, credentials, f.run), /discard workspace package archives/)
   assert.equal(f.calls.length, 0)
   await rm(archives, { recursive: true })
   const failed = appleFixture({ fail: (_command, args) => args.includes('--sign') })
-  await assert.rejects(signRuntime(root, credentials, failed.run), /Apple tool failed/)
+  await assert.rejects(signApplicationResources(root, credentials, failed.run), /Apple tool failed/)
   assert.equal(failed.calls.length, 1)
 })
 
 test('rejects ad-hoc, wrong-team and incomplete native signatures before notarization', async t => {
   const root = await fixture(t)
-  await native(join(root, 'node'))
+  await native(join(root, 'runtime/node'))
+  await native(join(root, 'native-host/verboo-browser-native-host'))
   for (const signature of ['Signature=adhoc\n', details.replace('TeamIdentifier=ABC1234567', 'TeamIdentifier=OTHER12345'), details.replace(/Timestamp=.+\n/, ''), details.replace('(runtime)', '(none)')]) {
     const f = appleFixture({ signature })
-    await assert.rejects(signRuntime(root, credentials, f.run), /signature/)
+    await assert.rejects(signApplicationResources(root, credentials, f.run), /signature/)
     assert.ok(!f.calls.some(call => call.command.endsWith('xcrun')))
   }
 })
@@ -121,8 +128,11 @@ test('requires runtime signatures, a stapled app ticket and Gatekeeper approval'
   const root = await fixture(t)
   const application = join(root, 'Verboo Code.app')
   await native(join(application, 'Contents/Resources/runtime/node'))
+  const browserHost = join(application, 'Contents/Resources/native-host/verboo-browser-native-host')
+  await native(browserHost)
   const f = appleFixture()
   await verifyApplication(application, credentials, f.run)
+  assert.ok(f.calls.some(call => call.args.includes('--verify') && call.args.at(-1) === browserHost))
   assert.ok(f.calls.some(call => call.args.join(' ').includes('stapler validate')))
   const gatekeeper = f.calls.find(call => call.command.endsWith('spctl') && call.args.includes('execute'))
   assert.ok(gatekeeper)
@@ -135,6 +145,9 @@ test('requires runtime signatures, a stapled app ticket and Gatekeeper approval'
       assert.ok(failed.calls.some(call => call.command.endsWith('syspolicy_check') && call.args[0] === 'distribution'))
     }
   }
+  const unsigned = appleFixture({ fail: (_command, args) => args[0] === '--verify' && args.at(-1) === browserHost })
+  await assert.rejects(verifyApplication(application, credentials, unsigned.run), /Apple tool failed/)
+  assert.ok(!unsigned.calls.some(call => call.args.includes('stapler')))
 })
 
 test('accepts a DMG only after notarization, stapling and its primary-signature assessment', async () => {
