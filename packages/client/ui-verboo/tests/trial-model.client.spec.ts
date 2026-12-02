@@ -3,7 +3,9 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { AccountCredentialRevision } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import { TrialModel, type TrialApi } from '../src/client/trial-model.ts'
-import type { PlanId, TrialStatus, TrialOffer, Result, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type {
+  PlanId, TrialStatus, TrialOffer, TrialPayment, Result, TrialId, TrialOfferId, TrialAttemptId,
+} from '@deepseek-ai/dsh-api-verboo-product/types'
 const plan = '00000000-0000-4000-8000-000000000001' as PlanId
 function fixture() {
   const account = createSnapshotStore({
@@ -225,4 +227,323 @@ it('closes and retires the paid offer after confirmed payment even while the old
   expect(f.model.state.getSnapshot()).toMatchObject({ open: false, offer: null, payment: { status: 'completed' } })
   await f.model.confirm('card')
   expect(f.api.confirm).toHaveBeenCalledTimes(1)
+})
+
+const savedKey = 'verboo-trial-purchase:account-a'
+const requestId = '00000000-0000-4000-8000-000000000011' as TrialAttemptId
+const attemptId = '00000000-0000-4000-8000-000000000012' as TrialAttemptId
+const recovery = { requestId, planId: plan, attemptId }
+const otherPlan = '00000000-0000-4000-8000-000000000013' as PlanId
+const providerUrl = 'https://checkout.stripe.com/restored'
+
+it.each([
+  'not-json',
+  JSON.stringify(true),
+  JSON.stringify({}),
+  JSON.stringify({ ...recovery, requestId: 123 }),
+  JSON.stringify({ ...recovery, requestId: 'wrong-id' }),
+  JSON.stringify({ requestId, attemptId }),
+  JSON.stringify({ ...recovery, planId: 123 }),
+  JSON.stringify({ requestId, planId: plan }),
+  JSON.stringify({ ...recovery, attemptId: 123 }),
+])('ignores an unreadable previous receipt without marking it paid', async (stored) => {
+  const f = fixture()
+  f.saved.set(savedKey, stored)
+  await f.model.refresh()
+  expect(f.model.state.getSnapshot()).toMatchObject({ payment: null, error: null })
+  expect(f.api.payment).not.toHaveBeenCalled()
+  expect(f.api.confirm).not.toHaveBeenCalled()
+})
+
+it.each(['absent', 'blocked'] as const)('prevents charges while durable recovery storage is %s', async (scenario) => {
+  const f = fixture()
+  const storage = scenario === 'absent' ? undefined : {
+    ...f.storage,
+    setItem() { throw new Error('Fixture storage unavailable') },
+  }
+  const model = new TrialModel(f.api, f.account, storage)
+  await model.refresh()
+  await model.quote(plan)
+  await model.confirm('card')
+  expect(model.state.getSnapshot()).toMatchObject({ paying: false, error: 'unconfirmed' })
+  expect(f.api.confirm).not.toHaveBeenCalled()
+  expect(f.api.open).not.toHaveBeenCalled()
+})
+
+it('joins concurrent status reads and pauses without inventing a valid offer', async () => {
+  const f = fixture()
+  f.account.set({ ...f.account.getSnapshot(), view: null })
+  f.model.pause()
+  await f.model.refresh()
+  expect(f.api.status).not.toHaveBeenCalled()
+  expect(f.model.state.getSnapshot().stale).toBe(false)
+  const known = fixture()
+  const pending = Promise.withResolvers<Result<TrialStatus>>()
+  vi.mocked(known.api.status).mockReturnValueOnce(pending.promise)
+  const first = known.model.refresh()
+  expect(known.model.refresh()).toBe(first)
+  known.model.pause()
+  expect(vi.mocked(known.api.status).mock.calls[0]?.[0].aborted).toBe(true)
+  pending.reject(new Error('Retired status reader'))
+  await first
+  expect(known.model.state.getSnapshot()).toMatchObject({ stale: true, notices: [], loading: false })
+  await known.model.refresh()
+  expect(known.model.state.getSnapshot().stale).toBe(false)
+  vi.mocked(known.api.status).mockRejectedValueOnce(new Error('Current status reader failed'))
+  await known.model.refresh()
+  expect(known.model.state.getSnapshot()).toMatchObject({ stale: true, notices: known.status.trials })
+  known.model.show()
+  expect(known.model.state.getSnapshot().open).toBe(true)
+})
+
+it.each(['resolves', 'rejects'] as const)('retires a quote that %s after the selected group changes', async (outcome) => {
+  const f = fixture()
+  f.model.selectGroup(otherPlan)
+  f.status.trials.push({ ...f.status.trials[0]!, id: 'other-trial' as TrialId, groupId: otherPlan, state: 'ending' })
+  await f.model.refresh()
+  f.model.selectGroup(plan)
+  const pending = Promise.withResolvers<Result<TrialOffer>>()
+  vi.mocked(f.api.offer).mockReturnValueOnce(pending.promise)
+  const quote = f.model.quote(plan)
+  expect(f.model.state.getSnapshot().quoting).toBe(true)
+  f.model.selectGroup(otherPlan)
+  expect(f.model.state.getSnapshot().quoting).toBe(false)
+  if (outcome === 'resolves') pending.resolve({ ok: true, data: f.offer })
+  else pending.reject(new Error('Retired quote'))
+  await quote
+  expect(f.model.state.getSnapshot()).toMatchObject({ offer: null, error: null, notices: [{ groupId: otherPlan }] })
+})
+
+it('makes no write for an expired quote and reports current refusals or transport failures', async () => {
+  const f = fixture()
+  await f.model.quote(plan)
+  await f.model.confirm('card')
+  expect(f.api.offer).not.toHaveBeenCalled()
+  await f.model.refresh()
+  vi.mocked(f.api.offer)
+    .mockResolvedValueOnce({ ok: false, code: 'unavailable' })
+    .mockRejectedValueOnce(new Error('Fixture quote transport failed'))
+    .mockResolvedValueOnce({ ok: true, data: { ...f.offer, expiresAt: '2024-01-01T00:00:00Z' } })
+  for (let index = 0; index < 2; index++) {
+    await f.model.quote(plan)
+    expect(f.model.state.getSnapshot()).toMatchObject({ offer: null, error: 'quote' })
+  }
+  await f.model.quote(plan)
+  await f.model.confirm('card')
+  expect(f.model.state.getSnapshot()).toMatchObject({ offer: null, error: 'quote' })
+  await f.model.quote(plan)
+  expect(f.model.state.getSnapshot().offer).toEqual(f.offer)
+  expect(f.api.confirm).not.toHaveBeenCalled()
+})
+
+it('restores card setup and refuses a charge against a different plan’s receipt', async () => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify({ ...recovery, setup: true, attemptId: null }))
+  vi.mocked(f.api.offer).mockResolvedValueOnce({ ok: false, code: 'unavailable' })
+    .mockResolvedValueOnce({ ok: true, data: { ...f.offer, planId: otherPlan } })
+  await f.model.refresh()
+  expect(f.model.state.getSnapshot().payment?.status).toBe('setup_required')
+  await f.model.quote(otherPlan)
+  expect(f.model.state.getSnapshot().offer?.planId).toBe(otherPlan)
+  await f.model.confirm('card')
+  expect(f.model.state.getSnapshot().error).toBe('unconfirmed')
+  expect(f.api.confirm).not.toHaveBeenCalled()
+  expect(f.saved.get(savedKey)).toContain(requestId)
+})
+
+it('blocks a same-plan confirmation until card setup finishes', async () => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify({ ...recovery, setup: true, attemptId: null }))
+  await f.model.refresh()
+  await f.model.quote(plan)
+  await f.model.confirm('card')
+  expect(f.model.state.getSnapshot().payment?.status).toBe('setup_required')
+  expect(f.api.confirm).not.toHaveBeenCalled()
+  expect(f.saved.get(savedKey)).toContain(requestId)
+})
+
+it.each(['failed', 'succeeded'] as const)('reconciles a previously saved attempt reported as %s', async (status) => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify(recovery))
+  vi.mocked(f.api.payment).mockResolvedValueOnce({ ok: true, data: { status: 'pending' } })
+    .mockResolvedValueOnce({ ok: true, data: { status } })
+  await f.model.refresh()
+  expect(f.api.payment).toHaveBeenCalledExactlyOnceWith(attemptId)
+  expect(f.model.state.getSnapshot().payment).toEqual({ status: 'pending', attemptId, url: null })
+  await f.model.quote(plan)
+  await f.model.refresh()
+  expect(f.saved.has(savedKey)).toBe(false)
+  expect(f.model.state.getSnapshot().payment?.status).toBe(status === 'succeeded' ? 'completed' : undefined)
+  expect(f.model.state.getSnapshot().error).toBe(status === 'succeeded' ? null : 'payment')
+  expect(f.api.refreshPlans).toHaveBeenCalledTimes(status === 'succeeded' ? 1 : 0)
+  expect(f.api.offer).not.toHaveBeenCalled()
+  expect(f.api.confirm).not.toHaveBeenCalled()
+})
+
+it('recovers the original attempt on reopen and keeps its identity across a navigation failure', async () => {
+  const f = fixture()
+  await f.model.reopen()
+  expect(f.api.open).not.toHaveBeenCalled()
+  f.saved.set(savedKey, JSON.stringify(recovery))
+  await f.model.refresh()
+  vi.mocked(f.api.resume)
+    .mockResolvedValueOnce({ ok: false, code: 'not_found' })
+    .mockResolvedValueOnce({ ok: true, data: { status: 'requires_action', attemptId, url: providerUrl } })
+  await f.model.reopen()
+  expect(f.model.state.getSnapshot().error).toBe('unconfirmed')
+  vi.mocked(f.api.open).mockRejectedValueOnce(new Error('Fixture navigation unavailable'))
+  await f.model.reopen()
+  expect(f.model.state.getSnapshot().error).toBe('navigation')
+  expect(f.api.resume).toHaveBeenLastCalledWith(attemptId, f.status.trials[0]?.id)
+  expect(f.api.open).toHaveBeenCalledExactlyOnceWith(providerUrl)
+  await f.model.reopen()
+  expect(f.api.open).toHaveBeenCalledTimes(2)
+  expect(f.api.resume).toHaveBeenCalledTimes(2)
+  expect(f.api.confirm).not.toHaveBeenCalled()
+  expect(f.saved.get(savedKey)).toContain(attemptId)
+})
+
+it('retires a completed attempt returned by resume without another payment', async () => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify(recovery))
+  await f.model.refresh()
+  vi.mocked(f.api.resume).mockResolvedValueOnce({
+    ok: true, data: { status: 'completed', attemptId, url: null },
+  })
+  await f.model.reopen()
+  expect(f.model.state.getSnapshot()).toMatchObject({ payment: { status: 'completed' }, open: false, offer: null })
+  expect(f.api.confirm).not.toHaveBeenCalled()
+  expect(f.api.open).not.toHaveBeenCalled()
+  expect(f.api.refreshPlans).toHaveBeenCalledOnce()
+  expect(f.saved.has(savedKey)).toBe(false)
+})
+
+it('remembers an existing payment discovered by the quote endpoint', async () => {
+  const f = fixture()
+  await f.model.refresh()
+  const payment: TrialPayment = { status: 'pending', attemptId, url: null }
+  vi.mocked(f.api.offer).mockResolvedValueOnce({ ok: true, data: { ...f.offer, pending: payment } })
+  await f.model.quote(plan)
+  expect(f.model.state.getSnapshot().payment).toEqual(payment)
+  expect(f.saved.get(savedKey)).toContain(attemptId)
+  await f.model.confirm('card')
+  expect(f.api.confirm).not.toHaveBeenCalled()
+})
+
+it('requires explicit confirmation again when the server asks to reconfirm', async () => {
+  const f = fixture()
+  await f.model.refresh()
+  await f.model.quote(plan)
+  vi.mocked(f.api.confirm).mockResolvedValueOnce({
+    ok: true, data: { status: 'reconfirm', attemptId: null, url: null },
+  })
+  await f.model.confirm('card')
+  expect(f.api.offer).toHaveBeenCalledTimes(2)
+  expect(f.api.confirm).toHaveBeenCalledOnce()
+  expect(f.api.open).not.toHaveBeenCalled()
+  expect(f.api.refreshPlans).toHaveBeenCalledOnce()
+  expect(f.saved.has(savedKey)).toBe(false)
+})
+
+function retireAccount(f: ReturnType<typeof fixture>): void {
+  f.account.set({ ...f.account.getSnapshot(), view: null, profile: null })
+  f.model.adopt()
+}
+
+it.each(['payment', 'card'] as const)('discards a retired account’s late %s recovery reading', async (kind) => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify(kind === 'card' ? { ...recovery, attemptId: null, setup: true } : recovery))
+  const payment = Promise.withResolvers<Result<{ status: string }>>()
+  const card = Promise.withResolvers<Result<TrialOffer>>()
+  vi.mocked(f.api.payment).mockReturnValueOnce(payment.promise)
+  vi.mocked(f.api.offer).mockReturnValueOnce(card.promise)
+  const read = f.model.refresh()
+  await Promise.resolve()
+  if (kind === 'card') expect(f.api.offer).toHaveBeenCalledOnce()
+  else expect(f.api.payment).toHaveBeenCalledOnce()
+  retireAccount(f)
+  payment.resolve({ ok: true, data: { status: 'succeeded' } })
+  card.resolve({ ok: true, data: { ...f.offer, card: { brand: 'visa', last4: '4242' } } })
+  await read
+  expect(f.model.state.getSnapshot()).toMatchObject({ payment: null, offer: null, open: false, loading: false })
+  expect(f.api.refreshPlans).not.toHaveBeenCalled()
+  expect(f.saved.get(savedKey)).toContain(requestId)
+})
+
+it('expires an unsent quote while preserving the receipt once a write is pending', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const f = fixture()
+    await f.model.refresh()
+    f.model.selectGroup(null)
+    await f.model.quote(plan)
+    const whilePaying = Promise.withResolvers<Result<TrialPayment>>()
+    vi.mocked(f.api.confirm).mockReturnValueOnce(whilePaying.promise)
+    const write = f.model.confirm('card')
+    vi.setSystemTime(new Date(Date.now() + 360_000))
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot().offer).toEqual(f.offer)
+    whilePaying.resolve({ ok: true, data: { status: 'pending', attemptId, url: null } })
+    await write
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot()).toMatchObject({ offer: f.offer, payment: { status: 'pending', attemptId } })
+    const idle = fixture()
+    await idle.model.refresh()
+    vi.mocked(idle.api.offer).mockResolvedValueOnce({ ok: true, data: { ...idle.offer, expiresAt: f.offer.expiresAt } })
+    await idle.model.quote(plan)
+    await idle.model.refresh()
+    expect(idle.model.state.getSnapshot()).toMatchObject({ offer: null, error: 'quote' })
+    expect(idle.api.confirm).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['success', 'failure'] as const)('ignores a confirmation whose %s arrives after sign-out', async (outcome) => {
+  const f = fixture()
+  await f.model.refresh()
+  await f.model.quote(plan)
+  const pending = Promise.withResolvers<Result<TrialPayment>>()
+  vi.mocked(f.api.confirm).mockReturnValueOnce(pending.promise)
+  const write = f.model.confirm('card')
+  retireAccount(f)
+  if (outcome === 'success') pending.resolve({ ok: true, data: { status: 'requires_action', attemptId, url: providerUrl } })
+  else pending.reject(new Error('Retired confirmation'))
+  await write
+  expect(f.model.state.getSnapshot()).toMatchObject({ payment: null, open: false, error: null, paying: false })
+  expect(f.api.open).not.toHaveBeenCalled()
+  expect(f.saved.has(savedKey)).toBe(true)
+})
+
+it.each(['active', 'retired'] as const)('scopes a confirmation navigation failure to the %s window', async (owner) => {
+  const f = fixture()
+  await f.model.refresh()
+  vi.mocked(f.api.offer).mockResolvedValueOnce({ ok: true, data: { ...f.offer, card: { brand: 'visa', last4: '4242' } } })
+  await f.model.quote(plan)
+  const browser = Promise.withResolvers<undefined>()
+  vi.mocked(f.api.open).mockReturnValueOnce(browser.promise)
+  const write = f.model.confirm('card')
+  await Promise.resolve()
+  expect(f.api.open).toHaveBeenCalledOnce()
+  if (owner === 'retired') retireAccount(f)
+  browser.reject(new Error('Fixture navigation failed'))
+  await write
+  expect(f.model.state.getSnapshot().error).toBe(owner === 'active' ? 'navigation' : null)
+  expect(f.api.refreshPlans).not.toHaveBeenCalled()
+})
+
+it.each(['success', 'failure'] as const)('keeps a disposed window from applying a resume %s', async (outcome) => {
+  const f = fixture()
+  f.saved.set(savedKey, JSON.stringify(recovery))
+  await f.model.refresh()
+  const pending = Promise.withResolvers<Result<TrialPayment>>()
+  vi.mocked(f.api.resume).mockReturnValueOnce(pending.promise)
+  const reopen = f.model.reopen()
+  f.model.dispose()
+  if (outcome === 'success') pending.resolve({ ok: true, data: { status: 'requires_action', attemptId, url: providerUrl } })
+  else pending.reject(new Error('Window disposed'))
+  await reopen
+  expect(f.model.state.getSnapshot().error).toBeNull()
+  expect(f.api.open).not.toHaveBeenCalled()
+  expect(f.saved.get(savedKey)).toContain(attemptId)
 })
