@@ -106,7 +106,9 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 构建用户的个人证书存储中有 [Windows 代码签名证书](https://v2.tauri.app/distribute/sign/windows/)时，在运行 `pnpm run build:desktop` 前将 `VERBOO_WINDOWS_SIGNING_THUMBPRINT` 设置为证书的 SHA-1 指纹。指纹用于选择证书。Tauri 使用 SHA-256 和 RFC 3161 时间戳签名，随后生成更新器签名。
 
-对托管 Actions，将 `WINDOWS_CERTIFICATE` 设为受支持且可导入的证书 PFX 文件的 Base64 编码，将 `WINDOWS_CERTIFICATE_PASSWORD` 设为其密码。Windows 任务把证书导入一次性运行器，删除临时 PFX 文件，并检查安装包与已安装应用是否有有效签名、预期证书和时间戳。发布要求通过此验证。Authenticode 和 Tauri 更新器使用独立密钥。
+托管发布和验证构建使用 [Azure Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations)。在 GitHub 的 `windows-signing` 环境中，将 `AZURE_CLIENT_ID` 和 `AZURE_TENANT_ID` 设置为机密，将 `AZURE_ARTIFACT_SIGNING_ENDPOINT`、`AZURE_ARTIFACT_SIGNING_ACCOUNT`、`AZURE_ARTIFACT_SIGNING_PROFILE` 和 `AZURE_ARTIFACT_SIGNING_PUBLISHER` 设置为变量。此环境只允许受信任的发布引用。将该环境的 GitHub OIDC 主体与专用 Azure 身份建立联合，并在所选的 Public Trust 配置文件上授予 Artifact Signing Certificate Profile Signer 角色。
+
+SignTool 使用固定版本的 Microsoft 客户端和 Azure CLI 会话，在生成更新器签名前签署浏览器原生主机和 Tauri 提交签署的文件。SignTool 验证 Authenticode 证书链和 RFC 3161 时间戳后才写入签名后的文件。对已知传输故障，时间戳服务最多尝试三次，每次使用同一份已签名字节的副本。清除 Azure 登录后，Windows 验证安装包、已安装的应用、原生主机和卸载程序的发布者、受信任的 Authenticode 签名与时间戳。发布要求上述检查和安装后的首次启动测试全部通过。Azure 会轮换终端证书，发布者检查使用已验证的名称。Authenticode 和 Tauri 更新器使用独立密钥。
 
 [SignPath QA 工作流](../../../.github/workflows/verboo-windows-signing-qa.yml)在经 SignPath 批准用于此构建的私有仓库中手动触发。将仓库关联为[受信任的构建系统](https://docs.signpath.io/trusted-build-systems/github)，并在 `windows-signing-qa` 环境中将 `SIGNPATH_API_TOKEN` 配置为机密。将 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG`、`SIGNPATH_POLICY_SLUG` 和 `SIGNPATH_SIGNER_THUMBPRINT` 分别设为已批准的组织、项目、签名策略和证书。将 `SIGNPATH_PAYLOAD_CONFIG` 和 `SIGNPATH_INSTALLER_CONFIG` 分别设为[有效负载](signpath/payload.xml)和[安装包](signpath/installer.xml)配置的标识。
 
@@ -128,7 +130,7 @@ Windows 运行器构建选定的修订版本，为应用、Chrome 原生宿主�
 
 若任一 secret 缺失或格式错误，凭据预检会在安装依赖前停止 macOS 任务。`macos-release.mjs` 将证书和 API 密钥写入私有临时目录，并在打包与验证结束前持有临时钥匙串。正常成功或失败都会恢复原有钥匙串搜索列表并删除这些文件；强制终止时由托管 runner 的销毁负责清理。密码和私钥不会进入生成的应用配置或构建产物。
 
-发布流程先为所有内嵌 Mach-O 文件签名，包括 Node、原生插件和辅助程序，并启用安全时间戳和强化运行时，再由 Tauri 为外层应用签名和公证。Node 的授权保留 JIT、可执行内存和第三方原生库加载能力。打包要求证书和 Team ID 与预期一致，验证附加的应用公证票据和 Gatekeeper 接受结果，再为最终 DMG 签名、公证并附加票据。更新器归档会被解压，接受相同检查，并通过其打包的 Node Host 运行测试。票据缺失、公证被拒、超时、签名失败或运行时失败都会阻止产物发布。本地开发保留 ad-hoc 签名。
+发布流程先对 Tauri 两个资源目录中的 Mach-O 文件签名，包括 Node、原生插件和 Native Messaging 主机，并启用安全时间戳和强化运行时，再由 Tauri 为外层应用签名和公证。Node 的授权保留 JIT、可执行内存和第三方原生库加载能力。打包要求证书和 Team ID 与预期一致，验证附加的应用公证票据和 Gatekeeper 接受结果，再为最终 DMG 签名、公证并附加票据。更新器归档会被解压，接受相同检查，并通过其打包的 Node Host 运行测试。票据缺失、公证被拒、超时、签名失败或运行时失败都会阻止产物发布。本地开发保留 ad-hoc 签名。
 
 由于 GitHub 已确认 [HTTP/3 间歇性故障](https://github.com/actions/runner-images/issues/14924)，一次性托管 Intel runner 通过使用 TCP 的 HTTPS 发送 Apple 票据请求。附加、验证票据与 Gatekeeper 评估均保留正常的失败行为，并输出工具的诊断信息。应用被拒绝时，若工具可用，还会输出 `codesign --verify --verbose=4` 与 `syspolicy_check distribution` 的诊断；这些诊断不能将被拒绝的评估改为通过。
 

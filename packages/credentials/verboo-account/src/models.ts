@@ -1,5 +1,6 @@
 /** Account-bound OpenAI-compatible model discovery using the existing pi-ai transport. */
 import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { z } from 'zod'
@@ -20,6 +21,7 @@ import type {
 import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
+import type { Operation } from './http.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -136,10 +138,38 @@ export function parseModels(
   })
 }
 
+/** Login and bearer token captured together from the account service. */
+interface CatalogSession {
+  sessionId: string
+  token: string
+}
+
+/** Suppress repeated failing refreshes across the model picker and chat. */
+const CATALOG_RETRY_INTERVAL_MS = 10_000
+
+/** Wait for shared discovery without passing one consumer's cancellation to the others. */
+async function waitForCatalog(work: Promise<boolean>, signal?: AbortSignal): Promise<boolean> {
+  if (signal === undefined) return work
+  const aborted = Promise.withResolvers<never>()
+  const listener = addAbortListener(signal, () => { aborted.reject(signal.reason) })
+  try {
+    return await Promise.race([work, aborted.promise])
+  } finally {
+    listener[Symbol.dispose]()
+  }
+}
+
+/** The same transient failures are eligible for last-known-good catalog recovery. */
+function isTransientCatalogFailure(error: AccountRequestError): boolean {
+  return error.code === 'network_error' || error.code === 'request_timeout' ||
+    error.status === 408 || error.status === 429 ||
+    (error.status !== undefined && error.status >= 500)
+}
+
 /** The shared transport with discovery and each prepared request bound to one account credential. */
 class VerbooAdapter extends PiAiAdapter {
-  private loaded: { sessionId: string; at: number } | undefined
-  private pending: { sessionId: string; work: Promise<boolean> } | undefined
+  private loaded: { sessionId: string; freshUntil: number; staleUntil: number } | undefined
+  private pending: { sessionId: string; generation: AbortSignal; work: Promise<boolean> } | undefined
   private readonly lifetime = new AbortController()
   private generation = new AbortController()
 
@@ -243,10 +273,7 @@ class VerbooAdapter extends PiAiAdapter {
       this.generation.abort()
       this.generation = new AbortController()
     })
-    ctx.on('deepseek-account/signed-out', () => {
-      this.loaded = undefined
-      replace([])
-    })
+    ctx.on('deepseek-account/signed-out', () => { this.clearCatalog() })
     ctx.effect(
       () => () => {
         this.lifetime.abort()
@@ -256,87 +283,134 @@ class VerbooAdapter extends PiAiAdapter {
     )
   }
 
-  private readonly replace: (models: PiAiModelProfile[], token?: string) => void
+  private readonly replace: (models: PiAiModelProfile[], sessionId?: string) => void
+
+  private clearCatalog(): void {
+    this.loaded = undefined
+    this.replace([])
+  }
 
   private async load(signal?: AbortSignal): Promise<boolean> {
-    const token = await this.ctx.deepseekAccount.resolveToken(
-      this.deployment.routerBaseURL,
-    )
-    if (token === undefined) {
-      this.loaded = undefined
-      this.replace([])
+    signal?.throwIfAborted()
+    const account = this.ctx.deepseekAccount
+    const token = await account.resolveToken(this.deployment.routerBaseURL)
+    const generation = this.generation.signal
+    const session = await account.getPlatformSession()
+    signal?.throwIfAborted()
+    this.checkGeneration(generation)
+    if (session?.sessionId === undefined) {
+      this.clearCatalog()
       return false
     }
-    const sessionId = (await this.ctx.deepseekAccount.getPlatformSession())
-      ?.sessionId
-    if (sessionId === undefined) return false
-    if (
-      this.loaded?.sessionId === sessionId &&
-      Date.now() - this.loaded.at < this.deployment.catalogMaxAgeMs
-    )
-      return true
-    if (this.pending?.sessionId === sessionId) return this.pending.work
-    if (this.loaded?.sessionId !== sessionId) {
-      this.loaded = undefined
-      this.replace([])
+    if (token !== session.token)
+      throw new LlmError('A sessão Verboo mudou durante a consulta de modelos.', 'ABORTED')
+
+    const sessionId = session.sessionId
+    if (this.loaded?.sessionId === sessionId) {
+      if (Date.now() < this.loaded.freshUntil) return true
+    } else {
+      this.clearCatalog()
     }
-    const context = operation()
+    if (this.pending?.sessionId === sessionId && this.pending.generation === generation)
+      return waitForCatalog(this.pending.work, signal)
+
     const pending = {
       sessionId,
-      work: Promise.resolve()
-        .then(async () => {
-          observe(context, 'catalog', 'started')
-          try {
-            const response = await new VerbooHttp(this.deployment).request(
-              `${this.deployment.routerBaseURL}/models`,
-              {
-                headers: { authorization: `Bearer ${token}` },
-                signal: AbortSignal.any([
-                  this.lifetime.signal,
-                  this.generation.signal,
-                  ...(signal ? [signal] : []),
-                ]),
-              },
-              context,
-            )
-            const models = parseModels(response, this.deployment)
-            if (
-              (await this.ctx.deepseekAccount.getPlatformSession())
-                ?.sessionId !== sessionId
-            ) {
-              observe(
-                context,
-                'catalog',
-                'failed',
-                new AccountRequestError('request_cancelled'),
-              )
-              return false
-            }
-            this.replace(models, sessionId)
-            this.loaded = { sessionId, at: Date.now() }
-            observe(context, 'catalog', 'succeeded')
-            return true
-          } catch (error) {
-            const safe =
-              error instanceof AccountRequestError
-                ? error
-                : new AccountRequestError('contract_error')
-            observe(context, 'catalog', 'failed', safe)
-            if (safe.code === 'authentication_invalid')
-              await this.ctx.deepseekAccount.rejectToken(token)
-            throw new LlmError(
-              'Não foi possível carregar os modelos da sua conta Verboo. Tente novamente.',
-              'MODEL_LISTING_FAILED',
-              { cause: safe },
-            )
-          }
-        })
-        .finally(() => {
-          if (this.pending === pending) this.pending = undefined
-        }),
+      generation,
+      work: this.refreshCatalog({ sessionId, token }, generation).finally(() => {
+        if (this.pending === pending) this.pending = undefined
+      }),
     }
     this.pending = pending
-    return pending.work
+    return waitForCatalog(pending.work, signal)
+  }
+
+  private checkGeneration(generation: AbortSignal): void {
+    if (generation.aborted || this.lifetime.signal.aborted)
+      throw new LlmError('A consulta de modelos da conta Verboo foi interrompida.', 'ABORTED')
+  }
+
+  private requestCatalog(token: string, generation: AbortSignal, context: Operation): Promise<unknown> {
+    return new VerbooHttp(this.deployment).request(
+      `${this.deployment.routerBaseURL}/models`,
+      {
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([this.lifetime.signal, generation]),
+      },
+      context,
+    )
+  }
+
+  private async refreshCatalog(session: CatalogSession, generation: AbortSignal): Promise<boolean> {
+    const account = this.ctx.deepseekAccount
+    const context = operation()
+    let token = session.token
+    observe(context, 'catalog', 'started')
+    try {
+      let response: unknown
+      try {
+        response = await this.requestCatalog(token, generation, context)
+      } catch (error) {
+        if (!(error instanceof AccountRequestError) || error.code !== 'authentication_invalid')
+          throw error
+        this.checkGeneration(generation)
+        this.clearCatalog()
+        const refreshed = await account.refreshRejectedToken(
+          this.deployment.routerBaseURL, token, this.lifetime.signal,
+        )
+        const pending = this.pending
+        if (pending?.generation !== generation || pending.sessionId !== session.sessionId)
+          throw new LlmError('A consulta de modelos da conta Verboo foi interrompida.', 'ABORTED')
+        generation = this.generation.signal
+        pending.generation = generation
+        const current = await account.getPlatformSession()
+        this.checkGeneration(generation)
+        if (current?.sessionId !== session.sessionId) {
+          observe(context, 'catalog', 'failed', error)
+          return false
+        }
+        if (refreshed === undefined || current.token !== refreshed) throw error
+        token = refreshed
+        response = await this.requestCatalog(token, generation, context)
+      }
+
+      const current = await account.getPlatformSession()
+      this.checkGeneration(generation)
+      if (current?.sessionId !== session.sessionId || current.token !== token) {
+        observe(context, 'catalog', 'failed', new AccountRequestError('request_cancelled'))
+        return false
+      }
+      const models = parseModels(response, this.deployment)
+      this.replace(models, session.sessionId)
+      const now = Date.now()
+      const maxAge = this.deployment.catalogMaxAgeMs
+      this.loaded = { sessionId: session.sessionId, freshUntil: now + maxAge, staleUntil: now + 2 * maxAge }
+      observe(context, 'catalog', 'succeeded')
+      return true
+    } catch (error) {
+      const safe = error instanceof AccountRequestError ? error
+        : new AccountRequestError(error instanceof LlmError && error.code === 'ABORTED'
+          ? 'request_cancelled' : 'contract_error')
+      observe(context, 'catalog', 'failed', safe)
+      this.checkGeneration(generation)
+      if (safe.code === 'request_cancelled') throw error
+      const loaded = this.loaded
+      const now = Date.now()
+      if (
+        isTransientCatalogFailure(safe) &&
+        loaded?.sessionId === session.sessionId &&
+        now < loaded.staleUntil
+      ) {
+        loaded.freshUntil = Math.min(now + CATALOG_RETRY_INTERVAL_MS, loaded.staleUntil)
+        return true
+      }
+      this.clearCatalog()
+      throw new LlmError(
+        'Não foi possível carregar os modelos da sua conta Verboo. Tente novamente.',
+        'MODEL_LISTING_FAILED',
+        { cause: safe },
+      )
+    }
   }
 
   override async listModels(

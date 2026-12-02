@@ -27,6 +27,19 @@ describe('response body diagnostics', () => {
     })))
     await expect(http.request('https://code.verboo.ai/test')).rejects.toMatchObject({ code: 'network_error' })
   })
+
+  it('reports a timeout when the response body outlives the request budget', async () => {
+    const budget = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(budget.signal)
+    vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => new Response(new ReadableStream({
+      start(body) {
+        init.signal?.addEventListener('abort', () => { body.error(new Error('deadline')) }, { once: true })
+      },
+    })))
+    const read = http.request('https://code.verboo.ai/test')
+    budget.abort()
+    await expect(read).rejects.toMatchObject({ code: 'request_timeout' })
+  })
 })
 
 describe('safe read retry waits', () => {
@@ -60,6 +73,24 @@ describe('safe read retry waits', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
+  it('recovers one failed connection and does not start a new one after the read budget runs out', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockRejectedValueOnce(new TypeError('Fixture connection reset'))
+      .mockResolvedValueOnce(new Response('{"available":true}'))
+    vi.stubGlobal('fetch', fetch)
+    await expect(http.request(endpoint)).resolves.toEqual({ available: true })
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    const budget = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(budget.signal)
+    fetch.mockClear().mockImplementationOnce(() => {
+      budget.abort()
+      return Promise.reject(new Error('Fixture request deadline'))
+    })
+    await expect(http.request(endpoint)).rejects.toMatchObject({ code: 'request_timeout' })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
   it.each(['0', '3'])('does not send another read after caller cancellation with Retry-After %s', async (seconds) => {
     const controller = new AbortController()
     const body = new ReadableStream({ cancel() { controller.abort() } })
@@ -73,14 +104,17 @@ describe('safe read retry waits', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
-  it('preserves the server guarantee that a subscription change did not start', async () => {
+  it.each([
+    ['x-verboo-lifecycle-not-started', 'lifecycle_not_started'],
+    ['x-verboo-checkout-not-started', 'checkout_not_started'],
+  ])('preserves the server guarantee that %s did not start', async (header, code) => {
     const fetch = vi.fn(async () => new Response('private-provider-response', {
-      status: 409, headers: { 'x-verboo-lifecycle-not-started': 'true' },
+      status: 409, headers: { [header]: 'true' },
     }))
     vi.stubGlobal('fetch', fetch)
 
     await expect(http.request(endpoint, { method: 'POST' }))
-      .rejects.toMatchObject({ code: 'lifecycle_not_started', status: 409, message: 'Verboo Code: lifecycle_not_started' })
+      .rejects.toMatchObject({ code, status: 409, message: `Verboo Code: ${code}` })
     expect(fetch).toHaveBeenCalledOnce()
   })
 })

@@ -54,7 +54,13 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 }
 
 async function fixture(
-  options: { expiresIn?: number; attemptTimeoutMs?: number; requestTimeoutMs?: number; refreshDelayMs?: number } = {},
+  options: {
+    expiresIn?: number
+    attemptTimeoutMs?: number
+    requestTimeoutMs?: number
+    refreshDelayMs?: number
+    catalogMaxAgeMs?: number
+  } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-account-'))
   cleanups.push(() => rm(home, { recursive: true, force: true }))
@@ -79,6 +85,9 @@ async function fixture(
     rejectRefresh: false,
     collectionDown: false,
     catalogFailures: 0,
+    catalogStatuses: [] as number[],
+    catalogGate: null as Promise<void> | null,
+    catalogEmpty: false,
   }
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let body = ''
@@ -131,13 +140,15 @@ async function fixture(
         JSON.stringify({ data: { currency: 'usd', balanceUsd: '12.340000' } }),
       )
     } else if (req.url === '/router/v1/models') {
-      if (state.catalogFailures-- > 0) {
-        res.writeHead(503).end('{}')
+      if (state.catalogGate !== null) await state.catalogGate
+      const status = state.catalogStatuses.shift() ?? (state.catalogFailures-- > 0 ? 503 : 200)
+      if (status !== 200) {
+        res.writeHead(status).end('{}')
         return
       }
       res.end(
         JSON.stringify({
-          data: [
+          data: state.catalogEmpty ? [] : [
             {
               id: 'max/qwen3.6-27b',
               display_name: 'Qwen fixture',
@@ -267,6 +278,7 @@ async function fixture(
       `    routerBaseURL: ${origin}/router/v1`,
       '    allowLoopbackHttp: true',
       `    requestTimeoutMs: ${options.requestTimeoutMs ?? 1000}`,
+      `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 300_000}`,
       '',
     ].join('\n'),
   )
@@ -666,6 +678,116 @@ it('retains operation identity across safe catalog retries and never retries cod
   expect(new Set(catalog.map(value => value.journey)).size).toBe(1)
   expect(new Set(catalog.map(value => value.operation)).size).toBe(1)
   expect(app.state.exchanges).toBe(1)
+})
+
+it('keeps a brief last-known catalog for chat after a gateway outage and then adopts an empty listing', async () => {
+  const app = await fixture({ catalogMaxAgeMs: 20_000 })
+  await app.login()
+  const provider = 'deepseek-account'
+  const model = 'max/qwen3.6-27b'
+  expect(await app.ctx.llm.listModels(provider)).toHaveLength(1)
+  const realNow = Date.now
+  let elapsed = 20_001
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed)
+  app.state.catalogFailures = 3
+
+  const prepared = await app.ctx.llm.prepareCall({ provider, model })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  const reply = chunks.flatMap(chunk => chunk.type === 'text-delta' ? [chunk.text] : []).join('')
+  expect(reply).toBe('Olá Verboo')
+  expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(await app.ctx.llm.listModels(provider)).toHaveLength(1)
+  expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(4)
+
+  elapsed += 10_001
+  app.state.catalogEmpty = true
+  expect(await app.ctx.llm.listModels(provider)).toEqual([])
+  expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(5)
+})
+
+it.each([403, 503])('surfaces catalog failure %s without using expired or denied access', async (status) => {
+  const app = await fixture({ catalogMaxAgeMs: 10_000 })
+  await app.login()
+  const provider = 'deepseek-account'
+  expect(await app.ctx.llm.listModels(provider)).toHaveLength(1)
+  const realNow = Date.now
+  const elapsed = status === 403 ? 10_001 : 20_001
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed)
+  app.state.catalogStatuses.push(status, status, status)
+
+  await expect(app.ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'MODEL_LISTING_FAILED' })
+  expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
+})
+
+it('shares discovery with the picker when the initiating turn is cancelled', async () => {
+  const app = await fixture()
+  await app.login()
+  const catalog = Promise.withResolvers<undefined>()
+  app.state.catalogGate = catalog.promise
+  const controller = new AbortController()
+  const pending = app.ctx.llm.prepareCall(
+    { provider: 'deepseek-account', model: 'max/qwen3.6-27b' }, controller.signal,
+  )
+  const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  try {
+    await until(async () => app.requests.some(req => req.path === '/router/v1/models'))
+    const picker = app.ctx.llm.listModels('deepseek-account')
+    controller.abort()
+    await cancelled
+    catalog.resolve(undefined)
+    expect(await picker).toHaveLength(1)
+    expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(1)
+  } finally {
+    catalog.resolve(undefined)
+  }
+})
+
+it('discards a late catalog response when the account signs out', async () => {
+  const app = await fixture()
+  await app.login()
+  const catalog = Promise.withResolvers<undefined>()
+  app.state.catalogGate = catalog.promise
+  const pending = app.ctx.llm.listModels('deepseek-account')
+  const cancelled = expect(pending).rejects.toMatchObject({ code: 'ABORTED' })
+  try {
+    await until(async () => app.requests.some(req => req.path === '/router/v1/models'))
+    await app.ctx.deepseekAccount.signOut(metadata)
+    catalog.resolve(undefined)
+    await cancelled
+    expect(await app.ctx.llm.listModels('deepseek-account')).toEqual([])
+  } finally {
+    catalog.resolve(undefined)
+  }
+})
+
+it.each([200, 401])('refreshes a rejected catalog credential once and handles a replay returning %s', async (status) => {
+  const app = await fixture()
+  await app.login()
+  const before = await app.ctx.deepseekAccount.getPlatformSession()
+  app.state.catalogStatuses.push(401, status)
+  const catalog = app.ctx.llm.listModels('deepseek-account')
+
+  if (status === 200) expect(await catalog).toHaveLength(1)
+  else await expect(catalog).rejects.toMatchObject({ code: 'MODEL_LISTING_FAILED' })
+  expect(app.requests.filter(req => req.path === '/router/v1/models').map(req => req.authorization)).toEqual([
+    'Bearer fixture-access-1-0',
+    'Bearer fixture-access-1-1',
+  ])
+  expect(app.state.refreshes).toBe(1)
+  expect(await app.ctx.deepseekAccount.getPlatformSession()).toMatchObject({ sessionId: before?.sessionId })
+  expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
+})
+
+it('ends the account session when the rejected catalog credential cannot be renewed', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.catalogStatuses.push(401)
+  app.state.rejectRefresh = true
+
+  expect(await app.ctx.llm.listModels('deepseek-account')).toEqual([])
+  expect(app.state.refreshes).toBe(1)
+  expect((await app.ctx.deepseekAccount.getState()).status).toBe('signed-out')
 })
 
 it('signs out locally and revokes the refresh grant with an empty success response', async () => {
