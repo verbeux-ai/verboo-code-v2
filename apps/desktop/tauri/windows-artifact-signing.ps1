@@ -47,9 +47,8 @@ $config = Join-Path $root 'tauri.json'
   bundle = @{
     windows = @{
       signCommand = @{
-        cmd = $signTool.FullName
-        args = @('sign', '/fd', 'SHA256', '/tr', 'http://timestamp.acs.microsoft.com/', '/td', 'SHA256',
-          '/dlib', $dlib, '/dmdf', $metadata, '%1')
+        cmd = (Get-Command node -CommandType Application).Source
+        args = @((Join-Path $PSScriptRoot 'windows-sign-artifact.mjs'), $signTool.FullName, $dlib, $metadata, '%1')
       }
     }
   }
