@@ -76,9 +76,9 @@ try {
     Install-Desktop $baseline $destination
     Assert-DesktopOpens $application
     $baselineBinary = (Get-FileHash -LiteralPath $application -Algorithm SHA256).Hash
-    $home = Join-Path $profile 'home'
-    if (!(Test-Path -LiteralPath $home -PathType Container)) { throw 'The baseline did not create its native Host profile' }
-    $marker = Join-Path $home 'qa-upgrade-profile-marker.txt'
+    $hostProfile = Join-Path $profile 'home'
+    if (!(Test-Path -LiteralPath $hostProfile -PathType Container)) { throw 'The baseline did not create its native Host profile' }
+    $marker = Join-Path $hostProfile 'qa-upgrade-profile-marker.txt'
     $expected = [guid]::NewGuid().ToString('N')
     Set-Content -LiteralPath $marker -Value $expected
 
