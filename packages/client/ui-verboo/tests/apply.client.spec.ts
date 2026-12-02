@@ -25,7 +25,8 @@ const test = createClientTest({
 function onboarding(client: TestClient): ProductInjected {
   const seat = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.onboarding')
   expect(seat).toBeDefined()
-  return seat!.inject!() as ProductInjected
+  const injected: object = seat!.inject!()
+  return injected as ProductInjected
 }
 
 test('starts and cancels the first-account sign-in through the shipped client', async ({ mock, start }) => {
