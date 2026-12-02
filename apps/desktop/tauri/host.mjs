@@ -167,7 +167,7 @@ try {
       ctx.reflect.provide('desktopSidebarBrowser', { request: requestSidebar })
     }
     const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`)
-    send({ type: 'ready', url })
+    send({ type: 'ready', url, computerUseProvider: ctx.computerUse?.providerName })
   }
 } catch (error) {
   startupFiles.abort()
