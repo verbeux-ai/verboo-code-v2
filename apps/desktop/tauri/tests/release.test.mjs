@@ -86,7 +86,8 @@ test('publishes checksums only for the complete exact-source installer set', asy
   const f = await fixture(t)
   const result = await f.verify()
   assert.equal(JSON.parse(result.stdout).installers, 6)
-  assert.equal((await readFile(join(f.directory, 'SHA256SUMS'), 'utf8')).trim().split('\n').length, 18)
+  const checksums = (await readFile(join(f.directory, 'SHA256SUMS'), 'utf8')).trim().split('\n')
+  assert.equal(checksums.length, 19)
   assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), new RegExp(source))
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
@@ -102,8 +103,16 @@ test('publishes checksums only for the complete exact-source installer set', asy
   for (const surface of ['site', 'dashboard']) {
     assert.deepEqual(await readFile(join(f.directory, `${installer}-${surface}.exe`)), canonical)
   }
-  assert.match(feed.platforms['windows-x86_64'].url, /-Setup\.exe$/)
+  const publicInstaller = join(f.directory, 'VerbooCodeSetup.exe')
+  assert.deepEqual(await readFile(publicInstaller), canonical)
+  assert(checksums.includes(`${createHash('sha256').update(canonical).digest('hex')}  VerbooCodeSetup.exe`))
+  assert.match(feed.platforms['windows-x86_64'].url, /\/VerbooCodeSetup\.exe$/)
+  assert.deepEqual(feed.platforms['windows-x86_64-nsis'], feed.platforms['windows-x86_64'])
+  assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), /VerbooCodeSetup\.exe/)
   await f.verify()
+  await writeFile(publicInstaller, 'altered public installer')
+  await assert.rejects(f.verify(), /invalid installer file|installer digest mismatch/)
+  await writeFile(publicInstaller, canonical)
   await writeFile(join(f.directory, `${installer}-dashboard.exe`), 'altered alias')
   await assert.rejects(f.verify(), /invalid installer file|installer digest mismatch/)
 })
