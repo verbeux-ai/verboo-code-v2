@@ -53,7 +53,7 @@ export class VerbooSkillPlugins {
   private readonly previews = new Map<string, PreviewEntry>()
   private installations?: Promise<Map<string, InstalledPlugin>>
   private mutation: Promise<unknown> = Promise.resolve()
-  private invalidate = () => {}
+  private invalidate!: () => void
 
   constructor(private readonly ctx: Context) {
     ctx.skills.registerProvider((control) => {
@@ -140,8 +140,10 @@ export class VerbooSkillPlugins {
         if (entry.expiresAt <= now) this.previews.delete(id)
       }
       if (this.previews.size >= MAX_PREVIEWS) {
-        const oldest = this.previews.keys().next().value
-        if (oldest !== undefined) this.previews.delete(oldest)
+        for (const oldest of this.previews.keys()) {
+          this.previews.delete(oldest)
+          break
+        }
       }
       this.previews.set(token, { snapshot: { key, files, ...details }, expiresAt: now + PREVIEW_TTL })
       return { ...details, token }
