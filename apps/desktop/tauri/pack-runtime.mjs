@@ -50,6 +50,9 @@ export async function packRuntime({ repository, staging, packageManager, registr
     }
   }
   visit('@deepseek-ai/dsh')
+  const desktopComputerUse = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+  if (!packages.has(desktopComputerUse)) throw new Error('Desktop Computer Use provider is missing from the workspace')
+  visit(desktopComputerUse)
   const application = join(staging, 'application')
   const tarballs = join(application, 'packages')
   await mkdir(tarballs, { recursive: true })

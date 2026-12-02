@@ -33,8 +33,12 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"xcode-27","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"macos-26","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
     runs-on: ${{ matrix.runner }}
+    environment: ${{ matrix.label == 'Windows-x64' && 'windows-signing' || 'desktop-build' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 120
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
@@ -91,27 +95,15 @@ jobs:
       - name: Validate the Chrome Web Store extension ID when configured
         run: |
           node --input-type=module -e "const id = process.env.VERBOO_CHROME_EXTENSION_ID; if (id && !/^[a-p]{32}$/u.test(id)) throw new Error('Set the repository variable VERBOO_CHROME_EXTENSION_ID to the published Chrome Web Store extension ID')"
-      - name: Configure Windows Authenticode signing
+      - name: Prepare Azure Artifact Signing
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if (!$env:WINDOWS_CERTIFICATE -or !$env:WINDOWS_CERTIFICATE_PASSWORD) {
-            throw 'WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD are required for Windows verification and release'
-          }
-          $pfx = Join-Path $env:RUNNER_TEMP ('verboo-' + [guid]::NewGuid().ToString('N') + '.pfx')
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-            $certificates = @(Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation 'Cert:\CurrentUser\My' |
-              Where-Object { $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3') })
-            if ($certificates.Count -ne 1) { throw 'Expected one Windows code signing certificate with a private key' }
-            "VERBOO_WINDOWS_SIGNING_THUMBPRINT=$($certificates[0].Thumbprint)" >> $env:GITHUB_ENV
-          } finally {
-            Remove-Item $pfx -ErrorAction SilentlyContinue
-          }
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_ARTIFACT_SIGNING_PUBLISHER: ${{ vars.AZURE_ARTIFACT_SIGNING_PUBLISHER }}
+        run: ./apps/desktop/tauri/windows-artifact-signing.ps1
       - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -129,7 +121,7 @@ jobs:
       - name: Check the built contracts
         run: pnpm run build:check
       - name: Test desktop lifecycle
-        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs
+        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs apps/desktop/tauri/tests/windows-sign-artifact.test.mjs
       - name: Test update window and ChatGPT connection
         run: >-
           pnpm exec vitest run apps/desktop/tests/update-window.spec.ts
@@ -143,8 +135,28 @@ jobs:
         run: pnpm --filter @deepseek-ai/dsh-desktop run prepare:tauri
       - name: Test native process ownership
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
-      - name: Package the desktop runtime and installer
-        if: runner.os != 'macOS'
+      - name: Authenticate the Windows signing identity
+        id: azure_signing_login
+        if: runner.os == 'Windows'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Package the signed Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!$env:VERBOO_WINDOWS_ARTIFACT_SIGNING_CONFIG) { throw 'Windows Artifact Signing was not configured' }
+          pnpm run build:desktop --skip-build --verbose --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Clear the Windows signing login
+        if: always() && runner.os == 'Windows' && steps.azure_signing_login.outcome == 'success'
+        shell: pwsh
+        run: az logout
+      - name: Package the Linux desktop runtime and installers
+        if: runner.os == 'Linux'
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NO_STRIP: 'true'
@@ -197,24 +209,35 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ''
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          AZURE_ARTIFACT_SIGNING_PUBLISHER: ${{ vars.AZURE_ARTIFACT_SIGNING_PUBLISHER }}
         run: |
-          if (!$env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) { throw 'Windows Authenticode certificate was not configured' }
+          if (!$env:AZURE_ARTIFACT_SIGNING_PUBLISHER) { throw 'Windows signing publisher was not configured' }
           function Assert-AuthenticodeSignature([string] $Path) {
+            $name = [IO.Path]::GetFileName($Path)
             $signature = Get-AuthenticodeSignature -LiteralPath $Path
-            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
-                $signature.SignerCertificate.Thumbprint -ne $env:VERBOO_WINDOWS_SIGNING_THUMBPRINT) {
-              throw "Invalid Windows Authenticode signature, publisher, or timestamp on $([IO.Path]::GetFileName($Path))"
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+              throw "Authenticode signature or timestamp failed for ${name}: $($signature.Status)"
             }
+            $publisher = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+            if ($publisher -cne $env:AZURE_ARTIFACT_SIGNING_PUBLISHER) {
+              throw "Unexpected Authenticode publisher for ${name}: $publisher"
+            }
+            Write-Host "Verified Authenticode for $name ($publisher, $($signature.SignerCertificate.Thumbprint))"
           }
           $installers = @(Get-ChildItem 'apps/desktop/.desktop-build/tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe')
           if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer' }
           Assert-AuthenticodeSignature $installers[0].FullName
           $destination = Join-Path $env:RUNNER_TEMP ('verboo-install-' + [guid]::NewGuid().ToString('N'))
+          $uninstaller = Join-Path $destination 'uninstall.exe'
+          $uninstallerVerified = $false
           try {
             $installed = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$destination" -Wait -PassThru
             if ($installed.ExitCode -ne 0) { throw "Windows installation failed: $($installed.ExitCode)" }
             $application = Join-Path $destination 'verboo-code-desktop.exe'
+            Assert-AuthenticodeSignature $uninstaller
+            $uninstallerVerified = $true
             Assert-AuthenticodeSignature $application
+            Assert-AuthenticodeSignature (Join-Path $destination 'native-host/verboo-browser-native-host.exe')
 
             $product = Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
             $profile = Join-Path ([Environment]::GetFolderPath('ApplicationData')) $product.identifier
@@ -228,14 +251,13 @@ jobs:
             $env:VERBOO_TEST_HOST_MODULE = Join-Path $runtime 'host.mjs'
             & (Join-Path $runtime 'node.exe') --test 'apps/desktop/tauri/tests/host.test.mjs'
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows profile smoke failed' }
-            'VERBOO_WINDOWS_AUTHENTICODE_VERIFIED=true' >> $env:GITHUB_ENV
           } finally {
-            $uninstaller = Join-Path $destination 'uninstall.exe'
-            if (Test-Path $uninstaller) {
+            if ($uninstallerVerified) {
               $uninstalled = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
               if ($uninstalled.ExitCode -ne 0) { throw "Windows uninstallation failed: $($uninstalled.ExitCode)" }
             }
           }
+          'VERBOO_WINDOWS_AUTHENTICODE_VERIFIED=true' >> $env:GITHUB_ENV
       - name: Collect installer artifacts
         env:
           RELEASE_LABEL: ${{ matrix.label }}
