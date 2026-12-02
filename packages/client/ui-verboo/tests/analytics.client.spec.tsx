@@ -1,28 +1,49 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { PlanId, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { AnalyticsPage, type AnalyticsActions } from '../src/client/Analytics.tsx'
-import type { PageProps } from '../src/client/contracts.ts'
+import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
 
 const summary = { timezone: 'America/Sao_Paulo', bucket: 'day' as const, reqTotal: 4, tokensInTotal: 1000, tokensOutTotal: 300, cachedTokens: 250, buckets: [{ bucket: '2026-11-25T00:00:00-03:00', reqCount: 4, tokensIn: 1000, tokensOut: 300, cachedTokens: 250 }] }
-const planId = '00000000-0000-4000-8000-000000000001'
-const product = { view: { status: 'credential-stored', credentialRevision: 'revision' }, profile: { id: 'account-a' }, plans: { subscriptions: [{ planId, name: 'Pro', status: 'active', renewsAt: null }], catalog: [] }, plansFailed: false }
+const planId = '00000000-0000-4000-8000-000000000001' as PlanId
+const subscriptions: Subscription[] = [{
+  id: 'subscription', planId, name: 'Pro', status: 'active', renewsAt: null,
+  cancelAtEnd: false, canUpgrade: false, billing: null,
+}]
+const profile = { id: 'account-a' as AccountUserId, name: null, contact: null }
+const product = {
+  ...initialProductSnapshot(),
+  view: {
+    status: 'credential-stored' as const, credentialRevision: 'revision' as AccountCredentialRevision,
+    links: { usageUrl: 'https://example.test/usage', topUpUrl: 'https://example.test/top-up' }, attempt: null,
+  },
+  profile,
+}
 const copy: Record<string, string> = pt
 function fixture() {
   const summaryRead = vi.fn<AnalyticsActions['summary']>().mockResolvedValue({ ok: true, data: summary })
   const activity = vi.fn<AnalyticsActions['activity']>().mockResolvedValue({ ok: true, data: [{ date: '2026-11-25', count: 4 }] })
-  const props = {
-    t: (key: string, args?: Record<string, string>) => Object.entries(args ?? {}).reduce((value, [name, replacement]) => value.replace(`{${name}}`, replacement), copy[key] ?? key),
-    useProduct: (selector: (value: typeof product) => unknown) => selector(product),
-    usePreferences: (selector: (value: { locale: string }) => unknown) => selector({ locale: 'pt-BR' }),
-    useResource: () => ({ status: 'ready', value: [{ groupId: planId, groupName: 'Pro', remainingPercent: 75, recovering: false, fullAt: null, accountingPending: false }] }),
-    loadPlans: vi.fn(), refreshStamina: vi.fn(), summary: summaryRead, activity,
-    subscriptions: vi.fn().mockResolvedValue({ ok: true, data: product.plans.subscriptions }),
+  const props: ComponentProps<typeof AnalyticsPage> = {
+    t: (key, args) => (copy[key] ?? key).replace(/\{(\w+)\}/g, (_match: string, name: string) => {
+      const value = args?.[name]
+      return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+    }),
+    useProduct: selector => selector(product),
+    usePreferences: selector => selector({
+      locale: 'pt-BR', theme: 'system', languages: [], conversationWidth: 'standard',
+      canSetConversationWidth: true, fontSizes: { text: 14, code: 13, terminal: 13 },
+    }),
+    useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
+    retryAccount: vi.fn(), start: vi.fn(), refreshStamina: vi.fn(), summary: summaryRead, activity,
+    subscriptions: vi.fn<AnalyticsActions['subscriptions']>().mockResolvedValue({ ok: true, data: subscriptions }),
     speed: async function* (signal: AbortSignal) {
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
-  } as unknown as PageProps & AnalyticsActions
+  }
   return { props, summaryRead, activity }
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -85,11 +106,9 @@ it('discards results belonging to the previous account', async () => {
   const delayed = Promise.withResolvers<Awaited<ReturnType<AnalyticsActions['summary']>>>()
   let current = product
   f.summaryRead.mockImplementation(async () => current.profile.id === 'account-a' ? delayed.promise : { ok: true, data: { ...summary, tokensInTotal: 9000 } })
-  const props = {
-    ...f.props, useProduct: (select: (value: typeof product) => unknown) => select(current),
-  } as unknown as PageProps & AnalyticsActions
+  const props: ComponentProps<typeof AnalyticsPage> = { ...f.props, useProduct: select => select(current) }
   const view = render(<AnalyticsPage {...props} />)
-  current = { ...product, view: { ...product.view, credentialRevision: 'next-revision' }, profile: { id: 'account-b' } }
+  current = { ...product, view: { ...product.view, credentialRevision: 'next-revision' as AccountCredentialRevision }, profile: { ...profile, id: 'account-b' as AccountUserId } }
   view.rerender(<AnalyticsPage {...props} />)
   expect(await screen.findByText('9.000')).toBeTruthy()
   delayed.resolve({ ok: true, data: summary })
@@ -120,10 +139,10 @@ it('does not restart account totals when subscriptions arrive and renders plans 
   const f = fixture()
   const plans = Promise.withResolvers<Awaited<ReturnType<AnalyticsActions['subscriptions']>>>()
   const total = Promise.withResolvers<Awaited<ReturnType<AnalyticsActions['summary']>>>()
-  const subscriptions = vi.fn<AnalyticsActions['subscriptions']>().mockReturnValue(plans.promise)
+  const readSubscriptions = vi.fn<AnalyticsActions['subscriptions']>().mockReturnValue(plans.promise)
   f.summaryRead.mockImplementation(async (_period, group) => group === null ? total.promise : { ok: true, data: summary })
-  render(<AnalyticsPage {...f.props} subscriptions={subscriptions} />)
-  plans.resolve({ ok: true, data: product.plans.subscriptions as never })
+  render(<AnalyticsPage {...f.props} subscriptions={readSubscriptions} />)
+  plans.resolve({ ok: true, data: subscriptions })
   expect(await screen.findByText(/1\.000.*300/)).toBeTruthy()
   expect(f.summaryRead.mock.calls.filter(([, group]) => group === null)).toHaveLength(1)
   expect(screen.queryByText('1.000')).toBeNull()
@@ -144,16 +163,16 @@ it('does not display subscriptions returned after an account change', async () =
   const f = fixture()
   const delayed = Promise.withResolvers<Awaited<ReturnType<AnalyticsActions['subscriptions']>>>()
   let current = product
-  const subscriptions = vi.fn<AnalyticsActions['subscriptions']>().mockImplementation(async () => current.profile.id === 'account-a'
+  const readSubscriptions = vi.fn<AnalyticsActions['subscriptions']>().mockImplementation(async () => current.profile.id === 'account-a'
     ? delayed.promise : { ok: true, data: [] })
-  const props = {
-    ...f.props, subscriptions, useProduct: (select: (value: typeof product) => unknown) => select(current),
-  } as unknown as PageProps & AnalyticsActions
+  const props: ComponentProps<typeof AnalyticsPage> = {
+    ...f.props, subscriptions: readSubscriptions, useProduct: select => select(current),
+  }
   const view = render(<AnalyticsPage {...props} />)
-  current = { ...product, view: { ...product.view, credentialRevision: 'next-revision' }, profile: { id: 'account-b' } }
+  current = { ...product, view: { ...product.view, credentialRevision: 'next-revision' as AccountCredentialRevision }, profile: { ...profile, id: 'account-b' as AccountUserId } }
   view.rerender(<AnalyticsPage {...props} />)
   expect(await screen.findByText(pt.analyticsNoPlans)).toBeTruthy()
-  delayed.resolve({ ok: true, data: product.plans.subscriptions as never })
+  delayed.resolve({ ok: true, data: subscriptions })
   await waitFor(() => { expect(screen.getByText(pt.analyticsNoPlans)).toBeTruthy() })
   expect(f.summaryRead.mock.calls.some(([, group]) => group === planId)).toBe(false)
 })
@@ -162,9 +181,7 @@ it('offers account retry when the owner cannot be verified', () => {
   const f = fixture()
   const account = { ...product, accountFailed: true, profile: null }
   const retryAccount = vi.fn()
-  const props = {
-    ...f.props, retryAccount, useProduct: (select: (value: typeof account) => unknown) => select(account),
-  } as unknown as PageProps & AnalyticsActions
+  const props: ComponentProps<typeof AnalyticsPage> = { ...f.props, retryAccount, useProduct: select => select(account) }
   render(<AnalyticsPage {...props} />)
   expect(screen.getByText('Não foi possível carregar o uso.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))

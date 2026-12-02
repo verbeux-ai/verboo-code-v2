@@ -10,7 +10,7 @@ export function Hero({ t }: HeroProps) {
 
 type FirstMessageProps = PropsRuntime<'conversation.input.dock'> & PropsLocale<'verboo'>
   & Pick<ProductProps, 'useProduct'>
-  & { useSessionList: UseSessions; fillFirstMessage(text: string): void }
+  & { useSessionList: UseSessions; fillFirstMessage(this: void, text: string): void }
 
 /** Give a new installation an editable first message. */
 export function FirstMessageSuggestion({ session, input, t, useProduct, useSessionList, fillFirstMessage }: FirstMessageProps) {
@@ -19,7 +19,7 @@ export function FirstMessageSuggestion({ session, input, t, useProduct, useSessi
   if (!accountReady || !newInstallation || !session.blank || input.phase !== 'plain'
     || input.draft.trim() || input.attachmentIds.length > 0) return null
   return <button type="button" className={css.firstMessageSuggestion}
-    onClick={() => fillFirstMessage(t('firstReplySuggestionPrompt'))}>
+    onClick={() => { fillFirstMessage(t('firstReplySuggestionPrompt')) }}>
     {t('firstReplySuggestionLabel')}
   </button>
 }

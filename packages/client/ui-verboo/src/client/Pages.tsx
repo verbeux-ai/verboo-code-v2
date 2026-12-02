@@ -9,7 +9,10 @@ import { PageHead } from './PageParts.tsx'
 import { paneShortcutKeys } from './panes/shortcut-labels.ts'
 import css from './Product.module.css'
 /** Preferences are an ordinary page. Destructive session changes use one accessible confirmation. */
-export function PreferencesPage(props: PageProps) {
+export function PreferencesPage(props: Pick<PageProps,
+  'useProduct' | 'usePreferences' | 't' | 'selectPanel' | 'setLocale' | 'openShortcuts' | 'help' |
+  'signOut' | 'signOutAll' | 'getProfileSettings' | 'updateProfileSettings' | 'updateAccountPassword' |
+  'setFontSize' | 'setTheme' | 'setConversationWidth'>) {
   const state = props.useProduct(s => s)
   const preference = props.usePreferences(s => s)
   const [signOut, setSignOut] = useState(false)
