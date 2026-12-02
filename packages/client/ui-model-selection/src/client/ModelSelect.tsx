@@ -409,20 +409,17 @@ export function ModelSelect(
       setSelectionFocus(true)
       triggerRef.current?.focus()
     }
-    void select(selection).then(settleSelection)
+    void select(selection, action === 'effort' ? 'effort_selected' : 'model_selected').then(settleSelection)
   }
 
   const choose = (selection: ModelSelection): void => {
-    if (state.current?.provider === selection.provider && state.current.model === selection.model) {
-      closeAfterSelection()
-      return
-    }
-    submit(selection)
+    const current = state.current
+    const sameModel = current?.provider === selection.provider && current.model === selection.model
+    submit(sameModel ? current : selection)
   }
 
   const chooseEffort = (effort: string | undefined): void => {
     if (state.current === null) return
-    if (effectiveEffort === effort) return
     const selection: ModelSelection = {
       provider: state.current.provider,
       model: state.current.model,
@@ -433,10 +430,9 @@ export function ModelSelect(
 
   /**
    * Commit the level the pointer or keyboard left the slider on.
-   * @returns nothing; an uncommitted gesture returns the rail to the stored level.
+   * @param index - stop explicitly confirmed, or the position changed by the gesture.
    */
-  const settleEffort = (): void => {
-    const index = draggedEffort
+  const settleEffort = (index = draggedEffort): void => {
     setDraggedEffort(null)
     if (index === null || busy) return
     const choice = effortChoices[index]
@@ -722,12 +718,14 @@ export function ModelSelect(
                         aria-label={t('effort.levelLabel')}
                         aria-valuetext={effortChoices[shownEffort]?.label}
                         onChange={(event) => { setDraggedEffort(Number(event.target.value)) }}
-                        onPointerUp={settleEffort}
+                        onPointerUp={(event) => { settleEffort(Number(event.currentTarget.value)) }}
                         onKeyUp={(event) => {
-                          if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End'
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            settleEffort(Number(event.currentTarget.value))
+                          } else if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End'
                             || event.key === 'PageUp' || event.key === 'PageDown') settleEffort()
                         }}
-                        onBlur={settleEffort}
+                        onBlur={() => { settleEffort() }}
                       />
                     </div>
                     <div

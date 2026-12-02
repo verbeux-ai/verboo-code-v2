@@ -163,7 +163,7 @@ describe('Conversation registries', () => {
     expect(() => { uiConversation.beginProductAction('terminal_open')('completed') }).not.toThrow()
   })
 
-  it('classifies message gestures and delivery mode without passing a session or content', async () => {
+  it('classifies message gestures and delivery mode without passing content', async () => {
     const { uiConversation } = await bootRegistries()
     const report = vi.fn()
     const begin = vi.fn(() => report)
@@ -174,7 +174,7 @@ describe('Conversation registries', () => {
       ['enter', 'steer', true, 'message_steer_enter'], ['click', 'steer', true, 'message_steer_button'],
     ] as const) {
       const complete = uiConversation.beginMessageSubmission(SESSION_ID, source, mode, running)
-      expect(begin).toHaveBeenLastCalledWith(expected, undefined)
+      expect(begin).toHaveBeenLastCalledWith(expected, undefined, SESSION_ID)
       complete?.()
     }
     expect(report).toHaveBeenCalledTimes(6)

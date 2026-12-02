@@ -408,7 +408,7 @@ class VerbooAdapter extends PiAiAdapter {
       throw new LlmError(
         'Não foi possível carregar os modelos da sua conta Verboo. Tente novamente.',
         'MODEL_LISTING_FAILED',
-        { cause: safe },
+        { cause: safe, ...(safe.status === undefined ? {} : { status: safe.status }) },
       )
     }
   }
