@@ -155,10 +155,8 @@ describe('CI workflow', () => {
 
   it('selects artifact builds only for PR release and API rehearsals', () => {
     const official = "${{ github.event_name == 'pull_request' && 'pnpm run build:artifacts --profile official' || 'pnpm run build:official' }}"
-    const vendor = "${{ github.event_name == 'pull_request' && 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries' || 'pnpm run build:lib:host' }}"
     for (const [file, jobName, expected] of [
       ['release.yml', 'pack', official],
-      ['release-vendor.yml', 'pack', vendor],
       ['e2e.yml', 'e2e', official],
     ] as const) {
       const job = workflowJob(loadWorkflow('.github/workflows/' + file), jobName)
@@ -169,13 +167,23 @@ describe('CI workflow', () => {
       for (const event of ['pull_request', 'push', 'workflow_dispatch']) {
         const expression = expected.slice('${{ '.length, -' }}'.length)
         const selected: unknown = runInNewContext(expression, { github: { event_name: event } }, { timeout: 1000 })
-        expect(selected).toBe(event === 'pull_request'
-          ? file === 'release-vendor.yml'
-            ? 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries'
-            : 'pnpm run build:artifacts --profile official'
-          : file === 'release-vendor.yml' ? 'pnpm run build:lib:host' : 'pnpm run build:official')
+        expect(selected).toBe(event === 'pull_request' ? 'pnpm run build:artifacts --profile official' : 'pnpm run build:official')
       }
     }
+  })
+
+  it('builds package entries before vendor rehearsal and sandbox integration', () => {
+    const compile = 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries'
+    const vendor = workflowJob(loadWorkflow('.github/workflows/release-vendor.yml'), 'pack')
+    expect(vendor.steps).toContainEqual({ name: 'Build', run: compile })
+    const sandbox = workflowJob(loadWorkflow('.github/workflows/sandbox.yml'), 'sandbox-e2e')
+    if (!Array.isArray(sandbox.steps)) throw new TypeError('Sandbox integration must define steps')
+    const steps = sandbox.steps.filter(isRecord)
+    const build = steps.findIndex(step => step.run === compile)
+    const verify = steps.findIndex(step => typeof step.run === 'string' && step.run.includes('sandbox-local/tests/'))
+    expect(build).toBeGreaterThan(-1)
+    expect(verify).toBeGreaterThan(build)
+    expect(steps[verify]?.run).toContain('exit "$status"')
   })
 
   it('selects PR artifact compilation inside the Python executable builder', () => {
