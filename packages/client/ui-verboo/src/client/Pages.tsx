@@ -209,7 +209,7 @@ export function PreferencesPage(props: Pick<PageProps,
 export function Feedback(props: Pick<ProductProps, 'useProduct' | 't' | 'retryModel' | 'dismiss'>) {
   const state = props.useProduct(s => s)
   const globalFailure = state.actionFailed === 'global'
-  const message = globalFailure ? 'actionFailed' : state.feedback
+  const feedbackKey = globalFailure ? 'actionFailed' : state.feedback
   return (
     <>
       {state.modelFailed && (
@@ -247,12 +247,12 @@ export function Feedback(props: Pick<ProductProps, 'useProduct' | 't' | 'retryMo
           </button>
         </div>
       )}
-      {message !== null && (
+      {feedbackKey !== null && (
         <Toast
           {...(globalFailure
             ? { icon: <Glyph name="triangle-alert" size={18} /> }
             : { tone: 'success' as const })}
-          text={props.t(message)}
+          text={props.t(feedbackKey)}
           onDone={props.dismiss}
         />
       )}

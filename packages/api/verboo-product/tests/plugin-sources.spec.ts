@@ -41,7 +41,8 @@ vi.mock('tar', async (importOriginal) => {
       class FixtureParser extends EventEmitter {
         end(): void {
           archiveFixture.beforeEntries?.()
-          const entry = { path: 'package/', type: 'Directory', resume() {} } as unknown as Parameters<typeof consumeEntry>[0]
+          const header = new actual.Header({ path: 'package/', type: 'Directory', size: 0 })
+          const entry = new actual.ReadEntry(header)
           for (let index = 0; index < archiveFixture.count; index++) consumeEntry(entry)
           this.emit('end')
         }
@@ -237,10 +238,10 @@ it('validates the local project folder and skips unrecognized documents', async 
   for (const location of ['relative/folder', path, parse(folder).root]) {
     await expect(inspectPlugin({ kind: 'folder', path: location }, signal)).rejects.toMatchObject({ code: 'invalid-source' })
   }
-  await mkdir(join(folder, 'unrelated', 'docs'), { recursive: true })
+  await mkdir(join(folder, 'unrelated', 'examples'), { recursive: true })
   await mkdir(join(folder, ...Array.from({ length: 9 }, () => 'nested')), { recursive: true })
   await writeFile(join(folder, '.discarded'), 'Private project setting')
-  await writeFile(join(folder, 'unrelated', 'docs', 'SKILL.md'), definition('extra'))
+  await writeFile(join(folder, 'unrelated', 'examples', 'SKILL.md'), definition('extra'))
   await writeFile(join(folder, 'SKILL.md'), new Uint8Array([255]))
   await expect(inspectPlugin({ kind: 'folder', path: folder }, signal)).rejects.toMatchObject({ code: 'no-skills' })
   await writeFile(join(folder, 'SKILL.md'), definition('root-example'))
@@ -252,7 +253,7 @@ it('validates the local project folder and skips unrecognized documents', async 
   const snapshot = await inspectPlugin({ kind: 'folder', path: folder }, signal)
   expect([...snapshot.files.keys()].sort()).toEqual([
     'skills/root-example/SKILL.md', 'skills/root-example/readme.md',
-    'skills/root-example/unrelated/docs/SKILL.md',
+    'skills/root-example/unrelated/examples/SKILL.md',
     'skills/subset/SKILL.md', 'skills/subset/guide.txt',
   ])
   await writeFile(join(sub, 'SKILL.md'), definition('root-example'))

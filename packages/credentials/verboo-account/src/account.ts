@@ -8,7 +8,7 @@ import {
 import { homedir, release } from 'node:os'
 import { join } from 'node:path'
 import type { ServerResponse } from 'node:http'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
@@ -207,16 +207,20 @@ export class VerbooAccount extends DeepSeekAccount {
     callbackOrigin: string,
     _source: 'web' | 'desktop',
   ): Promise<AccountView> {
-    if (this.removing !== undefined) await this.removing
-    if (this.closed) throw new AccountRequestError('request_cancelled')
-    if (
-      this.attempt &&
-      ['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(
-        this.attempt.view.phase,
-      )
-    )
-      return this.getState()
-    if (this.attempt) await this.attempt.done
+    const pendingRemoval = () => this.removing
+    for (let removal = pendingRemoval(); removal !== undefined; removal = pendingRemoval()) await removal
+    if (this.isClosed()) throw new AccountRequestError('request_cancelled')
+    const previous = this.attempt
+    if (previous !== undefined) {
+      if (['initializing', 'waiting-browser', 'exchanging', 'committing'].includes(previous.view.phase))
+        return this.getState()
+      await previous.done
+      // Another caller can start while the previous callback is being released.
+      const removal = pendingRemoval()
+      if (removal !== undefined) return removal
+      if (this.isClosed()) throw new AccountRequestError('request_cancelled')
+      if (this.attempt !== previous) return this.getState()
+    }
     const origin = new URL(callbackOrigin)
     if (
       origin.protocol !== 'http:' ||
@@ -336,7 +340,7 @@ export class VerbooAccount extends DeepSeekAccount {
               const validState =
                 Buffer.byteLength(state) === Buffer.byteLength(incomingState) &&
                 timingSafeEqual(Buffer.from(state), Buffer.from(incomingState))
-              const receivedCode = url.searchParams.get('code')
+              const receivedCode = url.searchParams.get('code') ?? ''
               const denied = url.searchParams.get('error')
               if (
                 req.method !== 'GET' ||
@@ -366,8 +370,7 @@ export class VerbooAccount extends DeepSeekAccount {
                 code.reject(new AccountRequestError('request_cancelled'))
               } else if (denied !== null)
                 code.reject(new AccountRequestError('unknown'))
-              else if (receivedCode) code.resolve(receivedCode)
-              else code.reject(new AccountRequestError('contract_error'))
+              else code.resolve(receivedCode)
             },
           }),
         'Verboo OAuth callback',
@@ -543,11 +546,6 @@ export class VerbooAccount extends DeepSeekAccount {
     if (resultState.rejected) this.expired()
     if (current !== null && current.accessToken !== rejectedToken)
       return current.accessToken
-    if (result === undefined) {
-      const latest = await this.readGrant()
-      if (latest !== null && latest.accessToken !== rejectedToken)
-        return latest.accessToken
-    }
     return undefined
   }
 
@@ -736,33 +734,39 @@ export class VerbooAccount extends DeepSeekAccount {
     includeIdentityChanges = false,
   ): AsyncIterable<AccountView> {
     let dirty = true
-    let wake = Promise.withResolvers<void>()
-    const hasChanges = (): boolean => dirty
+    let wake = Promise.withResolvers<undefined>()
+    const active = () => !signal.aborted && !this.closed
     const changed = (identityOnly: boolean) => {
       if (!identityOnly || includeIdentityChanges) {
         dirty = true
-        wake.resolve()
+        wake.resolve(undefined)
       }
     }
     const aborted = () => {
-      wake.resolve()
+      wake.resolve(undefined)
     }
     this.listeners.add(changed)
     signal.addEventListener('abort', aborted, { once: true })
     try {
-      while (!signal.aborted && !this.closed) {
+      while (active()) {
         if (dirty) {
           dirty = false
-          yield await this.getState()
+          const state = await this.getState()
+          if (!active()) return
+          yield state
+          continue
         }
-        if (hasChanges()) continue
         await wake.promise
-        wake = Promise.withResolvers<void>()
+        wake = Promise.withResolvers<undefined>()
       }
     } finally {
       this.listeners.delete(changed)
       signal.removeEventListener('abort', aborted)
     }
+  }
+
+  private isClosed(): boolean {
+    return this.closed || this.ctx.root.fiber.state === FiberState.UNLOADING
   }
 
   private changed(identityOnly = false): void {
