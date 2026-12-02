@@ -31,7 +31,9 @@ describe.skipIf(MODE === 'record')('web e2e: public mount through a prefix-strip
       locale: ZH_BROWSER_LOCALE,
     })
     tripwire = watchConsole(page)
-    page.on('request', (request) => { requestUrls.push(request.url()) })
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url())) requestUrls.push(request.url())
+    })
     await usePageSocketForObservation(page)
     page.on('websocket', (socket) => {
       if (new URL(socket.url()).pathname !== `${MOUNT}api/remote.mux`) return
