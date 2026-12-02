@@ -1,46 +1,46 @@
 {
-  "version": "0.2.2-alpha.44",
-  "pub_date": "2026-11-28T05:05:53.998Z",
+  "version": "0.2.2-alpha.45",
+  "pub_date": "2026-12-02T19:36:56.573Z",
   "platforms": {
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVNNc0dzVWhHaXFscUtYSXpxZXFvS05hWDFtVVBFclpGc05zRmJ5RW1YdmMzUzZFK004Mm8xQlVYQmdjOTVUSXpTMmNSUVBpL2pMRlRKWXpjQjZVVUE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM4ODg5CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0ClF3bEp4SXUxUmd2c0xvSEZXN2lnUWdYTDV1Q01RaDVQUTdnK3d6M1F1ejg2dzB0NmtBeDlQY0src0laYmdKRHVQVTJ2M1Ixb3RSUDA5UXJ6b2N4cUNBPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-macOS-Apple-Silicon.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWVzUmlFczlmcjNURWRyTGNUYmtodW1iak1jZTFoc1ROcGd4clcyWW1zajFuTnlVR1hnWEdWb0puNVdvb1RTQmpwRWlhbGw0Z2FlMHpxK3JmNDFtakE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM5MjU2CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1ClVDRkc1WGJOekZxRDQyeDJvbXAzK25TanNBdXpyc1pJTTE2WHhtYmV4NjFCdUU1VXp1bGtKQmVKWWtkYU1aWFNVVkZFNFVEQkxxeVA0UlFqckhRaUNnPT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-macOS-Apple-Silicon.app.tar.gz"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVNNc0dzVWhHaXFscUtYSXpxZXFvS05hWDFtVVBFclpGc05zRmJ5RW1YdmMzUzZFK004Mm8xQlVYQmdjOTVUSXpTMmNSUVBpL2pMRlRKWXpjQjZVVUE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM4ODg5CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0ClF3bEp4SXUxUmd2c0xvSEZXN2lnUWdYTDV1Q01RaDVQUTdnK3d6M1F1ejg2dzB0NmtBeDlQY0src0laYmdKRHVQVTJ2M1Ixb3RSUDA5UXJ6b2N4cUNBPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-macOS-Apple-Silicon.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWVzUmlFczlmcjNURWRyTGNUYmtodW1iak1jZTFoc1ROcGd4clcyWW1zajFuTnlVR1hnWEdWb0puNVdvb1RTQmpwRWlhbGw0Z2FlMHpxK3JmNDFtakE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM5MjU2CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1ClVDRkc1WGJOekZxRDQyeDJvbXAzK25TanNBdXpyc1pJTTE2WHhtYmV4NjFCdUU1VXp1bGtKQmVKWWtkYU1aWFNVVkZFNFVEQkxxeVA0UlFqckhRaUNnPT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-macOS-Apple-Silicon.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVRtSm94UkIzSDM4MEs4aFFMeWIwdERseHVkUXlFdm9hRVhBT3hISXZpWDQ0YlVrUHA0aXI1eUI1MmhRL0NKaUdzUWpsWjhLaFc5QzlzTGVzZE40ZWdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODQxMDE0CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0CkRzNi80WEpSbDc4YkxVSTBaMG14NWVHTUJmRlFIK1o4M3lpeTM1R1hXT3k3YlRoOURDODh1MmtwUmljNTFYdENXYnNPTDhRLzFLNHdISVkzeEs4OENnPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-macOS-Intel.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWVUWVhmT3JUT3JzakhyTXB6R1YxUTYvL05BYkcreFpxT0JWdllrQmZUZWtHTGJHMmpjRnkrWjJVc3djRldsaS9vRmk3YndJQXI0NzFSRU1JN1NSR2dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM5MTI1CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1CkM2Zjd6MnBreVBSbFdZbE9ObzN6QTRYL25sNkJjZXBpYURBU2VSckwxZzNlaW1FWEFEYUlhNTVxUkR2VkZzUEVYS2JDYnJaRTVpTkQ5MnJBU1h6TUJnPT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-macOS-Intel.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVRtSm94UkIzSDM4MEs4aFFMeWIwdERseHVkUXlFdm9hRVhBT3hISXZpWDQ0YlVrUHA0aXI1eUI1MmhRL0NKaUdzUWpsWjhLaFc5QzlzTGVzZE40ZWdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODQxMDE0CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0CkRzNi80WEpSbDc4YkxVSTBaMG14NWVHTUJmRlFIK1o4M3lpeTM1R1hXT3k3YlRoOURDODh1MmtwUmljNTFYdENXYnNPTDhRLzFLNHdISVkzeEs4OENnPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-macOS-Intel.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWVUWVhmT3JUT3JzakhyTXB6R1YxUTYvL05BYkcreFpxT0JWdllrQmZUZWtHTGJHMmpjRnkrWjJVc3djRldsaS9vRmk3YndJQXI0NzFSRU1JN1NSR2dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM5MTI1CWZpbGU6VmVyYm9vIENvZGUuYXBwLnRhci5negl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1CkM2Zjd6MnBreVBSbFdZbE9ObzN6QTRYL25sNkJjZXBpYURBU2VSckwxZzNlaW1FWEFEYUlhNTVxUkR2VkZzUEVYS2JDYnJaRTVpTkQ5MnJBU1h6TUJnPT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-macOS-Intel.app.tar.gz"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVFKU0Z6WlRJV2NOMEdqdGQ0cXExK3ZDZWZOaW4zZFhvRWJTWjBITjJuS0RWOVpSOXZmaUlqWWh1WEhVbzNjc1BXQzJOdURJL3BGQ3dvaFhKbU91WWc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM4MTQ4CWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0Ck52Q0RJL0ZiV1hqdnZQN1VyQ3A0RTd4Q25Hbi9jRit3bkkvWkVTNDE1L3NPbWd6SXlSVlpZUytjcWxMTWdLSTFMdkNMalNPT3hJM1FhRjVjSDlLYkNBPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Windows-x64-Setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWFpYXRFb1pmekREdkFmNnc4b3VVczY1UzdKTjVNR2dlSGJLTzkva0lIUG1uWVphaUJ3dGluL3pkZXNGRERpWnViYW16cHJDOElpYXVrbXYxaHl2R2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM4MTYyCWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDVfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1CnFxY1phVGhxd0liWmVEaXJOeFlyVVp4bzVmaVp0V0Nra1FpUDkxczFJTkZVN3RRSW9PeHZKVFBxWVlPMUh6T2JqVjNVYlNQUCsvWGw5b1pmeFBPd0J3PT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Windows-x64-Setup.exe"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVFKU0Z6WlRJV2NOMEdqdGQ0cXExK3ZDZWZOaW4zZFhvRWJTWjBITjJuS0RWOVpSOXZmaUlqWWh1WEhVbzNjc1BXQzJOdURJL3BGQ3dvaFhKbU91WWc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM4MTQ4CWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ0Ck52Q0RJL0ZiV1hqdnZQN1VyQ3A0RTd4Q25Hbi9jRit3bkkvWkVTNDE1L3NPbWd6SXlSVlpZUytjcWxMTWdLSTFMdkNMalNPT3hJM1FhRjVjSDlLYkNBPT0K",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Windows-x64-Setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWFpYXRFb1pmekREdkFmNnc4b3VVczY1UzdKTjVNR2dlSGJLTzkva0lIUG1uWVphaUJ3dGluL3pkZXNGRERpWnViYW16cHJDOElpYXVrbXYxaHl2R2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM4MTYyCWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDVfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yLWFscGhhLjQ1CnFxY1phVGhxd0liWmVEaXJOeFlyVVp4bzVmaVp0V0Nra1FpUDkxczFJTkZVN3RRSW9PeHZKVFBxWVlPMUh6T2JqVjNVYlNQUCsvWGw5b1pmeFBPd0J3PT0K",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Windows-x64-Setup.exe"
     },
     "linux-x86_64-appimage": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWNkWit2ZmhRdzhxWHFHUlNZWmYrOWd1cVE3REd5dG1mM2RhdUpJNlNqcEtJZXhKTVNxcnBEWUdobFBWdnlKRHB0dGZsaEE4M1pmRTB4OEJuTzVQSVFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM3NDcxCWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDRfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjIuMi1hbHBoYS40NApJMThhaUJaZVB5ZXZpbkZpY0xTRHdjRVRqVnR0OUpHekZQYkpDNFVRSWp3bEpaRWlsVHhId2t5WVQ4Tk9jZE1rTGRJdCtIVUdhcXAyZ0F5cnZJQzNEUT09Cg==",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Linux-x64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWRyNzVBQkcxMGoxOFpsY3NMVi93MERaTDIvYkRLU3pFaWZ3N0JpR3NRS2x3Z3FLeHFMZXFlaFZ0LzRmbkhXajRPREJVcUdYQ0tIcUh2ckVRVFJBSmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM3NzM1CWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDVfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjIuMi1hbHBoYS40NQpUc1U0aCttR21hQU9yaVRUd1F6L3RhVm9rdFQ5SEtFVEdSRUs3cnJFREJZQjF5VmNTUnJaWHcyaCtiWnh5VUd2NTJQdFpFYkhDRFRVRkNUUUhLSDBCdz09Cg==",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Linux-x64.AppImage"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWNkWit2ZmhRdzhxWHFHUlNZWmYrOWd1cVE3REd5dG1mM2RhdUpJNlNqcEtJZXhKTVNxcnBEWUdobFBWdnlKRHB0dGZsaEE4M1pmRTB4OEJuTzVQSVFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM3NDcxCWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDRfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjIuMi1hbHBoYS40NApJMThhaUJaZVB5ZXZpbkZpY0xTRHdjRVRqVnR0OUpHekZQYkpDNFVRSWp3bEpaRWlsVHhId2t5WVQ4Tk9jZE1rTGRJdCtIVUdhcXAyZ0F5cnZJQzNEUT09Cg==",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Linux-x64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWRyNzVBQkcxMGoxOFpsY3NMVi93MERaTDIvYkRLU3pFaWZ3N0JpR3NRS2x3Z3FLeHFMZXFlaFZ0LzRmbkhXajRPREJVcUdYQ0tIcUh2ckVRVFJBSmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM3NzM1CWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDVfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjIuMi1hbHBoYS40NQpUc1U0aCttR21hQU9yaVRUd1F6L3RhVm9rdFQ5SEtFVEdSRUs3cnJFREJZQjF5VmNTUnJaWHcyaCtiWnh5VUd2NTJQdFpFYkhDRFRVRkNUUUhLSDBCdz09Cg==",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Linux-x64.AppImage"
     },
     "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVZxUjIvdzh3L0RGQVBOQjJRK0tPYVUxTkJCTWdMWWhEdEFiSUFEdTVaMzlBWGY3UFNnODhINHZON3JtTUJuZ2hhMWxQeTdSSnBFUWVHWXhPdUFRUFE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM3NDcxCWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDRfYW1kNjQuZGViCXZlcnNpb246MC4yLjItYWxwaGEuNDQKVngzTEdQNk1jOTZUN3NNVy9vT3JTSlhFZDB1cTcxR0V2SkNBSTEraEd6R3JhRU1xdnpBWXp5bXZxVHczQmc1UlhSZWNQNEdxNnNhUmxyKzAzMWRyREE9PQo=",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Linux-x64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVFjT2JuZlhaOGpxa2gwOEhuUlNCQ00vZzArRzFvMVArRmJrYlBLaFZWRXVoY214WjB6bERwcjNTaHFhYzR4aHVEWmJrNlN0VGZGR0xuV1BaZ1dSUUFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM3NzM2CWZpbGU6VmVyYm9vIENvZGVfMC4yLjItYWxwaGEuNDVfYW1kNjQuZGViCXZlcnNpb246MC4yLjItYWxwaGEuNDUKYk9vdllqNTVadGV5bXRxQlUxZHhWZm9Xd0thSnRnSnVMejZZQ2J0ZzNQekxocmxCRkdiVXBlUTJrTDlhMzR0MkIzWGUzdlM0aUZQZHY3aGJaeGpjQkE9PQo=",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Linux-x64.deb"
     },
     "linux-x86_64-rpm": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOVIxZDlUMU9UWjJHN1NuajNYaldKaml0NThkL0ZQVFVUYWd0aHFnZU9pT0lKOUV2d09YdDZ0TUxzSytyeHFKeDdnS0dpN1FEczIrQnk5dFpYQURyckFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODM3NDk1CWZpbGU6VmVyYm9vIENvZGUtMC4yLjItMC5hbHBoYS40NC54ODZfNjQucnBtCXZlcnNpb246MC4yLjItYWxwaGEuNDQKU3plMVBma2doOWNjYlF6R0ViK1VFbDRYWVFqYlU4YWdpWXIzM0hNNVJBL2VLMllucHZuVTcwVzcwZFkyQ0ZSa1cwSkljOC85dnVpVWpqdVQxeVkxRGc9PQo=",
-      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.44/Verboo-Code-v2-0.2.2-alpha.44-Linux-x64.rpm"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOTcvZG43MmFLOWJNZnJnMloyc2g4ZEZ5ZVRucEdlOHhva2lMb04venlOc0JKa1l3am5jVkE5U3VFYXR6a1VXZXdoSDVDVTBramJUcVNHLzFJS0RtZXFOalVZUmpoUlFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM3NzYyCWZpbGU6VmVyYm9vIENvZGUtMC4yLjItMC5hbHBoYS40NS54ODZfNjQucnBtCXZlcnNpb246MC4yLjItYWxwaGEuNDUKN1FTK3hYS2xwUXYzN3dCZXJRbkpCNTVFWndRdHoxaGswUldtVE1hRU9qY2dYMmg5U0RxdUxnNEQwdFhIUVJpSmlkUVBNTXZEVVRmZVd6MXVRUWVIQUE9PQo=",
+      "url": "https://github.com/verbeux-ai/verboo-code-v2/releases/download/v0.2.2-alpha.45/Verboo-Code-v2-0.2.2-alpha.45-Linux-x64.rpm"
     }
   }
 }
