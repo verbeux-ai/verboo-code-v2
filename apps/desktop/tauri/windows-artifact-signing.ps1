@@ -1,5 +1,10 @@
 $ErrorActionPreference = 'Stop'
 
+$nodeExecutable = & node --print 'process.execPath'
+if ($LASTEXITCODE -ne 0 -or $nodeExecutable -isnot [string] -or !(Test-Path -LiteralPath $nodeExecutable -PathType Leaf)) {
+  throw 'Resolve a single installed Node executable for the signing command'
+}
+
 foreach ($name in 'AZURE_ARTIFACT_SIGNING_ENDPOINT', 'AZURE_ARTIFACT_SIGNING_ACCOUNT',
     'AZURE_ARTIFACT_SIGNING_PROFILE', 'AZURE_ARTIFACT_SIGNING_PUBLISHER') {
   if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
@@ -47,7 +52,7 @@ $config = Join-Path $root 'tauri.json'
   bundle = @{
     windows = @{
       signCommand = @{
-        cmd = (Get-Command node -CommandType Application).Source
+        cmd = $nodeExecutable
         args = @((Join-Path $PSScriptRoot 'windows-sign-artifact.mjs'), $signTool.FullName, $dlib, $metadata, '%1')
       }
     }

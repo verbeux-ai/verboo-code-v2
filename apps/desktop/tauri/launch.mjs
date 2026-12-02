@@ -125,7 +125,11 @@ if (mode === 'build') {
     if (process.platform !== 'win32' || !nativeHostBinary?.endsWith('.exe')) {
       throw new Error('Artifact Signing requires a Windows desktop build on Windows')
     }
-    const { cmd, args: signArgs } = JSON.parse(readFileSync(artifactSigning, 'utf8')).bundle.windows.signCommand
+    const { cmd, args: signArgs } = JSON.parse(readFileSync(artifactSigning, 'utf8')).bundle?.windows?.signCommand ?? {}
+    if (typeof cmd !== 'string' || cmd.length === 0 || !Array.isArray(signArgs)
+      || !signArgs.every(argument => typeof argument === 'string') || !signArgs.includes('%1')) {
+      throw new Error('Artifact Signing requires a command path and string arguments with a file placeholder')
+    }
     execFileSync(cmd, signArgs.map(argument => argument === '%1' ? nativeHostBinary : argument), { stdio: 'inherit' })
     windowsSigning.push('--config', artifactSigning)
   } else if (process.platform === 'win32' && thumbprint) {
