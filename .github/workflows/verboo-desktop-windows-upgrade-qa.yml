@@ -16,7 +16,7 @@ jobs:
       matrix:
         runner: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       BUILD_RUN: '46959806183'
       SOURCE_SHA: '403fdf86b8850bef4315791b86fc5a1cc8730c39'
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.4.0
-      - name: Validate the source and signed build run
+      - name: Wait for the signed Windows artifact from the exact source
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,10 +44,18 @@ jobs:
               $run.path -cne '.github/workflows/verboo-desktop-release.yml') {
             throw 'The candidate must come from the exact master release workflow run'
           }
-          $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN/jobs?filter=latest" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { throw 'Could not read build jobs' }
-          $windows = @($jobs.jobs | Where-Object { $_.name -ceq 'Build Windows-x64' -and $_.conclusion -ceq 'success' })
-          if ($windows.Count -ne 1) { throw 'Expected one successful Windows x64 release build' }
+          for ($attempt = 0; $attempt -lt 28; $attempt++) {
+            $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN/jobs?filter=latest" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read build jobs' }
+            $windows = @($jobs.jobs | Where-Object { $_.name -ceq 'Build Windows-x64' })
+            if ($windows.Count -gt 1) { throw 'Expected a unique Windows x64 release build' }
+            if ($windows.Count -eq 1 -and $windows[0].status -ceq 'completed') {
+              if ($windows[0].conclusion -cne 'success') { throw 'The signed Windows x64 build did not pass' }
+              exit 0
+            }
+            Start-Sleep -Seconds 30
+          }
+          throw 'The signed Windows artifact was not ready within 14 minutes'
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
