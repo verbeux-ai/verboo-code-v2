@@ -277,11 +277,11 @@ jobs:
   node-24-bench:
     if: github.event_name == 'pull_request'
     runs-on: >-
-      ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404'
+      ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404'
           || 'ubuntu-24.04' }}
     name: node 24 / benchmarks
-    # Benchmarks run one file at a time on a hosted runner. This keeps Node
-    # workers and browser layout from competing with a different workload.
+    # Keep the wall-clock sensitive files serial and give their subprocesses
+    # and browser layout headroom on the hosted Blacksmith runner.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
