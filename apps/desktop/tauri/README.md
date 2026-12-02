@@ -142,7 +142,7 @@ Disk-image creation streams progress and allows 30 minutes to copy and compress 
 
 For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. The Windows job requires Authenticode credentials for every run, verifies the installer and installed executable, and launches the installed application once with a fresh profile before retaining artifacts. The Linux job starts the built AppImage with a fresh profile and opens it again with the same profile. The macOS job starts the application from the signed updater archive. Each job records startup phases and requires the native product shell to mount. The packaged Host smoke also checks Computer Use registration.
 
-Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The updater uses the canonical asset names.
+Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The public Windows installer and Windows updater use `VerbooCodeSetup.exe`. Verification copies the signed NSIS installer and checks the copy against the build manifest. Existing versioned download names are available for compatible clients.
 
 ## Validation
 

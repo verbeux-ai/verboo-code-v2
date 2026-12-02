@@ -10,6 +10,8 @@ const configuration = JSON.parse(await readFile(join(desktop, 'src-tauri/tauri.c
 const source = process.env.GITHUB_SHA
 if (!/^[a-f0-9]{40}$/.test(source ?? '')) throw new Error('exact source SHA is required')
 const directory = resolve(process.argv[2])
+const windowsInstallerName = 'VerbooCodeSetup.exe'
+const downloadBase = `https://github.com/verbeux-ai/verboo-code-v2/releases/download/v${configuration.version}`
 const platforms = {
   'macOS-Apple-Silicon': {
     target: 'aarch64-apple-darwin', extensions: ['dmg'],
@@ -79,8 +81,9 @@ for (const [label, platform] of Object.entries(platforms)) {
     await verifyArtifact(path, entry, name)
     installerCount++
     checksums.push(`${entry.sha256}  ${name}`)
-    for (const surface of ['site', 'dashboard']) {
-      const alias = name.replace(/\.([^.]+)$/, `-${surface}.$1`)
+    const aliases = ['site', 'dashboard'].map(surface => name.replace(/\.([^.]+)$/, `-${surface}.$1`))
+    if (label === 'Windows-x64') aliases.push(windowsInstallerName)
+    for (const alias of aliases) {
       const destination = join(directory, alias)
       allowed.add(alias)
       // A re-run verifies existing copies rather than overwriting unexpected bytes.
@@ -106,7 +109,7 @@ for (const [label, platform] of Object.entries(platforms)) {
     if (updaterHash.digest('hex') !== updater.sha256) throw new Error(`updater digest mismatch: ${label} (${expected.target})`)
     const platform = {
       signature: updater.signature,
-      url: `https://github.com/verbeux-ai/verboo-code-v2/releases/download/v${configuration.version}/${updater.name}`,
+      url: `${downloadBase}/${label === 'Windows-x64' ? windowsInstallerName : updater.name}`,
     }
     feed.platforms[expected.target] = platform
     if (expected.alias) feed.platforms[expected.alias] = platform
@@ -132,6 +135,8 @@ const releaseNotes = [
   ...highlights.map(highlight => '- ' + highlight),
   '',
   'Instaladores para ' + availablePlatforms + '.' + platformNote,
+  '',
+  `[Baixar Windows x64 (${windowsInstallerName})](${downloadBase}/${windowsInstallerName})`,
   '',
   appleSigningNote + (windowsSigned ? 'O instalador Windows tem assinatura Authenticode verificada. ' : 'O instalador Windows de teste está sem assinatura. ') + 'Confira a integridade em SHA256SUMS.',
   '',
