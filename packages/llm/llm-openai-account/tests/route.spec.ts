@@ -5,13 +5,15 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { OpenAiAccountAdapter } from '../src/adapter.ts'
+import * as piAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import { CATALOG_PROVIDER } from '../src/index.ts'
 import OpenAiAccountRoute from '../src/index.ts'
 import type { OpenAiAccountService } from '../src/types.ts'
+import { cheapestFirst } from '../src/availability.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -77,6 +79,114 @@ function backend(status: number, body: unknown, headers: Record<string, string> 
 async function readingOf(ctx: Context, signal = new AbortController().signal) {
   return ctx.get('llmOpenaiAccount')?.usage(signal)
 }
+
+function discoveryOrder(): readonly string[] {
+  const profiles = resolveProfiles({ [CATALOG_PROVIDER]: {} })
+  const models = profiles.get(CATALOG_PROVIDER)?.piProvider?.getModels()
+  if (models === undefined || models.length < 4) throw new Error('Expected at least four installed subscription models')
+  return cheapestFirst(models.map(model => ({ id: model.id, input: model.cost.input })))
+}
+
+const noDiscovery = { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }
+
+async function* chunks(...items: readonly StreamChunk[]): AsyncGenerator<StreamChunk> {
+  yield* items
+}
+
+it.each([
+  undefined,
+  session({ signedOut: true }),
+  { ...session(), status: async () => { throw new Error('Unavailable account status') } },
+])('does not probe a provider without a verified account identity', async (stored) => {
+  const ctx = await harness(stored)
+  const stream = vi.spyOn(ctx.llm, 'stream')
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual(noDiscovery)
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('handles a subscription route whose provider catalog is not installed', async () => {
+  vi.spyOn(piAi, 'resolveProfiles').mockReturnValueOnce(new Map())
+  const ctx = await harness(session())
+  const stream = vi.spyOn(ctx.llm, 'stream')
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual(noDiscovery)
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('probes models from cheapest to most expensive and records only conclusive outcomes', async () => {
+  const ctx = await harness(session())
+  const order = discoveryOrder()
+  const stream = vi.spyOn(ctx.llm, 'stream')
+    .mockImplementationOnce(() => chunks({ type: 'finish', reason: { kind: 'max-tokens' } }))
+    .mockImplementationOnce(() => chunks({ type: 'finish', reason: {
+      kind: 'error', failure: { code: 'UNSUPPORTED_MODEL', message: 'This model is not available' },
+    } }))
+    .mockImplementationOnce(async function* () { throw new Error('not supported when using Codex with a ChatGPT account') })
+    .mockImplementationOnce(() => chunks(
+      { type: 'text-delta', index: 0, text: 'Partial' },
+      { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Canceled' } } },
+    ))
+    .mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'stop' } }))
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({
+    supported: [...order.slice(0, 1), ...order.slice(4)], unsupported: order.slice(1, 3), stoppedAtLimit: false, skipped: [],
+  })
+  expect(stream.mock.calls.map(([request]) => request.model)).toEqual(order)
+  for (const [request] of stream.mock.calls) {
+    expect(request).toMatchObject({ provider: 'openai-account', maxTokens: 1, messages: [{ role: 'user', content: [{ type: 'text', text: 'ok' }] }] })
+  }
+})
+
+it.each([
+  { code: 'ACCOUNT_QUOTA', message: 'No account credits' },
+  { code: 'QUOTA', message: 'Plan exhausted' },
+  { code: 'RATE_LIMIT', message: 'workspace_owner_usage_limit_reached' },
+])('stops probing when a model reveals %o', async (failure) => {
+  const ctx = await harness(session())
+  const order = discoveryOrder()
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'error', failure } }))
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({
+    ...noDiscovery, skipped: order, stoppedAtLimit: true,
+  })
+  expect(stream).toHaveBeenCalledOnce()
+})
+
+it.each([
+  'Disconnected',
+  null,
+  { code: 'TRANSPORT' },
+  { message: 'Unexpected transport result' },
+])('allows an inconclusive failure to leave the catalog unchanged', async (error) => {
+  const ctx = await harness(session())
+  const order = discoveryOrder()
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementationOnce(async function* () { throw error })
+    .mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'stop' } }))
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({ ...noDiscovery, supported: order.slice(1) })
+  expect(stream).toHaveBeenCalledTimes(order.length)
+})
+
+it('does not let an old discovery clear a newer account’s in-flight probe', async () => {
+  let owner = 'account-a'
+  const ctx = await harness({ ...session(), status: async () => ({ signedIn: true, accountId: owner, planType: 'plus' }) })
+  const order = discoveryOrder()
+  const first = Promise.withResolvers<undefined>()
+  const second = Promise.withResolvers<undefined>()
+  const success: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }
+  const stream = vi.spyOn(ctx.llm, 'stream')
+    .mockImplementationOnce(async function* () { await first.promise; yield success })
+    .mockImplementationOnce(async function* () { await second.promise; yield success })
+    .mockImplementation(() => chunks(success))
+  const older = ctx.llmOpenaiAccount.discoverModels()
+  await vi.waitFor(() => { expect(stream).toHaveBeenCalledTimes(1) })
+  owner = 'account-b'
+  const current = ctx.llmOpenaiAccount.discoverModels()
+  await vi.waitFor(() => { expect(stream).toHaveBeenCalledTimes(2) })
+  first.resolve(undefined)
+  await expect(older).resolves.toEqual({ ...noDiscovery, skipped: order })
+  const join = ctx.llmOpenaiAccount.discoverModels()
+  second.resolve(undefined)
+  await expect(current).resolves.toEqual({ ...noDiscovery, supported: order })
+  await expect(join).resolves.toEqual({ ...noDiscovery, supported: order })
+  expect(stream).toHaveBeenCalledTimes(1 + order.length)
+})
 
 it('registers the openai-account route under a ChatGPT product name', async () => {
   const profiles = resolveProfiles({ [CATALOG_PROVIDER]: { displayName: 'ChatGPT' } })

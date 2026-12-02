@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { PlanId, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { TrialModal, TrialDock } from '../src/client/Trial.tsx'
@@ -163,7 +163,7 @@ function fixture(locale = 'pt') {
     refreshTrial: vi.fn(),
     reopenTrial: vi.fn(),
   }
-  return { state, props }
+  return { state, props, product }
 }
 describe('trial conversion interface', () => {
   it.each(['pt', 'en', 'zh'])('shows USD prices, masked card, comparison and explicit authorization in %s', (locale) => {
@@ -216,5 +216,147 @@ describe('trial conversion interface', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Fazer upgrade' }))
     expect(f.props.showTrial).toHaveBeenCalledOnce()
+  })
+
+  it('selects the trial for the accepted model group and hides it after payment', () => {
+    const f = fixture()
+    const groupId = 'pro' as PlanId
+    f.state.notices = []
+    const props = {
+      ...f.props,
+      useStaminaModel: select => select({ current: { provider: 'deepseek-account', model: 'pro/flash' } }),
+    } as ComponentProps<typeof TrialDock>
+    const view = render(<TrialDock {...props} />)
+    expect(screen.queryByRole('complementary')).toBeNull()
+    f.state.notices = [{ id: 'trial-id' as TrialId, groupId, source: 'free_tokens', state: 'ending' }]
+    f.state.stale = true
+    view.rerender(<TrialDock {...props} />)
+    expect(screen.getByText(pt.trialEnding)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialStale }))
+    expect(f.props.refreshTrial).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+    expect(f.props.selectTrialGroup).toHaveBeenCalledExactlyOnceWith(groupId)
+    f.state.allNotices = f.state.notices
+    f.state.notices = []
+    f.state.paidGroupIds = []
+    view.rerender(<TrialDock {...props} />)
+    expect(screen.getByRole('complementary')).toBeTruthy()
+    f.state.paidGroupIds = [groupId]
+    view.rerender(<TrialDock {...props} />)
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('waits for an authenticated window and only quotes published monthly USD offers', () => {
+    const f = fixture()
+    const profile = f.product.profile
+    const base = f.product.plans!.catalog[0]!
+    f.product.profile = null
+    f.state.offer = null
+    f.state.notices = []
+    f.product.plans!.catalog = [
+      { ...base, id: 'annual' as PlanId, name: 'Annual only', interval: 'year' },
+      { ...base, id: 'unpriced' as PlanId, name: 'No price', priceCents: null },
+      { ...base, id: 'free' as PlanId, name: 'Zero price', priceCents: 0 },
+      { ...base, id: 'local' as PlanId, name: 'Local currency', currency: 'BRL' },
+      { ...base, id: 'null-currency' as PlanId, name: 'No currency', currency: null },
+      { ...base, id: 'unavailable' as PlanId, name: 'Unavailable', unavailable: true },
+      base,
+    ]
+    const view = render(<TrialModal {...f.props} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(f.props.loadPlans).not.toHaveBeenCalled()
+    f.product.profile = profile
+    f.state.quoting = true
+    view.rerender(<TrialModal {...f.props} />)
+    expect(f.props.loadPlans).toHaveBeenCalledOnce()
+    expect(f.props.quoteTrial).not.toHaveBeenCalled()
+    expect(screen.getByText(pt.trialQuoting)).toBeTruthy()
+    expect(screen.queryByText(/Annual only|No price|Zero price|Local currency|No currency|Unavailable/)).toBeNull()
+    f.state.quoting = false
+    view.rerender(<TrialModal {...f.props} />)
+    expect(f.props.quoteTrial).toHaveBeenCalledExactlyOnceWith(base.id)
+    fireEvent.click(screen.getByRole('button', { name: /Max/ }))
+    expect(f.props.quoteTrial).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: pt.close }))
+    expect(f.props.closeTrial).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['quote', pt.trialQuoteFailed, true],
+    ['payment', pt.trialPaymentFailed, true],
+    ['navigation', pt.trialNavigationFailed, false],
+    ['unconfirmed', pt.trialPaymentUnconfirmed, false],
+  ] as const)('recovers from %s without submitting any payment from the alert', (error, label, requote) => {
+    const f = fixture()
+    f.state.offer = null
+    f.state.error = error
+    render(<TrialModal {...f.props} />)
+    const alert = within(screen.getByRole('alert'))
+    expect(alert.getByText(label)).toBeTruthy()
+    expect(f.props.quoteTrial).not.toHaveBeenCalled()
+    fireEvent.click(alert.getByRole('button', { name: pt.retry }))
+    expect(f.props.quoteTrial).toHaveBeenCalledTimes(requote ? 1 : 0)
+    expect(f.props.refreshTrial).toHaveBeenCalledTimes(requote ? 0 : 1)
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
+  })
+
+  it('can refresh the catalog and recover the old attempt while no offer is available', () => {
+    const f = fixture()
+    f.product.plans = null
+    f.state.offer = null
+    f.state.error = 'quote'
+    f.state.stale = true
+    render(<TrialModal {...f.props} />)
+    fireEvent.click(within(screen.getByText(pt.trialCatalogUnavailable).closest('[role="status"]')!).getByRole('button', { name: pt.retry }))
+    expect(f.props.loadPlans).toHaveBeenCalledTimes(2)
+    fireEvent.click(within(screen.getByText(pt.trialStale).closest('[role="status"]')!).getByRole('button', { name: pt.retry }))
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: pt.retry }))
+    expect(f.props.refreshTrial).toHaveBeenCalledTimes(2)
+    expect(f.props.quoteTrial).not.toHaveBeenCalled()
+  })
+
+  it('keeps authorization disabled while an offer is stale, expired, re-quoting or awaiting confirmation', () => {
+    const f = fixture()
+    const offer = f.state.offer!
+    f.state.offer = { ...offer, card: null, interval: 'year', pixAvailable: false, expiresAt: '2025-01-01T00:00:00Z' }
+    const view = render(<TrialModal {...f.props} />)
+    const action = (name: RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
+    expect(action(/Continuar com cartão/).disabled).toBe(true)
+    expect(screen.getByText(pt.trialPixUnavailable)).toBeTruthy()
+    f.state.offer = offer
+    for (const pending of [{ stale: true }, { quoting: true }, { error: 'unconfirmed' }] as const) {
+      Object.assign(f.state, { stale: false, quoting: false, error: null }, pending)
+      view.rerender(<TrialModal {...f.props} />)
+      expect(action(/Confirmar e pagar/).disabled).toBe(true)
+      fireEvent.click(action(/Confirmar e pagar/))
+    }
+    f.state.error = null
+    f.state.paying = true
+    view.rerender(<TrialModal {...f.props} />)
+    expect(action(new RegExp(pt.trialProcessing)).disabled).toBe(true)
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
+  })
+
+  it('allows a card quote after Pix and preserves a card setup without a usable reopen link', () => {
+    const f = fixture()
+    f.state.offer = { ...f.state.offer!, paymentMethod: 'pix', pixAvailable: false, card: null }
+    const view = render(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUseCard }))
+    expect(f.props.quoteTrial).toHaveBeenCalledExactlyOnceWith('pro', 'card')
+    f.state.offer = null
+    f.state.payment = { status: 'setup_required', attemptId: null, url: null }
+    view.rerender(<TrialModal {...f.props} />)
+    expect(screen.getByText(pt.trialSetupPending)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: pt.trialReopenPayment })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialCheckPayment }))
+    expect(f.props.refreshTrial).toHaveBeenCalledOnce()
+    f.state.payment = { status: 'pending', attemptId: 'original' as TrialAttemptId, url: null }
+    view.rerender(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialReopenPayment }))
+    expect(f.props.reopenTrial).toHaveBeenCalledOnce()
+    f.state.payment.status = 'completed'
+    view.rerender(<TrialModal {...f.props} />)
+    expect(screen.queryByRole('button', { name: pt.trialReopenPayment })).toBeNull()
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
   })
 })

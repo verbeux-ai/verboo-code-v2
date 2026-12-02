@@ -25,7 +25,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-llm'
+import { ACCOUNT_QUOTA_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -93,19 +93,8 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     }
   }
 
-  /** One in-flight sweep per account, so a second trigger joins the first. */
-  private sweeping: Promise<SweepResult> | undefined
-  private sweepingFor: string | undefined
+  private sweeping: { readonly account: string; readonly result: Promise<SweepResult> } | undefined
 
-  /**
-   * Probe every catalog model once, cheapest first, and remember the verdicts.
-   *
-   * Discovery spends one small request per model, so it starts with the cheapest
-   * and stops the moment the provider reports a limit: spending the rest of a
-   * nearly-spent window to learn what the next window would say is a poor trade.
-   * @param account - identifier the verdicts are scoped by.
-   * @returns what the sweep concluded.
-   */
   /**
    * Discover which models this account may use, cheapest first.
    *
@@ -117,13 +106,12 @@ export class OpenAiAccountRoute extends TypertRemoteService {
   async discoverModels(): Promise<SweepResult> {
     const account = await this.accountIdentifier()
     if (account === undefined) return { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }
-    if (this.sweeping !== undefined && this.sweepingFor === account) return this.sweeping
-    this.sweepingFor = account
-    this.sweeping = this.sweep(account).finally(() => {
-      this.sweeping = undefined
-      this.sweepingFor = undefined
+    if (this.sweeping?.account === account) return this.sweeping.result
+    const result = this.sweep(account).finally(() => {
+      if (this.sweeping?.result === result) this.sweeping = undefined
     })
-    return this.sweeping
+    this.sweeping = { account, result }
+    return result
   }
 
   private async sweep(account: string): Promise<SweepResult> {
@@ -140,6 +128,9 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     let stoppedAtLimit = false
     for (const [index, model] of ordered.entries()) {
       const verdict = await this.probe(model)
+      if (await this.accountIdentifier() !== account) {
+        return { supported: [], unsupported: [], skipped: ordered.slice(), stoppedAtLimit: false }
+      }
       if (verdict === 'supported') supported.push(model)
       else if (verdict === 'unsupported') unsupported.push(model)
       else if (verdict === 'limit') { stoppedAtLimit = true; skipped.push(...ordered.slice(index)); break }
@@ -161,6 +152,7 @@ export class OpenAiAccountRoute extends TypertRemoteService {
   private async probe(model: string): Promise<'supported' | 'unsupported' | 'limit' | 'unknown'> {
     let failure: string | undefined
     let code: string | undefined
+    let completed = false
     try {
       for await (const chunk of this.ctx.llm.stream({
         provider: PROVIDER,
@@ -169,7 +161,9 @@ export class OpenAiAccountRoute extends TypertRemoteService {
         maxTokens: 1,
         signal: AbortSignal.timeout(this.probeTimeoutMs),
       })) {
-        if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
+        if (chunk.type !== 'finish') continue
+        completed = chunk.reason.kind === 'stop' || chunk.reason.kind === 'max-tokens'
+        if (chunk.reason.kind === 'error') {
           failure = chunk.reason.failure.message
           code = chunk.reason.failure.code
         }
@@ -178,13 +172,13 @@ export class OpenAiAccountRoute extends TypertRemoteService {
       failure = error instanceof Error ? error.message : String(error)
       code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined
     }
-    if (failure === undefined) return 'supported'
+    if (failure === undefined) return completed ? 'supported' : 'unknown'
     // This route translates the provider's refusal before the probe sees it, so
     // the message no longer carries the provider's wording. The code does.
     if (code === 'UNSUPPORTED_MODEL' || isUnsupportedModel(failure)) return 'unsupported'
     // A limit is the one failure that must stop the sweep rather than continue
     // through models that would each be refused the same way.
-    if (classifyLimit({ message: failure }) !== undefined) return 'limit'
+    if (code === QUOTA_EXCEEDED_CODE || code === ACCOUNT_QUOTA_EXCEEDED_CODE || classifyLimit({ message: failure }) !== undefined) return 'limit'
     return 'unknown'
   }
 

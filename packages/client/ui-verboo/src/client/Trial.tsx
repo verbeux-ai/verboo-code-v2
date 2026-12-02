@@ -111,8 +111,7 @@ export function TrialModal(props: TrialProps) {
       currencyDisplay: 'code',
     }).format(amount / 100)
   const ended = state.notices.some(notice => notice.state === 'ended')
-  const pending =
-    state.payment !== null && state.payment.status !== 'completed'
+  const pending = state.payment?.status === 'completed' ? null : state.payment
   useEffect(() => {
     if (!visible) return
     props.loadPlans()
@@ -143,7 +142,7 @@ export function TrialModal(props: TrialProps) {
       open={visible}
       onClose={props.closeTrial}
       title={props.t('trialHeadline')}
-      className={css.modal ?? ''}
+      className={css.modal as string}
       backdropBlur={false}
     >
       <Button
@@ -183,7 +182,7 @@ export function TrialModal(props: TrialProps) {
             className={css.plan}
             data-featured={plan.id === recommended?.id || undefined}
             data-selected={plan.id === offer?.planId || undefined}
-            disabled={state.paying || pending}
+            disabled={state.paying || pending !== null}
             onClick={() => {
               props.quoteTrial(plan.id)
             }}
@@ -199,7 +198,7 @@ export function TrialModal(props: TrialProps) {
               {money(plan.priceCents, plan.currency)}
               <small>
                 {' '}
-                {props.t(plan.interval === 'year' ? 'yearly' : 'monthly')}
+                {props.t('monthly')}
               </small>
             </div>
             <p>{plan.description}</p>
@@ -303,18 +302,18 @@ export function TrialModal(props: TrialProps) {
             )}
           </>
         )}
-        {pending && (
+        {pending !== null && (
           <div className={css.pending} role="status">
             <Glyph name="clock-3" size={20} />
             <p>
               {props.t(
-                state.payment?.status === 'setup_required'
+                pending.status === 'setup_required'
                   ? 'trialSetupPending'
                   : 'trialPaymentPending',
               )}
             </p>
             <div className={css.actions}>
-              {(state.payment?.url || state.payment?.attemptId) && (
+              {(pending.url || pending.attemptId) && (
                 <Button
                   variant="outline"
                   className={css.secondary}
