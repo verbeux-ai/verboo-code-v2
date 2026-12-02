@@ -636,6 +636,28 @@ it('reports accepted model and effort choices and ignores failed selections', as
   } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
 })
 
+it('distinguishes inherited effort from an explicit choice of that same default', async () => {
+  const b = await bench('en')
+  const scope = b.mint('analytics', true)
+  try {
+    const directory = b.ctx.modelDirectories.directoryFor(sid('analytics'))
+    await directory.load()
+    const initial = directory.store.getSnapshot().current
+    expect(initial).not.toBeNull()
+    expect(directory.productMessageModel()).toMatchObject({ origin: 'inherited' })
+    const face = b.seat().inject!(sid('analytics'))
+    await face.select(initial!, 'model_selected')
+    expect(directory.productMessageModel()).toMatchObject({ origin: 'model_selected' })
+    await face.select(initial!, 'effort_selected')
+    expect(directory.productMessageModel()).toMatchObject({ origin: 'effort_selected' })
+    await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }, 'model_selected')
+    expect(directory.productMessageModel()).toMatchObject({ name: 'deepseek-v4-pro', origin: 'model_selected' })
+    b.rejectSelection()
+    await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    expect(directory.productMessageModel()).toMatchObject({ name: 'deepseek-v4-pro', origin: 'model_selected' })
+  } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
+})
+
 it('keeps selection working when an observer fails and respects replacement cleanup', async () => {
   const b = await bench('en')
   const scope = b.mint('analytics')

@@ -220,7 +220,7 @@ export class UiConversation extends Service {
   private controlObserver: { token: symbol; notify: (control: ProductControlInteraction) => void } | undefined
   private messageObserver: {
     token: symbol
-    begin: (feature: ProductMessageInteraction, model: ProductMessageModel | undefined) => (() => void) | undefined
+    begin: (feature: ProductMessageInteraction, model: ProductMessageModel | undefined, sessionId: SessionId) => (() => void) | undefined
   } | undefined
   private actionObserver: { token: symbol; begin: (action: ProductAction) => ((outcome: 'completed' | 'failed' | 'cancelled') => void) | undefined } | undefined
 
@@ -253,11 +253,11 @@ export class UiConversation extends Service {
 
   /**
    * Capture permission when a message attempt starts, before command adjudication.
-   * @param begin - observer receiving only the fixed interaction category.
+   * @param begin - observer receiving the fixed interaction and local Session handle to resolve model selection.
    * @returns cleanup for this registration.
    */
   observeMessageSubmissions(
-    begin: (feature: ProductMessageInteraction, model: ProductMessageModel | undefined) => (() => void) | undefined,
+    begin: (feature: ProductMessageInteraction, model: ProductMessageModel | undefined, sessionId: SessionId) => (() => void) | undefined,
   ): () => void {
     const token = Symbol('message-observer')
     this.messageObserver = { token, begin }
@@ -265,7 +265,7 @@ export class UiConversation extends Service {
   }
 
   /**
-   * Capture one local message attempt without passing its Session or content.
+   * Capture one local message attempt without passing message content.
    * @param sessionId - Session used locally to exclude subagents.
    * @param source - user input gesture.
    * @param mode - intended delivery while running.
@@ -281,7 +281,7 @@ export class UiConversation extends Service {
         : mode === 'queue'
           ? source === 'enter' ? 'message_queue_enter' : 'message_queue_button'
           : source === 'enter' ? 'message_steer_enter' : 'message_steer_button'
-      return this.messageObserver?.begin(feature, model)
+      return this.messageObserver?.begin(feature, model, sessionId)
     } catch (_error) { return undefined }
   }
 

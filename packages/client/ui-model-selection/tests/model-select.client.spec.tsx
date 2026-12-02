@@ -131,7 +131,7 @@ describe('ModelSelect label slot', () => {
     expect(document.activeElement).toBe(external)
     fireEvent.keyDown(external, { key: 'Tab' })
     await waitFor(() => { expect(screen.getByTestId('trigger-external')).toBeTruthy() })
-    expect(select).toHaveBeenCalledWith({ provider: 'external', model: 'same-model' })
+    expect(select).toHaveBeenCalledWith({ provider: 'external', model: 'same-model' }, 'model_selected')
     await waitFor(() => { expect(document.activeElement).toBe(trigger) })
     await act(async () => { await plugin.dispose() })
     expect(runtime.slots.entries('conversation.input.model.label')).toHaveLength(0)
@@ -244,7 +244,7 @@ describe('ModelSelect reasoning effort', () => {
         provider: 'deepseek-official',
         model: 'deepseek-v4-flash',
         reasoningEffort: 'max',
-      })
+      }, 'effort_selected')
       expect(trigger.getAttribute('aria-label')).toBe('选择模型，当前 DeepSeek-V4-Flash，推理等级 最高')
     })
     // The rail stays on screen, and the explanation follows the chosen level in
@@ -268,12 +268,13 @@ describe('ModelSelect reasoning effort', () => {
       }],
       current: { provider: 'provider', model: 'model' },
     }))
+    const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
     render(<ModelSelect renderSlot={renderLabel}
       locked={false}
       available
       directory={directory}
       load={vi.fn()} resolveText={resolveText}
-      select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
+      select={select}
       t={t}
     />)
 
@@ -285,6 +286,8 @@ describe('ModelSelect reasoning effort', () => {
     const slider = screen.getByRole('slider', { name: '推理等级' })
     expect(slider).toHaveProperty('max', '1')
     expect(slider.getAttribute('aria-valuetext')).toBe('Default')
+    fireEvent.pointerUp(slider)
+    expect(select).toHaveBeenCalledWith({ provider: 'provider', model: 'model' }, 'effort_selected')
     fireEvent.change(slider, { target: { value: '1' } })
     expect(slider.getAttribute('aria-valuetext')).toBe('Standard')
   })
@@ -465,7 +468,7 @@ describe('ModelSelect reasoning effort', () => {
     fireEvent.pointerUp(slider)
     expect(select).toHaveBeenCalledWith({
       provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'max',
-    })
+    }, 'effort_selected')
     // A continuous control cannot dismiss itself after every step.
     expect(screen.getByRole('menu')).toBeTruthy()
     expect(screen.getByRole('slider', { name: '推理等级' })).toBeTruthy()
@@ -883,7 +886,7 @@ describe('ModelSelect catalog size', () => {
     expect(document.activeElement).toBe(rows[2])
     expect(select).not.toHaveBeenCalled()
     expect(fireEvent.keyDown(rows[2]!, { key: 'Tab' })).toBe(false)
-    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'model-3' })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'model-3' }, 'model_selected')
     await waitFor(() => { expect(document.activeElement).toBe(trigger) })
     expect(screen.queryByRole('group', { name: '模型与推理等级' })).toBeNull()
     expect(trigger.hasAttribute('data-selection-focus')).toBe(true)
@@ -900,7 +903,7 @@ describe('ModelSelect catalog size', () => {
     expect(document.activeElement).toBe(row)
     expect(row.hasAttribute('data-highlighted')).toBe(true)
     expect(fireEvent.keyDown(row, { key: 'Tab' })).toBe(false)
-    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'model-3' })
+    expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'model-3' }, 'model_selected')
     await waitFor(() => { expect(screen.queryByRole('group', { name: '模型与推理等级' })).toBeNull() })
   })
 
@@ -953,7 +956,7 @@ describe('ModelSelect search', () => {
   })
 
   it.each(['Enter', 'Tab'])('returns focus silently after %s accepts the current model, without suppressing later focus', async (key) => {
-    const select = vi.fn()
+    const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
     render(<>
       <button type="button">Outside</button>
       <ModelSelect renderSlot={renderLabel} locked={false} available directory={createSnapshotStore(state({ groups: modelGroups(5) }))}
@@ -965,7 +968,7 @@ describe('ModelSelect search', () => {
     fireEvent.keyDown(screen.getByRole('searchbox'), { key })
     await waitFor(() => { expect(document.activeElement).toBe(trigger) })
     expect(trigger.hasAttribute('data-selection-focus')).toBe(true)
-    expect(select).not.toHaveBeenCalled()
+    expect(select).toHaveBeenCalledWith(expect.any(Object), 'model_selected')
     act(() => { screen.getByRole('button', { name: 'Outside' }).focus() })
     expect(trigger.hasAttribute('data-selection-focus')).toBe(false)
     act(() => { trigger.focus() })
@@ -1023,7 +1026,7 @@ describe('ModelSelect search', () => {
     expect(search.getAttribute('aria-activedescendant')).toBe(restored[4]!.id)
     expect(document.activeElement).toBe(search)
     fireEvent.keyDown(search, { key })
-    expect(select).toHaveBeenCalledWith({ provider: 'other', model: 'gamma' })
+    expect(select).toHaveBeenCalledWith({ provider: 'other', model: 'gamma' }, 'model_selected')
     await waitFor(() => { expect(screen.queryByRole('group', { name: '模型与推理等级' })).toBeNull() })
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     await waitFor(() => { expect(document.activeElement).toBe(trigger) })
@@ -1077,7 +1080,7 @@ describe('ModelSelect search', () => {
     expect(reopened.getAttribute('aria-activedescendant')).toBe(row.id)
     fireEvent.keyDown(reopened, { key: 'Tab' })
     await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
-    expect(select).toHaveBeenCalledWith({ provider: 'other', model: 'gemini' })
+    expect(select).toHaveBeenCalledWith({ provider: 'other', model: 'gemini' }, 'model_selected')
   })
 })
 

@@ -28,6 +28,7 @@ export const eventSchema = z.object({
   feature: z.enum(['conversation', 'model_switch', 'tool', 'browser', 'mcp', 'plan', 'goal', 'checkout', 'pane_split_right', 'pane_split_down', 'stop_button', 'project_add',
     'message_enter', 'message_button', 'message_queue_enter', 'message_queue_button', 'message_steer_enter', 'message_steer_button',
     'preference_busy_queue', 'preference_busy_steer', 'model_choice', 'queue_steer_button',
+    'queue_item_sent_automatically', 'queue_item_sent_now', 'queue_item_removed',
     'preference_coding_tools_on', 'preference_coding_tools_off',
     'preference_preset_cordis', 'preference_preset_ptc', 'preference_preset_minimal', 'preference_preset_standard', 'preference_preset_other',
     'preference_theme_light', 'preference_theme_dark', 'preference_theme_system', 'preference_minimalist_on', 'preference_minimalist_off',
@@ -48,10 +49,12 @@ export const eventSchema = z.object({
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
   errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout']).optional(),
+  httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
   modelEffort: z.enum(['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'other']).optional(),
+  modelChoiceOrigin: z.enum(['inherited', 'model_selected', 'effort_selected']).optional(),
 }).strict()
 
 const identitySchema = z.object({

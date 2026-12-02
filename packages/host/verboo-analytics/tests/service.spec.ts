@@ -77,6 +77,9 @@ it('requires consent and sends only a completed root response through the real s
         ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
           ? { desktopTurnErrorReasonSupported: true }
           : {}),
+        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
+          ? { desktopDetailedUsageSupported: true }
+          : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -228,11 +231,11 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_response_error', errorCategory: 'unknown' }))
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
-  const observeFailure = async (turn: number, code: string, message: string) => {
+  const observeFailure = async (turn: number, code: string, message: string, status?: number) => {
     session.append('turn/start', { turn })
     session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
-    session.append('turn/end', { turn, reason: { kind: 'error', error: { code, message } } })
+    session.append('turn/end', { turn, reason: { kind: 'error', error: { code, message, ...(status === undefined ? {} : { status }) } } })
     const eventId = responseOperationId(`response-error:${session.id}`, turn)
     await vi.waitFor(() => {
       expect(events.some(item => item.eventId === eventId), `missing error telemetry for turn ${turn}`).toBe(true)
@@ -253,12 +256,32 @@ it('requires consent and sends only a completed root response through the real s
   const unknown = await observeFailure(9, 'PI_AI_ERROR', 'SECRET error that mentions stream interrupted')
   expect(unknown).toMatchObject({ errorCategory: 'unknown' })
   expect(unknown).not.toHaveProperty('errorReason')
+  const httpFailure = await observeFailure(10, 'UNKNOWN', 'SECRET HTTP BODY', 503)
+  expect(httpFailure).toMatchObject({ errorCategory: 'service', httpStatus: 503 })
+  expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
+  const queued = () => createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET QUEUE' }], source: { kind: 'user' } })
+  const [automatic, steered, removed] = [queued(), queued(), queued()]
+  session.append('turn/start', { turn: 11 })
+  session.append('step/start', { turn: 11, step: 1 })
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [automatic, steered, removed] })
+  const queueAgent = { session, inbox: { nextTurn: [], nextStep: [steered] } } as never
+  ctx.emit('agent/inbox/discarded', { agent: queueAgent, message: steered })
+  session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [steered] })
+  ctx.emit('agent/inbox/claimed', { agent: queueAgent, message: steered, turn: 11 })
+  ctx.emit('agent/inbox/discarded', { agent: queueAgent, message: removed })
+  ctx.emit('agent/inbox/claimed', { agent: queueAgent, message: automatic, turn: 12 })
+  ctx.emit('agent/inbox/claimed', { agent: queueAgent, message: automatic, turn: 12 })
+  session.append('turn/end', { turn: 11, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await vi.waitFor(() => {
+    const outcomes = events.filter(event => String(event.feature).startsWith('queue_item_')).map(event => event.feature).sort()
+    expect(outcomes).toEqual(['queue_item_removed', 'queue_item_sent_automatically', 'queue_item_sent_now'])
+  }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
-    { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high' })
+    { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })
   await vi.waitFor(() => {
-    expect(events).toContainEqual(expect.objectContaining({ feature: 'message_enter', modelProvider: 'verboo', modelName: 'max/qwen3.6-27b', modelEffort: 'high' }))
+    expect(events).toContainEqual(expect.objectContaining({ feature: 'message_enter', modelProvider: 'verboo', modelName: 'max/qwen3.6-27b', modelEffort: 'high', modelChoiceOrigin: 'effort_selected' }))
   }, { timeout: 3000 })
   await ctx.verbooAnalytics.feature('preference_coding_tools_on', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
   await ctx.verbooAnalytics.feature('preference_preset_other', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
@@ -409,7 +432,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(second.installationSecret).toBe([...installationSecrets][0])
   expect(first.identity.anonymousLink).toBeNull()
   expect(second.identity.anonymousLink).toBeNull()
-}, 25_000)
+}, 45_000)
 
 it('retries the same queued observation after a Host restart', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-restart-'))
