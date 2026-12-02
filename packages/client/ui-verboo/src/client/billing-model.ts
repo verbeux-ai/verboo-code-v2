@@ -386,6 +386,7 @@ export class BillingModel {
    * @returns after the native dialog closes or the hosted page is opened.
    */
   async updateCard(subscription: BillingSubscriptionId, labels?: CardSetupLabels): Promise<void> {
+    const generation = this.generation
     const openCardSetup = this.api.openCardSetup
     const embedded = openCardSetup !== undefined && labels !== undefined
     await this.perform(async (owns) => {
@@ -420,7 +421,7 @@ export class BillingModel {
         if (this.cardSetup === controller) this.cardSetup = undefined
       }
     })
-    if (embedded) await this.refresh()
+    if (embedded && this.generation === generation) await this.refresh()
   }
 
   /**
@@ -507,7 +508,7 @@ export class BillingModel {
     } catch (_error) {
       if (owns() && (state.purchase !== null || state.change !== null)) this.patch({ notice: 'billingUnavailable' })
     } finally {
-      if (this.read === read) this.read = undefined
+      this.read = undefined
     }
   }
 }
