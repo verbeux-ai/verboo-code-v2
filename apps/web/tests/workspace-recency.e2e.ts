@@ -8,7 +8,7 @@ import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot } from './support.ts'
+import { usePageSocketForObservation, newEnglishPage, saveFailureShot } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/workspace-recency', import.meta.url))
 const SEED = fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl', import.meta.url))
@@ -40,6 +40,7 @@ describe('web e2e: workspace recency', () => {
     }
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
+    await usePageSocketForObservation(page)
     await page.routeWebSocket('**/api/remote.mux', (route) => {
       socket = route
       const server = route.connectToServer()

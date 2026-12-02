@@ -89,6 +89,42 @@ interface Dictionary {
   templates: Readonly<Record<string, string>>
 }
 
+interface ModuleBindings {
+  locals: Map<string, ts.Expression>
+  imports: Map<string, { file: string; exported: string }>
+}
+
+const cachedBindings = new Map<string, ModuleBindings>()
+
+function bindingsOf(file: string, source?: ts.SourceFile): ModuleBindings {
+  const cached = cachedBindings.get(file)
+  if (cached !== undefined) return cached
+  const module = source ?? ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext, true)
+  const locals = new Map<string, ts.Expression>()
+  const imports = new Map<string, { file: string; exported: string }>()
+  for (const statement of module.statements) {
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.initializer !== undefined) {
+          locals.set(declaration.name.text, declaration.initializer)
+        }
+      }
+    } else if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)
+      && statement.moduleSpecifier.text.startsWith('.') && statement.importClause?.namedBindings !== undefined
+      && ts.isNamedImports(statement.importClause.namedBindings)) {
+      for (const element of statement.importClause.namedBindings.elements) {
+        imports.set(element.name.text, {
+          file: resolve(dirname(file), statement.moduleSpecifier.text),
+          exported: element.propertyName?.text ?? element.name.text,
+        })
+      }
+    }
+  }
+  const bindings = { locals, imports }
+  cachedBindings.set(file, bindings)
+  return bindings
+}
+
 /**
  * Keys of every top-level `export const <name> = { ... }` object literal whose
  * name identifies a locale dictionary, plus inline `register(ns, locale, {...})`
@@ -112,14 +148,15 @@ function dictionariesIn(file: string): Dictionary[] {
   // `register(NS, 'zh'|'en', dict)` whose third argument is an identifier —
   // e.g. a local dictionary variable rather than an inline literal — resolves
   // through here so the gate still verifies its symmetry.
-  const moduleConsts = new Map<string, ts.Expression>()
-  for (const statement of source.statements) {
-    if (!ts.isVariableStatement(statement)) continue
-    for (const decl of statement.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.initializer !== undefined) {
-        moduleConsts.set(decl.name.text, decl.initializer)
-      }
+  const moduleConsts = bindingsOf(file, source).locals
+
+  const record = (name: string, literal: ts.ObjectLiteralExpression): void => {
+    const entries = entriesOf(literal, file, new Set())
+    const templates: Record<string, string> = {}
+    for (const [key, value] of entries) {
+      if (value !== undefined) templates[key] = value
     }
+    found.push({ file: rel, name, keys: [...entries.keys()].sort(), templates })
   }
 
   for (const statement of source.statements) {
@@ -130,7 +167,7 @@ function dictionariesIn(file: string): Dictionary[] {
       const literal = unwrap(decl.initializer)
       if (literal === undefined || !ts.isObjectLiteralExpression(literal)) continue
       if (localeOf(decl.name.text) === undefined) continue
-      found.push({ file: rel, name: decl.name.text, keys: keysOf(literal), templates: templatesOf(literal) })
+      record(decl.name.text, literal)
     }
   }
 
@@ -176,7 +213,7 @@ function dictionariesIn(file: string): Dictionary[] {
         // The namespace expression's source text identifies the pair, so the
         // zh and en calls for one namespace meet and calls for different
         // namespaces stay apart.
-        found.push({ file: rel, name: `${tag.text}@register:${ns.getText(source)}`, keys: keysOf(dictionary), templates: templatesOf(dictionary) })
+        record(`${tag.text}@register:${ns.getText(source)}`, dictionary)
       }
     }
     if (ts.isArrayLiteralExpression(node) && node.elements.length >= 2) {
@@ -188,7 +225,7 @@ function dictionariesIn(file: string): Dictionary[] {
         if (tag === undefined || !ts.isStringLiteral(tag)) continue
         if (literal === undefined || !ts.isObjectLiteralExpression(literal)) continue
         if (!SHIPPED_LOCALE_IDS.some(id => id === tag.text)) continue
-        found.push({ file: rel, name: `${tag.text}@inline:${site}`, keys: keysOf(literal), templates: templatesOf(literal) })
+        record(`${tag.text}@inline:${site}`, literal)
       }
     }
     ts.forEachChild(node, visit)
@@ -197,26 +234,40 @@ function dictionariesIn(file: string): Dictionary[] {
   return found
 }
 
-/** Literal templates; shared spread dictionaries are checked at their own declaration. */
-function templatesOf(literal: ts.ObjectLiteralExpression): Readonly<Record<string, string>> {
-  const templates: Record<string, string> = {}
+/** Resolve module-local composition in property order, including placeholder text from spreads. */
+function entriesOf(
+  literal: ts.ObjectLiteralExpression,
+  file: string,
+  ancestry: ReadonlySet<ts.ObjectLiteralExpression>,
+): Map<string, string | undefined> {
+  if (ancestry.has(literal)) throw new Error(`cyclic locale dictionary spread in ${relative(file)}`)
+  const parents = new Set([...ancestry, literal])
+  const entries = new Map<string, string | undefined>()
   for (const property of literal.properties) {
-    if (!ts.isPropertyAssignment(property) || !ts.isStringLiteralLike(property.initializer)) continue
-    if (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) {
-      templates[property.name.text] = property.initializer.text
+    if (ts.isSpreadAssignment(property)) {
+      const expression = unwrap(property.expression)
+      let spread = expression
+      let spreadFile = file
+      if (expression !== undefined && ts.isIdentifier(expression)) {
+        const bindings = bindingsOf(file)
+        const imported = bindings.imports.get(expression.text)
+        if (imported !== undefined) {
+          spreadFile = imported.file
+          spread = unwrap(bindingsOf(spreadFile).locals.get(imported.exported))
+        } else {
+          spread = unwrap(bindings.locals.get(expression.text))
+        }
+      }
+      if (spread === undefined || !ts.isObjectLiteralExpression(spread)) {
+        throw new Error(`cannot verify locale dictionary spread ${property.getText()} in ${relative(file)}`)
+      }
+      for (const [key, value] of entriesOf(spread, spreadFile, parents)) entries.set(key, value)
+    } else if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+      const value = unwrap(property.initializer)
+      entries.set(property.name.text, value !== undefined && ts.isStringLiteralLike(value) ? value.text : undefined)
     }
   }
-  return templates
-}
-
-/** Declared property names of an object literal, sorted. */
-function keysOf(literal: ts.ObjectLiteralExpression): string[] {
-  const keys: string[] = []
-  for (const prop of literal.properties) {
-    if (!ts.isPropertyAssignment(prop)) continue
-    if (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) keys.push(prop.name.text)
-  }
-  return keys.sort()
+  return entries
 }
 
 /** Look through `satisfies`/`as`/parenthesized wrappers to the literal. */

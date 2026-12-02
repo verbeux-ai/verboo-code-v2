@@ -29,7 +29,7 @@ import {
   launchWebScaffold, parseSeedFixture, realizeSeedFixture, recordFixture, renderSeedFixture, seedSession, watchConsole,
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, newEnglishPage, pinBrowserClock, pinHostClock, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
+import { usePageSocketForObservation, expandOwningTurnProcess, newEnglishPage, pinBrowserClock, pinHostClock, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -275,6 +275,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
     if (MODE !== 'record') {
       // A one-message tail makes this short recording exercise the real Load earlier path.
       let pagedOpening = false
+      await usePageSocketForObservation(page)
       await page.routeWebSocket('**/api/remote.mux', (socket) => {
         const server = socket.connectToServer()
         socket.onMessage((message) => {
@@ -845,7 +846,8 @@ describe('web e2e: seeded history renders through cold resume', () => {
     await page.reload({ waitUntil: 'load' })
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
     const terminal = page.locator('[data-sidebar-terminal]')
-    await expect.poll(() => terminal.getByRole('alert').innerText()).toContain('no longer exists')
+    await expect.poll(() => terminal.getByRole('alert').innerText())
+      .toBe('The previous terminal was closed. Open a new terminal.')
     expect(terminals()).toEqual([])
     const expected = fileURLToPath(new URL('./expected/sidebar-terminal/unavailable.expected.md', import.meta.url))
     await compareOrRefreshGolden(expected, await terminal.ariaSnapshot(), MODE)

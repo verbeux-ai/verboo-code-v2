@@ -155,10 +155,8 @@ describe('CI workflow', () => {
 
   it('selects artifact builds only for PR release and API rehearsals', () => {
     const official = "${{ github.event_name == 'pull_request' && 'pnpm run build:artifacts --profile official' || 'pnpm run build:official' }}"
-    const vendor = "${{ github.event_name == 'pull_request' && 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries' || 'pnpm run build:lib:host' }}"
     for (const [file, jobName, expected] of [
       ['release.yml', 'pack', official],
-      ['release-vendor.yml', 'pack', vendor],
       ['e2e.yml', 'e2e', official],
     ] as const) {
       const job = workflowJob(loadWorkflow('.github/workflows/' + file), jobName)
@@ -169,13 +167,23 @@ describe('CI workflow', () => {
       for (const event of ['pull_request', 'push', 'workflow_dispatch']) {
         const expression = expected.slice('${{ '.length, -' }}'.length)
         const selected: unknown = runInNewContext(expression, { github: { event_name: event } }, { timeout: 1000 })
-        expect(selected).toBe(event === 'pull_request'
-          ? file === 'release-vendor.yml'
-            ? 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries'
-            : 'pnpm run build:artifacts --profile official'
-          : file === 'release-vendor.yml' ? 'pnpm run build:lib:host' : 'pnpm run build:official')
+        expect(selected).toBe(event === 'pull_request' ? 'pnpm run build:artifacts --profile official' : 'pnpm run build:official')
       }
     }
+  })
+
+  it('builds package entries before vendor rehearsal and sandbox integration', () => {
+    const compile = 'pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries'
+    const vendor = workflowJob(loadWorkflow('.github/workflows/release-vendor.yml'), 'pack')
+    expect(vendor.steps).toContainEqual({ name: 'Build', run: compile })
+    const sandbox = workflowJob(loadWorkflow('.github/workflows/sandbox.yml'), 'sandbox-e2e')
+    if (!Array.isArray(sandbox.steps)) throw new TypeError('Sandbox integration must define steps')
+    const steps = sandbox.steps.filter(isRecord)
+    const build = steps.findIndex(step => step.run === compile)
+    const verify = steps.findIndex(step => typeof step.run === 'string' && step.run.includes('sandbox-local/tests/'))
+    expect(build).toBeGreaterThan(-1)
+    expect(verify).toBeGreaterThan(build)
+    expect(steps[verify]?.run).toContain('exit "$status"')
   })
 
   it('selects PR artifact compilation inside the Python executable builder', () => {
@@ -510,10 +518,23 @@ describe('CI workflow', () => {
     expect(report?.run).toContain('::warning::')
     expect(report?.run).toContain('Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append')
 
-    // serial-windows: master-only standby, self-hosted, non-blocking, lives in ci-master.
+    // The serial inventory runs after merge and honors the configured runner provider.
     expect(serialWindows.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/master'")
-    expect(serialWindows['runs-on']).toEqual(['self-hosted', 'dsh-win-ci', 'windows'])
-    expect(serialWindows.name).toBe('serial / windows (self-hosted standby)')
+    const serialLinux = workflowJob(masterWorkflow, 'serial-linux-selfhosted')
+    for (const [job, variable, hosted, standby] of [
+      [serialLinux, 'DSH_CI_FAILOVER_LINUX', 'blacksmith-8vcpu-ubuntu-2404', ['self-hosted', 'linux', 'x64', 'vm-backup']],
+      [serialWindows, 'DSH_CI_FAILOVER_WINDOWS', 'blacksmith-16vcpu-windows-2025', ['self-hosted', 'dsh-win-ci', 'windows']],
+    ] as const) {
+      const selector = job['runs-on']
+      expect(evaluateRunsOn(selector, { vars: { [variable]: 'blacksmith' }, fromJSON: JSON.parse })).toBe(hosted)
+      expect(evaluateRunsOn(selector, { vars: { [variable]: 'selfhosted' }, fromJSON: JSON.parse })).toEqual(standby)
+    }
+    expect(serialWindows.name).toBe('serial / windows')
+    expect(serialLinux.steps).toContainEqual({
+      name: 'Install browser dependencies on the hosted runner',
+      if: "vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'",
+      run: 'pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit',
+    })
     // Its store must share the ReFS workspace volume for clone; the install
     // must carry the same filesystem branch as the PR jobs.
     const serialSteps = serialWindows.steps as unknown[]
@@ -640,9 +661,10 @@ describe('CI workflow', () => {
       throw new TypeError('node-24-coverage must grant DSH_COVERAGE_TEST_TIMEOUT_MS')
     }
     const unitDarwin = workflowJob(loadWorkflow('.github/workflows/sandbox.yml'), 'unit-darwin')
+    expect(unitDarwin['runs-on']).toBe('macos-26')
     if (!Array.isArray(unitDarwin.steps)) throw new TypeError('unit-darwin job must define steps')
     const unit = unitDarwin.steps.filter(isRecord).find(step => step.name === 'Unit tests (darwin parity)')
-    // The whole unit inventory on a shared macos-latest runner pays the same
+    // The whole unit inventory on a shared macOS runner pays the same
     // scheduling delay the coverage lanes absorb; the ci-unit aggregate is the
     // `pnpm run test` path that consumes the variable, and the value is the
     // coverage lane's so the two budget classes cannot drift apart.
@@ -681,7 +703,7 @@ describe('CI workflow', () => {
     }
   })
 
-  it('runs required benchmarks on a four-vCPU Blacksmith runner and falls back to hosted Linux', () => {
+  it('runs required benchmarks on an eight-vCPU Blacksmith runner and falls back to hosted Linux', () => {
     const workflow = loadWorkflow('.github/workflows/ci.yml')
     const benchmark = workflowJob(workflow, 'node-24-bench')
     const aggregate = workflowJob(workflow, 'all-checks-passed')
@@ -689,7 +711,7 @@ describe('CI workflow', () => {
     // The shared self-hosted pool is not an idle runner, so only the
     // Blacksmith leg moves the benchmarks off hosted Linux.
     expect(evaluateRunsOn(benchmark['runs-on'], { vars: { DSH_CI_FAILOVER_LINUX: 'blacksmith' } }))
-      .toBe('blacksmith-4vcpu-ubuntu-2404')
+      .toBe('blacksmith-8vcpu-ubuntu-2404')
     for (const mode of ['', 'selfhosted', 'unexpected']) {
       expect(evaluateRunsOn(benchmark['runs-on'], { vars: { DSH_CI_FAILOVER_LINUX: mode } })).toBe('ubuntu-24.04')
     }
@@ -930,7 +952,7 @@ describe('CI workflow', () => {
       uses: './.github/workflows/build-exe-for-python-sdk.yml',
       with: { targets: 'node24-linux-x64,node24-win-x64', ci: true },
       secrets: {
-        DEEPSEEK_API_KEY_EXTERNAL: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}',
+        VERBOO_CODE_CI_API_KEY: '${{ secrets.VERBOO_CODE_CI_API_KEY }}',
       },
     })
     expect(aggregate.needs).toEqual(['python-sdk', 'python-runtime'])
@@ -1058,7 +1080,7 @@ describe('CI workflow', () => {
 })
 
 describe('Runtime and LLM e2e Blacksmith routing', () => {
-  it('routes DeepSeek e2e only through the Linux Blacksmith switch', () => {
+  it('routes Verboo Code e2e only through the Linux Blacksmith switch', () => {
     const job = workflowJob(loadWorkflow('.github/workflows/e2e.yml'), 'e2e')
     for (const mode of ['', 'selfhosted', 'unexpected', 'blacksmith']) {
       expect(evaluateRunsOn(job['runs-on'], { vars: { DSH_CI_FAILOVER_LINUX: mode, DSH_CI_FAILOVER_WINDOWS: 'blacksmith' } }))
@@ -1073,7 +1095,7 @@ describe('Runtime and LLM e2e Blacksmith routing', () => {
       ['node24-linux-x64', 'ubuntu-latest', 'DSH_CI_FAILOVER_LINUX', 'blacksmith-2vcpu-ubuntu-2404', 'ubuntu-latest'],
       ['node24-win-x64', 'windows-2025', 'DSH_CI_FAILOVER_WINDOWS', 'blacksmith-2vcpu-windows-2025', 'windows-2025'],
       ['node24-linux-arm64', 'ubuntu-24.04-arm', 'DSH_CI_FAILOVER_LINUX', 'ubuntu-24.04-arm', 'ubuntu-24.04-arm'],
-      ['node24-macos-arm64', 'macos-latest', 'DSH_CI_FAILOVER_LINUX', 'macos-latest', 'macos-15-xlarge'],
+      ['node24-macos-arm64', 'macos-26', 'DSH_CI_FAILOVER_LINUX', 'macos-26', 'macos-15-xlarge'],
       ['node24-macos-x64', 'macos-15-intel', 'DSH_CI_FAILOVER_LINUX', 'macos-15-intel', 'macos-15-large'],
     ] as const) {
       for (const ci of [false, true]) {
@@ -1114,11 +1136,11 @@ describe('bubblewrap preparation script', () => {
   })
 })
 
-describe('DeepSeek e2e workflow', () => {
+describe('Verboo Code e2e workflow', () => {
   it('prepares bubblewrap from the pinned payload without a package transaction', () => {
     const workflow = loadWorkflow('.github/workflows/e2e.yml')
     const e2e = workflowJob(workflow, 'e2e')
-    if (!Array.isArray(e2e.steps)) throw new TypeError('DeepSeek e2e workflow must define steps')
+    if (!Array.isArray(e2e.steps)) throw new TypeError('Verboo Code e2e workflow must define steps')
 
     const steps = e2e.steps.filter(isRecord)
     expect(steps.find(step => step.name === 'Prepare bubblewrap (unrestrict userns)')).toMatchObject({
@@ -1130,10 +1152,40 @@ describe('DeepSeek e2e workflow', () => {
   it('bounds profile subprocess fan-out to the tested e2e default', () => {
     const workflow = loadWorkflow('.github/workflows/e2e.yml')
     const e2e = workflowJob(workflow, 'e2e')
-    if (!Array.isArray(e2e.steps)) throw new TypeError('DeepSeek e2e workflow must define steps')
+    if (!Array.isArray(e2e.steps)) throw new TypeError('Verboo Code e2e workflow must define steps')
 
-    const step = e2e.steps.filter(isRecord).find(candidate => candidate.name === 'E2E tests (real DeepSeek API)')
+    const step = e2e.steps.filter(isRecord).find(candidate => candidate.name === 'E2E profiles without provider credentials')
     expect(step).toMatchObject({ env: { DSH_E2E_MAX_WORKERS: 6 } })
+  })
+
+  it('authenticates the shared live model through the Verboo Code Router', () => {
+    const e2e = workflowJob(loadWorkflow('.github/workflows/e2e.yml'), 'e2e')
+    const key = '${{ secrets.VERBOO_CODE_CI_API_KEY }}'
+    if (!Array.isArray(e2e.steps)) throw new TypeError('Verboo Code e2e workflow must define steps')
+    const steps = e2e.steps.filter(isRecord)
+    const preflight = steps.find(step => step.name === 'Preflight (authenticate to Verboo Code)')
+    expect(preflight).toMatchObject({ env: { VERBOO_CODE_CI_API_KEY: key } })
+    expect(preflight?.run).toContain('https://code.verboo.ai/router/v1/models')
+    expect(preflight?.run).toContain("redirect: 'error'")
+    const live = steps.find(step => step.name === 'E2E tests (authenticated Verboo Code Router)')
+    expect(live?.env).toMatchObject({ VERBOO_CODE_CI_API_KEY: key })
+    expect(live?.run).toContain('apps/cli/tests/profiles/sdk/office-cli.e2e.ts')
+    expect(steps.findIndex(step => step.name === 'Preflight (authenticate to Verboo Code)')).toBeLessThan(
+      steps.findIndex(step => step.name === 'E2E tests (authenticated Verboo Code Router)'),
+    )
+    expect(JSON.stringify(steps)).not.toContain('secrets.DEEPSEEK_API_KEY_EXTERNAL')
+    expect(String(e2e.if)).toContain('github.event.pull_request.head.repo.full_name == github.repository')
+    expect(String(e2e.if)).toContain("github.event.pull_request.user.login != 'dependabot[bot]'")
+    expect(String(e2e.if)).not.toContain('head.repo.fork')
+    expect(yaml.load(readFileSync(resolve(root, 'scripts/verboo-live-model.patch.yml'), 'utf8'))).toMatchObject([
+      { id: 'llm-deepseek', disabled: true },
+      {
+        id: 'llm-pi-ai', config: { providers: { 'verboo-live': {
+          api: 'openai-completions', apiKeyEnv: 'VERBOO_CODE_CI_API_KEY', baseURL: 'https://code.verboo.ai/router/v1',
+          models: [{ id: 'qwen3.8-27b' }],
+        } } },
+      },
+    ])
   })
 })
 
@@ -1253,7 +1305,7 @@ describe('Python release workflows', () => {
       release: { type: 'boolean', default: false },
     })
     expect(call.secrets).toMatchObject({
-      DEEPSEEK_API_KEY_EXTERNAL: { required: false },
+      VERBOO_CODE_CI_API_KEY: { required: false },
     })
     expect(workflow.concurrency).toMatchObject({
       group: 'build-single-exe-${{ github.workflow }}-${{ github.ref }}',
@@ -1297,19 +1349,19 @@ describe('Python release workflows', () => {
     expect(cleanVenvWindows).toMatchObject({ if: "runner.os == 'Windows'", shell: 'pwsh' })
     expect(JSON.stringify(cleanVenvWindows)).toContain('Scripts\\\\python.exe')
     expect(realApiPreflightPosix).toMatchObject({
-      env: { DEEPSEEK_API_KEY: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}' },
+      env: { VERBOO_CODE_CI_API_KEY: '${{ secrets.VERBOO_CODE_CI_API_KEY }}' },
     })
-    expect(String(realApiPreflightPosix.if)).toContain('inputs.ci')
-    expect(String(realApiPreflightPosix.if)).toContain('head.repo.fork')
-    expect(String(realApiPreflightPosix.if)).toContain('dependabot[bot]')
     expect(realApiPreflightWindows).toMatchObject({ shell: 'pwsh' })
-    for (const step of [installedRealApiPosix, installedRealApiWindows]) {
+    for (const step of [realApiPreflightPosix, realApiPreflightWindows, installedRealApiPosix, installedRealApiWindows]) {
       expect(step).toMatchObject({
         env: {
-          DEEPSEEK_API_KEY: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}',
-          DEEPSEEK_BASE_URL: 'https://api.deepseek.com/anthropic',
+          VERBOO_CODE_CI_API_KEY: '${{ secrets.VERBOO_CODE_CI_API_KEY }}',
         },
       })
+      expect(String(step.if)).toContain('inputs.ci')
+      expect(String(step.if)).toContain('github.event.pull_request.head.repo.full_name == github.repository')
+      expect(String(step.if)).toContain("github.event.pull_request.user.login != 'dependabot[bot]'")
+      expect(String(step.if)).not.toContain('head.repo.fork')
     }
     expect(JSON.stringify(installedRealApiPosix)).toContain('--scenario sdk-live')
     expect(JSON.stringify(installedRealApiPosix)).toContain('-u DSH_RUNTIME_MODE')

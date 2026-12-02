@@ -1,5 +1,5 @@
 /** Move-to-project dialog: the one place a conversation changes the project it works in. */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { SessionActivity, WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the refusal class this dialog reports in place.
 import type { WorkspaceMoveSessionError } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -49,29 +49,34 @@ function MoveForm({
   const choices = items.filter(item => item.workspaceId !== request.currentWorkspaceId)
   const [selected, setSelected] = useState<WorkspaceId | undefined>(choices[0]?.workspaceId)
   const [moving, setMoving] = useState(false)
+  const inFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<readonly SessionActivity[] | null>(null)
   const close = () => {
-    if (moving) return
+    if (inFlight.current) return
     onSettle()
   }
-  const confirm = () => {
-    if (moving || selected === undefined) return
+  const confirm = async () => {
+    if (inFlight.current || selected === undefined) return
+    inFlight.current = true
     setMoving(true)
     setError(null)
     setBlocked(null)
-    moveSession(request.sessionId, selected).then(() => {
-      setMoving(false)
-      onSettle()
-    }).catch((reason: unknown) => {
-      setMoving(false)
+    try {
+      await moveSession(request.sessionId, selected)
+    } catch (reason: unknown) {
       const activity = activeSessionRefusal(reason)
       if (activity === undefined) {
         setError(reason instanceof Error ? reason.message : String(reason))
-        return
+      } else {
+        setBlocked(activity)
       }
-      setBlocked(activity)
-    })
+      return
+    } finally {
+      inFlight.current = false
+      setMoving(false)
+    }
+    onSettle()
   }
   return (
     <Modal
@@ -83,7 +88,7 @@ function MoveForm({
       footer={(
         <>
           <Button variant="outline" disabled={moving} onClick={close}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={moving || selected === undefined} onClick={confirm}>
+          <Button variant="primary" disabled={moving || selected === undefined} onClick={() => { void confirm() }}>
             {t('move.action')}
           </Button>
         </>

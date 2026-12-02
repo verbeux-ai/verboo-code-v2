@@ -632,6 +632,38 @@ describe('SessionMoveDialog', () => {
     expect(settleSessionMove).not.toHaveBeenCalled()
   })
 
+  it('shows the activities reported by the Host and keeps an invalid destination recoverable', async () => {
+    const activity = [
+      { kind: 'subagent', items: [{ id: 'worker-1', label: 'Review' }] },
+      { kind: 'job', items: [{ id: 'job-1', label: 'Build' }, { id: 'job-2' }] },
+      { kind: 'schedule', items: [{ id: 'schedule-1', label: 'Daily check' }] },
+    ] as const
+    const sessionId = sid('one')
+    const busy = Object.assign(new Error('active'), {
+      name: 'WorkspaceMoveSessionError',
+      rpcError: new RemoteError('workspace/session-active', 'active', { sessionId, activity }),
+    })
+    const invalid = Object.assign(new Error('Project directory was removed'), {
+      name: 'WorkspaceMoveSessionError',
+      rpcError: new RemoteError('workspace/move-invalid', 'invalid', { sessionId, workspaceId: 'gamma' as WorkspaceId }),
+    })
+    const moveSession = vi.fn<SessionMoveDialogInjected['moveSession']>()
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(invalid)
+    const { settleSessionMove, ask } = moveDialog(moveSession)
+    ask()
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+    const alert = await screen.findByRole('alert')
+    const lines = [...alert.querySelectorAll('li')].map(item => item.textContent)
+    expect(lines).toEqual([expect.stringContaining('Review'), expect.stringContaining('job-2'), expect.stringContaining('Daily check')])
+    fireEvent.click(screen.getAllByRole('radio')[1]!)
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Project directory was removed')
+    expect(settleSessionMove).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(settleSessionMove).toHaveBeenCalledOnce()
+  })
+
   it('refuses to dismiss while the move is pending, then settles on Escape', async () => {
     const pending = Promise.withResolvers<undefined>()
     const moveSession = vi.fn<SessionMoveDialogInjected['moveSession']>().mockReturnValueOnce(pending.promise)
@@ -642,6 +674,21 @@ describe('SessionMoveDialog', () => {
     expect(settleSessionMove).not.toHaveBeenCalled()
     await act(async () => { pending.resolve(undefined) })
     await waitFor(() => { expect(settleSessionMove).toHaveBeenCalledOnce() })
+  })
+
+  it('sends one move when confirmation is activated twice before the pending state renders', async () => {
+    const pending = Promise.withResolvers<undefined>()
+    const moveSession = vi.fn<SessionMoveDialogInjected['moveSession']>().mockReturnValue(pending.promise)
+    const { settleSessionMove, ask } = moveDialog(moveSession)
+    ask()
+    const confirmation = screen.getByRole<HTMLButtonElement>('button', { name: 'Move' })
+    act(() => {
+      confirmation.click()
+      confirmation.click()
+    })
+    expect(moveSession).toHaveBeenCalledExactlyOnceWith('one', 'beta')
+    await act(async () => { pending.resolve(undefined) })
+    expect(settleSessionMove).toHaveBeenCalledOnce()
   })
 
   it('does not offer the current project and preselects nothing when the Session has no owner', () => {

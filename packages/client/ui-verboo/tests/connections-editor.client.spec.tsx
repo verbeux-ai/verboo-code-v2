@@ -127,6 +127,78 @@ function fixture(overrides: Partial<ProductSnapshot> = {}) {
   return { props, state }
 }
 
+describe('connection setup from the plugin catalog', () => {
+  it.each([undefined, 'Authorization'])('opens an HTTP definition with its catalog header %s', async (header) => {
+    const { props } = fixture()
+    const url = 'https://catalog.example.test/mcp'
+    render(<ConnectionsPage {...props} mcpPreset={{
+      name: 'catalog-http',
+      configuration: { transport: 'streamable-http', url, ...(header === undefined ? {} : { header }) },
+    }} />)
+
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByLabelText<HTMLInputElement>('URL do endpoint').value).toBe(url)
+    if (header !== undefined) {
+      expect(dialog.getByDisplayValue(header)).toBeTruthy()
+      expect(dialog.getByLabelText<HTMLInputElement>(pt.mcpHeaderValue).value).toBe('')
+    }
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }))
+    await vi.waitFor(() => {
+      expect(props.saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'catalog-http',
+        transport: 'streamable-http',
+        auth: header === undefined ? 'none' : 'headers',
+        url,
+        headers: {},
+      }))
+    })
+  })
+
+  it('preserves arguments from a catalog entry or a stored stdio command until edited', async () => {
+    const args = ['--config', 'C:\\Program Files\\MCP\\config.json', '']
+    const configuration = { transport: 'stdio' as const, command: 'catalog-mcp', args }
+    const { props } = fixture({ mcpServers: [server({ name: 'saved', ...configuration, auth: 'none' })] })
+    render(<ConnectionsPage {...props} mcpPreset={{ name: 'catalog-stdio', configuration }} />)
+    let dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }))
+    await vi.waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(props.saveMcpServer).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'catalog-stdio', args }))
+
+    fireEvent.click(within(card('saved')).getByRole('button', { name: 'Editar' }))
+    dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }))
+    await vi.waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(props.saveMcpServer).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'saved', args }))
+
+    fireEvent.click(within(card('saved')).getByRole('button', { name: 'Editar' }))
+    dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Argumentos'), { target: { value: '  --verbose   yes  ' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }))
+    await vi.waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(props.saveMcpServer).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: 'saved', args: ['--verbose', 'yes'],
+    }))
+  })
+
+  it('ignores empty OAuth token submissions and clears the field after a real submission', () => {
+    const { props } = fixture({ mcpServers: [server({ auth: 'oauth' })] })
+    const setMcpToken = vi.fn(async () => true)
+    render(<ConnectionsPage {...props} setMcpToken={setMcpToken} />)
+    const token = screen.getByLabelText<HTMLInputElement>('Ou cole um token')
+    const form = token.form!
+    fireEvent.submit(form)
+    fireEvent.change(token, { target: { value: '   ' } })
+    fireEvent.submit(form)
+    expect(setMcpToken).not.toHaveBeenCalled()
+
+    fireEvent.change(token, { target: { value: '  fixture-token  ' } })
+    fireEvent.submit(form)
+    expect(setMcpToken).toHaveBeenCalledOnce()
+    expect(setMcpToken).toHaveBeenCalledWith('docs', 'fixture-token')
+    expect(token.value).toBe('')
+  })
+})
+
 const page = () => screen.getByRole('main')
 const settle = async () => { for (let index = 0; index < 8; index += 1) await Promise.resolve() }
 const openDraft = () => {

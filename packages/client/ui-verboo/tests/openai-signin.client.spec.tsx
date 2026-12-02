@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { OpenAiSignIn } from '../src/client/OpenAiSignIn.tsx'
+import { OpenAiSignIn, OpenAiSignInOverlay } from '../src/client/OpenAiSignIn.tsx'
 import type { OpenAiSignInActions } from '../src/client/OpenAiSignIn.tsx'
 import { en, pt } from '../src/client/locales.ts'
 
@@ -103,5 +103,33 @@ describe('[OI] sign-in dialog', () => {
     expect(screen.getByText(/Use os modelos GPT/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Entrar com ChatGPT/ }))
     await vi.waitFor(() => { expect(screen.getByText(/Conclua o login na página/)).toBeTruthy() })
+  })
+
+  it('opens with a fresh authorization after an interrupted attempt', async () => {
+    const driven = actions({ begin: vi.fn()
+      .mockRejectedValueOnce(new Error('provider unavailable'))
+      .mockResolvedValueOnce({ url: 'https://auth.openai.com/authorize', handle: 'previous-handle' }) })
+    const view = (open: boolean) => <OpenAiSignInOverlay
+      useExternalStatus={select => select({ signedIn: false })}
+      useExternalDialogOpen={select => select({ open })}
+      openAiSignIn={driven} t={copy(en)} />
+    const mounted = render(view(false))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    mounted.rerender(view(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with ChatGPT' }))
+    expect(await screen.findByRole('button', { name: 'Finish sign-in' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    mounted.rerender(view(false))
+    mounted.rerender(view(true))
+    expect(screen.queryByRole('button', { name: 'Finish sign-in' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign in with ChatGPT' })).toBeTruthy()
+  })
+
+  it('renders a generic plan without inventing a subscription tier', () => {
+    render(<OpenAiSignIn status={{ signedIn: true }} actions={actions()} open t={copy(en)} />)
+    expect(screen.getByText(en.openAiPlan)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy()
   })
 })

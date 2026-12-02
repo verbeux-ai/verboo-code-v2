@@ -10,6 +10,7 @@ import { chromium, type Browser } from 'playwright'
 import { expect, it } from 'vitest'
 import type {} from '@deepseek-ai/dsh-host-verboo-analytics'
 import { launchWebScaffold, seedSession, selectedSessionFixture } from './scaffold.ts'
+import { expandVerbooNavigation } from './support.ts'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const ACCOUNT = '00000000-0000-4000-8000-000000000002'
@@ -114,7 +115,9 @@ it('sends anonymous, bounded observations for actual project and split controls'
     })
     const session = await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl'))
     await writeFile(join(scaffold.workspaceCwd, 'private-preview.txt'), 'private preview body')
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const seeded = await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    await workspace.attachSession(seeded)
     const page = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' })
     const pageErrors: string[] = []
     page.on('pageerror', (error) => { pageErrors.push(error.message) })
@@ -166,6 +169,7 @@ it('sends anonymous, bounded observations for actual project and split controls'
     await page.getByRole('button', { name: /^(Add project|Adicionar projeto)$/ }).click()
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'cancelled'), { timeout: 10000 }).toBe(true)
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'started'), { timeout: 10000 }).toBe(true)
+    await expandVerbooNavigation(page)
     await page.locator('[data-verboo-session="analytics-history"]').getByRole('button').first().click()
     await expect.poll(() => events.some(event => event.feature === 'conversation_open' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
     await page.getByRole('button', { name: 'Open right sidebar', exact: true }).first().click()

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ProductAnalyticsSubject } from './types.ts'
+import { PRODUCT_FEATURES, type ProductAnalyticsSubject } from './types.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 
 /** Stored preference response is checked before it can authorize collection. */
@@ -25,26 +25,7 @@ export const eventSchema = z.object({
   appVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$/),
   operationId: z.uuid().optional(), modality: z.enum(['verboo_gateway', 'external']).optional(),
   outcome: z.enum(['started', 'completed', 'failed', 'cancelled']).optional(),
-  feature: z.enum(['conversation', 'model_switch', 'tool', 'browser', 'mcp', 'plan', 'goal', 'checkout', 'pane_split_right', 'pane_split_down', 'stop_button', 'project_add',
-    'message_enter', 'message_button', 'message_queue_enter', 'message_queue_button', 'message_steer_enter', 'message_steer_button',
-    'preference_busy_queue', 'preference_busy_steer', 'model_choice', 'queue_steer_button',
-    'preference_coding_tools_on', 'preference_coding_tools_off',
-    'preference_preset_cordis', 'preference_preset_ptc', 'preference_preset_minimal', 'preference_preset_standard', 'preference_preset_other',
-    'preference_theme_light', 'preference_theme_dark', 'preference_theme_system', 'preference_minimalist_on', 'preference_minimalist_off',
-    'preference_language_en', 'preference_language_pt', 'preference_language_zh', 'preference_language_ja',
-    'preference_language_es', 'preference_language_fr', 'preference_language_de', 'preference_language_ru', 'preference_language_other',
-    'desktop_update_download', 'desktop_update_install', 'desktop_update_error', 'desktop_response_attempt', 'desktop_response_error', 'desktop_connection_recovered',
-    'desktop_signin_prepare', 'desktop_signin_browser_open', 'desktop_signin_authorization', 'desktop_signin_callback',
-    'desktop_startup_recovered_runtime', 'desktop_startup_recovered_timeout', 'desktop_startup_recovered_early_exit',
-    'desktop_startup_recovered_profile', 'desktop_startup_recovered_other',
-    'desktop_first_use_guide', 'desktop_first_use_task',
-    'desktop_first_use_step_project', 'desktop_first_use_step_model', 'desktop_first_use_step_message',
-    'desktop_first_use_step_split', 'desktop_first_use_step_tools', 'desktop_first_use_step_connections', 'desktop_first_use_step_back',
-    'terminal_open', 'files_open', 'document_open', 'attachment_image', 'attachment_file', 'attachment_folder',
-    'attachment_upload_image', 'attachment_upload_file', 'attachment_retry_image', 'attachment_retry_file',
-    'schedule_create', 'schedule_edit', 'schedule_pause', 'schedule_resume', 'schedule_delete', 'schedule_run',
-    'schedule_after', 'schedule_at', 'schedule_every', 'schedule_daily', 'schedule_weekly', 'schedule_cron', 'schedule_rrule',
-    'conversation_new', 'conversation_open', 'conversation_search', 'command_submit', 'integration_connect', 'mcp_connect', 'mcp_configure', 'mcp_probe']).optional(),
+  feature: z.enum([...PRODUCT_FEATURES, 'desktop_response_attempt']).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),

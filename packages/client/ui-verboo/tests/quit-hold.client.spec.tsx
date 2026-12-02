@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { QuitHold, QUIT_CONFIRM_MS } from '../src/client/QuitHold.tsx'
+import { DesktopQuitHold, QuitHold, QUIT_CONFIRM_MS } from '../src/client/QuitHold.tsx'
 import { pt } from '../src/client/locales.ts'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
 function setup(mac = true) {
   vi.useFakeTimers()
   const quit = vi.fn().mockResolvedValue(undefined)
@@ -49,6 +49,51 @@ it('ignores unrelated combinations and key repeats', () => {
   fireEvent.keyDown(window, { code: 'KeyQ', metaKey: true, repeat: true })
   expect(quit).not.toHaveBeenCalled()
   expect(screen.queryByRole('status')).toBeNull()
+})
+
+it.each([true, false])('releases the held shortcut only for its key or modifier with mac=%s', (mac) => {
+  const { quit, modifier } = setup(mac)
+  const shortcut = { code: 'KeyQ', key: 'q', ...modifier }
+  fireEvent.keyDown(window, shortcut)
+  fireEvent.keyUp(window, { code: 'KeyA', key: 'a' })
+  fireEvent.keyDown(window, shortcut)
+  expect(quit).not.toHaveBeenCalled()
+  fireEvent.keyUp(window, { key: mac ? 'Meta' : 'Control' })
+  fireEvent.keyDown(window, shortcut)
+  expect(quit).toHaveBeenCalledOnce()
+})
+
+it('cancels an armed quit gesture when the desktop window becomes hidden', () => {
+  const { quit, modifier } = setup(false)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const shortcut = { code: 'KeyQ', key: 'q', ...modifier }
+  fireEvent.keyDown(window, shortcut)
+  fireEvent.keyUp(window, shortcut)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(screen.getByRole('status')).toBeTruthy()
+  hidden.mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  expect(screen.queryByRole('status')).toBeNull()
+  fireEvent.keyDown(window, shortcut)
+  expect(quit).not.toHaveBeenCalled()
+})
+
+it('binds the quit gesture only when the native Desktop bridge supplies it', async () => {
+  const copy: Readonly<Record<string, string>> = pt
+  const quit = vi.fn().mockResolvedValue(undefined)
+  const view = render(<DesktopQuitHold t={key => copy[key] ?? key} />)
+  const shortcut = { code: 'KeyQ', key: 'q', ctrlKey: true }
+  fireEvent.keyDown(window, shortcut)
+  expect(screen.queryByRole('status')).toBeNull()
+  vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', protocolVersion: 1, quit })
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+  view.rerender(<DesktopQuitHold t={key => copy[key] ?? key} />)
+  fireEvent.keyDown(window, shortcut)
+  expect(screen.getByRole('status')).toBeTruthy()
+  fireEvent.keyUp(window, shortcut)
+  fireEvent.keyDown(window, shortcut)
+  await act(async () => {})
+  expect(quit).toHaveBeenCalledOnce()
 })
 
 it('shows an error and allows retry after quit fails', async () => {

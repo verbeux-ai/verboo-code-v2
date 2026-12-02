@@ -31,6 +31,9 @@ describe('web e2e: Desktop update workspace chrome', () => {
     const overlay = join(directory, 'updates.patch.yml')
     await writeFile(overlay, `- id: verboo-account
   disabled: true
+- id: ui-verboo
+  config:
+    firstUseTourSeen: true
 - id: verboo-product
   config:
     apiOrigin: ${JSON.stringify(origin)}

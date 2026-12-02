@@ -229,6 +229,8 @@ interface McpDraft {
   headers: DraftSetting[]
   command: string
   args: string
+  /** Retain the exact argument boundaries until the user edits the field. */
+  originalArgs?: readonly string[] | undefined
   env: DraftSetting[]
   enabled: boolean
   editing: boolean
@@ -249,6 +251,7 @@ function catalogMcpDraft({ name, configuration }: McpCatalogPreset): McpDraft {
       ? [{ id: 'catalog-header', key: configuration.header, value: '', stored: false }] : [],
     command: configuration.transport === 'stdio' ? configuration.command : '',
     args: configuration.transport === 'stdio' ? configuration.args.join(' ') : '',
+    originalArgs: configuration.transport === 'stdio' ? configuration.args : undefined,
     env: [], enabled: true, editing: false,
   }
 }
@@ -312,7 +315,7 @@ function draftInput(draft: McpDraft): McpServerInput {
     url: stdio ? '' : draft.url.trim(),
     headers: stdio ? {} : pairs(draft.headers),
     command: stdio ? draft.command.trim() : '',
-    args: stdio ? draft.args.split(/\s+/).filter(part => part !== '') : [],
+    args: stdio ? [...(draft.originalArgs ?? draft.args.split(/\s+/).filter(part => part !== ''))] : [],
     env: stdio ? pairs(draft.env) : {},
     auth: draft.auth,
     enabled: draft.enabled,
@@ -640,6 +643,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       })),
       command: server.command,
       args: server.args.join(' '),
+      originalArgs: server.args,
       env: server.envNames.map(name => ({
         id: nextRowId(),
         key: name,
@@ -1388,7 +1392,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
                     autoComplete="off"
                     spellCheck={false}
                     placeholder={t('mcpArgsPlaceholder')}
-                    onChange={(event) => { updateDraft({ args: event.target.value }) }}
+                    onChange={(event) => { updateDraft({ args: event.target.value, originalArgs: undefined }) }}
                     aria-describedby="verboo-mcp-args-hint"
                   />
                   <p className={css.fieldHint} id="verboo-mcp-args-hint">

@@ -14,7 +14,7 @@ import {
   fixtureUserPrompts, launchWebScaffold, recordFixture, watchConsole,
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspaceZh, ZH_BROWSER_LOCALE } from './support.ts'
+import { usePageSocketForObservation, connectFreshWorkspaceZh, ZH_BROWSER_LOCALE } from './support.ts'
 
 const DIR = fileURLToPath(new URL('../../../snapshots/web/present-svg', import.meta.url))
 const FIXTURE = join(DIR, 'session.v3.jsonl')
@@ -98,6 +98,7 @@ describe('web e2e: requested SVG is explicitly delivered', () => {
     page.on('console', (message) => {
       if (message.text().startsWith('[connection]')) connectionDiagnostics.push(message.text())
     })
+    await usePageSocketForObservation(page)
     page.on('websocket', (socket) => {
       loopDelay.reset()
       const openedAt = Date.now()

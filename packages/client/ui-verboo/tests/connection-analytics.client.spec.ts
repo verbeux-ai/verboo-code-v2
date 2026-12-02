@@ -40,3 +40,18 @@ it('does not measure a disconnection retroactively after authorization appears',
   observe('connected')
   expect(report).toHaveBeenCalledExactlyOnceWith(consent)
 })
+
+it('preserves the first evidence of an outage across repeated disconnect observations', () => {
+  const capture = vi.fn(() => consent)
+  const report = vi.fn()
+  const observe = createConnectionAnalytics(capture, report)
+  observe('connected')
+  observe('disconnected')
+  observe('disconnected')
+  observe('connecting')
+  observe(undefined)
+  observe('connected')
+  observe('connected')
+  expect(capture).toHaveBeenCalledOnce()
+  expect(report).toHaveBeenCalledExactlyOnceWith(consent)
+})

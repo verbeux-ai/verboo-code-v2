@@ -4,13 +4,13 @@ import type { HeroProps, ProductProps } from './contracts.ts'
 import css from './Product.module.css'
 
 /** Introduce a blank conversation. */
-export function Hero({ t }: HeroProps) {
+export function Hero({ t }: Pick<HeroProps, 't'>) {
   return <div className={css.hero}><h1>{t('homeTitle')}</h1></div>
 }
 
-type FirstMessageProps = PropsRuntime<'conversation.input.dock'> & PropsLocale<'verboo'>
+type FirstMessageProps = Pick<PropsRuntime<'conversation.input.dock'>, 'session' | 'input'> & PropsLocale<'verboo'>
   & Pick<ProductProps, 'useProduct'>
-  & { useSessionList: UseSessions; fillFirstMessage(text: string): void }
+  & { useSessionList: UseSessions; fillFirstMessage(this: void, text: string): void }
 
 /** Give a new installation an editable first message. */
 export function FirstMessageSuggestion({ session, input, t, useProduct, useSessionList, fillFirstMessage }: FirstMessageProps) {
@@ -19,7 +19,7 @@ export function FirstMessageSuggestion({ session, input, t, useProduct, useSessi
   if (!accountReady || !newInstallation || !session.blank || input.phase !== 'plain'
     || input.draft.trim() || input.attachmentIds.length > 0) return null
   return <button type="button" className={css.firstMessageSuggestion}
-    onClick={() => fillFirstMessage(t('firstReplySuggestionPrompt'))}>
+    onClick={() => { fillFirstMessage(t('firstReplySuggestionPrompt')) }}>
     {t('firstReplySuggestionLabel')}
   </button>
 }

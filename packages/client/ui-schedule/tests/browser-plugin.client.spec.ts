@@ -307,6 +307,7 @@ describe('ui-schedule browser half', () => {
       .mockResolvedValueOnce({ ok: true, value: { id, deleted: true } })
       .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'Unavailable', {}) })
       .mockResolvedValueOnce({ ok: true, value: { id, code: 'schedule_not_found' } })
+      .mockRejectedValueOnce(new Error('Connection closed before confirmation'))
     const ctx = await baseContext({ schedule: { catalog: list, edit: remove }, $on: () => () => {} })
     const owner = ctx.slots.register({
       name: 'root',
@@ -337,6 +338,8 @@ describe('ui-schedule browser half', () => {
         expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'deleteFailed', seq: 2 })
         await expect(face.onDelete(id)).resolves.toBe('deleted')
         expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'deleted', seq: 3 })
+        await expect(face.onDelete(id)).resolves.toBe('failed')
+        expect(toast.hooks.toast.getSnapshot()).toEqual({ kind: 'deleteFailed', seq: 4 })
         toast.dismiss()
         expect(toast.hooks.toast.getSnapshot()).toBeNull()
       } finally {
@@ -738,11 +741,14 @@ describe('Host task Remote injection', () => {
       await face.hostActions.edit(edit)
       await face.hostActions.edit({ id: hostTask.id, action: 'update', patch: { active: false } })
       await face.hostActions.edit({ id: hostTask.id, action: 'update', patch: { active: true } })
+      remoteEdit.mockResolvedValueOnce({ ok: true, value: { id: hostTask.id, deleted: true } })
+      await expect(face.hostActions.edit({ id: hostTask.id, action: 'delete' })).resolves.toBe('saved')
       await face.hostActions.run(hostTask.id)
       expect(calls).toEqual([
         'begin:schedule_create', 'begin:schedule_rrule', 'schedule_create:completed', 'schedule_rrule:completed',
         'begin:schedule_edit', 'schedule_edit:completed', 'begin:schedule_pause', 'schedule_pause:completed',
-        'begin:schedule_resume', 'schedule_resume:completed', 'begin:schedule_run', 'schedule_run:failed',
+        'begin:schedule_resume', 'schedule_resume:completed', 'begin:schedule_delete', 'schedule_delete:completed',
+        'begin:schedule_run', 'schedule_run:failed',
       ])
       expect(JSON.stringify(calls)).not.toContain(hostTask.prompt)
     } finally { await close() }

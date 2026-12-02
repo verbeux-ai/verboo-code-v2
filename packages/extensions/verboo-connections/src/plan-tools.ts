@@ -152,6 +152,17 @@ export function apply(ctx: Context, timeoutMs: number): void {
   const subscriptionId = {
     type: 'string', required: true, description: 'Exact subscriptionId from verboo_plan_status.',
   } as const
+  const subscriptionFor = async (id: string, signal: AbortSignal) => {
+    const billing = await ctx.verbooProduct.agentBilling()
+    if (!billing.ok) return billing
+    const plans = await billing.data.plans(signal)
+    if (!plans.ok) return plans
+    return { ok: true as const, data: {
+      billing: billing.data,
+      subscription: plans.data.subscriptions.find(row => row.id === id),
+      catalog: plans.data.catalog,
+    } }
+  }
   ctx.effect(function* () {
     yield ctx.tools.register(defineTool({
       name: 'verboo_plan_status',
@@ -188,25 +199,23 @@ export function apply(ctx: Context, timeoutMs: number): void {
       timeoutMs,
       execute: async (args, exec) => {
         preview = undefined
-        const billing = await ctx.verbooProduct.agentBilling()
-        if (!billing.ok) return refusal(billing.code)
-        const plans = await billing.data.plans(exec.signal)
-        if (!plans.ok) return refusal(plans.code)
-        const subscription = plans.data.subscriptions.find(row => row.id === args.subscriptionId)
+        const selection = await subscriptionFor(args.subscriptionId, exec.signal)
+        if (!selection.ok) return refusal(selection.code)
+        const { billing, subscription } = selection.data
         if (!subscription?.canUpgrade) return refusal('not_allowed')
-        const target = plans.data.catalog.find(row => row.id === args.targetPlanId && row.interval === args.billingInterval)
+        const target = selection.data.catalog.find(row => row.id === args.targetPlanId && row.interval === args.billingInterval)
         if (!target || (target.id === subscription.planId && target.interval === subscription.billing?.interval))
           return refusal('invalid_target')
-        const previous = await billing.data.changeStatus(subscription, undefined, exec.signal)
+        const previous = await billing.changeStatus(subscription, undefined, exec.signal)
         if (!previous.ok) return refusal(previous.code)
         if (previous.data && !terminalChanges.has(previous.data.status))
           return { ...refusal('operation_pending'), operation: changeView(previous.data) }
-        const prepared = await billing.data.quoteChange(
+        const prepared = await billing.quoteChange(
           subscription.id as BillingSubscriptionId, target.id, args.billingInterval, exec.signal,
         )
         if (!prepared.ok) return refusal(prepared.code)
         const quote = prepared.data.quote
-        preview = { billing: billing.data, prepared: prepared.data, source: label(subscription.name), target: label(target.name) }
+        preview = { billing, prepared: prepared.data, source: label(subscription.name), target: label(target.name) }
         return {
           ok: true, quoteId: quote.id, subscriptionId: quote.subscriptionId, planId: quote.targetPlanId,
           name: preview.target, billingInterval: quote.interval, currency: quote.currency.toUpperCase(),
@@ -246,15 +255,13 @@ export function apply(ctx: Context, timeoutMs: number): void {
       output,
       timeoutMs,
       execute: async (args, exec) => {
-        const billing = await ctx.verbooProduct.agentBilling()
-        if (!billing.ok) return refusal(billing.code)
-        const plans = await billing.data.plans(exec.signal)
-        if (!plans.ok) return refusal(plans.code)
-        const subscription = plans.data.subscriptions.find(row => row.id === args.subscriptionId)
+        const selection = await subscriptionFor(args.subscriptionId, exec.signal)
+        if (!selection.ok) return refusal(selection.code)
+        const { billing, subscription } = selection.data
         if (!subscription?.permissions?.cancel || subscription.cancelAtEnd) return refusal('not_allowed')
         const accessUntil = date(subscription.renewsAt)
         if (accessUntil === null) return refusal('access_end_unavailable')
-        const original = await billing.data.cancellationStatus(subscription.id as BillingSubscriptionId, exec.signal)
+        const original = await billing.cancellationStatus(subscription.id as BillingSubscriptionId, exec.signal)
         if (!original.ok) return refusal(original.code)
         if (original.data && original.data.status !== 'confirmed') {
           return {
@@ -262,12 +269,12 @@ export function apply(ctx: Context, timeoutMs: number): void {
             ...(original.data.action === 'cancel' ? { operation: cancellationView(original.data) } : {}),
           }
         }
-        const refused = await approvalFor(ctx, exec, billing.data, Date.now() + timeoutMs, {
+        const refused = await approvalFor(ctx, exec, billing, Date.now() + timeoutMs, {
           en: cancellationReason(subscription, accessUntil, false),
           pt: cancellationReason(subscription, accessUntil, true),
         })
         if (refused) return refusal(refused)
-        const result = await billing.data.cancel(subscription, undefined, exec.signal)
+        const result = await billing.cancel(subscription, undefined, exec.signal)
         if (!result.ok) return refusal(result.code)
         if (result.data.action !== 'cancel') return refusal('operation_pending')
         return { ok: true, operation: cancellationView(result.data) }
@@ -284,18 +291,16 @@ export function apply(ctx: Context, timeoutMs: number): void {
       output,
       timeoutMs,
       execute: async (args, exec) => {
-        const billing = await ctx.verbooProduct.agentBilling()
-        if (!billing.ok) return refusal(billing.code)
-        const plans = await billing.data.plans(exec.signal)
-        if (!plans.ok) return refusal(plans.code)
-        const subscription = plans.data.subscriptions.find(row => row.id === args.subscriptionId)
+        const selection = await subscriptionFor(args.subscriptionId, exec.signal)
+        if (!selection.ok) return refusal(selection.code)
+        const { billing, subscription } = selection.data
         if (!subscription) return refusal('not_found')
         if (args.kind === 'plan_change') {
-          const result = await billing.data.changeStatus(subscription, args.operationId as PlanChangeId | undefined, exec.signal)
+          const result = await billing.changeStatus(subscription, args.operationId as PlanChangeId | undefined, exec.signal)
           if (!result.ok) return refusal(result.code)
           return { ok: true, operation: result.data && changeView(result.data) }
         }
-        const result = await billing.data.cancellationStatus(subscription.id as BillingSubscriptionId, exec.signal)
+        const result = await billing.cancellationStatus(subscription.id as BillingSubscriptionId, exec.signal)
         if (!result.ok) return refusal(result.code)
         const operation = result.data?.action === 'cancel' ? cancellationView(result.data) : null
         if (args.operationId !== undefined && operation?.operationId !== args.operationId) return refusal('not_found')

@@ -22,7 +22,7 @@ import {
   captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
   launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import {
+import { usePageSocketForObservation,
   connectFreshWorkspace, connectFreshWorkspaceZh, expandOwningTurnProcess, newEnglishPage, saveFailureShot,
   writeComposerDraft, ZH_BROWSER_LOCALE,
 } from './support.ts'
@@ -495,6 +495,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     const sockets: WebSocketRoute[] = []
     let rejectConnections = false
     let holdConnections = false
+    await usePageSocketForObservation(recoveryPage)
     await recoveryPage.routeWebSocket('**/api/remote.mux', (route) => {
       sockets.push(route)
       if (rejectConnections || holdConnections) return

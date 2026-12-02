@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
   ISessions,
@@ -11,7 +13,7 @@ import type {
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { type PanePersistence, PaneController } from '../src/client/panes/controller.ts'
-import { leaves, minimumSize, neighbor, readLayout, rectangles } from '../src/client/panes/layout.ts'
+import { boxAt, leaves, minimumSize, neighbor, readLayout, rectangles, removePane } from '../src/client/panes/layout.ts'
 import type { PaneLayout, PaneNode } from '../src/client/panes/layout.ts'
 import { focusedBinding } from '../src/client/panes/focused-binding.ts'
 
@@ -183,11 +185,13 @@ describe('independent Verboo conversation panes', () => {
   it('only resolves the restored model after the focused pane retains its session', () => {
     const { controller, list } = fixture({ initial: undefined, save: vi.fn() }, 'pending')
     const directory = vi.fn()
-    const binding = { sessionId: b } as SessionBinding
-    const sessions = {
-      scope: (id: SessionId) => id === b && controller.state.getSnapshot().references.has('b') ? {} : undefined,
+    const handle = createScope(new Context(), b)
+    onTestFinished(async () => { await handle.fiber.dispose() })
+    const binding = { sessionId: b, ctx: handle.ctx } as SessionBinding
+    const sessions: Pick<ISessions, 'scope' | 'binding'> = {
+      scope: (id: SessionId) => id === b && controller.state.getSnapshot().references.has('b') ? handle.ctx : undefined,
       binding: (id: SessionId) => id === b && controller.state.getSnapshot().references.has('b') ? binding : undefined,
-    } as unknown as Pick<ISessions, 'scope' | 'binding'>
+    }
     const sync = () => {
       const current = focusedBinding(controller.state.getSnapshot(), sessions)
       if (current.binding !== undefined) directory(current.session)
@@ -240,12 +244,20 @@ describe('split layout geometry and persisted input', () => {
     expect(rectangles(root).get('bottom')).toEqual({ x: 0.5, y: 0.5, width: 0.5, height: 0.5 })
     expect(minimumSize(root, 360, 280)).toEqual({ width: 720, height: 560 })
   })
+  it('collapses either split branch while preserving the surviving panes', () => {
+    const leftRemoved = removePane(root, 'left')
+    expect(leftRemoved !== null && leaves(leftRemoved).map(pane => pane.id)).toEqual(['top', 'bottom'])
+    const bottomRemoved = removePane(root, 'bottom')
+    expect(bottomRemoved !== null && leaves(bottomRemoved).map(pane => pane.id)).toEqual(['left', 'top'])
+    expect(() => boxAt(rectangles(root), 'obsolete-pane')).toThrow('Pane node has no computed rectangle')
+  })
   it('rejects unsupported, duplicate and oversized saved layouts before retaining sessions', () => {
     expect(readLayout(layout)).toEqual(layout)
     expect(readLayout({ ...layout, version: 2 })).toBeNull()
     expect(readLayout({ ...layout, focused: 'missing' })).toBeNull()
     expect(readLayout({ ...layout, root: { ...root, ratio: NaN } })).toBeNull()
     expect(readLayout({ ...layout, root: { ...root, first: leaf('top') } })).toBeNull()
+    expect(readLayout({ ...layout, root: { ...root, first: { ...leaf('left'), workspaceId: 42 } } })).toBeNull()
     expect(
       readLayout({
         version: 1,

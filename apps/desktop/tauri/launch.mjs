@@ -1,11 +1,11 @@
 /** Build the shared artifacts and launch the Tauri development application. */
-import { spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareRuntime } from './prepare-runtime.mjs'
 import { prepareCuaDriver } from './prepare-cua-driver.mjs'
-import { signRuntime } from './macos-signing.mjs'
+import { signApplicationResources } from './macos-signing.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -90,7 +90,10 @@ if (mode === 'native-build') {
   })
   process.exit(0)
 }
-if (mode === 'prepare') process.exit(0)
+if (mode === 'prepare') {
+  mkdirSync(join(output, 'native-host'), { recursive: true })
+  process.exit(0)
+}
 if ((mode === 'dev' || mode === 'build') && !args.includes('--skip-build')) await pnpm(['run', 'build:artifacts'])
 const cliManifest = join(repository, 'apps/cli/package.json')
 if (!existsSync(join(repository, 'apps/cli/lib/profile-boot.js')) || !existsSync(join(repository, 'apps/web/dist/index.html'))) {
@@ -117,7 +120,19 @@ if (mode !== 'build' && env.VERBOO_TAURI_CUA_DRIVER === undefined) {
 if (mode === 'build') {
   const windowsSigning = []
   const thumbprint = process.env.VERBOO_WINDOWS_SIGNING_THUMBPRINT
-  if (process.platform === 'win32' && thumbprint) {
+  const artifactSigning = process.env.VERBOO_WINDOWS_ARTIFACT_SIGNING_CONFIG
+  if (artifactSigning) {
+    if (process.platform !== 'win32' || !nativeHostBinary?.endsWith('.exe')) {
+      throw new Error('Artifact Signing requires a Windows desktop build on Windows')
+    }
+    const { cmd, args: signArgs } = JSON.parse(readFileSync(artifactSigning, 'utf8')).bundle?.windows?.signCommand ?? {}
+    if (typeof cmd !== 'string' || cmd.length === 0 || !Array.isArray(signArgs)
+      || !signArgs.every(argument => typeof argument === 'string') || !signArgs.includes('%1')) {
+      throw new Error('Artifact Signing requires a command path and string arguments with a file placeholder')
+    }
+    execFileSync(cmd, signArgs.map(argument => argument === '%1' ? nativeHostBinary : argument), { stdio: 'inherit' })
+    windowsSigning.push('--config', artifactSigning)
+  } else if (process.platform === 'win32' && thumbprint) {
     if (!/^[a-f0-9]{40}$/i.test(thumbprint)) throw new Error('Invalid Windows code signing certificate thumbprint')
     windowsSigning.push('--config', JSON.stringify({
       bundle: { windows: {
@@ -128,10 +143,10 @@ if (mode === 'build') {
       } },
     }))
   }
-  const runtime = await prepareRuntime({ repository, desktop, output, packageManager })
+  await prepareRuntime({ repository, desktop, output, packageManager })
   if (process.env.VERBOO_REQUIRE_APPLE_SIGNING === 'true') {
     if (process.platform !== 'darwin') throw new Error('Apple release signing requires macOS')
-    const count = await signRuntime(runtime, process.env)
+    const count = await signApplicationResources(output, process.env)
     console.log(`Verboo Code: signed and verified ${count} embedded native binaries`)
   }
   const releaseEnvironment = { ...process.env }

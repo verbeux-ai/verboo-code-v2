@@ -814,7 +814,7 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
   if (raw === undefined) {
     return undefined
   }
-  const skill = parseSkillDocument(raw.content, reason => ctx.logger.warn(`skill file ${path} ignored: ${reason}`))
+  const skill = parseSkillDocument(raw.content, (reason) => { ctx.logger.warn(`skill file ${path} ignored: ${reason}`) })
   return skill === undefined ? undefined : { ...skill, path: raw.path }
 }
 

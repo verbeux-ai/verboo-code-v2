@@ -56,6 +56,28 @@ describe('eligible human response measurement', () => {
     expect(handle.stateOf(session).completedTurn).toBeNull()
   })
 
+  it('ignores automatic input and late observations from a superseded turn', async () => {
+    const { session, handle } = await fixture()
+    response(session)
+    session.append('turn/start', { turn: 2 })
+    const current = handle.stateOf(session)
+    session.append('user/message', createMessage({
+      role: 'user', content: [{ type: 'text', text: 'Automatic context' }], source: { kind: 'system-prompt' },
+    }), { surfaceOp: 'append' })
+    session.append('step/start', { turn: 1, step: 2 })
+    session.append('assistant/message', {
+      turn: 1, step: 2, stream: [],
+      message: createMessage({
+        role: 'assistant', content: [{ type: 'text', text: 'Late response' }],
+        source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(handle.stateOf(session)).toEqual(current)
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    expect(handle.stateOf(session).completedTurn).toBeNull()
+  })
+
   it('classifies external providers and rebuilds facts after unregistering', async () => {
     const { session, handle } = await fixture()
     response(session, { provider: 'own-provider' })

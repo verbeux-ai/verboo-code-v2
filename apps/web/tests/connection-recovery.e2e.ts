@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { chromium, type WebSocketRoute } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { launchWebScaffold, seedSession, watchConsole } from './scaffold.ts'
-import { newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
+import { usePageSocketForObservation, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
 it.each([false, true])('retains the mounted application across WebSocket recovery with an active Session: %s', async (activeSession) => {
   const scaffold = await launchWebScaffold({
@@ -28,6 +28,7 @@ it.each([false, true])('retains the mounted application across WebSocket recover
   const sockets: { client: WebSocketRoute; server: WebSocketRoute }[] = []
   let readyFrames = 0
   let sessionBaselines = 0
+  await usePageSocketForObservation(page)
   await page.routeWebSocket('**/api/remote.mux', (client) => {
     const server = client.connectToServer()
     sockets.push({ client, server })

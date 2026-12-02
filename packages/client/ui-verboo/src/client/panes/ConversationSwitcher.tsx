@@ -47,15 +47,17 @@ export function ConversationSwitcher({ useConversationSwitch, t }: PropsLocale<'
   const selection = useConversationSwitch(value => value)
   if (selection === null) return null
   const { rows, selected } = selection
+  const chosen = rows[selected]
+  if (chosen === undefined) return null
   const first = Math.min(Math.max(0, selected - 2), Math.max(0, rows.length - 5))
   return createPortal(<section className={css.conversationSwitcher} aria-label={t('switchConversation')}>
     <h2>{t('switchConversation')}</h2>
     <ul>
       {rows.slice(first, first + 5).map(row => <li key={row.id}
-        aria-current={row.id === rows[selected]?.id ? 'true' : undefined}>{row.displayTitle}</li>)}
+        aria-current={row.id === chosen.id ? 'true' : undefined}>{row.displayTitle}</li>)}
     </ul>
     <span role="status" className={css.conversationSwitchPosition}>
-      {t('switchConversationPosition', { title: rows[selected]?.displayTitle ?? '', position: selected + 1, total: rows.length })}
+      {t('switchConversationPosition', { title: chosen.displayTitle, position: selected + 1, total: rows.length })}
     </span>
   </section>, document.body)
 }

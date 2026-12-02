@@ -32,3 +32,58 @@ it('reads the visible tab from the current conversation and drops a capture acro
     ['orders-guest', { type: 'selection', expectedUrl: url }],
   ])
 })
+
+it('keeps page selection tied to the same ready guest and rejects private URL information', async () => {
+  const mounted = createSnapshotStore<SessionId | undefined>(session)
+  const target = { kind: 'https' as const, title: 'Orders', url }
+  let frame: BrowserFrameState = { ...emptyBrowserFrame(), target, loading: true }
+  const page = { tabId: 'orders-tab', handle: 'orders-guest', selectionReady: true, getSnapshot: () => frame }
+  const pages = new Set([page])
+  const command = vi.fn()
+  const capture = createSelectionCapture({ mounted }, new Map([[session, pages]]), { command })
+  const withoutGuest = 'unmounted-guest' as SessionId
+  mounted.set(withoutGuest)
+  await expect(capture(withoutGuest, page.tabId)).resolves.toEqual({ status: 'unavailable' })
+  mounted.set(session)
+  await expect(capture(session, page.tabId)).resolves.toEqual({ status: 'unavailable' })
+  frame = { ...frame, loading: false, target: undefined }
+  await expect(capture(session, page.tabId)).resolves.toEqual({ status: 'unavailable' })
+  expect(command).not.toHaveBeenCalled()
+  frame = { ...frame, target }
+
+  for (const status of ['empty', 'too-large', 'sensitive', 'changed']) {
+    command.mockResolvedValueOnce({ status })
+    await expect(capture(session, page.tabId)).resolves.toEqual({ status })
+  }
+  command.mockRejectedValueOnce(new Error('guest disconnected'))
+  await expect(capture(session, page.tabId)).resolves.toEqual({ status: 'unavailable' })
+  for (const result of [
+    null, 'selection', {}, { status: 'unknown' }, { status: 'selected' },
+    { ...selection, text: 12 }, { ...selection, text: ' ' }, { ...selection, title: 12 },
+    { ...selection, url }, { ...selection, capturedAt: 12 }, { ...selection, capturedAt: 'unreadable' },
+  ]) {
+    command.mockResolvedValueOnce(result)
+    await expect(capture(session, page.tabId)).resolves.toEqual({ status: 'unavailable' })
+  }
+  const inFlight = Promise.withResolvers<unknown>()
+  command.mockReturnValueOnce(inFlight.promise)
+  const pending = capture(session, page.tabId)
+  pages.delete(page)
+  pages.add({ ...page, handle: 'replaced-guest' })
+  inFlight.resolve(selection)
+  await expect(pending).resolves.toEqual({ status: 'changed' })
+
+  const staleUrl = Promise.withResolvers<unknown>()
+  command.mockReturnValueOnce(staleUrl.promise)
+  const navigating = capture(session, page.tabId)
+  frame = { ...frame, target: { ...target, url: 'https://orders.example/receipts' } }
+  staleUrl.resolve(selection)
+  await expect(navigating).resolves.toEqual({ status: 'changed' })
+
+  const reload = Promise.withResolvers<unknown>()
+  command.mockReturnValueOnce(reload.promise)
+  const reloading = capture(session, page.tabId)
+  frame = { ...frame, loading: true }
+  reload.resolve(selection)
+  await expect(reloading).resolves.toEqual({ status: 'changed' })
+})

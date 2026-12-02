@@ -29,7 +29,7 @@ const subscriptionKey = (status: string): Key =>
 
 function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }: PlanActions & {
   subscription: Subscription
-  manage(): void
+  manage(this: void): void
   locale: string
   expanded: boolean
   panelId: string
@@ -105,7 +105,7 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
   current: boolean
   busy: boolean
   hasSubscription: boolean
-  choose(plan: Plan, trigger: HTMLButtonElement): void
+  choose(this: void, plan: Plan, trigger: HTMLButtonElement): void
   locale: string
 }) {
   const blockedFeatures = [
@@ -232,7 +232,7 @@ export function PlanPage(props: PlanPageProps) {
           subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={activeCatalog}
           state={billing.selectedSubscription === subscription.id ? billing : {
             ...initialBillingState, busy: billing.busy,
-            change: subscription.activeChangeId === undefined || subscription.activeChangeId === null
+            change: subscription.activeChangeId === undefined
               ? null : { id: subscription.activeChangeId, status: 'verifying', effectiveAt: null, url: null },
           }}
           selector={owned.length > 1 && <select className={plansCss.subscriptionSelect} ref={subscriptionSelect}
