@@ -1,5 +1,5 @@
 /** Own Apple credentials and the temporary keychain for one complete native macOS release. */
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +17,9 @@ if (args.length === 1 && args[0] === '--check') {
   const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const repository = resolve(desktop, '../..')
   const manager = join(repository, 'node_modules/pnpm/bin/pnpm.cjs')
-  const directory = await mkdtemp(join(tmpdir(), 'verboo-apple-release-'))
+  // Launch both the signed app and its Host from the resolved directory, as
+  // macOS can expose the temporary directory through a symlink.
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'verboo-apple-release-'))
   try {
     const certificate = join(directory, 'developer-id.p12')
     const apiKey = join(directory, `AuthKey_${process.env.APPLE_API_KEY}.p8`)
