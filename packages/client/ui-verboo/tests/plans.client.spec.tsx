@@ -5,8 +5,9 @@ import type { ComponentProps } from 'react'
 import type { Plan, PlanId, Subscription, UsageWindowsStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { BillingState } from '../src/client/billing-model.ts'
-import type { BillingQuoteId, BillingSubscriptionId, PlanChangeId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingQuoteId, BillingSubscriptionId, PlanChangeId, PurchaseAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductSnapshot } from '../src/client/model.ts'
+import { CheckoutPanel, SubscriptionPanel } from '../src/client/PlanBilling.tsx'
 import { PlanPage } from '../src/client/Plans.tsx'
 import { en, pt, zh } from '../src/client/locales.ts'
 
@@ -21,6 +22,7 @@ const plan = (name: string, priceCents: number, interval = 'month'): Plan & { pr
 const pro = plan('Pro', 24900)
 const max = plan('Max', 49900)
 const annual = plan('Pro annual', 249000, 'year')
+const attemptId = 'original-attempt' as PurchaseAttemptId
 const subscription = (status = 'active', name = 'Pro'): Subscription => ({
   id: `subscription-${name}`, planId: name as PlanId, name, status,
   renewsAt: '2026-12-04T12:00:00Z', cancelAtEnd: false, canUpgrade: true,
@@ -360,6 +362,288 @@ describe('subscription comparison', () => {
     expect(props.billing).not.toHaveBeenCalled()
   })
 
+  it('resumes the original annual attempt even when the catalog can only show the monthly plan', () => {
+    const { props, state, billingState } = fixture()
+    const refreshed = { ...annual, id: pro.id }
+    billingState.selectedPlan = pro
+    billingState.purchase = { id: attemptId, planId: pro.id, interval: 'year', status: 'pending', url: null }
+    const page = render(<PlanPage {...props} />)
+    const checkout = within(screen.getByRole('region', { name: pt.billingCheckout }))
+    fireEvent.click(checkout.getByRole('button', { name: pt.billingContinuePayment }))
+    expect(props.reopenPurchase).toHaveBeenCalledExactlyOnceWith(attemptId)
+    fireEvent.click(checkout.getByRole('button', { name: pt.refresh }))
+    expect(props.refreshBilling).toHaveBeenCalledOnce()
+    state.plans!.catalog.push(refreshed)
+    page.rerender(<PlanPage {...props} />)
+    expect(checkout.getByRole('heading', { name: `${pt.billingCheckout} · ${refreshed.name}` })).toBeTruthy()
+  })
+
+  it.each([
+    ['succeeded', {}, 'billingPaid', 'positive'],
+    ['reactivated', {}, 'billingReactivated', 'positive'],
+    ['failed', { declined: true }, 'billingCardDeclined', 'attention'],
+    ['requires_action', { declined: true }, 'billingTryAnotherCard', 'attention'],
+    ['abandoned', { closedUnstarted: true }, 'billingCheckoutClosedUnstarted', 'neutral'],
+    ['review', {}, 'billingReview', 'attention'],
+  ] as const)('shows the authoritative checkout status %s', (status, flags, message, tone) => {
+    const { props, billingState } = fixture()
+    billingState.purchase = { id: attemptId, planId: max.id, interval: 'month', status, url: null, ...flags }
+    render(<PlanPage {...props} />)
+    const checkout = within(screen.getByRole('region', { name: `${pt.billingCheckout} · ${max.name}` }))
+    expect(checkout.getByText(pt[message]).closest('[role=status]')?.getAttribute('data-tone')).toBe(tone)
+    if (['succeeded', 'reactivated', 'failed', 'abandoned'].includes(status)) {
+      expect(checkout.queryByRole('button', { name: pt.refresh })).toBeNull()
+      fireEvent.click(checkout.getByRole('button', { name: pt.close }))
+      expect(props.closePurchase).toHaveBeenCalledOnce()
+    }
+  })
+
+  it.each(['unconfirmed', 'pending'] as const)('requires confirmation to abandon a %s attempt', (status) => {
+    const { props, state, billingState } = fixture()
+    billingState.selectedPlan = max
+    billingState.notice = 'billingTermsRequired'
+    billingState.purchase = {
+      id: attemptId, planId: max.id, interval: 'month', status, url: null, canAbandon: true, canRetry: true,
+    }
+    state.plans!.catalog = [pro]
+    render(<PlanPage {...props} />)
+    const checkout = within(screen.getByRole('region', { name: `${pt.billingCheckout} · ${max.name}` }))
+    fireEvent.click(checkout.getByRole('button', { name: pt.billingOpenTerms }))
+    expect(props.openBillingTerms).toHaveBeenCalledOnce()
+    fireEvent.click(checkout.getByRole('button', { name: pt.billingRetryOriginal }))
+    expect(props.retryPurchase).toHaveBeenCalledExactlyOnceWith(attemptId)
+    const markForAbandonment = () => fireEvent.click(checkout.getByRole('button', { name: pt.billingAbandon }))
+    markForAbandonment()
+    expect(checkout.getByText(pt[status === 'unconfirmed' ? 'billingCloseUnstartedExplanation' : 'billingAbandonExplanation'])).toBeTruthy()
+    expect(props.abandonPurchase).not.toHaveBeenCalled()
+    fireEvent.click(checkout.getByRole('button', { name: pt.close }))
+    expect(props.abandonPurchase).not.toHaveBeenCalled()
+    markForAbandonment()
+    markForAbandonment()
+    expect(props.abandonPurchase).toHaveBeenCalledExactlyOnceWith(attemptId)
+  })
+
+  it('keeps each recommended action bound to its subscription or attempt', () => {
+    const { props, state, billingState } = fixture()
+    const owned = subscription()
+    const archived = { ...subscription('canceled', 'Archived'), canUpgrade: false }
+    state.plans!.subscriptions = [owned, archived]
+    billingState.selectedPlan = max
+    billingState.recommendation = { action: 'choose', subscriptions: [
+      { subscriptionId: 'resume' as BillingSubscriptionId, action: 'resume', attemptId },
+      { subscriptionId: 'missing' as BillingSubscriptionId, action: 'resume' },
+      { subscriptionId: owned.id as BillingSubscriptionId, action: 'change' },
+      { subscriptionId: archived.id as BillingSubscriptionId, action: 'change' },
+    ] }
+    render(<PlanPage {...props} />)
+    const checkout = within(screen.getByRole('region', { name: `${pt.billingCheckout} · ${max.name}` }))
+    expect(checkout.getByText(pt.billingExistingSubscription)).toBeTruthy()
+    fireEvent.click(checkout.getByRole('button', { name: pt.billingContinuePayment }))
+    expect(props.reopenPurchase).toHaveBeenCalledExactlyOnceWith(attemptId)
+    fireEvent.click(checkout.getByRole('button', { name: `${pt.manage} · ${owned.name}` }))
+    expect(props.manageSubscription).toHaveBeenLastCalledWith(owned)
+    expect(props.previewPlanChange).toHaveBeenCalledExactlyOnceWith(owned.id, max)
+    fireEvent.click(checkout.getByRole('button', { name: `${pt.billingDetails} · ${archived.name}` }))
+    expect(props.manageSubscription).toHaveBeenLastCalledWith(archived)
+    expect(props.previewPlanChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the collapsed checkout unfocused and hides it without an attempt or offer', () => {
+    const { props, billingState } = fixture()
+    const renderCheckout = () => <CheckoutPanel {...props} t={props.t} state={billingState} locale="pt"
+      expanded={false} subscriptions={[]} catalog={[]} />
+    const page = render(renderCheckout())
+    expect(screen.queryByRole('region')).toBeNull()
+    billingState.selectedPlan = annual
+    billingState.offer = {
+      id: 'annual-quote' as BillingQuoteId, planId: annual.id, interval: 'year', initialAmountMinor: 50_000,
+      renewalAmountMinor: 249_000, currency: 'BRL', expiresAt: '2027-01-01T12:00:00Z',
+    }
+    page.rerender(renderCheckout())
+    const checkout = within(screen.getByRole('region'))
+    expect(checkout.getByText(pt.yearly)).toBeTruthy()
+    expect(document.activeElement).not.toBe(checkout.getByRole('heading'))
+  })
+
+  it('shows an invoice payment action only on the open invoice with a link', () => {
+    const { props, state, billingState } = fixture()
+    const owned = state.plans!.subscriptions[0]!
+    owned.permissions = { invoices: true, cancel: false, reactivate: false, paymentMethod: false }
+    billingState.selectedSubscription = owned.id
+    const page = render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.billingInvoices }))
+    const dialog = within(screen.getByRole('dialog', { name: pt.billingInvoices }))
+    expect(dialog.getByRole('status', { name: pt.loading })).toBeTruthy()
+    billingState.invoices = []
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(pt.billingNoInvoices)).toBeTruthy()
+    const due = { id: 'due', number: '', created: '2026-12-02T12:00:00Z',
+      amountDue: 5999, amountPaid: 0, currency: 'BRL', status: 'open', url: 'https://invoice.example.invalid/due' }
+    billingState.invoices = [due, { ...due, id: 'void', status: 'void', number: 'VOID-001' }]
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(pt.billingInvoiceOpen)).toBeTruthy()
+    expect(dialog.getByText(pt.billingInvoiceOther)).toBeTruthy()
+    expect(dialog.getByText('VOID-001')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingPayInvoice }))
+    expect(props.openBillingLink).toHaveBeenCalledExactlyOnceWith(due.url)
+  })
+
+  it('shows reactivation terms and follows the subscription until renewal is restored', () => {
+    const { props, state, billingState } = fixture()
+    const owned = { ...subscription(), cancelAtEnd: true, billing: { amountMinor: 10000, currency: 'BRL', interval: 'year' },
+      permissions: { invoices: false, cancel: false, reactivate: true, paymentMethod: false } }
+    state.plans!.subscriptions = [owned]
+    billingState.selectedSubscription = owned.id
+    const page = render(<PlanPage {...props} />)
+    const details = within(screen.getByRole('region', { name: owned.name }))
+    expect(details.getByText(pt.ends)).toBeTruthy()
+    fireEvent.click(details.getByRole('button', { name: pt.billingReactivate }))
+    expect(props.reviewSubscriptionAction).toHaveBeenCalledWith('reactivate')
+
+    const dialog = within(screen.getByRole('dialog', { name: pt.billingReactivate }))
+    billingState.lifecycle = 'reactivate'
+    billingState.notice = 'billingTermsRequired'
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(pt.billingReactivateExplanation)).toBeTruthy()
+    expect(dialog.getByText(pt.billingRenewal)).toBeTruthy()
+    expect(dialog.getByText(/100,00/).textContent).toContain(pt.yearly)
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingOpenTerms }))
+    expect(props.openBillingTerms).toHaveBeenCalledOnce()
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingReactivate }))
+    expect(props.updateSubscription).toHaveBeenCalledExactlyOnceWith(owned.id)
+    owned.billing.interval = 'month'
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(/100,00/).textContent).toContain(pt.monthly)
+
+    billingState.lifecycle = null
+    billingState.notice = null
+    billingState.busy = true
+    billingState.lifecycleProgress = { action: 'reactivate', status: 'reconciliation_required', cancellation: null }
+    page.rerender(<PlanPage {...props} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(dialog.getByRole('status', { name: pt.loading })).toBeTruthy()
+    expect(dialog.getByText(pt.billingReview)).toBeTruthy()
+    expect(dialog.getByRole('button', { name: pt.refresh }).hasAttribute('disabled')).toBe(true)
+    billingState.busy = false
+    billingState.lifecycleProgress.status = 'pending'
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(pt.billingCancelPending)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: pt.refresh }))
+    expect(props.refreshBilling).toHaveBeenCalledOnce()
+    billingState.lifecycleProgress.status = 'confirmed'
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByText(pt.billingReactivated)).toBeTruthy()
+    fireEvent.click(dialog.getAllByRole('button', { name: pt.close })[1]!)
+    expect(screen.queryByRole('dialog', { name: pt.billingReactivate })).toBeNull()
+  })
+
+  it('shows a cancellation as pending before confirming access without a date', () => {
+    const { props, state, billingState } = fixture()
+    const owned = { ...subscription(), canUpgrade: false, renewsAt: null,
+      permissions: { invoices: false, cancel: true, reactivate: false, paymentMethod: true },
+      cancellation: { collectionStatus: 'pending', localStatus: 'pending', accessUntil: null } }
+    state.plans!.subscriptions = [owned]
+    const page = render(<PlanPage {...props} />)
+    const details = within(screen.getByRole('region', { name: owned.name }))
+    expect(details.queryByRole('button', { name: pt.billingCancelSubscription })).toBeNull()
+    expect(details.getByText(pt.billingCancelPending)).toBeTruthy()
+    fireEvent.click(details.getByRole('button', { name: pt.refresh }))
+    expect(props.manageSubscription).toHaveBeenCalledExactlyOnceWith(owned)
+    billingState.selectedSubscription = owned.id
+    billingState.cancellation = { collectionStatus: 'stopped', localStatus: 'complete', accessUntil: null }
+    page.rerender(<PlanPage {...props} />)
+    expect(details.getByText(pt.billingCancellationConfirmed)).toBeTruthy()
+    expect(details.queryByText(/Acesso até/)).toBeNull()
+    fireEvent.click(details.getByRole('button', { name: pt.billingCancelSubscription }))
+    expect(props.reviewSubscriptionAction).toHaveBeenCalledWith('cancel')
+  })
+
+  it('restores a selected plan change with all quote terms and a separate payment link', () => {
+    const { props, state, billingState } = fixture()
+    const owned = { ...subscription(), canRemoveTier: true }
+    const candidate = { ...annual, priceCents: null, currency: null }
+    state.plans = { subscriptions: [owned], catalog: [pro, candidate] }
+    billingState.selectedSubscription = owned.id
+    const page = render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.billingChangePlan }))
+    const dialog = within(screen.getByRole('dialog', { name: pt.billingChangePlan }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: pt.billingRemoveTier }))
+    fireEvent.click(dialog.getByRole('button', { name: /Pro annual/ }))
+    expect(props.previewPlanChange).toHaveBeenCalledExactlyOnceWith(owned.id, candidate, true)
+
+    billingState.changeOffer = {
+      id: 'quote' as BillingQuoteId, subscriptionId: owned.id as BillingSubscriptionId, targetPlanId: candidate.id,
+      interval: 'year', currency: 'BRL', amountDueNowCents: 123, creditNowCents: 321,
+      nextRenewalAt: '2027-12-04T12:00:00Z', effectiveAt: '2026-12-04T12:00:00Z', expiresAt: '2026-12-01T12:00:00Z',
+      nextRenewalAmountCents: 10000, undoesCancellation: true, removesConcurrencyTier: true, pixMandateAmountCents: 10000,
+    }
+    state.plans.catalog = [pro, max]
+    page.rerender(<PlanPage {...props} />)
+    expect(document.activeElement?.textContent).toBe(pt.billingNewPlan)
+    expect(dialog.getByText(pt.billingCredit)).toBeTruthy()
+    expect(dialog.getByText(pt.billingChangeUndoCancel)).toBeTruthy()
+    expect(dialog.getByText(pt.billingChangeRemoveTier)).toBeTruthy()
+    expect(dialog.getByText(pt.billingPixMandate.replace('{amount}', 'R$ 100,00'))).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingChooseAnotherPlan }))
+    expect(props.reviewSubscriptionAction).toHaveBeenLastCalledWith(null)
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingConfirmChange }))
+    expect(props.confirmPlanChange).toHaveBeenCalledOnce()
+    const url = 'https://card.example.invalid/change'
+    billingState.changeOffer = null
+    billingState.change = { id: 'change' as PlanChangeId, status: 'requires_action', effectiveAt: null, url }
+    billingState.busy = true
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByRole('status', { name: pt.loading })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: pt.billingContinuePayment }).hasAttribute('disabled')).toBe(true)
+    billingState.busy = false
+    page.rerender(<PlanPage {...props} />)
+    fireEvent.click(dialog.getByRole('button', { name: pt.refresh }))
+    fireEvent.click(dialog.getByRole('button', { name: pt.billingContinuePayment }))
+    expect(props.refreshBilling).toHaveBeenCalledOnce()
+    expect(props.openBillingLink).toHaveBeenCalledExactlyOnceWith(url)
+    billingState.change = { ...billingState.change, status: 'failed', url: null }
+    billingState.busy = true
+    page.rerender(<PlanPage {...props} />)
+    expect(dialog.getByRole('status', { name: pt.loading })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: /Max/ }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('retains focus in a review opened from outside its historical subscription panel', () => {
+    const { props, billingState } = fixture()
+    const owned = subscription('canceled')
+    billingState.selectedSubscription = owned.id
+    billingState.reviewingChange = true
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
+    const panel = (expanded: boolean) => <SubscriptionPanel {...props} state={billingState} locale="pt"
+      subscription={owned} statusLabel={pt.canceled} catalog={[max]} expanded={expanded} />
+    const page = render(panel(true))
+    const details = within(screen.getByRole('region', { name: owned.name }))
+    const dialog = within(screen.getByRole('dialog', { name: pt.billingChangePlan }))
+    expect(dialog.getByRole('button', { name: /Max/ })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: pt.close }))
+    expect(props.reviewSubscriptionAction).toHaveBeenLastCalledWith(null)
+    expect(document.activeElement).toBe(details.getByRole('heading'))
+    billingState.reviewingChange = false
+    page.rerender(panel(false))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    page.rerender(panel(true))
+    expect(document.activeElement).toBe(details.getByRole('heading'))
+  })
+
+  it.each([
+    ['completed', 'billingChangeComplete', 'positive'], ['failed', 'billingChangeFailed', 'attention'],
+  ] as const)('renders a %s change alongside the existing read-only price', (status, message, tone) => {
+    const { props, billingState } = fixture()
+    const owned = { ...subscription('canceled'), canUpgrade: false }
+    billingState.selectedSubscription = owned.id
+    billingState.change = { id: 'settled-change' as PlanChangeId, status, effectiveAt: null, url: null }
+    render(<SubscriptionPanel {...props} state={billingState} locale="pt" subscription={owned}
+      statusLabel={pt.canceled} catalog={[max]} expanded />)
+    const details = within(screen.getByRole('region', { name: owned.name }))
+    expect(details.getByText(pt[message]).closest('[role=status]')?.getAttribute('data-tone')).toBe(tone)
+    expect(details.getByText(/249,00/).textContent).toContain(pt.monthly)
+  })
+
   it('shows the plan details when billing actions are unavailable', () => {
     const { props, state } = fixture()
     const access = { ...subscription('active', 'Ultra'), canUpgrade: false, billing: null }
@@ -496,12 +780,23 @@ describe('subscription comparison', () => {
     expect(modal.queryByRole('button', { name: pt.billingOpenStripe })).toBeNull()
 
     billingState.cardUpdate = { id: 'fake-operation', status: 'pending', url: null }
+    billingState.busy = true
+    view.rerender(<PlanPage {...props} />)
+    expect(modal.getByRole('status', { name: pt.loading })).toBeTruthy()
+    expect(modal.getByRole('button', { name: pt.billingContinueCardUpdate }).hasAttribute('disabled')).toBe(true)
+    billingState.busy = false
     billingState.cardAwaitingConfirmation = true
     view.rerender(<PlanPage {...props} />)
     expect(modal.getByText(pt.billingProcessing)).toBeTruthy()
     expect(modal.queryByText(pt.billingCardUpdated)).toBeNull()
     expect(props.updateBillingCard).toHaveBeenCalledOnce()
     expect(props.openBillingLink).not.toHaveBeenCalled()
+    fireEvent.click(modal.getByRole('button', { name: pt.refresh }))
+    expect(props.updateBillingCard).toHaveBeenCalledTimes(2)
+    billingState.cardAwaitingConfirmation = false
+    billingState.cardUpdate.status = 'expired'
+    view.rerender(<PlanPage {...props} />)
+    expect(modal.getByText(pt.billingCardUpdateExpired).closest('[role=status]')?.getAttribute('data-tone')).toBe('attention')
   })
 
   it('manages the matching current subscription from an unpriced offer with several periods', () => {
