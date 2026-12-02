@@ -14,7 +14,7 @@ interface ModalBaseProps {
   description?: string
   children?: ReactNode
   footer?: ReactNode
-  className?: string
+  className?: string | undefined
   contentClassName?: string
   shortcutModal?: string
   onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>

@@ -114,7 +114,9 @@ it('sends anonymous, bounded observations for actual project and split controls'
     })
     const session = await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl'))
     await writeFile(join(scaffold.workspaceCwd, 'private-preview.txt'), 'private preview body')
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const seeded = await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    await workspace.attachSession(seeded)
     const page = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' })
     const pageErrors: string[] = []
     page.on('pageerror', (error) => { pageErrors.push(error.message) })

@@ -27,7 +27,10 @@ function closestFontPreset(sizes: PreferenceSnapshot['fontSizes']): number {
 }
 
 /** Appearance preferences and an inline sample of the selected theme, size and width. */
-export function AppearanceSettings({ props, preference }: { props: PageProps; preference: PreferenceSnapshot }) {
+export function AppearanceSettings({ props, preference }: {
+  props: Pick<PageProps, 't' | 'setFontSize' | 'setTheme' | 'setConversationWidth'>
+  preference: PreferenceSnapshot
+}) {
   const { t, setFontSize, setTheme, setConversationWidth } = props
   const [pendingWidth, setPendingWidth] = useState<ConversationWidth | null>(null)
   const [widthFailed, setWidthFailed] = useState(false)

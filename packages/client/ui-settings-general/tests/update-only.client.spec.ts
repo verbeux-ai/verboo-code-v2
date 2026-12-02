@@ -2,6 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/client/index.ts'
+import type { DesktopUpdateIndicatorInjected } from '../src/client/DesktopUpdateIndicator.tsx'
+import type { DesktopUpdatePresentation } from '../src/types.ts'
 
 const disposers: Array<() => void> = []
 afterEach(() => {
@@ -9,15 +11,21 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('registers only the localized desktop update row for a product-owned settings UI', () => {
+it('registers only the localized desktop update row for a product-owned settings UI', async () => {
   const unsubscribe = vi.fn()
-  const subscribe = vi.fn(() => unsubscribe)
+  let report: ((state: DesktopUpdatePresentation) => void) | undefined
+  const subscribe = vi.fn((listener: (state: DesktopUpdatePresentation) => void) => {
+    report = listener
+    return unsubscribe
+  })
+  const restart = vi.fn(async () => {})
+  const dismiss = vi.fn(async () => {})
   vi.stubGlobal('__VERBOO_DESKTOP__', {
     protocolVersion: 1,
-    updates: { subscribe, status: async () => ({ phase: 'idle' }), restart: async () => {}, dismiss: async () => {} },
+    updates: { subscribe, status: async () => ({ phase: 'idle' }), restart, dismiss },
   })
   const registerLocale = vi.fn(() => vi.fn())
-  const registerSlot = vi.fn((_options: unknown, _component: unknown) => undefined)
+  const registerSlot = vi.fn((_options: { inject(): DesktopUpdateIndicatorInjected }, _component: unknown) => undefined)
   const ctx = new Context()
   Object.defineProperties(ctx, {
     locale: { value: { register: registerLocale } },
@@ -34,6 +42,15 @@ it('registers only the localized desktop update row for a product-owned settings
   expect(registerSlot).toHaveBeenCalledOnce()
   expect(registerSlot.mock.calls[0]?.[0]).toMatchObject({ name: 'sidebar.footer.row', locale: 'settings' })
   expect(subscribe).toHaveBeenCalledOnce()
+  const registration = registerSlot.mock.calls[0]?.[0]
+  if (registration === undefined) throw new Error('Missing desktop update slot registration')
+  const injected = registration.inject()
+  report?.({ phase: 'ready', version: '2.0.0' })
+  injected.restartDesktopUpdate()
+  injected.dismissDesktopUpdate()
+  expect(restart).toHaveBeenCalledOnce()
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith('2.0.0')
+  await Promise.resolve()
   disposers.splice(0).forEach((dispose) => { dispose() })
   expect(unsubscribe).toHaveBeenCalledOnce()
 })

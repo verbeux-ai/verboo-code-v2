@@ -126,6 +126,7 @@ test('builds from an empty registry cache and freezes the resulting runtime', { 
 
   const repository = join(root, 'source')
   await mkdir(join(repository, 'apps/cli/lib'), { recursive: true })
+  await mkdir(join(repository, 'apps/desktop-cua/lib'), { recursive: true })
   await mkdir(join(repository, 'node_modules'), { recursive: true })
   await symlink(join(repositoryRoot, 'node_modules/js-yaml'), join(repository, 'node_modules/js-yaml'), 'junction')
   await writeFile(join(repository, 'package.json'), JSON.stringify({ name: 'fixture-root', private: true, devDependencies: { pnpm: '11.28.5' } }))
@@ -133,8 +134,12 @@ test('builds from an empty registry cache and freezes the resulting runtime', { 
   await writeFile(join(repository, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
   await writeFile(join(repository, 'apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.0.0', files: ['lib'], dependencies: { 'fixture-runtime-dependency': '^1.0.0' } }))
   await writeFile(join(repository, 'apps/cli/lib/profile-boot.js'), 'export const fixture = true\n')
+  const desktopProvider = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+  await writeFile(join(repository, 'apps/desktop-cua/package.json'), JSON.stringify({ name: desktopProvider, version: '1.0.0', files: ['lib'] }))
+  await writeFile(join(repository, 'apps/desktop-cua/lib/index.js'), 'export const fixture = true\n')
   const staging = join(root, 'staging')
   const application = await packRuntime({ repository, staging, packageManager: manager, registry, storeDir: join(root, 'store') })
+  assert.match(await readFile(join(application, 'node_modules', desktopProvider, 'lib/index.js'), 'utf8'), /fixture = true/)
   const manifest = JSON.parse(await readFile(join(application, 'node_modules/fixture-runtime-dependency/package.json'), 'utf8'))
   assert.equal(manifest.version, '1.0.0')
   assert.ok(requests.includes('pnpm') && requests.includes('fixture-runtime-dependency'))

@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest'
 import { modelDimensions } from '../src/client/model-dimensions.ts'
 
+it('omits model dimensions when no model was selected', () => {
+  expect(modelDimensions(undefined)).toBeUndefined()
+})
+
 it('records first-party model and effort without custom provider labels', () => {
   expect(modelDimensions({ provider: 'deepseek-account', name: 'max/qwen3.6-27b', effort: 'high' }))
     .toEqual({ provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high' })

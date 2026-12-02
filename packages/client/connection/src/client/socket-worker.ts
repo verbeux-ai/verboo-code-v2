@@ -11,7 +11,7 @@ type SocketNotice =
   | { readonly type: 'message'; readonly data: unknown }
 
 /** Serialized into a dedicated Worker. It has no imports or shared state. */
-function runSocketWorker() {
+export function runSocketWorker(): void {
   const scope: {
     onmessage: ((event: MessageEvent<SocketCommand>) => void) | null
     postMessage(notice: SocketNotice): void

@@ -69,8 +69,8 @@ export function DesktopUpdateIndicator({
           aria-disabled={busy || undefined}
           onClick={() => {
             if (busy) return
-            if (staged) { setConfirming(true); return }
-            if (error) dismissDesktopUpdate()
+            if (staged) setConfirming(true)
+            else dismissDesktopUpdate()
           }}
         >
           <span className={css.icon} aria-hidden="true">

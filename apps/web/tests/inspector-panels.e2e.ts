@@ -1,3 +1,4 @@
+import { usePageSocketForObservation } from './support.ts'
 /** Real packaged DevTools panels against an isolated Web Host. */
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
@@ -36,6 +37,7 @@ it.each(['Elements', 'Memory', 'Performance'] as const)('uses the %s panel again
   page.on('response', (response) => {
     if (response.status() >= 400) errors.push(`HTTP ${response.status()}: ${response.url()}`)
   })
+  await usePageSocketForObservation(page)
   page.on('websocket', (socket) => {
     if (!socket.url().includes('/inspector/devtools/cdp')) return
     socket.on('framesent', ({ payload }) => {

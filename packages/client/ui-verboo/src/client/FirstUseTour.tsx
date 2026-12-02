@@ -53,12 +53,12 @@ function useSpotlight(target: Target) {
   } | null>(null)
   useLayoutEffect(() => {
     const popup = card.current
+    /* v8 ignore next -- The guided dialog binds its portal ref before layout effects run. */
     if (popup === null) return
     let anchor: HTMLElement | undefined
     let frame = 0
     const resize = new ResizeObserver(schedule)
-    function measure() {
-      if (popup === null) return
+    const measure = () => {
       const candidates = Array.from(document.querySelectorAll<HTMLElement>(target.target)).filter((element) => {
         const rect = element.getBoundingClientRect()
         return rect.width > 0 && rect.height > 0 && rect.left < window.innerWidth
@@ -82,7 +82,7 @@ function useSpotlight(target: Target) {
         left: rect.left - padding, top: rect.top - padding,
         width: rect.width + padding * 2, height: rect.height + padding * 2,
       }
-      const popupStyle = { ...pin, '--tour-arrow': arrow + 'px' } as CSSProperties
+      const popupStyle = { ...pin, '--tour-arrow': String(arrow) + 'px' } as CSSProperties
       setPosition(previous => previous?.side === side
         && previous.popup.left === pin.left && previous.popup.top === pin.top
         && previous.ring.left === ring.left && previous.ring.top === ring.top
@@ -111,14 +111,14 @@ function useSpotlight(target: Target) {
   return { card, position }
 }
 
-function GuidedSteps({ index, onBack, onNext, onClose, t }: {
+function GuidedSteps({ index, step, onBack, onNext, onClose, t }: {
   index: number
-  onBack(): void
-  onNext(): void
-  onClose(): void
+  step: Target
+  onBack(this: void): void
+  onNext(this: void): void
+  onClose(this: void): void
   t: FirstUseProps['t']
 }) {
-  const step = steps[index] ?? steps[0]
   const { card, position } = useSpotlight(step)
   useModalLayer(card, true, onClose)
   const last = index === steps.length - 1
@@ -173,7 +173,7 @@ export function FirstUseTour({
     if (step !== undefined) observeFirstUseStep(step.feature, 'cancelled')
     finishFirstUse(false)
   }
-  if (index !== null && step !== undefined) return <GuidedSteps index={index} t={t} onClose={close}
+  if (index !== null && step !== undefined) return <GuidedSteps index={index} step={step} t={t} onClose={close}
     onBack={() => {
       if (index === 0) return
       backFirstUse()
@@ -185,7 +185,7 @@ export function FirstUseTour({
       else setIndex(index + 1)
     }} />
   const title = t('firstUseWelcome')
-  return <Modal open headless closeOnBackdrop={false} onClose={close} title={title} className={css.welcome ?? ''}>
+  return <Modal open headless closeOnBackdrop={false} onClose={close} title={title} className={css.welcome}>
     <div className={css.mascotStage} aria-hidden>
       <Glyph name="sparkles" className={css.sparkleLeft} size={25} />
       <img src={boo} alt="" width={114} height={114} />

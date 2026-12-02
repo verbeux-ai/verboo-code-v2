@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type { SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
 import { createProcessInspector, type ProcessIdentity } from '@deepseek-ai/dsh-subprocess-local/src/process-inspector.ts'
 import { compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { openSettings, connectFreshWorkspace, saveFailureShot } from './support.ts'
+import { usePageSocketForObservation, openSettings, connectFreshWorkspace, saveFailureShot } from './support.ts'
 
 const expected = fileURLToPath(new URL('./expected/sidebar-terminal/running.expected.md', import.meta.url))
 const shots = fileURLToPath(new URL('../../../.artifacts/screenshots/sidebar-terminal/', import.meta.url))
@@ -32,6 +32,7 @@ async function command(page: Page, text: string): Promise<void> {
 async function controlTransport(page: Page) {
   let blocked = false
   let close: (() => Promise<void>) | undefined
+  await usePageSocketForObservation(page)
   await page.routeWebSocket('**/api/remote.mux', async (socket) => {
     if (blocked) { await socket.close(); return }
     const upstream = socket.connectToServer()
@@ -553,7 +554,7 @@ describe.skipIf(process.platform === 'win32')('Web sidebar terminal', () => {
     await expect.poll(async () => {
       unavailableSnapshot = await terminal.ariaSnapshot()
       return unavailableSnapshot
-    }).toContain('no longer exists')
+    }).toContain('The previous terminal was closed. Open a new terminal.')
     expect(handles).toHaveLength(1)
     const unavailable = fileURLToPath(new URL('./expected/sidebar-terminal/unavailable.expected.md', import.meta.url))
     await compareOrRefreshGolden(unavailable, unavailableSnapshot, webSnapshotMode())

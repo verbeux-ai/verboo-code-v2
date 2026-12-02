@@ -82,6 +82,8 @@ Windows packaging copies the [Microsoft Visual C++ redistributable DLLs](https:/
 
 The retained Electron installers and updater tests are legacy tools described in the [Electron reference](../README.md). Tauri runs its own updater instead of the Electron update service.
 
+Packaging includes the native Computer Use provider used by the Desktop overlay. The Python SDK's CLI closure carries the optional macOS Computer Use bundle.
+
 ## Updates
 
 The Tauri updater checks its feed once per launch after the Host starts, downloads an available update in the background and verifies its signature before staging it. The sidebar displays download progress, offers a retry after a failed check or download, and offers a restart after staging; restarting asks for confirmation only if work is active or its state is unknown. A staged update is verified again and installed before the Host starts on the next launch, including offline, when no other supported window is running. Supported versions coordinate through process locks; older versions that do not use these locks cannot be detected reliably. If another instance is installing, the startup window shows a waiting message and can be closed without interrupting the installation. Installation failures display an error and avoid an automatic restart loop. Development builds do not check for updates. Linux selects the AppImage, Debian package, or RPM matching the installed bundle; Windows uses the NSIS installer in `passive` mode, and macOS replaces the application bundle from the archived `.app`.

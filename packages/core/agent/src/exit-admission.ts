@@ -119,7 +119,7 @@ export class ExitAdmission {
     if (this.lease?.id !== id) return
     const wasCommitted = this.lease.committed
     this.lease = undefined
-    if (this.timer !== undefined) clearTimeout(this.timer)
+    clearTimeout(this.timer)
     this.timer = undefined
     if (wasCommitted && !this.final) this.notifyReopen()
   }

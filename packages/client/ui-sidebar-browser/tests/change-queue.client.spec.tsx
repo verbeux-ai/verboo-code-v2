@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import { BrowserChangeQueue } from '../src/client/view/BrowserChangeQueue.tsx'
+import { BrowserChangeRequest } from '../src/client/view/BrowserChangeRequest.tsx'
+import { changeBatchPrompt, type ChangeBatch } from '../src/client/browser/changeRequests.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -15,6 +17,40 @@ afterEach(() => {
 const messages: Readonly<Record<string, string>> = en
 const translate: TranslateNS<'sidebarBrowser'> = (key, params) => (messages[key] ?? key).replace(/\{(\w+)\}/gu,
   (match, name: string) => (params as Record<string, string> | undefined)?.[name] ?? match)
+
+const selected = { title: 'Preview title', text: 'Selected text', target: 'card', url: 'https://example.test/',
+  capturedAt: '2026-11-28T21:00:00Z', x: 0 }
+
+it('uses selection text, then the page title or a generic label for the request form', () => {
+  const onAdd = vi.fn<(text: string) => boolean>().mockReturnValue(true)
+  const props = { onAdd, onCancel: vi.fn(), t: translate }
+  const { rerender } = render(<BrowserChangeRequest {...props} element={selected} />)
+  expect(screen.getByText(selected.text)).toBeTruthy()
+  rerender(<BrowserChangeRequest {...props} element={{ ...selected, text: '' }} />)
+  expect(screen.getByText(selected.title)).toBeTruthy()
+  rerender(<BrowserChangeRequest {...props} element={{ ...selected, title: '', text: '' }} />)
+  expect(screen.getByText(messages['type.label']!)).toBeTruthy()
+  rerender(<BrowserChangeRequest {...props} element={{ ...selected, region: [0.1, 0.2, 0.6, 0.7] }} />)
+  expect(screen.getByText(messages['change.region']!)).toBeTruthy()
+})
+
+it('keeps request ordering, named DOM targets and screenshot regions in the visible prompt', () => {
+  const batch: ChangeBatch = { id: 'batch', items: [
+    { id: 'first', instruction: 'Rename the label', element: { ...selected, selector: '#name' } },
+    { id: 'second', instruction: 'Align the card', element: { ...selected, text: '', selector: 'section > div' } },
+    { id: 'third', instruction: 'Shift the image', element: { ...selected, region: [0.132, 0.2, 0.632, 0.7] } },
+    { id: 'fourth', instruction: 'Space the border', element: { ...selected, text: '', region: [0.2, 0.2, 0.7, 0.7] } },
+  ] }
+  const prompt = changeBatchPrompt(batch, translate)
+  expect(prompt.match(/^\d+\. .+$/gmu)).toEqual([
+    '1. Rename the label', '2. Align the card', '3. Shift the image', '4. Space the border',
+  ])
+  expect(prompt).toContain(translate('change.batch-target', { label: 'card', url: selected.url }))
+  expect(prompt).toContain(translate('change.batch-id', { id: 'name' }))
+  expect(prompt).not.toContain('section > div')
+  expect(prompt).toContain(translate('change.batch-region', { url: selected.url, left: '13', top: '20', right: '63', bottom: '70' }))
+  expect(prompt).toContain(translate('change.batch-region-text', { text: selected.text }))
+})
 
 it('reviews 30 requests and retries the same batch after losing its acknowledgement', async () => {
   const store = createBrowserStore().create('browser-queue-one')
