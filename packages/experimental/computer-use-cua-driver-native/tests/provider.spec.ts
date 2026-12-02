@@ -1,4 +1,7 @@
 /** Native SDK lifecycle and catalog behavior without desktop access. */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
@@ -8,16 +11,24 @@ import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as NativeProvider from '../src/index.ts'
+import { openCursorDriver, cursorSession } from '../src/cursor-driver.ts'
 import { catalog, fixture, resetFixture } from './fixtures/cua-driver.ts'
 
 vi.mock('@trycua/cua-driver', async () => import('./fixtures/cua-driver.ts'))
+vi.mock('../src/cursor-driver.ts', () => ({ openCursorDriver: vi.fn(), cursorSession: vi.fn() }))
 
 let ctx: Context
+const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+const originalNode = Object.getOwnPropertyDescriptor(process, 'execPath')!
 
 beforeEach(async () => {
   resetFixture()
+  vi.mocked(openCursorDriver).mockReset()
+  vi.mocked(cursorSession).mockReset()
+  vi.stubEnv('CUA_DRIVER_RS_ENABLE_WAYLAND', process.env.CUA_DRIVER_RS_ENABLE_WAYLAND)
   ctx = new Context()
   await ctx.plugin(ComputerUseRegistry)
   await ctx.plugin(SystemPrompt)
@@ -26,7 +37,13 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await ctx.fiber.dispose()
+  try {
+    await ctx.fiber.dispose()
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform)
+    Object.defineProperty(process, 'execPath', originalNode)
+    vi.unstubAllEnvs()
+  }
 })
 
 function execute(rawName: string, args: Record<string, unknown> = {}) {
@@ -37,6 +54,91 @@ function execute(rawName: string, args: Record<string, unknown> = {}) {
     signal: new AbortController().signal,
   })
 }
+
+function desktopExecution() {
+  return { signal: new AbortController().signal, agent: {}, callId: ToolCallId('desktop-test') } as ToolRunContext
+}
+
+const window = { pid: 9, window_id: 7, app_name: 'Fixture app', title: 'Fixture report' }
+const selection = { action: 'observe', pid: window.pid, window_id: window.window_id }
+const answerWindow = (name: string) => Promise.resolve(name === 'list_windows'
+  ? { content: [], structuredContent: { windows: [window] } }
+  : { content: [{ type: 'text', text: 'Window observation' }] })
+
+describe('Desktop provider registration', () => {
+  it('starts the private driver on the first approved call and keeps the tool usable if the cursor fails', async () => {
+    vi.stubEnv('VERBOO_TAURI_CUA_DRIVER', process.execPath)
+    ctx.provide('approval', { request: async () => 'allowed-once' })
+    const { CuaDriver } = await import('@trycua/cua-driver')
+    const driver = CuaDriver.create(undefined) as Awaited<ReturnType<typeof openCursorDriver>>['driver']
+    const close = vi.fn(async () => {})
+    vi.mocked(openCursorDriver).mockResolvedValue({ driver, close })
+    vi.mocked(cursorSession).mockResolvedValueOnce('Verboo').mockRejectedValueOnce(new Error('Fixture theme rejected'))
+    fixture.call = answerWindow
+    const fiber = ctx.plugin(NativeProvider, { desktop: true })
+    await fiber
+    const tool = ctx.tools.get('desktop_computer_use')!
+    expect(vi.mocked(openCursorDriver)).not.toHaveBeenCalled()
+    await tool.execute({ action: 'windows' }, desktopExecution())
+    expect(vi.mocked(cursorSession)).not.toHaveBeenCalled()
+    for (let observation = 0; observation < 3; observation++) await tool.execute(selection, desktopExecution())
+    expect(vi.mocked(openCursorDriver)).toHaveBeenCalledOnce()
+    expect(vi.mocked(cursorSession)).toHaveBeenCalledTimes(2)
+    const observations = fixture.calls.filter(call => call.name === 'get_window_state').map(call => call.args)
+    expect(observations).toMatchObject([
+      { pid: 9, window_id: 7, session: 'Verboo' },
+      { pid: 9, window_id: 7 },
+      { pid: 9, window_id: 7 },
+    ])
+    for (const observation of observations.slice(1)) expect(observation).not.toHaveProperty('session')
+    await fiber.dispose()
+    expect(close).toHaveBeenCalledOnce()
+    expect(ctx.tools.get('desktop_computer_use')).toBeUndefined()
+  })
+
+  it.each([
+    ['win32', 'cua-driver.exe', undefined, undefined],
+    ['darwin', 'cua-driver', undefined, undefined],
+    ['linux', 'cua-driver', '', 'wayland'],
+  ] as const)('falls back to the embedded driver when the staged helper fails on %s', async (platform, helper, wayland, sessionType) => {
+    const root = await mkdtemp(join(tmpdir(), 'verboo-native-provider-'))
+    const binary = join(root, helper)
+    try {
+      Object.defineProperty(process, 'platform', { ...originalPlatform, value: platform })
+      Object.defineProperty(process, 'execPath', { ...originalNode, value: join(root, 'node') })
+      vi.stubEnv('VERBOO_TAURI_CUA_DRIVER', undefined)
+      vi.stubEnv('WAYLAND_DISPLAY', wayland)
+      vi.stubEnv('XDG_SESSION_TYPE', sessionType)
+      vi.stubEnv('CUA_DRIVER_RS_ENABLE_WAYLAND', undefined)
+      await writeFile(binary, Buffer.alloc(0))
+      vi.mocked(openCursorDriver).mockRejectedValue(new Error('Fixture native helper would not start'))
+      ctx.provide('approval', { request: async () => 'allowed-once' })
+      fixture.call = answerWindow
+      await ctx.plugin(NativeProvider, { desktop: true })
+      await ctx.tools.get('desktop_computer_use')!.execute({ action: 'windows' }, desktopExecution())
+      expect(vi.mocked(openCursorDriver)).toHaveBeenCalledExactlyOnceWith(binary, platform === 'linux', expect.any(AbortSignal))
+      expect(fixture.creates).toBe(1)
+      expect(fixture.calls.map(call => call.name)).toEqual(['list_windows'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['relative', 'missing'] as const)('uses the embedded driver when the configured path is %s', async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), 'verboo-native-provider-'))
+    try {
+      vi.stubEnv('VERBOO_TAURI_CUA_DRIVER', kind === 'relative' ? 'fixture-relative-helper' : join(root, 'missing-helper'))
+      ctx.provide('approval', { request: async () => 'allowed-once' })
+      fixture.call = answerWindow
+      await ctx.plugin(NativeProvider, { desktop: true })
+      await ctx.tools.get('desktop_computer_use')!.execute({ action: 'windows' }, desktopExecution())
+      expect(vi.mocked(openCursorDriver)).not.toHaveBeenCalled()
+      expect(fixture.creates).toBe(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('Cua Driver native provider', () => {
   it('registers the upstream catalog and calls its raw names', async () => {

@@ -79,6 +79,9 @@ export function oauthProvider(
 /** Sign-ins in flight, keyed by the CSRF `state` the authorization server echoes. */
 const pending = new Map<string, PendingLogin>()
 
+/** The callback refers to a state this Host can no longer complete. */
+class MissingAuthorization extends Error {}
+
 /**
  * Forget every sign-in that was started but never finished.
  * @param server - server whose attempts to drop.
@@ -101,17 +104,19 @@ export function dropPending(server: string): void {
  */
 export async function authorizationHeader(ctx: Context, server: string, url: string): Promise<string> {
   const provider = oauthProvider(ctx, server)
-  const stored = await provider.storedTokens()
-  if (stored === undefined) {
-    throw new Error(`"${server}" has no stored OAuth grant — sign in first`)
+  const currentTokens = async () => {
+    const tokens = await provider.storedTokens()
+    if (tokens === undefined) throw new Error(`"${server}" has no stored OAuth grant — sign in first`)
+    return tokens
   }
+  await currentTokens()
   try {
     await beginMcpOAuth(provider, url)
   } catch {
     // A refresh that needs a human cannot run while mounting; the stored token
     // stays in place and the connection reports the refusal instead.
   }
-  const tokens = (await provider.storedTokens()) ?? stored
+  const tokens = await currentTokens()
   return `${tokens.token_type || 'Bearer'} ${tokens.access_token}`
 }
 
@@ -196,7 +201,7 @@ export async function completeAuthorization(
   iss?: string,
 ): Promise<string> {
   const login = pending.get(state)
-  if (login === undefined) throw new Error('mcp-oauth: no sign-in is waiting for this response')
+  if (login === undefined) throw new MissingAuthorization('mcp-oauth: no sign-in is waiting for this response')
   pending.delete(state)
   await completeMcpOAuth(login.provider, login.url, code, iss)
   await storeAuthorizationHeader(ctx, login.server, await authorizationHeader(ctx, login.server, login.url))
@@ -229,7 +234,9 @@ export async function answerCallback(
   } catch (error: unknown) {
     return {
       status: 400,
-      body: `The sign-in could not be completed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      body: error instanceof MissingAuthorization
+        ? 'The sign-in could not be completed because no sign-in is waiting for this response.'
+        : 'The sign-in could not be completed. Start the sign-in again.',
     }
   }
 }
