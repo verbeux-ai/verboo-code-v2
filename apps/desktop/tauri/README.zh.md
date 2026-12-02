@@ -82,6 +82,8 @@ Windows 打包会从 Visual Studio C++ Build Tools 复制 [Microsoft Visual C++ 
 
 保留的 Electron 安装器和更新器测试属于[Electron 参考](../README.zh.md)描述的旧工具。Tauri 改用自带的更新器，不再连接 Electron 更新服务。
 
+桌面打包包含 Desktop overlay 使用的原生 Computer Use 提供器。Python SDK 的 CLI 依赖闭包包含可选的 macOS Computer Use bundle。
+
 ## 更新
 
 Tauri 更新器在 Host 启动后每次检查一次更新源，在后台下载新版本并验证签名后暂存。侧边栏显示下载进度，检查或下载失败后可重试，暂存完成后可选择重启；仅当有工作正在进行或其状态未知时，重启前才请求确认。没有其他受支持窗口运行时，暂存的更新会在下次启动 Host 前再次验证并安装，即使没有网络也可以进行。支持该协议的版本通过进程锁协调；不使用这些锁的旧版本无法可靠检测。如果其他实例正在安装，启动窗口会显示等待提示，关闭此窗口不会中断该安装。安装失败时显示错误并避免自动重启循环。开发构建不检查更新。Linux 使用与安装包相匹配的 AppImage、Debian 或 RPM；Windows 使用 `passive` 模式的 NSIS 安装器，macOS 用归档中的 `.app` 替换应用包。
