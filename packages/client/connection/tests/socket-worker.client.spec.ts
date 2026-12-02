@@ -78,7 +78,7 @@ it('relays worker frames and closes only the owned transport', () => {
   socket.addEventListener('open', opened)
   socket.addEventListener('message', message)
   socket.addEventListener('close', closed)
-  expect(() => socket.send('premature')).toThrow('still connecting')
+  expect(() => { socket.send('premature') }).toThrow('still connecting')
   worker!.notice({ type: 'worker-ready' })
   worker!.notice({ type: 'worker-ready' })
   expect(worker!.postMessage.mock.calls).toEqual([[{ type: 'connect', url }]])
