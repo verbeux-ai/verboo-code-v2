@@ -13,6 +13,7 @@ import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, DEFAULT_MAX_REQUEST_IMAGE_BYTES, DEFAULT_MAX_REQUEST_IMAGES, resolveProfiles } from '../src/config.ts'
 import { memoryAuth } from './auth-double.ts'
@@ -472,6 +473,36 @@ describe('PiAiAdapter provider routing', () => {
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
     expect(server.paths).toEqual(['/chat/completions'])
+  })
+
+  it('applies a gateway failure classification to the matching request only', async () => {
+    const server = await mockServer([
+      { status: 429, headers: { 'x-should-retry': 'false' } },
+      { status: 429 },
+      { events: textEvents },
+    ])
+    const classifyHttpFailure = vi.fn((status: number, headers: Headers) =>
+      status === 429 && headers.get('x-should-retry') === 'false' ? 'ACCOUNT_REQUEST_RETRY_STOPPED' : undefined)
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ deepseek: { baseURL: server.url } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      classifyHttpFailure,
+    })
+    ctx.effect(() => ctx.llm.registerAdapter(['deepseek'], adapter))
+    const request = {
+      provider: 'deepseek', model: 'deepseek-flash', messages: [],
+      sessionId: SessionId('classified-session'), purpose: 'session-title' as const,
+    }
+    const stopped = await assemble(ctx, request)
+    expect(stopped.finish).toMatchObject({ kind: 'error', failure: { code: 'ACCOUNT_REQUEST_RETRY_STOPPED', status: 429 } })
+    const rateLimit = await assemble(ctx, request)
+    expect(rateLimit.finish).toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
+    expect((await assemble(ctx, request)).finish.kind).toBe('stop')
+    expect(classifyHttpFailure).toHaveBeenCalledTimes(2)
   })
 
   it('uses the resolved catalog context window for usage-based overflow detection', async () => {

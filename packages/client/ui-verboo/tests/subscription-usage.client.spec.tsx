@@ -4,9 +4,13 @@
  * reading matters, and it never presents a number the provider did not state.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup } from '@testing-library/react'
-import { subscriptionUsageState, subscriptionUsageVisible } from '../src/client/subscription-usage-resource.ts'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState, type ComponentProps } from 'react'
+import { CODEX_PROVIDER, subscriptionUsageState, subscriptionUsageVisible } from '../src/client/subscription-usage-resource.ts'
 import type { SubscriptionUsage as Reading } from '../src/client/subscription-usage-resource.ts'
+import { SubscriptionUsage } from '../src/client/SubscriptionUsage.tsx'
+import { pt } from '../src/client/locales.ts'
+import { initialProductSnapshot } from '../src/client/model.ts'
 
 afterEach(cleanup)
 
@@ -89,5 +93,87 @@ describe('subscription usage copy', () => {
     expect(en['quota.switchModel']).toBeTruthy()
     expect(pt['quota.switchModel']).toBeTruthy()
     expect(en['quota.openAiBody']).toContain('Verboo')
+  })
+})
+
+type UsageProps = ComponentProps<typeof SubscriptionUsage>
+const locale = 'pt-BR'
+const labels: Readonly<Record<string, string>> = pt
+
+function dock(value: Reading | undefined, status: 'live' | 'failed' = 'live', provider = CODEX_PROVIDER) {
+  const useResource = () => ({ status, value, failure: undefined })
+  const useStaminaModel = (select: (snapshot: unknown) => unknown) => select({ current: { provider } })
+  function usePreferences(select: (state: { locale: string }) => string): string {
+    const [preferences] = useState({ locale })
+    return select(preferences)
+  }
+  const props = {
+    useResource: useResource as UsageProps['useResource'],
+    useStaminaModel: useStaminaModel as UsageProps['useStaminaModel'],
+    usePreferences: usePreferences as UsageProps['usePreferences'],
+    useSubscriptionUsageAddress: select => select(initialProductSnapshot()),
+    t: (key, params) => (labels[key] ?? key).replace(/\{(\w+)\}/g, (_match: string, name: string) => String(params?.[name])),
+  } satisfies Partial<UsageProps>
+  return <SubscriptionUsage {...props as UsageProps} />
+}
+
+describe('subscription usage at the composer', () => {
+  it('opens only for the accepted ChatGPT route and keeps the locale hook mounted while readings change', () => {
+    const healthy = reading({ usedPercent: 42 })
+    const warning = reading({ usedPercent: 83.6, resetAfterSeconds: 1_800 })
+    const view = render(dock(undefined))
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(dock(healthy))
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(dock(warning, 'live', 'verboo'))
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(dock(warning))
+    const pill = screen.getByRole('button', { name: /ChatGPT team · 84% usado/ })
+    expect(pill.textContent).toContain(new Intl.NumberFormat(locale, { style: 'unit', unit: 'minute', unitDisplay: 'short' }).format(30))
+    fireEvent.click(pill)
+    expect(pill.getAttribute('aria-expanded')).toBe('true')
+    const panel = within(screen.getByRole('dialog', { name: 'ChatGPT team' }))
+    expect(panel.getByText('12480')).toBeTruthy()
+    expect(panel.getByText(new Date(warning.asOf).toLocaleTimeString(locale))).toBeTruthy()
+    fireEvent.click(screen.getByRole('presentation'))
+    expect(pill.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    view.rerender(dock(healthy))
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    [undefined, false, undefined],
+    [0, true, undefined],
+    [Number.NaN, true, undefined],
+    [3_600, true, [1, 0]],
+    [5_460, true, [1, 31]],
+  ] as const)('renders a stale reading with the reset information the provider gave (%s)', (seconds, hasReset, duration) => {
+    const value: Reading = {
+      usedPercent: 80, unlimited: false, asOf: '2026-11-13T02:00:00.000Z',
+      ...(seconds === undefined ? {} : { resetAfterSeconds: seconds }),
+    }
+    render(dock(value, 'failed'))
+    const pill = screen.getByRole('button', { name: /ChatGPT · 80% usado/ })
+    expect(pill.closest('[data-verboo-subscription-usage]')?.getAttribute('data-stale')).toBe('true')
+    fireEvent.click(pill)
+    expect(screen.getByText(pt['subscription.stale'])).toBeTruthy()
+    expect(screen.queryByText(pt['subscription.credits'])).toBeNull()
+    expect(screen.queryByText(pt['subscription.resetsIn']) !== null).toBe(hasReset)
+    if (duration !== undefined) {
+      const hours = new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'short' }).format(duration[0])
+      const minutes = new Intl.NumberFormat(locale, { style: 'unit', unit: 'minute', unitDisplay: 'short' }).format(duration[1])
+      expect(within(screen.getByRole('dialog')).getByText(duration[1] ? `${hours} ${minutes}` : hours)).toBeTruthy()
+    } else if (hasReset) {
+      expect(screen.getByText(pt['subscription.unknown'])).toBeTruthy()
+    }
+  })
+
+  it.each([
+    [reading({ usedPercent: 100 }), 'limite atingido'],
+    [reading({ unlimited: true }), 'ilimitado'],
+  ] as const)('shows a confirmed %s reading in the applicable state', (value, status) => {
+    render(dock(value))
+    expect(screen.getByRole('button', { name: `ChatGPT team · ${status}` })).toBeTruthy()
   })
 })
