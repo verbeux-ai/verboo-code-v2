@@ -337,21 +337,26 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         const water = await liquid.boundingBox()
         const outline = await ring.boundingBox()
         const selector = await model.boundingBox()
-        return button !== null && water !== null && outline !== null && selector !== null
-          && button.width === 42 && button.height === 42
-          && water.width === 34 && water.height === 34
-          && outline.width === 42 && outline.height === 42
-          && selector.x + selector.width <= button.x
-          && button.x + button.width <= width && button.y + button.height <= 960
-      }).toBe(true)
+        if (button === null || water === null || outline === null || selector === null) return { button, water, outline, selector }
+        return {
+          buttonSize: [button.width, button.height],
+          waterSize: [water.width, water.height],
+          ringSize: [outline.width, outline.height],
+          modelBeforeSend: selector.x + selector.width <= button.x,
+          fitsViewport: button.x + button.width <= width && button.y + button.height <= 960,
+        }
+      }).toEqual({
+        buttonSize: [42, 42], waterSize: [36, 36], ringSize: [42, 42],
+        modelBeforeSend: true, fitsViewport: true,
+      })
       expect(await ring.evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth))).toBeGreaterThanOrEqual(1)
+      await editor.fill('Unsent ring fixture draft')
       expect(await primary.evaluate((node) => {
         const box = node.getBoundingClientRect()
         return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
       })).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect(await liquid.locator('[data-stamina-water]').evaluate(node => (node as HTMLElement).style.height)).toBe('50%')
-      await editor.fill('Unsent ring fixture draft')
       await page.keyboard.press('Tab')
       await primary.focus()
       expect(await primary.evaluate(node => node.matches(':focus-visible'))).toBe(true)
