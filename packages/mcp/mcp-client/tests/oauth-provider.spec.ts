@@ -40,10 +40,10 @@ it('returns the current redirect or requires a fresh interactive sign-in', async
   const endpoint = 'https://mcp.example.test/mcp'
   const authorization = new URL('https://login.example.test/authorize')
   vi.mocked(auth).mockResolvedValueOnce('REDIRECT')
-  provider.redirectToAuthorization(authorization)
+  await provider.redirectToAuthorization(authorization)
   await expect(beginMcpOAuth(provider, endpoint)).rejects.toThrow('no redirect URL was supplied')
   vi.mocked(auth).mockImplementationOnce(async () => {
-    provider.redirectToAuthorization(authorization)
+    await provider.redirectToAuthorization(authorization)
     return 'REDIRECT'
   })
   expect(await beginMcpOAuth(provider, endpoint)).toEqual({ status: 'redirect', url: authorization.href })
