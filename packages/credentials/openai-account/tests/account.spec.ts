@@ -3,7 +3,7 @@
  * guarantees that keep a token out of every observable surface.
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -14,10 +14,10 @@ import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environ
 import * as AccountProduct from '../src/index.ts'
 import { OpenAiAccount, claimsOf, pkcePair } from '../src/account.ts'
 import { AccountRequestError } from '../src/http.ts'
-import { GrantVault } from '../src/vault.ts'
+import { GrantVault, type SecretKeyStore } from '../src/vault.ts'
 
 /** Build one unsigned JWT whose payload carries the given claims. */
-function jwt(payload: Record<string, unknown>): string {
+function jwt(payload: unknown): string {
   const encode = (value: unknown): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url')
   return `${encode({ alg: 'none' })}.${encode(payload)}.signature`
 }
@@ -59,24 +59,45 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true })
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
 /** Mount the account service with a stubbed transport and an in-memory vault. */
-async function harness(handler: (url: string, init: RequestInit) => Response): Promise<OpenAiAccount> {
+async function harness(
+  handler: (url: string, init: RequestInit) => Response,
+  options: { home?: string; keyStore?: SecretKeyStore } = {},
+): Promise<OpenAiAccount> {
   const ctx = new Context()
-  const home = await mkdtemp(join(tmpdir(), 'openai-account-test-'))
-  homes.push(home)
+  const home = options.home ?? await mkdtemp(join(tmpdir(), 'openai-account-test-'))
+  if (options.home === undefined) homes.push(home)
   ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: { DSH_HOME: home } }]))
   contexts.push(ctx)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     handler(input instanceof URL ? input.href : input instanceof Request ? input.url : input, init ?? {})))
   // Not prepared here: the service must create the key on its first write, as a
   // fresh installation does.
-  const vault = new GrantVault('https://auth.openai.com/oauth/token', home, memoryStore())
+  const vault = new GrantVault('https://auth.openai.com/oauth/token', home, options.keyStore ?? memoryStore())
   const service = new OpenAiAccount(ctx, {}, vault)
   await ctx.plugin({ apply: () => undefined })
   return service
+}
+
+/** Use the shipped Remote plugin and its loopback route without opening a browser. */
+async function loginHarness() {
+  const home = await mkdtemp(join(tmpdir(), 'openai-account-remote-'))
+  homes.push(home)
+  const ctx = new Context()
+  contexts.push(ctx)
+  ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: { DSH_HOME: home } }]))
+  await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yml'), watch: false })
+  await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+  await ctx.plugin(AccountProduct)
+
+  const login: unknown = ctx.get('openaiAccountLogin')
+  if (!(login instanceof AccountProduct.OpenAiAccountLogin)) throw new Error('OpenAI login surface is not mounted')
+  const callback = new URL(`http://127.0.0.1:${ctx.webServer.port}/auth/callback`)
+  return { ctx, login, callback, account: ctx.get('openaiAccount')! }
 }
 
 describe('ID token claims', () => {
@@ -100,6 +121,8 @@ describe('ID token claims', () => {
   it('reports no facts for a token this build cannot decode, instead of failing the login', () => {
     expect(claimsOf('not-a-jwt')).toEqual({})
     expect(claimsOf('a.%%%.c')).toEqual({})
+    expect(claimsOf(jwt(null))).toEqual({})
+    expect(claimsOf(jwt({}))).toEqual({})
     expect(claimsOf(jwt({ exp: 1 }))).toEqual({ expiresAt: 1000 })
   })
 })
@@ -117,20 +140,15 @@ describe('PKCE', () => {
 
 describe('login', () => {
   it('serves the shipped callback and keeps provider error text out of its response', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'openai-account-remote-'))
-    homes.push(home)
-    const ctx = new Context()
-    contexts.push(ctx)
-    ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: { DSH_HOME: home } }]))
-    await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yml'), watch: false })
-    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-    await ctx.plugin(AccountProduct)
-
-    const login: unknown = ctx.get('openaiAccountLogin')
-    if (!(login instanceof AccountProduct.OpenAiAccountLogin)) throw new Error('OpenAI login surface is not mounted')
-    const callback = new URL(`http://127.0.0.1:${ctx.webServer.port}/auth/callback`)
-    const request = login.beginLogin(callback.href, new AbortController().signal)
+    const { login, callback } = await loginHarness()
+    const signal = new AbortController().signal
+    const request = login.beginLogin(callback.href, signal)
     const state = new URL(request.url).searchParams.get('state')!
+    const stopped = expect(login.awaitLogin(request.handle, signal)).rejects.toThrow('ended before authorization')
+    callback.search = new URLSearchParams({ error_description: 'Unmatched provider detail' }).toString()
+    const unmatched = await fetch(callback)
+    expect(unmatched.status).toBe(400)
+    expect(await unmatched.text()).not.toContain('Unmatched provider detail')
     callback.search = new URLSearchParams({ state, error: 'access_denied', error_description: '<em>Provider detail</em>' }).toString()
     const rejected = await fetch(callback)
     expect(rejected.status).toBe(400)
@@ -138,11 +156,87 @@ describe('login', () => {
     const failure = await rejected.text()
     expect(failure).toContain('The authorization provider declined the sign-in.')
     expect(failure).not.toContain('Provider detail')
+    await stopped
 
     callback.search = new URLSearchParams({ state, code: 'fixture-code' }).toString()
+    const inactive = await fetch(callback)
+    expect(inactive.status).toBe(400)
+    expect(await inactive.text()).toContain('did not belong to a sign-in this app started')
+    callback.search = ''
+    const next = login.beginLogin(callback.href, signal)
+    callback.search = new URLSearchParams({ state: new URL(next.url).searchParams.get('state')!, code: 'fixture-code' }).toString()
     const accepted = await fetch(callback)
     expect(accepted.status).toBe(200)
     expect(await accepted.text()).toContain('Signed in')
+  })
+
+  it('redeems an accepted callback once across concurrent waits', async () => {
+    const { login, callback, account } = await loginHarness()
+    const signal = new AbortController().signal
+    const complete = vi.spyOn(account, 'complete').mockResolvedValue({ signedIn: true, planType: 'team' })
+    const started = login.beginLogin(callback.href, signal)
+    const state = new URL(started.url).searchParams.get('state')!
+    const first = login.awaitLogin(started.handle, signal)
+    const second = login.awaitLogin(started.handle, signal)
+    const results = Promise.allSettled([first, second])
+    expect(login.acceptCallback(state, 'fixture-code')).toBe(true)
+    expect(login.acceptCallback(state, 'repeated-code')).toBe(false)
+    const [accepted, rejected] = await results
+    expect(accepted).toEqual({ status: 'fulfilled', value: { signedIn: true, planType: 'team' } })
+    expect(rejected.status).toBe('rejected')
+    if (rejected.status === 'rejected') {
+      expect(String(rejected.reason)).toContain('unknown or expired sign-in')
+    }
+    expect(complete).toHaveBeenCalledExactlyOnceWith('fixture-code', expect.any(String), callback.href, signal)
+    await expect(login.completeLogin(started.handle, 'fixture-code', signal)).rejects.toThrow('unknown or expired sign-in')
+  })
+
+  it('cancels a disconnected wait and accepts the callback from a subsequent wait on that attempt', async () => {
+    const { login, callback, account } = await loginHarness()
+    const disconnected = new AbortController()
+    const complete = vi.spyOn(account, 'complete').mockResolvedValue({ signedIn: true })
+    const started = login.beginLogin(callback.href, disconnected.signal)
+    const pending = expect(login.awaitLogin(started.handle, disconnected.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    disconnected.abort()
+    await pending
+    expect(complete).not.toHaveBeenCalled()
+    await expect(login.completeLogin(started.handle, 'fixture-code', disconnected.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    const state = new URL(started.url).searchParams.get('state')!
+    expect(login.acceptCallback(state, 'fixture-code')).toBe(true)
+    const signal = new AbortController().signal
+    await expect(login.awaitLogin(started.handle, signal)).resolves.toEqual({ signedIn: true })
+    expect(complete).toHaveBeenCalledOnce()
+  })
+
+  it('settles waiting clients at the deadline and prunes abandoned attempts', async () => {
+    const { login, callback, account } = await loginHarness()
+    const signal = new AbortController().signal
+    const startedAt = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(startedAt)
+    const complete = vi.spyOn(account, 'complete')
+    const waiting = login.beginLogin(callback.href, signal)
+    const abandoned = login.beginLogin(callback.href, signal)
+    now.mockReturnValue(startedAt + 299_995)
+    await expect(login.awaitLogin(waiting.handle, signal)).rejects.toThrow('ended before authorization')
+    now.mockReturnValue(startedAt + 300_001)
+    await expect(login.awaitLogin(abandoned.handle, signal)).rejects.toThrow('unknown or expired sign-in')
+    expect(login.acceptCallback(new URL(abandoned.url).searchParams.get('state')!, 'late-code')).toBe(false)
+    login.beginLogin(callback.href, signal)
+    expect(complete).not.toHaveBeenCalled()
+  })
+
+  it('stops a pending wait on plugin disposal and relays account status and sign-out', async () => {
+    const { ctx, login, callback, account } = await loginHarness()
+    const signOut = vi.spyOn(account, 'signOut').mockResolvedValue(undefined)
+    const signal = new AbortController().signal
+    await expect(login.status()).resolves.toEqual({ signedIn: false })
+    await login.signOut()
+    expect(signOut).toHaveBeenCalledOnce()
+    const started = login.beginLogin(callback.href, signal)
+    const expecting = expect(login.awaitLogin(started.handle, signal)).rejects.toThrow('ended before authorization')
+    await ctx.fiber.dispose()
+    await expecting
+    await expect(login.status()).rejects.toThrow('the account service is not mounted')
   })
 
   it('addresses the authorization endpoint with the Codex-compatible parameters', async () => {
@@ -171,6 +265,28 @@ describe('login', () => {
     const service = await harness(() => new Response('{}'))
     await expect(service.status()).resolves.toEqual({ signedIn: false })
     await expect(service.accessToken(new AbortController().signal)).resolves.toBeUndefined()
+  })
+
+  it('reports signed out when this Host has no usable OS keyring', async () => {
+    vi.stubEnv('DSH_DISABLE_OS_KEYRING', '1')
+    const { account } = await loginHarness()
+    await expect(account.status()).resolves.toEqual({ signedIn: false })
+    await expect(account.accessToken(new AbortController().signal)).resolves.toBeUndefined()
+  })
+
+  it('reports saved sessions without plan details when the provider omits those claims', async () => {
+    const service = await harness(() => Response.json(tokenResponse({ id_token: jwt({}) })))
+    const signal = new AbortController().signal
+    await expect(service.complete('code', 'verifier', 'http://127.0.0.1/cb', signal))
+      .resolves.toEqual({ signedIn: true })
+    await expect(service.accessToken(signal)).resolves.toBe('access-token-value')
+  })
+
+  it.each([[200, null], [503, { error: 'unavailable' }]] as const)('refuses invalid token replies with HTTP %s', async (status, body) => {
+    const service = await harness(() => Response.json(body, { status }))
+    await expect(service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(service.status()).resolves.toEqual({ signedIn: false })
   })
 
   it('refuses a token response without the fields the route needs', async () => {
@@ -258,6 +374,27 @@ describe('token renewal', () => {
     // A network failure is not a rejection of the grant, so the plan still reads.
     await expect(service.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
   })
+
+  it('preserves the grant on a cancelled read and a malformed renewal response', async () => {
+    const options = tokenResponse({ id_token: jwt({ exp: Math.floor(Date.now() / 1000) - 10 }) })
+    const controller = new AbortController()
+    let exchange = 0
+    const service = await harness(() => {
+      exchange += 1
+      if (exchange === 1) return Response.json(options)
+      if (exchange === 2) {
+        controller.abort()
+        throw new TypeError('transport cancelled')
+      }
+      return Response.json({ access_token: 'partial' })
+    })
+    const signal = new AbortController().signal
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', signal)
+    await expect(service.accessToken(controller.signal)).rejects.toMatchObject({ code: 'request_cancelled' })
+    await expect(service.accessToken(signal)).resolves.toBeUndefined()
+    await expect(service.status()).resolves.toEqual({ signedIn: true })
+    expect(exchange).toBe(3)
+  })
 })
 
 describe('sign out', () => {
@@ -308,6 +445,34 @@ describe('the callback the browser returns to', () => {
 })
 
 describe('where the grant lives', () => {
+  it('loads a verified session after restart and leaves an unreadable record intact', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'openai-vault-restart-'))
+    homes.push(home)
+    const keyStore = memoryStore()
+    const service = await harness(() => Response.json(tokenResponse()), { home, keyStore })
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+    const path = join(home, 'openai-account.grant.json')
+    const sealed = await readFile(path)
+
+    const unavailable = await harness(() => Response.json({}), { home, keyStore: memoryStore() })
+    await expect(unavailable.status()).resolves.toEqual({ signedIn: false })
+    expect(await readFile(path)).toEqual(sealed)
+    const restarted = await harness(() => Response.json({}), { home, keyStore })
+    await expect(restarted.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
+  })
+
+  it('classifies a credential-store failure with no apparent signed-in session', async () => {
+    const keyStore = {
+      getSecret: async () => { throw new Error('fixture keyring unavailable') },
+      setSecret: vi.fn<(key: Uint8Array) => Promise<void>>(),
+    }
+    const service = await harness(() => Response.json(tokenResponse()), { keyStore })
+    await expect(service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'credential_store_unavailable' })
+    await expect(service.status()).resolves.toEqual({ signedIn: false })
+    expect(keyStore.setSecret).not.toHaveBeenCalled()
+  })
+
   it('never resolves the home from the working directory', async () => {
     // A packaged application starts in a directory the reader never chose, so a
     // grant stored there would not survive a restart on any platform.
@@ -315,13 +480,5 @@ describe('where the grant lives', () => {
     const source = await readFile(new URL('../src/account.ts', import.meta.url), 'utf8')
     expect(source).not.toContain('process.cwd()')
     expect(source).toContain('homedir()')
-  })
-
-  it('names a keyring backend only where the platform needs one', async () => {
-    const { readFile } = await import('node:fs/promises')
-    const source = await readFile(new URL('../src/vault.ts', import.meta.url), 'utf8')
-    // macOS and Windows pick their own store; naming a Linux backend there
-    // would leave the key unreadable.
-    expect(source).toContain("process.platform === 'linux'")
   })
 })

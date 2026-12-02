@@ -13,6 +13,7 @@
 import { Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { setTimeout as wait } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { OpenAiAccountStatus, SignInStart } from './types.ts'
@@ -31,10 +32,10 @@ interface PendingSignIn {
   readonly state: string
   /** Epoch milliseconds after which the attempt is abandoned. */
   readonly expiresAt: number
-  /** Settles when the browser reaches the callback, or when the attempt expires. */
-  readonly settled: Promise<SignInStart & { readonly code: string } | undefined>
-  /** Resolves the attempt with the code the callback received. */
-  readonly accept: (code: string) => void
+  /** The browser code, or undefined if the attempt is abandoned. */
+  readonly settled: Promise<string | undefined>
+  readonly settle: (code: string | undefined) => void
+  received: boolean
 }
 
 /** Path the provider redirects to; the Host's own webserver answers it. */
@@ -60,12 +61,30 @@ export class OpenAiAccountLogin extends TypertRemoteService {
     // One callback route serves every attempt: the state decides which one a
     // response belongs to, so the path stays fixed.
     ctx.effect(() => {
-      const server = ctx.get('webServer')
-      if (server === undefined) return () => undefined
-      return server.register({ kind: 'exact', path: CALLBACK_PATH, handler: (req: IncomingMessage, res: ServerResponse) => {
-        this.answerCallback(new URL(req.url ?? '/', 'http://127.0.0.1'), res)
+      const unregister = ctx.get('webServer')?.register({ kind: 'exact', path: CALLBACK_PATH, handler: (req: IncomingMessage, res: ServerResponse) => {
+        // The server matched the callback path on this request's URL.
+        this.answerCallback(new URL(String(req.url), 'http://127.0.0.1'), res)
       } })
+      return () => {
+        unregister?.()
+        for (const handle of this.pending.keys()) this.discard(handle)
+      }
     }, 'OpenAI account: sign-in callback')
+  }
+
+  private discard(handle: string): void {
+    const attempt = this.pending.get(handle)
+    this.pending.delete(handle)
+    attempt?.settle(undefined)
+  }
+
+  private findByState(state: string): [string, PendingSignIn] | undefined {
+    const now = Date.now()
+    for (const entry of this.pending) {
+      const attempt = entry[1]
+      if (attempt.expiresAt > now && OpenAiAccount.stateMatches(attempt.state, state)) return entry
+    }
+    return undefined
   }
 
   /** Reply to one browser callback, then let the waiting attempt finish. */
@@ -73,6 +92,10 @@ export class OpenAiAccountLogin extends TypertRemoteService {
     const state = url.searchParams.get('state') ?? ''
     const code = url.searchParams.get('code')
     const denied = url.searchParams.has('error') || url.searchParams.has('error_description')
+    if (denied) {
+      const attempt = this.findByState(state)
+      if (attempt !== undefined) this.discard(attempt[0])
+    }
     const accepted = !denied && code !== null && this.acceptCallback(state, code)
     res.writeHead(accepted ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(accepted
@@ -106,21 +129,19 @@ export class OpenAiAccountLogin extends TypertRemoteService {
     // process; pruning here keeps the map bounded by attempts in progress.
     const now = Date.now()
     for (const [handle, attempt] of this.pending) {
-      if (attempt.expiresAt <= now) this.pending.delete(handle)
+      if (attempt.expiresAt <= now) this.discard(handle)
     }
     const handle = randomHandle()
     const started = this.account.begin(redirectUri, signal)
-    let accept: (code: string) => void = () => undefined
-    const settled = new Promise<SignInStart & { readonly code: string } | undefined>((resolve) => {
-      accept = (code) => { resolve({ url: started.url, handle, code }) }
-    })
+    const settled = Promise.withResolvers<string | undefined>()
     this.pending.set(handle, {
       verifier: started.verifier,
       redirectUri,
       state: started.state,
       expiresAt: now + this.attemptTimeoutMs,
-      settled,
-      accept,
+      settled: settled.promise,
+      settle: settled.resolve,
+      received: false,
     })
     return { url: started.url, handle }
   }
@@ -136,13 +157,11 @@ export class OpenAiAccountLogin extends TypertRemoteService {
    * @returns true when an in-flight attempt accepted the code.
    */
   acceptCallback(state: string, code: string): boolean {
-    for (const attempt of this.pending.values()) {
-      if (attempt.expiresAt <= Date.now()) continue
-      if (!OpenAiAccount.stateMatches(attempt.state, state)) continue
-      attempt.accept(code)
-      return true
-    }
-    return false
+    const attempt = this.findByState(state)?.[1]
+    if (attempt === undefined || attempt.received) return false
+    attempt.received = true
+    attempt.settle(code)
+    return true
   }
 
   /**
@@ -157,13 +176,26 @@ export class OpenAiAccountLogin extends TypertRemoteService {
    */
   @Remote('awaitLogin')
   async awaitLogin(handle: string, signal: AbortSignal): Promise<OpenAiAccountStatus> {
+    const now = Date.now()
     const pending = this.pending.get(handle)
-    if (pending === undefined || pending.expiresAt <= Date.now())
+    if (pending === undefined || pending.expiresAt <= now)
       throw new Error('[OI] account: unknown or expired sign-in attempt')
-    const delivered = await pending.settled
-    if (delivered === undefined) throw new Error('[OI] account: the sign-in attempt expired')
-    this.pending.delete(handle)
-    return this.account.complete(delivered.code, pending.verifier, pending.redirectUri, signal)
+    const timer = new AbortController()
+    const waiting = AbortSignal.any([signal, timer.signal])
+    let code: string | undefined
+    try {
+      code = await Promise.race([
+        pending.settled,
+        wait(pending.expiresAt - now, undefined, { signal: waiting }),
+      ])
+    } finally {
+      timer.abort()
+    }
+    if (code === undefined) {
+      this.discard(handle)
+      throw new Error('[OI] account: the sign-in attempt ended before authorization')
+    }
+    return this.completeLogin(handle, code, signal)
   }
 
   /**
@@ -176,12 +208,13 @@ export class OpenAiAccountLogin extends TypertRemoteService {
    */
   @Remote('completeLogin')
   async completeLogin(handle: string, code: string, signal: AbortSignal): Promise<OpenAiAccountStatus> {
+    signal.throwIfAborted()
     const pending = this.pending.get(handle)
     // A handle this service did not issue cannot carry a verifier it never
     // created, so an unknown one is refused rather than retried.
     if (pending === undefined || pending.expiresAt <= Date.now())
       throw new Error('[OI] account: unknown or expired sign-in attempt')
-    this.pending.delete(handle)
+    this.discard(handle)
     return this.account.complete(code, pending.verifier, pending.redirectUri, signal)
   }
 

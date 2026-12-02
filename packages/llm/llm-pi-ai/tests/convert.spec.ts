@@ -8,7 +8,7 @@ import { transformMessages } from '@earendil-works/pi-ai/api/transform-messages'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { OpenAiToolCallIdInspection, mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
   return {
@@ -1036,5 +1036,51 @@ describe('toStreamChunks defensive branches', () => {
       { type: 'done', reason: 'stop', message: assistant() },
     )))
     expect(chunks[0]).toEqual({ type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{}' })
+  })
+
+  const call = { type: 'toolCall' as const, id: 'call-1', name: 'f', arguments: {} }
+  const partial = assistant({ content: [call, call], responseId: 'fixture-response' })
+  const start = (contentIndex: number): AssistantMessageEvent => ({ type: 'toolcall_start', contentIndex, partial })
+  const end = (contentIndex: number): AssistantMessageEvent => ({ type: 'toolcall_end', contentIndex, toolCall: call, partial })
+
+  it.each([
+    ['Tool call started twice before completion', 'incomplete_call', [start(0), start(0), end(0)]],
+    ['Tool call ended without a start', 'incomplete_call', [end(0)]],
+    ['Tool calls reused an id', 'duplicate_id', [start(0), end(0), start(1), end(1)]],
+  ] as const)('reports %s at the end of a malformed tool sequence', async (message, category, events) => {
+    const diagnostic = vi.fn()
+    const chunks = toStreamChunks(feed(...events, { type: 'done', reason: 'toolUse', message: partial }),
+      undefined, undefined, undefined, diagnostic)
+    await expect(collect(chunks)).rejects.toMatchObject({
+      code: 'MALFORMED_RESPONSE', message, failure: { requestId: 'fixture-response' },
+    })
+    expect(diagnostic).toHaveBeenCalledExactlyOnceWith({ category, responseId: 'fixture-response' })
+  })
+})
+
+describe('OpenAI tool-call index inspection', () => {
+  it('ignores incomplete wire metadata and preserves the first response ID', () => {
+    const inspect = new OpenAiToolCallIdInspection()
+    for (const event of [
+      null,
+      12,
+      { id: 'fixture-first' },
+      { id: 'fixture-second', choices: [] },
+      { choices: [null] },
+      { choices: [{ delta: { text: 'a' } }] },
+      { choices: [{ delta: { tool_calls: [null, { id: 'missing-index' }, { index: 1 }, { index: 0, id: '' }] } }] },
+    ]) inspect.observe(event)
+    expect(inspect.responseId).toBe('fixture-first')
+    expect(inspect.duplicate).toBe(false)
+  })
+
+  it('accepts repeated chunks for one call and detects a conflicting ID at the same index', () => {
+    const inspect = new OpenAiToolCallIdInspection()
+    const frame = (id: string) => ({ choices: [{ delta: { tool_calls: [{ index: 0, id }] } }] })
+    inspect.observe(frame('first'))
+    inspect.observe(frame('first'))
+    expect(inspect.duplicate).toBe(false)
+    inspect.observe(frame('second'))
+    expect(inspect.duplicate).toBe(true)
   })
 })

@@ -16,22 +16,35 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   await page.keyboard.press(`${primary}+/`)
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
   await dialog.waitFor()
+  const editButtonName = (command: string) => `Edit shortcut for ${command}`
+  const editButton = (command: string) => dialog.getByRole('button', { name: editButtonName(command), exact: true })
+  const rowFor = (command: string) => dialog.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: editButtonName(command), exact: true }),
+  })
+  const expectedKeys = primary === 'Meta' ? ['⇧', '⌘', ','] : ['Ctrl', '+', 'Shift', '+', ',']
+  const bindingOf = (command: string) => rowFor(command).locator('kbd').allTextContents()
   if (label === 'Split' || label === 'Toggle panel fullscreen') {
-    const row = dialog.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit shortcut for ${label}`, exact: true }) })
+    const row = rowFor(label)
     expect(await row.getByText(label, { exact: true }).count()).toBe(1)
     expect(await row.getByText('Focus a right sidebar pane first', { exact: true }).count()).toBe(0)
     expect(await row.getByText('Unavailable', { exact: true }).count()).toBe(0)
   }
   if (previous !== undefined) {
-    await dialog.getByRole('button', { name: `Edit shortcut for ${previous}`, exact: true }).click()
-    await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
-    await dialog.getByRole('group').waitFor({ state: 'hidden' })
+    await expect.poll(() => bindingOf(previous)).toEqual(expectedKeys)
+    await editButton(previous).click()
+    const previousRecorder = dialog.getByRole('group', { name: previous, exact: true })
+    await previousRecorder.getByRole('button', { name: 'Remove', exact: true }).click()
+    await previousRecorder.waitFor({ state: 'hidden' })
+    await expect.poll(() => bindingOf(previous)).toEqual([])
   }
-  await dialog.getByRole('button', { name: `Edit shortcut for ${label}`, exact: true }).click()
+  await editButton(label).click()
   const recorder = dialog.getByRole('group', { name: label, exact: true })
   await recorder.waitFor()
+  const keyInput = recorder.getByRole('button', { name: 'Press a shortcut', exact: true })
+  await expect.poll(() => keyInput.evaluate(button => document.activeElement === button)).toBe(true)
   await page.keyboard.press(`${primary}+Shift+,`)
   await recorder.waitFor({ state: 'hidden' })
+  await expect.poll(() => bindingOf(label)).toEqual(expectedKeys)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 }

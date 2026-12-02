@@ -84,21 +84,28 @@ function harness() {
   }
   const scrollportRef = vi.fn()
   const insertText = vi.fn(() => true)
-  function View({ data = 'one', kind = 'bytes' }: {
+  function View({ data = 'one', kind = 'bytes', filePath = 'report.pdf' }: {
     readonly data?: string
     readonly kind?: 'bytes' | 'text'
+    readonly filePath?: string | null
   }) {
     const bytes = useMemo(() => new TextEncoder().encode(data), [data])
     // The PDF body reads these standard seats; the remaining framework seats are unused here.
     const props = {
       resourceAddress: 'dsh-resource://file/session/s/report.pdf',
       content: kind === 'bytes' ? { kind, data: bytes } : { kind, text: '', pages: [], eof: true }, wrap: false,
-      useTabInfo: () => ({ tab: { id: tabId, signal: controller.signal, visible: true } }),
+      useTabInfo: () => ({ tab: { id: tabId, signal: controller.signal, visible: true, title: 'Report preview' } }),
       inputActions: { insertText, captureInsertion: () => ({ start: 18, end: 18, draftRev: 1 }) },
       useStore, actions: instance.actions, retainTab: vi.fn(), t: makeTranslate(en),
     } as PdfBodyProps
-    return <PdfBody {...props} filePath="report.pdf" loading={<LoadingIndicator label={en.loading} />} scrollportRef={scrollportRef}
-      ZoomViewport={ZoomViewport} zoomSurfaceClass={zoomSurfaceClass} />
+    return <PdfBody
+      {...props}
+      filePath={filePath ?? undefined}
+      loading={<LoadingIndicator label={en.loading} />}
+      scrollportRef={scrollportRef}
+      ZoomViewport={ZoomViewport}
+      zoomSurfaceClass={zoomSurfaceClass}
+    />
   }
   return { instance, controller, tabId, scrollportRef, View, insertText }
 }
@@ -139,6 +146,52 @@ describe('PDF body', () => {
     ]])
     expect(view.queryByRole('textbox', { name: en['change.describe'] })).toBeNull()
   })
+
+  it('picks the page center by keyboard and keeps a comment after the draft refuses it', async () => {
+    const h = harness()
+    h.insertText.mockReturnValueOnce(false)
+    render(<h.View filePath={null} />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(1)) })
+    document.getSelection()?.removeAllRanges()
+
+    const image = screen.getByRole('img', { name: 'PDF page 1' })
+    const surface = image.closest('[data-document-zoom-surface]')!
+    const request = screen.getByRole('button', { name: en['change.request'] })
+    const describe = en['change.describe']
+    fireEvent.keyDown(image, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: describe })).toBeNull()
+
+    fireEvent.click(request)
+    fireEvent.keyDown(image, { key: 'Escape' })
+    expect(request.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(request)
+    fireEvent.click(request)
+    expect(request.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(request)
+
+    const box = vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect())
+    fireEvent.keyDown(image, { key: 'Enter' })
+    expect(screen.queryByRole('textbox', { name: describe })).toBeNull()
+    box.mockReturnValue(new DOMRect(10, 20, 100, 80))
+    fireEvent.mouseUp(image, { button: 2 })
+    fireEvent.keyDown(image, { key: 'ArrowDown' })
+    expect(screen.queryByRole('textbox', { name: describe })).toBeNull()
+    expect(fireEvent.keyDown(image, { key: ' ' })).toBe(false)
+
+    const comment = screen.getByRole<HTMLTextAreaElement>('textbox', { name: describe })
+    fireEvent.change(comment, { target: { value: 'Clarify the heading' } })
+    const add = screen.getByRole('button', { name: en['change.add'] })
+    fireEvent.click(add)
+    expect(comment.value).toBe('Clarify the heading')
+    expect(screen.getByRole('alert').textContent).toBe(en['change.unavailable'])
+    expect(h.insertText).toHaveBeenCalledWith(
+      '\n\nClarify the heading\n\n> File Report preview · page 1 · position 50%, 50%\n\n',
+      { start: 18, end: 18, draftRev: 1 },
+    )
+    fireEvent.click(add)
+    expect(screen.queryByRole('textbox', { name: describe })).toBeNull()
+  })
+
   it('reports non-byte contents without starting PDF.js', () => {
     const h = harness()
     render(<h.View kind="text" />)
