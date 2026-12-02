@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareRuntime } from './prepare-runtime.mjs'
 import { prepareCuaDriver } from './prepare-cua-driver.mjs'
-import { signRuntime } from './macos-signing.mjs'
+import { signApplicationResources } from './macos-signing.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -139,10 +139,10 @@ if (mode === 'build') {
       } },
     }))
   }
-  const runtime = await prepareRuntime({ repository, desktop, output, packageManager })
+  await prepareRuntime({ repository, desktop, output, packageManager })
   if (process.env.VERBOO_REQUIRE_APPLE_SIGNING === 'true') {
     if (process.platform !== 'darwin') throw new Error('Apple release signing requires macOS')
-    const count = await signRuntime(runtime, process.env)
+    const count = await signApplicationResources(output, process.env)
     console.log(`Verboo Code: signed and verified ${count} embedded native binaries`)
   }
   const releaseEnvironment = { ...process.env }
