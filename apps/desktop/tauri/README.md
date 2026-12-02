@@ -84,6 +84,8 @@ The retained Electron installers and updater tests are legacy tools described in
 
 Packaging includes the native Computer Use provider used by the Desktop overlay. The Python SDK's CLI closure carries the optional macOS Computer Use bundle.
 
+On Linux, the main chat uses an ephemeral WebView. Its loopback origin changes on every boot, while the Host profile, saved layout and opt-in project browser stores have their own storage. The standalone runtime indexes its own package manifest so the Desktop Computer Use provider is available alongside the CLI.
+
 ## Updates
 
 The Tauri updater checks its feed once per launch after the Host starts, downloads an available update in the background and verifies its signature before staging it. The sidebar displays download progress, offers a retry after a failed check or download, and offers a restart after staging; restarting asks for confirmation only if work is active or its state is unknown. A staged update is verified again and installed before the Host starts on the next launch, including offline, when no other supported window is running. Supported versions coordinate through process locks; older versions that do not use these locks cannot be detected reliably. If another instance is installing, the startup window shows a waiting message and can be closed without interrupting the installation. Installation failures display an error and avoid an automatic restart loop. Development builds do not check for updates. Linux selects the AppImage, Debian package, or RPM matching the installed bundle; Windows uses the NSIS installer in `passive` mode, and macOS replaces the application bundle from the archived `.app`.
@@ -138,7 +140,7 @@ DMG notarization uploads once and records the submission ID before polling that 
 
 Disk-image creation streams progress and allows 30 minutes to copy and compress the complete runtime filesystem on hosted Intel machines. The enclosing installer process has a 60-minute budget for image creation, notarization and assessment; timeouts still block publication.
 
-For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. The Windows job requires Authenticode credentials for every run, verifies the installer and installed executable, and launches the installed application once with a fresh profile before retaining artifacts. The job records the startup phases and fails unless the native product shell mounts on that first launch.
+For a complete CI rehearsal, dispatch the release workflow with `verify_only: true`. Use `verify_windows_only: true` with it to retain just the Windows test artifact. The Windows job requires Authenticode credentials for every run, verifies the installer and installed executable, and launches the installed application once with a fresh profile before retaining artifacts. The Linux job starts the built AppImage with a fresh profile and opens it again with the same profile. The macOS job starts the application from the signed updater archive. Each job records startup phases and requires the native product shell to mount. The packaged Host smoke also checks Computer Use registration.
 
 Release verification prepares byte-identical site and dashboard copies of every installer and records their checksums. Their GitHub asset counters measure each download channel separately. The updater uses the canonical asset names.
 

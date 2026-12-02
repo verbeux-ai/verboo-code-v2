@@ -159,8 +159,8 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     const cliManifest = 'application/node_modules/@deepseek-ai/dsh/package.json'
     if (platform === 'win32') {
       await stageWindowsCrt(dirname(resolveWindowsKeyring(join(staging, cliManifest))))
-      await writeInstallationResolution(staging, join(staging, cliManifest))
     }
+    await writeInstallationResolution(staging, join(staging, cliManifest))
     await copyFile(join(extracted, stem, 'LICENSE'), join(staging, 'NODE-LICENSE'))
     await rm(extracted, { recursive: true, force: true })
     await rm(archive)

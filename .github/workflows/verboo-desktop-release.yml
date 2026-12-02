@@ -110,7 +110,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf \
             libssl-dev libgtk-3-dev libayatana-appindicator3-dev build-essential \
-            pkg-config squashfs-tools desktop-file-utils libfuse2 musl-tools rpm
+            pkg-config squashfs-tools desktop-file-utils libfuse2 musl-tools rpm xvfb xauth
       - name: Install the locked dependency graph
         run: pnpm install --frozen-lockfile
       - name: Build the product
@@ -203,6 +203,22 @@ jobs:
           execFileSync('pnpm', ['--filter', '@deepseek-ai/dsh-desktop', 'exec', 'tauri', 'signer', 'sign', '--app-version', product.version, rpmPath], { stdio: 'inherit' })
           console.log(`Verified RPM ${identity}; product ${product.version}`)
           JS
+      - name: Verify the Linux AppImage first launch and reopen
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          appimages=(apps/desktop/.desktop-build/tauri/target/"$RELEASE_TARGET"/release/bundle/appimage/*.AppImage)
+          [[ ${#appimages[@]} -eq 1 && -f "${appimages[0]}" ]]
+          smoke_home=$(mktemp -d "$RUNNER_TEMP/verboo-first-launch.XXXXXXXX")
+          export DSH_HOME="$smoke_home/host"
+          export XDG_DATA_HOME="$smoke_home/data"
+          export XDG_CACHE_HOME="$smoke_home/cache"
+          export XDG_CONFIG_HOME="$smoke_home/config"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          xvfb-run -a node apps/desktop/tauri/verify-installed-first-launch.mjs "${appimages[0]}"
+          xvfb-run -a node apps/desktop/tauri/verify-installed-first-launch.mjs "${appimages[0]}"
       - name: Verify the signed Windows installer and first launch
         if: runner.os == 'Windows'
         shell: pwsh

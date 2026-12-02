@@ -22,7 +22,9 @@ function resolveInside(root, path) {
 export async function writeInstallationResolution(root, cliManifest) {
   const require = createRequire(cliManifest)
   const { createRuntimeResolution } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
-  const { entries } = await createRuntimeResolution({ installAnchor: cliManifest })
+  // The standalone application declares Desktop-only plugins alongside the CLI.
+  // The CLI keeps its own narrower dependency graph for other distributions.
+  const { entries } = await createRuntimeResolution({ installAnchor: resolve(root, 'application/package.json') })
   const encode = (path) => {
     const portable = relative(root, path)
     return resolveInside(root, portable) === undefined ? undefined : portable.split(sep).join('/')

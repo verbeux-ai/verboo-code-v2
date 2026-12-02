@@ -22,6 +22,23 @@ test('accepts the native product shell and waits for the owned process to close'
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 })
 
+test('closes the application process spawned by a Unix package wrapper', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const app = [
+    "console.error('Verboo Code: native_client_ready')",
+    'setInterval(() => {}, 1000)',
+  ].join('\n')
+  const trace = await verifyInstalledFirstLaunch(process.execPath, {
+    args: ['--eval', [
+      "const { spawn } = require('node:child_process')",
+      'spawn(process.execPath, [' + JSON.stringify('--eval') + ', ' + JSON.stringify(app)
+        + '], { stdio: ["ignore", "ignore", "inherit"] })',
+    ].join('\n')],
+  })
+  assert.deepEqual(trace.map(entry => entry.phase), ['native_client_ready'])
+})
+
 test('reports the cold startup failure and the last phase without copying stderr', async () => {
   await assert.rejects(verifyInstalledFirstLaunch(process.execPath, {
     args: ['--eval', [
