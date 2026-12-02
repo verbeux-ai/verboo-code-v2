@@ -26,7 +26,8 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   const openRecorder = async (command: string) => {
     await editButton(command).press('Enter')
     const editor = dialog.getByRole('group', { name: command, exact: true })
-    await editor.waitFor()
+    const input = editor.getByRole('button', { name: 'Press a shortcut', exact: true })
+    await expect.poll(() => input.evaluate(button => document.activeElement === button)).toBe(true)
     return editor
   }
   if (label === 'Split' || label === 'Toggle panel fullscreen') {
@@ -38,13 +39,11 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   if (previous !== undefined) {
     await expect.poll(() => bindingOf(previous)).toEqual(expectedKeys)
     const previousRecorder = await openRecorder(previous)
-    await previousRecorder.getByRole('button', { name: 'Remove', exact: true }).click()
+    await previousRecorder.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
     await previousRecorder.waitFor({ state: 'hidden' })
     await expect.poll(() => bindingOf(previous)).toEqual([])
   }
   const recorder = await openRecorder(label)
-  const keyInput = recorder.getByRole('button', { name: 'Press a shortcut', exact: true })
-  await expect.poll(() => keyInput.evaluate(button => document.activeElement === button)).toBe(true)
   await page.keyboard.press(`${primary}+Shift+,`)
   await recorder.waitFor({ state: 'hidden' })
   await expect.poll(() => bindingOf(label)).toEqual(expectedKeys)
