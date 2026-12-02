@@ -135,7 +135,7 @@ export class PaneController {
   /** Restore keyboard focus without changing the saved spatial arrangement.
    * @param id - visible pane. */
   focusInput(id: string): void {
-    this.focus(id)
+    if (this.state.getSnapshot().layout.focused !== id) this.focus(id)
     this.state.update((s) => {
       s.focusRequest = { pane: id, sequence: (s.focusRequest?.sequence ?? 0) + 1 }
     })

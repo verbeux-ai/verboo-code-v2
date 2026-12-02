@@ -20,21 +20,25 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
   let pending: string | null = null
   let saving: Promise<void> | undefined
   const flush = (): Promise<void> => {
-    if (form.getSnapshot().status !== 'ready') return Promise.resolve()
-    saving ??= (async () => {
-      while (pending !== null) {
-        const value = pending
-        pending = null
-        try {
-          if (!(await form.set('paneLayout', value))) throw new Error('Pane setting write was refused')
-          saveError.set(false)
-        } catch (error) {
-          saveError.set(true)
-          console.error('Verboo: pane layout could not be saved', error)
+    if (saving !== undefined) return saving
+    if (pending === null || form.getSnapshot().status !== 'ready') return Promise.resolve()
+    saving = Promise.resolve().then(async () => {
+      try {
+        while (pending !== null && form.getSnapshot().status === 'ready') {
+          const value = pending
+          pending = null
+          try {
+            if (!(await form.set('paneLayout', value))) throw new Error('Pane setting write was refused')
+            saveError.set(false)
+          } catch (error) {
+            saveError.set(true)
+            console.error('Verboo: pane layout could not be saved', error)
+          }
         }
+      } finally {
+        saving = undefined
+        await flush()
       }
-    })().finally(() => {
-      saving = undefined
     })
     return saving
   }

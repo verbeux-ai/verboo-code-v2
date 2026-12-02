@@ -274,6 +274,9 @@ describe('independent Verboo conversation panes', () => {
     expect(controller.state.getSnapshot().layout.root).toMatchObject({ ratio: 0.7 })
     controller.split(right, 'y')
     const last = controller.focused().id
+    controller.focusInput(right)
+    expect(controller.state.getSnapshot().focusRequest?.pane).toBe(right)
+    controller.focusInput(last)
     controller.close(original)
     expect(controller.focused()).toMatchObject({ id: last, sessionId: null })
     expect(controller.state.getSnapshot().focusRequest?.pane).toBe(last)
