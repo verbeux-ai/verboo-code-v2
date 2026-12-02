@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,13 +16,19 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId, AccountUserId, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
-import type {} from '@deepseek-ai/dsh-verboo-account'
+import { AccountRequestError, VerbooHttp } from '@deepseek-ai/dsh-verboo-account'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createMessage, createToolResultMessage, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
-import { AnalyticsStorageStore, eventSchema } from '../src/storage.ts'
+import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
+
+vi.mock(import('node:os'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, platform: vi.fn(actual.platform) }
+})
 
 function createAnalyticsServer(handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>) {
   return createServer((req, res) => {
@@ -47,9 +53,711 @@ class AnonymousAccount extends DeepSeekAccount {
   getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>().mockResolvedValue(null)
   getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
 }
+
+class SerializedCredentials extends MemoryCredentials {
+  private writes = Promise.resolve<undefined>(undefined)
+
+  override modifyRecord(...args: Parameters<MemoryCredentials['modifyRecord']>): ReturnType<MemoryCredentials['modifyRecord']> {
+    const change = this.writes.then(() => super.modifyRecord(...args))
+    this.writes = change.then(() => undefined, () => undefined)
+    return change
+  }
+}
 const cleanup: Array<() => Promise<unknown>> = []
 const proof = (order: string) => `v1.${order}.${'a'.repeat(64)}`
-afterEach(async () => { while (cleanup.length) await cleanup.pop()!() })
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()!()
+  vi.mocked(platform).mockReset()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+const subject = brandString<ProductAnalyticsSubject>('a'.repeat(64))
+const authorization = credentialKey('verboo-account', 'default')
+const fixtureOrigin = 'https://collector.example.invalid'
+
+function readyConsent(overrides: Record<string, unknown> = {}) {
+  return {
+    subjectId: subject, decision: 'granted' as const, revision: 1, policyVersion: 1,
+    decidedAt: '2000-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z',
+    enabled: true, decisionOrder: '1', serverOrder: '2', serverProof: proof('2'),
+    serverTime: new Date().toISOString(), ...overrides,
+  }
+}
+
+function queuedObservation(owner: string, options: { stale?: boolean; eventId?: string } = {}): AnalyticsItem {
+  const eventId = randomUUID()
+  const event = {
+    schemaVersion: 1, eventId, name: 'product_feature_used', consentRevision: options.stale ? 2 : 1,
+    consentProof: proof('2'), appVersion: 'fixture', surface: 'desktop', os: 'linux',
+    occurredAt: new Date().toISOString(), feature: 'goal', outcome: 'completed',
+  }
+  return { owner, eventId: options.eventId ?? eventId, json: JSON.stringify(event), attempts: 0, nextAttemptAt: 0 }
+}
+
+async function runtime(surface: 'desktop' | 'cli' | 'dashboard' = 'desktop', consent = readyConsent(), prepare?: (ctx: Context) => void) {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const ctx = new Context()
+  cleanup.push(() => ctx.fiber.dispose())
+  await ctx.plugin(SerializedCredentials)
+  await ctx.plugin(AnonymousAccount)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  prepare?.(ctx)
+  const account = ctx.deepseekAccount
+  if (!(account instanceof AnonymousAccount)) throw new Error('Expected the fixture account')
+  const consentRead = vi.fn<() => Promise<unknown>>().mockResolvedValue({ data: consent })
+  const decisionWrites: Array<{ decision: 'granted' | 'denied'; revision: number }> = []
+  const changed = z.object({ decision: z.enum(['granted', 'denied']), revision: z.number() })
+  const receipt = vi.fn(async (event: z.infer<typeof eventSchema>, body: string, _headers: Headers) => ({
+    data: { status: 'accepted', receipt: { eventId: event.eventId, payloadSha256: createHash('sha256').update(body).digest('hex') } },
+  }))
+  const http = vi.spyOn(VerbooHttp.prototype, 'request').mockImplementation(async (url, init) => {
+    if (url === fixtureOrigin + '/api/analytics/product-consent') {
+      if (init?.method !== 'PUT') return consentRead()
+      if (typeof init.body !== 'string') throw new Error('Expected a consent decision')
+      const decision = changed.parse(JSON.parse(init.body))
+      decisionWrites.push(decision)
+      const response = { data: readyConsent({ decision: decision.decision, revision: decision.revision + 1 }) }
+      consentRead.mockResolvedValue(response)
+      return response
+    }
+    if (url === fixtureOrigin + '/api/analytics/product-events' && typeof init?.body === 'string') {
+      return receipt(eventSchema.parse(JSON.parse(init.body)), init.body, new Headers(init.headers))
+    }
+    throw new Error('Unexpected analytics fixture request')
+  })
+  await ctx.plugin(VerbooAnalytics, {
+    apiOrigin: fixtureOrigin, routerBaseURL: fixtureOrigin + '/router/v1', surface, appVersion: 'fixture',
+    retryIntervalMs: 1_000,
+  })
+  const analytics = ctx.verbooAnalytics
+  await analytics.status()
+  const store = new AnalyticsStorageStore(ctx.credentials)
+  const identity = async (): Promise<AnalyticsIdentity> => {
+    const state = await store.read()
+    const current = state.contexts.find(item => item.owner === state.activeOwner)
+    if (current === undefined) throw new Error('Expected a durable active identity')
+    return current
+  }
+  const goalReceipts = () => receipt.mock.calls.filter(([event]) => event.feature === 'goal')
+  return { ctx, analytics, account, consentRead, decisionWrites, receipt, goalReceipts, http, store, identity }
+}
+
+it('blocks optional delivery locally when the server cannot confirm an explicit refusal', async () => {
+  const f = await runtime()
+  const grant = await f.identity()
+  const reference = grant.consent?.referenceProof ?? ''
+  await f.analytics.feature('goal', 'completed', subject, 1, reference)
+  const queued = queuedObservation(grant.owner)
+  await f.store.update((state) => {
+    state.pending = [queued, queuedObservation('another-account')]
+    state.installationFirstOpenEventId = queued.eventId
+    const active = state.contexts.find(item => item.owner === grant.owner)
+    if (active !== undefined) active.firstOpenEventId = queued.eventId
+  })
+  f.consentRead.mockRejectedValue(new AccountRequestError('network_error'))
+  expect(await f.analytics.choose('denied')).toEqual({ ok: false, code: 'unavailable' })
+  expect(await f.analytics.status()).toMatchObject({ failure: 'unavailable', consent: { decision: 'denied' }, pending: 0 })
+  await f.analytics.feature('goal', 'completed', subject, 1, reference)
+  expect((await f.store.read()).pending.map(item => item.owner)).toEqual(['another-account'])
+  expect((await f.store.read()).installationFirstOpenEventId).toBeNull()
+  expect(f.goalReceipts()).toHaveLength(0)
+})
+
+it('keeps an explicit refusal active when the collector returns the old grant', async () => {
+  const f = await runtime()
+  const request = f.http.getMockImplementation()
+  if (request === undefined) throw new Error('Missing collector fixture implementation')
+  f.http.mockImplementation(async (url, init, ...args) => init?.method === 'PUT'
+    ? { data: readyConsent() } : request(url, init, ...args))
+  expect(await f.analytics.choose('denied')).toEqual({ ok: false, code: 'unavailable' })
+  expect(await f.analytics.status()).toMatchObject({ consent: { decision: 'denied' } })
+  expect((await f.identity()).pendingDecision).toBe('denied')
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  expect(f.goalReceipts()).toHaveLength(0)
+})
+
+it('uses revision zero for a choice made before this account has a stored preference', async () => {
+  const f = await runtime()
+  const userId = brandString<AccountUserId>('first-consent-account')
+  f.account.getPlatformSession.mockResolvedValue({ origin: fixtureOrigin, token: 'fixture-token', userId,
+    sessionId: brandString<AccountSessionId>('first-consent-session') })
+  f.account.resolveToken.mockResolvedValue('fixture-token')
+  f.ctx.emit('credentials/record-updated', authorization)
+  f.consentRead.mockResolvedValue({ data: readyConsent({ decision: 'unknown', revision: 0, decisionOrder: '0' }) })
+  expect(await f.analytics.choose('granted')).toMatchObject({ ok: true, status: { consent: { decision: 'granted', revision: 1 } } })
+  expect(f.decisionWrites).toEqual([{ decision: 'granted', revision: 0 }])
+  expect((await f.identity()).owner).toBe(userId)
+})
+
+it.each(['changed-owner', 'removed-record'] as const)('does not apply a choice after %s', async (change) => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const modify = f.ctx.credentials.modifyRecord.bind(f.ctx.credentials)
+  const records = vi.spyOn(f.ctx.credentials, 'modifyRecord')
+  records.mockImplementationOnce((key, update) => {
+    records.mockImplementationOnce((writeKey, choose) => modify(writeKey, (record) => {
+      if (change === 'removed-record') return choose(undefined)
+      f.ctx.emit('credentials/record-updated', authorization)
+      return choose(record)
+    }))
+    return modify(key, update)
+  })
+  expect(await f.analytics.choose('denied')).toEqual({ ok: false, code: change === 'changed-owner' ? 'account_changed' : 'storage' })
+  expect(f.decisionWrites).toEqual([])
+})
+
+it('refreshes a concurrent refusal before returning a successful grant', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const request = f.http.getMockImplementation()
+  if (request === undefined) throw new Error('Missing collector fixture implementation')
+  const readRecord = f.ctx.credentials.readRecord.bind(f.ctx.credentials)
+  const records = vi.spyOn(f.ctx.credentials, 'readRecord')
+  let wroteChoice = false
+  f.http.mockImplementation(async (url, init, ...args) => {
+    const response = await request(url, init, ...args)
+    if (init?.method === 'PUT' && !wroteChoice) {
+      wroteChoice = true
+      records.mockImplementationOnce(async (key) => {
+        await f.store.update((state) => {
+          const current = state.contexts.find(item => item.owner === state.activeOwner)
+          if (current === undefined) throw new Error('Expected the current fixture account')
+          current.pendingDecision = 'denied'
+          current.pendingRevision = 2
+        })
+        return readRecord(key)
+      })
+    }
+    return response
+  })
+  expect(await f.analytics.choose('granted')).toEqual({ ok: false, code: 'unavailable' })
+  expect(f.decisionWrites).toEqual([{ decision: 'granted', revision: 1 }, { decision: 'denied', revision: 2 }])
+  expect((await f.identity()).consent?.decision).toBe('denied')
+})
+
+it.each(['after-confirmation', 'before-return'] as const)('does not return another owner’s preference %s', async (stage) => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const request = f.http.getMockImplementation()
+  if (request === undefined) throw new Error('Missing collector fixture implementation')
+  const rotate = () => { f.ctx.emit('credentials/record-updated', authorization) }
+  f.http.mockImplementation(async (url, init, ...args) => {
+    const response = await request(url, init, ...args)
+    if (init?.method !== 'PUT') return response
+    if (stage === 'after-confirmation') {
+      const modify = f.ctx.credentials.modifyRecord.bind(f.ctx.credentials)
+      vi.spyOn(f.ctx.credentials, 'modifyRecord').mockImplementationOnce((key, change) => modify(key, (record) => {
+        rotate()
+        return change(record)
+      }))
+    } else {
+      const read = f.ctx.credentials.readRecord.bind(f.ctx.credentials)
+      vi.spyOn(f.ctx.credentials, 'readRecord').mockImplementationOnce(read).mockImplementationOnce(async (key) => {
+        rotate()
+        return read(key)
+      })
+    }
+    return response
+  })
+  expect(await f.analytics.choose('denied')).toEqual({ ok: false, code: 'account_changed' })
+  expect(f.decisionWrites).toEqual([{ decision: 'denied', revision: 1 }])
+})
+
+it('keeps the current refusal when an offline grant references an older consent revision', async () => {
+  const f = await runtime()
+  await f.store.update((state) => {
+    const identity = state.contexts.find(item => item.owner === state.activeOwner)
+    if (identity === undefined) throw new Error('Expected an initialized consent record')
+    identity.pendingDecision = 'granted'
+    identity.pendingRevision = null
+  })
+  f.consentRead.mockResolvedValue({ data: readyConsent({ decision: 'denied', revision: 2 }) })
+  expect(await f.analytics.status()).toMatchObject({ consent: { decision: 'denied', revision: 2 } })
+  expect(f.decisionWrites).toEqual([])
+  expect((await f.identity()).pendingDecision).toBeNull()
+})
+
+it('fences an in-flight consent refresh when another choice becomes locally authoritative', async () => {
+  const f = await runtime()
+  const started = Promise.withResolvers<undefined>()
+  const server = Promise.withResolvers<unknown>()
+  cleanup.push(async () => { server.resolve({ data: readyConsent() }) })
+  f.consentRead.mockImplementationOnce(async () => { started.resolve(undefined); return server.promise })
+  const stale = f.analytics.status()
+  await started.promise
+  const refusing = f.analytics.choose('denied')
+  await vi.waitFor(async () => { expect((await f.identity()).pendingDecision).toBe('denied') })
+  server.resolve({ data: readyConsent() })
+  await stale
+  expect(await refusing).toMatchObject({ ok: true, status: { consent: { decision: 'denied' } } })
+  expect(f.decisionWrites).toEqual([{ decision: 'denied', revision: 1 }])
+})
+
+it('uses the last committed proof if the account changes before a new proof can be stored', async () => {
+  const f = await runtime()
+  const accountSession = {
+    origin: fixtureOrigin, token: 'fixture-grant', userId: brandString<AccountUserId>('fixture-account'),
+    sessionId: brandString<AccountSessionId>('fixture-account-session'),
+  }
+  const modify = f.ctx.credentials.modifyRecord.bind(f.ctx.credentials)
+  const writes = vi.spyOn(f.ctx.credentials, 'modifyRecord')
+  f.consentRead.mockImplementationOnce(async () => {
+    writes.mockImplementationOnce((key, update) => modify(key, (record) => {
+      f.account.getPlatformSession.mockResolvedValue(accountSession)
+      f.account.resolveToken.mockResolvedValue(accountSession.token)
+      f.ctx.emit('credentials/record-updated', authorization)
+      return update(record)
+    }))
+    return { data: readyConsent({ serverOrder: '9', serverProof: proof('9') }) }
+  })
+  expect(await f.analytics.status()).toMatchObject({ consent: null })
+  const attempt = brandString<SignInAttemptId>('fixture-login')
+  const startedAt = Date.now()
+  f.ctx.emit('verboo-account/login-started', attempt)
+  f.ctx.emit('verboo-account/login-completed', accountSession.sessionId, attempt, startedAt, Date.now())
+  const queuedLogin = async () => (await f.store.read()).pending
+    .map(item => eventSchema.parse(JSON.parse(item.json)))
+    .find(event => event.name === 'product_login_completed')
+  await vi.waitFor(async () => {
+    expect(await queuedLogin()).toMatchObject({ consentProof: proof('2') })
+  })
+  expect((await f.identity()).owner).toBe(accountSession.userId)
+})
+
+it('preserves other owners and reconciles legacy queued observations without an eligible proof', async () => {
+  const f = await runtime()
+  const owner = (await f.identity()).owner
+  const legacy = queuedObservation(owner)
+  const other = queuedObservation('other-account')
+  const current = queuedObservation(owner)
+  const stale = queuedObservation(owner, { stale: true })
+  const invalid = { ...queuedObservation(owner), json: 'unrecognized historical data' }
+  await f.store.update((state) => {
+    state.installationFirstOpenEventId = stale.eventId
+    const active = state.contexts.find(item => item.owner === owner)
+    if (active === undefined) throw new Error('Expected the active outbox owner')
+    active.firstOpenEventId = stale.eventId
+    state.pending = [other, current, stale, invalid, { ...legacy, json: '{"schemaVersion":1}' }]
+  })
+  expect(await f.analytics.status()).toMatchObject({ lost: 1 })
+  const stored = await f.store.read()
+  expect(stored.pending).toEqual(expect.arrayContaining([other, current, invalid]))
+  expect(stored.pending.some(item => item.eventId === stale.eventId || item.eventId === legacy.eventId)).toBe(false)
+  expect(f.goalReceipts()).toHaveLength(0)
+})
+
+it('records a loss when the outbox is at capacity without replacing the original observations', async () => {
+  const f = await runtime()
+  const owner = (await f.identity()).owner
+  const existing = Array.from({ length: 1000 }, () => queuedObservation(owner))
+  await f.store.update((state) => {
+    state.pending = existing
+  })
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  const stored = await f.store.read()
+  expect(stored.lost).toBe(1)
+  expect(stored.pending).toEqual(existing)
+})
+
+it.each([
+  ['darwin', 'macos'], ['win32', 'windows'], ['linux', 'linux'], ['freebsd', 'other'],
+] as const)('projects the allowlisted platform name for %s', async (system, expected) => {
+  vi.mocked(platform).mockReturnValue(system)
+  const f = await runtime('dashboard')
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.waitFor(() => {
+    expect(f.goalReceipts()).toHaveLength(1)
+  })
+  const [delivery] = f.goalReceipts()
+  expect(delivery?.[0]).toMatchObject({ surface: 'dashboard', os: expected })
+  expect(delivery?.[2].get('X-Verboo-Analytics-Installation')).toBeNull()
+})
+
+it.each([
+  { decisionOrder: undefined },
+  { decisionOrder: '9223372036854775808' },
+  { serverProof: proof('4') },
+  { serverProof: undefined },
+  { serverTime: undefined },
+])('does not queue opening observations for incomplete consent ordering %o', async (overrides) => {
+  const f = await runtime('desktop', readyConsent(overrides))
+  expect(await f.analytics.status()).toMatchObject({ consent: { decision: 'granted' } })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect((await f.store.read()).pending).toEqual([])
+  expect(f.receipt).not.toHaveBeenCalled()
+})
+
+it.each(['wrong-event', 'wrong-digest', 'rejected', 'stored-mismatch'] as const)('keeps an unconfirmed delivery pending: %s', async (outcome) => {
+  const f = await runtime()
+  const owner = (await f.identity()).owner
+  const item = queuedObservation(owner, outcome === 'stored-mismatch' ? { eventId: randomUUID() } : {})
+  const expected = outcome === 'stored-mismatch' ? 0 : 1
+  await f.store.update((state) => { state.pending = [item] })
+  const accepted = f.receipt.getMockImplementation()
+  if (accepted === undefined) throw new Error('Expected the default collector receipt')
+  f.receipt.mockImplementation(async (event, body, headers) => {
+    if (event.feature !== 'goal') return accepted(event, body, headers)
+    if (outcome === 'rejected') throw new AccountRequestError('contract_error', 400)
+    return {
+      data: { status: 'accepted', receipt: {
+        eventId: outcome === 'wrong-event' ? randomUUID() : event.eventId,
+        payloadSha256: outcome === 'wrong-digest' ? 'a'.repeat(64) : createHash('sha256').update(body).digest('hex'),
+      } },
+    }
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.waitFor(async () => {
+    const stored = await f.store.read()
+    expect(stored.pending.find(row => row.eventId === item.eventId)).toMatchObject({ json: item.json, attempts: 1 })
+  })
+  expect(f.goalReceipts()).toHaveLength(expected)
+})
+
+it('reports storage failures through the remote preference and leaves optional work isolated', async () => {
+  const f = await runtime()
+  const key = credentialKey('verboo-product-analytics', 'state')
+  await f.ctx.credentials.modifyRecord(key, async () => ({ kind: 'grant', payload: { version: 42 } }))
+  expect(await f.analytics.status()).toEqual({ consent: null, pending: 0, lost: 0, failure: 'storage' })
+  expect(await f.analytics.choose('granted')).toEqual({ ok: false, code: 'storage' })
+})
+
+it('disallows account-scoped observations while the account identity is unavailable', async () => {
+  const f = await runtime()
+  f.account.getPlatformSession.mockResolvedValue({
+    origin: fixtureOrigin, token: 'fixture-grant', userId: null, sessionId: 'incomplete' as AccountSessionId,
+  })
+  f.ctx.emit('credentials/record-updated', authorization)
+  expect(await f.analytics.choose('granted')).toEqual({ ok: false, code: 'account_changed' })
+  expect(await f.analytics.status()).toMatchObject({ consent: null, pending: 0 })
+  expect(f.goalReceipts()).toHaveLength(0)
+})
+
+it('flushes a desktop sign-in milestone before the periodic delivery timer', async () => {
+  const f = await runtime()
+  await f.analytics.feature('desktop_signin_prepare', 'started', subject, 1, proof('2'))
+  await vi.waitFor(() => {
+    const callback = f.receipt.mock.calls.find(([event]) => event.feature === 'desktop_signin_prepare')
+    expect(callback?.[0]).toMatchObject({ outcome: 'started', consentProof: proof('2') })
+    expect(callback?.[2].get('Authorization')).toBeNull()
+  })
+})
+
+it.each([
+  { expiresAt: '2001-01-01T00:00:00Z' }, { enabled: false }, { decidedAt: '2098-01-01T00:00:00Z' },
+])('does not queue an optional event outside an enabled grant %o', async (consent) => {
+  const f = await runtime('cli', readyConsent(consent))
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  expect((await f.store.read()).pending).toEqual([])
+  expect(f.goalReceipts()).toEqual([])
+})
+
+it('does not queue an optional event bearing a malformed proof', async () => {
+  const f = await runtime()
+  await f.analytics.feature('goal', 'completed', subject, 1, 'invalid')
+  expect((await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)).feature)).not.toContain('goal')
+})
+
+it('counts one OAuth completion across concurrent and repeated notifications of the same login', async () => {
+  const f = await runtime()
+  const sessionId = brandString<AccountSessionId>('fixture-oauth-session')
+  const userId = brandString<AccountUserId>('fixture-oauth-user')
+  f.account.getPlatformSession.mockResolvedValue({ origin: fixtureOrigin, token: 'fixture-grant', userId, sessionId })
+  f.account.resolveToken.mockResolvedValue('fixture-grant')
+  f.ctx.emit('credentials/record-updated', authorization)
+  const release = Promise.withResolvers<null>()
+  cleanup.push(async () => { release.resolve(null) })
+  f.account.getProfile.mockImplementationOnce(() => release.promise).mockResolvedValue(null)
+  const notifyLogin = (id: string, startedAt = Date.now(), completedAt = Date.now()) => {
+    const attempt = brandString<SignInAttemptId>(id)
+    f.ctx.emit('verboo-account/login-started', attempt)
+    f.ctx.emit('verboo-account/login-completed', sessionId, attempt, startedAt, completedAt)
+  }
+  const recent = Date.now()
+  f.ctx.emit('verboo-account/login-completed', sessionId, brandString<SignInAttemptId>('missing-start'), recent, recent)
+  const replaced = brandString<SignInAttemptId>('replaced-login')
+  f.ctx.emit('verboo-account/login-started', replaced)
+  f.ctx.emit('verboo-account/login-completed', brandString<AccountSessionId>('previous-login'), replaced, recent, recent)
+  notifyLogin('invalid-time', recent, recent - 1000)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.account.getProfile).not.toHaveBeenCalled()
+  notifyLogin('original')
+  await vi.waitFor(() => { expect(f.account.getProfile).toHaveBeenCalledTimes(1) })
+  notifyLogin('concurrent')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.account.getProfile).toHaveBeenCalledTimes(1)
+  release.resolve(null)
+  await vi.waitFor(async () => { expect((await f.identity()).observedLogin).toBe(sessionId) })
+  await vi.advanceTimersByTimeAsync(1000)
+  const logins = () => f.receipt.mock.calls.filter(([event]) => event.name === 'product_login_completed')
+  expect(logins()).toHaveLength(1)
+  notifyLogin('repeated')
+  await vi.waitFor(() => { expect(f.account.getProfile).toHaveBeenCalledTimes(2) })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(logins()).toHaveLength(1)
+  expect(logins()[0]?.[2].get('Authorization')).toBe('Bearer fixture-grant')
+})
+
+it('collects only recognized outcomes for locally observed schedules', async () => {
+  const f = await runtime()
+  const session = f.ctx.sessions.create(SessionId('fixture-schedule'))
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  for (const [name, id, argumentsText, resultText] of [
+    ['schedule_create', 'created', '{"label":"Private name"}', '{"kind":"rrule","label":"Private name"}'],
+    ['schedule_edit', 'pending', '{"action":"delete"}', 'Unrecognized result'],
+  ] as const) {
+    const callId = id as never
+    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: argumentsText })
+    session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+      callId, content: [{ type: 'text', text: resultText }], isError: false,
+    }) }, { surfaceOp: 'append' })
+  }
+  const observed = async () => (await f.store.read()).pending
+    .map(item => eventSchema.parse(JSON.parse(item.json))).filter(event => event.feature?.startsWith('schedule_') === true)
+  await vi.waitFor(async () => { expect(await observed()).toHaveLength(5) })
+  const events = await observed()
+  expect(events.map(event => [event.feature, event.outcome])).toEqual(expect.arrayContaining([
+    ['schedule_create', 'started'], ['schedule_create', 'completed'], ['schedule_rrule', 'started'],
+    ['schedule_rrule', 'completed'], ['schedule_delete', 'started'],
+  ]))
+  expect(JSON.stringify(events)).not.toMatch(/Private|Unrecognized/)
+})
+
+it.each(['session', 'storage', 'token', 'missing-token'] as const)(
+  'fences optional observations while capturing %s', async (stage) => {
+    const f = await runtime()
+    await vi.advanceTimersByTimeAsync(0)
+    const rotate = () => { f.ctx.emit('credentials/record-updated', authorization) }
+    const session = {
+      origin: fixtureOrigin, token: 'fixture-token', userId: brandString<AccountUserId>('fixture-user'),
+      sessionId: brandString<AccountSessionId>('fixture-session'),
+    }
+    if (stage === 'session') f.account.getPlatformSession.mockImplementationOnce(async () => { rotate(); return null })
+    if (stage === 'storage') {
+      const modify = f.ctx.credentials.modifyRecord.bind(f.ctx.credentials)
+      vi.spyOn(f.ctx.credentials, 'modifyRecord').mockImplementationOnce(async (key, update) => {
+        const record = await modify(key, update)
+        rotate()
+        return record
+      })
+    }
+    if (stage === 'token' || stage === 'missing-token') {
+      f.account.getPlatformSession.mockResolvedValue(session)
+      f.account.resolveToken.mockResolvedValue(session.token)
+      await f.analytics.status()
+      await vi.advanceTimersByTimeAsync(0)
+      if (stage === 'token') f.account.resolveToken.mockImplementationOnce(async () => { rotate(); return session.token })
+      else f.account.resolveToken.mockResolvedValueOnce(undefined)
+    }
+    await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+    expect((await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)).feature)).not.toContain('goal')
+    expect(f.goalReceipts()).toHaveLength(0)
+  },
+)
+
+it('drops an observation whose owner generation changes while its outbox write is waiting', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const change = f.ctx.credentials.modifyRecord.bind(f.ctx.credentials)
+  const records = vi.spyOn(f.ctx.credentials, 'modifyRecord')
+  records.mockImplementationOnce((key, mutate) => {
+    records.mockImplementationOnce((queueKey, enqueue) => change(queueKey, (record) => {
+      f.ctx.emit('credentials/record-updated', authorization)
+      return enqueue(record)
+    }))
+    return change(key, mutate)
+  })
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  expect((await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)).feature)).not.toContain('goal')
+  await f.analytics.feature('goal', 'completed', subject, 1, proof('2'))
+  expect((await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)).feature)).toContain('goal')
+})
+
+it('does not fetch consent for the account replaced between selection and network admission', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const calls = f.consentRead.mock.calls.length
+  f.account.getPlatformSession.mockResolvedValueOnce(null).mockResolvedValue({
+    origin: fixtureOrigin, token: 'fixture-token', userId: brandString<AccountUserId>('fixture-user'),
+    sessionId: brandString<AccountSessionId>('fixture-session'),
+  })
+  f.account.resolveToken.mockResolvedValue('fixture-token')
+  expect(await f.analytics.status()).toMatchObject({ consent: null, failure: 'unavailable' })
+  expect(f.consentRead).toHaveBeenCalledTimes(calls)
+})
+
+it('does not resurrect an in-flight observation discarded by another Host', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const owner = (await f.identity()).owner
+  const item = queuedObservation(owner)
+  await f.store.update((state) => { state.pending = [item] })
+  const original = f.receipt.getMockImplementation()
+  if (original === undefined) throw new Error('Missing collector fixture implementation')
+  f.receipt.mockImplementation(async (event, body, headers) => {
+    if (event.eventId !== item.eventId) return original(event, body, headers)
+    await f.store.update((state) => {
+      state.pending = state.pending.filter(row => row.eventId !== item.eventId)
+    })
+    throw new AccountRequestError('network_error')
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect((await f.store.read()).pending).toEqual([])
+  expect(f.goalReceipts()).toHaveLength(1)
+})
+
+it.each(['desktop', 'cli'] as const)('does not observe a reopened or unauthorized turn on %s', async (surface) => {
+  const id = SessionId('fixture-reopened-turn')
+  const user = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }], source: { kind: 'user' } })
+  const f = await runtime(surface, readyConsent({ serverProof: undefined }), (ctx) => {
+    const session = ctx.sessions.create(id)
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', user, { surfaceOp: 'append' })
+  })
+  const session = f.ctx.sessions.get(id)!
+  const receipt = createToolResultMessage({ callId: 'started-tool' as never,
+    content: [{ type: 'text', text: 'Private result' }], isError: false })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('tool/result', { turn: 1, step: 1, message: receipt }, { surfaceOp: 'append' })
+  session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant',
+    content: [{ type: 'text', text: 'Private result' }], source: { kind: 'model', provider: 'fixture', model: 'fixture' } }),
+  }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+  session.append('turn/start', { turn: 2 })
+  const agent = { session } as never
+  const startFrame = { type: 'start', attemptId: 'current' as never, revision: 1, turn: 2, step: 1 } as const
+  const chunk = { type: 'chunk', attemptId: startFrame.attemptId, revision: 1, index: 0,
+    time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'Private partial response' } } as const
+  f.ctx.emit('agent/assistant-stream', { agent, frame: { ...startFrame, turn: 1 } })
+  f.ctx.emit('agent/assistant-stream', { agent, frame: startFrame })
+  f.ctx.emit('agent/assistant-stream', { agent, frame: chunk })
+  session.append('user/message', user, { surfaceOp: 'append' })
+  session.append('user/message', user, { surfaceOp: 'append' })
+  session.append('step/start', { turn: 2, step: 1 })
+  const pending = 'fresh-tool' as never
+  session.append('tool/call', { turn: 2, step: 1, callId: pending, name: 'schedule_create', arguments: '{}' })
+  f.ctx.emit('agent/assistant-stream', { agent, frame: chunk })
+  session.append('turn/end', { turn: 2, reason: { kind: 'error', error: { code: 'UNKNOWN', message: 'Private error' } } })
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await f.store.read()).pending).toEqual([])
+  expect(f.receipt).not.toHaveBeenCalled()
+})
+
+it('does not grant a restored turn a proof if only its later user message is new', async () => {
+  const id = SessionId('fixture-restored-turn')
+  const f = await runtime('desktop', readyConsent(), (ctx) => {
+    ctx.sessions.create(id).append('turn/start', { turn: 1 })
+  })
+  const session = f.ctx.sessions.get(id)!
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  await vi.advanceTimersByTimeAsync(0)
+  const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect(events.some(event => event.feature === 'desktop_response_attempt')).toBe(false)
+})
+
+it('isolates an optional storage failure from a live conversation', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  vi.spyOn(f.ctx.credentials, 'modifyRecord').mockRejectedValueOnce(new Error('Fixture disk unavailable'))
+  const session = f.ctx.sessions.create(SessionId('fixture-storage-failure'))
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await vi.advanceTimersByTimeAsync(0)
+  const queued = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect(queued.some(event => event.feature === 'desktop_response_attempt')).toBe(false)
+  expect(f.ctx.sessions.get(session.id)).toBe(session)
+})
+
+it('coalesces the consent refresh while a delivery tick is still waiting for the API', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const pending = Promise.withResolvers<unknown>()
+  cleanup.push(async () => { pending.resolve({ data: readyConsent() }) })
+  const initial = f.consentRead.mock.calls.length
+  f.consentRead.mockImplementationOnce(() => pending.promise)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(f.consentRead).toHaveBeenCalledTimes(initial + 1)
+  pending.reject(new AccountRequestError('network_error'))
+  await vi.advanceTimersByTimeAsync(0)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.consentRead).toHaveBeenCalledTimes(initial + 2)
+})
+
+it('preserves the first queued bytes when another Host observed the same response', async () => {
+  const f = await runtime()
+  const session = f.ctx.sessions.create(SessionId('fixture-shared-response'))
+  const eventId = responseOperationId(session.id, 1)
+  const row = queuedObservation((await f.identity()).owner, { eventId })
+  const original = { ...row, json: JSON.stringify({ ...eventSchema.parse(JSON.parse(row.json)),
+    eventId, name: 'product_response_completed', outcome: 'completed', durationMs: 42, operationId: eventId }) }
+  await f.store.update((state) => { state.pending.push(original) })
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant',
+    content: [{ type: 'text', text: 'Private response' }], source: { kind: 'model', provider: 'fixture', model: 'fixture' } }),
+  }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await f.store.read()).pending.filter(item => item.eventId === eventId)).toEqual([original])
+})
+
+it('stops an already selected delivery batch when its account generation changes', async () => {
+  const f = await runtime()
+  await vi.advanceTimersByTimeAsync(0)
+  const owner = (await f.identity()).owner
+  const first = queuedObservation(owner)
+  const second = queuedObservation(owner)
+  await f.store.update((state) => { state.pending = [first, second] })
+  const accept = f.receipt.getMockImplementation()
+  if (accept === undefined) throw new Error('Missing collector fixture implementation')
+  f.receipt.mockImplementation(async (event, body, headers) => {
+    if (event.eventId === first.eventId) f.ctx.emit('credentials/record-updated', authorization)
+    return accept(event, body, headers)
+  })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.goalReceipts().map(([event]) => event.eventId)).toEqual([first.eventId])
+  expect((await f.store.read()).pending).toContainEqual(second)
+})
+
+it('does not start a delivery loop when the Host stops during projection registration', async () => {
+  const ctx = new Context()
+  cleanup.push(() => ctx.fiber.dispose())
+  await ctx.plugin(SerializedCredentials)
+  await ctx.plugin(AnonymousAccount)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  const hook = ctx.sessionProjections.register.bind(ctx.sessionProjections)
+  const waiting = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  cleanup.push(async () => { release.resolve(undefined) })
+  vi.spyOn(ctx.sessionProjections, 'register').mockImplementation(async (definition) => {
+    const handle = await hook(definition)
+    waiting.resolve(undefined)
+    await release.promise
+    return handle
+  })
+  const request = vi.spyOn(VerbooHttp.prototype, 'request').mockRejectedValue(new Error('Application stopped'))
+  const fiber = ctx.plugin(VerbooAnalytics, { apiOrigin: fixtureOrigin, routerBaseURL: fixtureOrigin + '/router/v1' })
+  await waiting.promise
+  const stopped = fiber.dispose()
+  release.resolve(undefined)
+  await stopped
+  expect(ctx.get('verbooAnalytics')).toBeUndefined()
+  expect(request).not.toHaveBeenCalled()
+})
 
 it('requires consent and sends only a completed root response through the real service', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-'))
