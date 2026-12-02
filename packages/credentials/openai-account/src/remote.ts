@@ -72,12 +72,12 @@ export class OpenAiAccountLogin extends TypertRemoteService {
   private answerCallback(url: URL, res: ServerResponse): void {
     const state = url.searchParams.get('state') ?? ''
     const code = url.searchParams.get('code')
-    const denied = url.searchParams.get('error_description') ?? url.searchParams.get('error')
-    const accepted = code !== null && this.acceptCallback(state, code)
-    res.writeHead(accepted ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' })
+    const denied = url.searchParams.has('error') || url.searchParams.has('error_description')
+    const accepted = !denied && code !== null && this.acceptCallback(state, code)
+    res.writeHead(accepted ? 200 : 400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(accepted
       ? '<!doctype html><meta charset="utf-8"><title>Signed in</title><body style="font-family:system-ui;padding:48px"><h2>Signed in</h2><p>You can close this tab and return to Verboo Code.</p></body>'
-      : `<!doctype html><meta charset="utf-8"><title>Sign-in failed</title><body style="font-family:system-ui;padding:48px"><h2>Sign-in failed</h2><p>${denied === null ? 'This response did not belong to a sign-in this app started.' : denied}</p></body>`)
+      : `<!doctype html><meta charset="utf-8"><title>Sign-in failed</title><body style="font-family:system-ui;padding:48px"><h2>Sign-in failed</h2><p>${denied ? 'The authorization provider declined the sign-in. Return to Verboo Code and try again.' : 'This response did not belong to a sign-in this app started.'}</p></body>`)
   }
 
   /**

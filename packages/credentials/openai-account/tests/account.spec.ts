@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
+import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
+import * as AccountProduct from '../src/index.ts'
 import { OpenAiAccount, claimsOf, pkcePair } from '../src/account.ts'
 import { AccountRequestError } from '../src/http.ts'
 import { GrantVault } from '../src/vault.ts'
@@ -113,6 +116,35 @@ describe('PKCE', () => {
 })
 
 describe('login', () => {
+  it('serves the shipped callback and keeps provider error text out of its response', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'openai-account-remote-'))
+    homes.push(home)
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: { DSH_HOME: home } }]))
+    await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yml'), watch: false })
+    await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+    await ctx.plugin(AccountProduct)
+
+    const login: unknown = ctx.get('openaiAccountLogin')
+    if (!(login instanceof AccountProduct.OpenAiAccountLogin)) throw new Error('OpenAI login surface is not mounted')
+    const callback = new URL(`http://127.0.0.1:${ctx.webServer.port}/auth/callback`)
+    const request = login.beginLogin(callback.href, new AbortController().signal)
+    const state = new URL(request.url).searchParams.get('state')!
+    callback.search = new URLSearchParams({ state, error: 'access_denied', error_description: '<em>Provider detail</em>' }).toString()
+    const rejected = await fetch(callback)
+    expect(rejected.status).toBe(400)
+    expect(rejected.headers.get('cache-control')).toBe('no-store')
+    const failure = await rejected.text()
+    expect(failure).toContain('The authorization provider declined the sign-in.')
+    expect(failure).not.toContain('Provider detail')
+
+    callback.search = new URLSearchParams({ state, code: 'fixture-code' }).toString()
+    const accepted = await fetch(callback)
+    expect(accepted.status).toBe(200)
+    expect(await accepted.text()).toContain('Signed in')
+  })
+
   it('addresses the authorization endpoint with the Codex-compatible parameters', async () => {
     const service = await harness(() => new Response('{}'))
     const { url } = service.begin('http://127.0.0.1:1234/callback', new AbortController().signal)

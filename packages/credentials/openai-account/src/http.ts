@@ -76,14 +76,15 @@ export class AccountHttp {
     const timeout = AbortSignal.timeout(this.timeoutMs)
     const signal = AbortSignal.any([operation.signal, timeout])
     let response: Response
+    let text: string
     try {
       response = await fetch(url, { ...init, signal, redirect: 'error' })
+      text = await response.text()
     } catch (cause) {
       if (operation.signal.aborted) throw new AccountRequestError('request_cancelled', { cause })
       if (timeout.aborted) throw new AccountRequestError('request_timeout', { cause })
       throw new AccountRequestError('network_error', { cause })
     }
-    const text = await response.text()
     if (text.trim().length === 0) return { status: response.status, body: undefined }
     try {
       const body: unknown = JSON.parse(text)
