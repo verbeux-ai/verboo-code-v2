@@ -131,7 +131,8 @@ export class PluginError extends Error {
 interface SourceFile {
   path: string
   size?: number
-  read(signal: AbortSignal): Promise<Buffer>
+  /** Omitted when an archive entry exceeded the per-file size limit. */
+  read?(signal: AbortSignal): Promise<Buffer>
 }
 
 interface SourceSnapshot {
@@ -173,9 +174,9 @@ function skillRoot(path: string): string | undefined {
 }
 
 function resource(path: string): boolean {
-  const parts = path.toLowerCase().split('/')
-  return !parts.some(part => ['hooks', 'scripts', 'node_modules', 'agents'].includes(part)) &&
-    /\.(?:md|txt|json|ya?ml|csv|png|jpe?g|gif|webp|svg)$/.test(parts.at(-1) ?? '')
+  const lower = path.toLowerCase()
+  return !lower.split('/').some(part => ['hooks', 'scripts', 'node_modules', 'agents'].includes(part)) &&
+    /\.(?:md|txt|json|ya?ml|csv|png|jpe?g|gif|webp|svg)$/.test(lower)
 }
 
 function license(path: string): boolean {
@@ -268,7 +269,7 @@ function npmFiles(archive: Buffer, signal: AbortSignal): Promise<SourceFile[]> {
         // Oversized unrelated package files are skipped by the shared
         // snapshot filter. Reject only if the file belongs to a selected skill.
         if (entry.size > MAX_FILE_BYTES) {
-          files.push({ path, size: entry.size, read: () => Promise.reject(new PluginError('too-large')) })
+          files.push({ path, size: entry.size })
           entry.resume()
           return
         }
@@ -469,9 +470,11 @@ ${entry.instructions}
   } else if (input.kind === 'npm') from = await npmSource(input.spec, signal)
   else if (input.kind === 'github') from = await githubSource(input.url, signal)
   else from = await folderSource(input.path, signal)
-  const definitions = from.files.filter((file) => {
+  const definitions = from.files.flatMap((file) => {
     const root = skillRoot(file.path)
     return root !== undefined && (from.selectedSkills === undefined || from.selectedSkills.some(name => root === `skills/${name}`))
+      ? [{ file, root }]
+      : []
   })
   limited(definitions.length, MAX_SKILLS)
   const skills: PluginSnapshot['skills'] = []
@@ -480,6 +483,7 @@ ${entry.instructions}
   const names = new Set<string>()
   let bytes = 0
   const read = async (file: SourceFile) => {
+    if (file.read === undefined) throw new PluginError('too-large')
     limited(file.size ?? 0, MAX_FILE_BYTES)
     const result = await file.read(signal)
     bytes += result.byteLength
@@ -493,8 +497,7 @@ ${entry.instructions}
     limited(paths.size, MAX_FILES)
     files.set(path, data)
   }
-  for (const file of definitions.sort((left, right) => left.path.localeCompare(right.path))) {
-    const root = skillRoot(file.path) ?? ''
+  for (const { file, root } of definitions.sort((left, right) => left.file.path.localeCompare(right.file.path))) {
     const raw = await read(file)
     let parsed
     try {
