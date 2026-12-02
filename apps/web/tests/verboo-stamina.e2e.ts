@@ -1,7 +1,7 @@
 /** Built Verboo composition with a borrowed recorded Session and a loopback-only product API. */
 import { createServer, type ServerResponse } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Locator, type Page } from 'playwright'
@@ -133,9 +133,11 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     const close = page.getByRole('button', { name: /^(Collapse sidebar|Recolher barra lateral)$/ }).first()
     if (await close.isVisible()) await close.click()
   }
-  async function openConversation() {
+  async function openConversation(id = 'stamina-history') {
     await navigate(/^(Workspace|Área de trabalho)$/)
-    await page.locator('[data-verboo-session="stamina-history"]').getByRole('button').first().click()
+    const row = page.locator(`[data-verboo-session="${id}"]`)
+    await row.getByRole('button').first().click()
+    await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
   }
   async function chooseModel(name: string) {
     await page.getByRole('button', { name: /^Select model/ }).click()
@@ -183,8 +185,11 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       extraOverlayPath: [join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), overlay],
     })
     const session = await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl'))
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'stamina-history')
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'switch-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const recording = await readFile(session, 'utf8')
+    for (const id of ['stamina-history', 'switch-history']) {
+      await workspace.attachSession(await seedSession(scaffold, recording, id))
+    }
     browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {})
     page = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', deviceScaleFactor: 2 })
     page.setDefaultTimeout(10000)
@@ -300,6 +305,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   })
   it('surrounds Send with a purple ring while retaining the water inside', async () => {
     await navigate(/^(Preferences|Preferências)$/, true)
+    await page.getByRole('button', { name: /^(General|Geral)$/ }).click()
     await page.getByLabel(/^(Language|Idioma)$/).selectOption('en')
     await openConversation()
     await chooseModel('Fixture model')
@@ -355,7 +361,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('shows empty and full liquid without preventing an otherwise valid send', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     const primary = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/ })
     const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
     const editor = page.locator('[data-composer-input]')
@@ -379,7 +385,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('preserves confirmed liquid during failure, automatically recovers, and hides an unselected account', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
     platform.state.down = true
     await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
@@ -393,7 +399,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
   })
   it('discards the old account response while switching to another selected account', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     platform.state.holdNext = true
     await expect.poll(() => platform.state.held !== undefined, { timeout: 10000 }).toBe(true)
     const account = scaffold.ctx.deepseekAccount
@@ -406,13 +412,12 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   })
   it('keeps answered questions readable on neutral message bubbles in both themes', async () => {
     const fixture = await selectedSessionFixture(join(ROOT, 'snapshots/web/question-composer/session.v3.jsonl'))
-    await seedSession(scaffold, await readFile(fixture, 'utf8'), 'question-contrast-history')
+    const question = await seedSession(scaffold, await readFile(fixture, 'utf8'), 'question-contrast-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.resolveByPath(scaffold.workspaceCwd)
+    if (workspace === undefined) throw new Error('Stamina fixture workspace is missing')
+    await workspace.attachSession(question)
     await page.reload({ waitUntil: 'load' })
-    await navigate(/^(Workspace|Área de trabalho)$/)
-    const project = page.getByRole('button', { name: basename(scaffold.workspaceCwd), exact: true })
-    const row = page.locator('[data-verboo-session="question-contrast-history"]')
-    if (!(await row.isVisible())) await project.click()
-    await row.getByRole('button').first().click()
+    await openConversation(question)
     const reply = page.locator('[data-question-reply]').first()
     await reply.waitFor()
     expect(await reply.locator('dt').textContent()).toContain('Which color do you prefer?')
