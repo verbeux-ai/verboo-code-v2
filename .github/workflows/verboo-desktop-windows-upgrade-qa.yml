@@ -19,11 +19,11 @@ jobs:
     timeout-minutes: 35
     env:
       BUILD_RUN: '46959806183'
-      SOURCE_SHA: '403fdf86b8850bef4315791b86fc5a1cc8730c39'
       BASELINE_TAG: v0.2.2-alpha.45
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -34,16 +34,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ($env:BUILD_RUN -cnotmatch '^[1-9][0-9]*$' -or
-              $env:SOURCE_SHA -cnotmatch '^[a-f0-9]{40}$' -or
               $env:BASELINE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$') {
             throw 'Invalid qualification inputs'
           }
+          $candidateSource = git merge-base HEAD origin/master
+          if ($LASTEXITCODE -ne 0 -or $candidateSource -cnotmatch '^[a-f0-9]{40}$') {
+            throw 'Could not resolve the master source of this QA branch'
+          }
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -cne $env:SOURCE_SHA -or
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -cne $candidateSource -or
               $run.head_branch -cne 'master' -or
               $run.path -cne '.github/workflows/verboo-desktop-release.yml') {
             throw 'The candidate must come from the exact master release workflow run'
           }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SOURCE_SHA=$candidateSource"
           for ($attempt = 0; $attempt -lt 28; $attempt++) {
             $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN/jobs?filter=latest" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw 'Could not read build jobs' }
