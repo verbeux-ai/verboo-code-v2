@@ -3,6 +3,8 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { billingMotionMs, useBillingPresence } from '../src/client/billing-motion.ts'
 
+type PanelProps = { panel: string | null }
+
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
@@ -12,8 +14,8 @@ afterEach(() => {
 it('keeps the outgoing panel during motion and cancels that exit when content returns', () => {
   vi.useFakeTimers()
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
-  const { result, rerender } = renderHook(({ panel }) => useBillingPresence(panel),
-    { initialProps: { panel: null as string | null } })
+  const { result, rerender } = renderHook<string | null, PanelProps>(({ panel }) => useBillingPresence(panel),
+    { initialProps: { panel: null } })
   expect(result.current).toBeNull()
   rerender({ panel: 'first' })
   rerender({ panel: null })
@@ -30,8 +32,8 @@ it('keeps the outgoing panel during motion and cancels that exit when content re
 
 it('removes dismissed billing content immediately for reduced motion', () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
-  const { result, rerender } = renderHook(({ panel }) => useBillingPresence(panel),
-    { initialProps: { panel: 'active' as string | null } })
+  const { result, rerender } = renderHook<string | null, PanelProps>(({ panel }) => useBillingPresence(panel),
+    { initialProps: { panel: 'active' } })
   expect(result.current).toBe('active')
   rerender({ panel: null })
   expect(result.current).toBeNull()
@@ -40,8 +42,8 @@ it('removes dismissed billing content immediately for reduced motion', () => {
 it('uses the normal deadline on clients without matchMedia', () => {
   vi.useFakeTimers()
   vi.stubGlobal('matchMedia', undefined)
-  const { result, rerender } = renderHook(({ panel }) => useBillingPresence(panel),
-    { initialProps: { panel: 'updating' as string | null } })
+  const { result, rerender } = renderHook<string | null, PanelProps>(({ panel }) => useBillingPresence(panel),
+    { initialProps: { panel: 'updating' } })
   rerender({ panel: null })
   expect(result.current).toBe('updating')
   act(() => { vi.advanceTimersByTime(billingMotionMs) })
