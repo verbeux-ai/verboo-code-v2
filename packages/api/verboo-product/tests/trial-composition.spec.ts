@@ -50,6 +50,7 @@ it('composes native trial pricing and explicit Pix authorization, with one accou
         let raw='';for await(const chunk of req)raw+=String(chunk)
         writes.push(JSON.parse(raw))
         expect(req.headers['x-verboo-operation-id']).toBe(attempt)
+        expect(req.headers['x-request-id']).toBe(attempt)
         data={ mode:'stripe',attemptId:attempt,url:'https://checkout.stripe.com/original' }
       }else{res.writeHead(404).end('{}');return}
       res.writeHead(200,{ 'content-type':'application/json' }).end(JSON.stringify({ data }))
@@ -76,6 +77,18 @@ it('composes native trial pricing and explicit Pix authorization, with one accou
   await ctx.verbooProduct.confirmTrialOffer(offered.data.id,'pix',attempt)
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ quotedPaymentMethod:'pix',requestId:attempt,subscribeNow:true })
+  const replacement = await ctx.verbooProduct.trialOffer(('tokens:' + group) as TrialId, group, 'pix')
+  if (!replacement.ok) throw new Error('Expected a second offer')
+  const account = ctx.deepseekAccount
+  if (!(account instanceof FixtureAccount)) throw new Error('Expected the test account service')
+  const session = await account.getPlatformSession()
+  if (session === null) throw new Error('Expected an active test session')
+  account.getPlatformSession.mockResolvedValueOnce(session).mockResolvedValueOnce({
+    ...session, sessionId: 'replacement' as AccountSessionId,
+  })
+  const changed = await ctx.verbooProduct.confirmTrialOffer(replacement.data.id, 'pix', attempt)
+  expect(changed).toMatchObject({ ok: false, code: 'account_changed' })
+  expect(writes).toHaveLength(1)
   await ctx.fiber.dispose()
   expect(ctx.get('verbooProduct')).toBeUndefined()
 })

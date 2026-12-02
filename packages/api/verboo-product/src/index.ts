@@ -356,7 +356,12 @@ export class VerbooProduct extends TypertRemoteService {
     this.connectionSearchTimeoutMs = config.connectionSearchTimeoutMs ?? 120_000
     this.connectionExecutionTimeoutMs = config.connectionExecutionTimeoutMs ?? 75_000
     this.trialCommerce = new TrialCommerce(
-      (path, method, body, correlationId) => this.request(path, method, body, undefined, correlationId),
+      (path, session, method, body, correlationId) => {
+        const identity = correlationId === undefined ? undefined : {
+          journeyId: correlationId, operationId: correlationId, requestId: correlationId,
+        }
+        return this.request(path, method, body, undefined, undefined, undefined, session, identity)
+      },
       async () => {
         const session = await this.ctx.deepseekAccount.getPlatformSession()
         if (session?.sessionId === undefined) throw new AccountRequestError('authentication_invalid')

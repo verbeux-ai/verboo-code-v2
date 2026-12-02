@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { AccountRequestError } from '@deepseek-ai/dsh-verboo-account'
+import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { PlanId, TrialOffer, TrialPayment, TrialId, TrialOfferId, TrialAttemptId } from './types.ts'
 
 /** Validates persisted trial attention and group-scoped paid access returned by the backend. */
@@ -118,13 +119,14 @@ const quote = z.object({
 })
 type Request = (
   path: string,
+  session: AccountSessionId,
   method?: string,
   body?: unknown,
   correlationId?: string,
 ) => Promise<unknown>
 type HeldOffer = {
   view: TrialOffer
-  owner: string
+  owner: AccountSessionId
   token: string
   subscription: string | null
   changePreview?: { token: string; operationId: string; subscription: string }
@@ -160,7 +162,7 @@ export class TrialCommerce {
   private readonly offers = new Map<TrialOfferId, HeldOffer>()
   constructor(
     private readonly request: Request,
-    private readonly owner: () => Promise<string>,
+    private readonly owner: () => Promise<AccountSessionId>,
   ) {}
   /**
    * Read a fresh quote before presenting authorization; this never initiates a charge.
@@ -174,9 +176,18 @@ export class TrialCommerce {
     plan: { id: PlanId; name: string; interval: string },
     method: 'card' | 'pix' = 'card',
   ): Promise<TrialOffer> {
-    const owner = await this.owner()
+    return this.offerForSession(trialId, plan, method, await this.owner(), true)
+  }
+
+  private async offerForSession(
+    trialId: TrialId,
+    plan: OfferPlan,
+    method: 'card' | 'pix',
+    owner: AccountSessionId,
+    reconcileConflict: boolean,
+  ): Promise<TrialOffer> {
     const notices = trialStatus.parse(
-      await this.request('/api/me/trial-status'),
+      await this.request('/api/me/trial-status', owner),
     ).data
     const trial = notices.trials.find(t => t.id === trialId)
     if (!trial) throw new AccountRequestError('contract_error')
@@ -228,7 +239,7 @@ export class TrialCommerce {
             card: card.nullish(),
           }),
         })
-        .parse(await this.request('/api/me/free-tokens/activation')).data
+        .parse(await this.request('/api/me/free-tokens/activation', owner)).data
       if (
         !activation.card ||
         activation.groupId !== plan.id ||
@@ -236,7 +247,7 @@ export class TrialCommerce {
       )
         throw new AccountRequestError('contract_error')
       const acquisition = quote.parse(
-        await this.request('/api/me/checkout/quotes', 'POST', {
+        await this.request('/api/me/checkout/quotes', owner, 'POST', {
           purchaseType: 'individual',
           offer: 'subscription',
           groupId: plan.id,
@@ -268,26 +279,24 @@ export class TrialCommerce {
     } else if (
       trial.source === 'stripe_trial' &&
       trial.canConvert &&
-      trial.groupId === plan.id &&
-      method === 'card'
+      trial.groupId === plan.id
     ) {
       let result: z.infer<typeof conversion>['data']
       try {
         result = conversion.parse(
           await this.request(
             `/api/me/subscriptions/${z.uuid().parse(trial.id)}/trial-conversion?billingInterval=${plan.interval}`,
+            owner,
           ),
         ).data
       } catch (error) {
-        if (error instanceof AccountRequestError && error.status === 409) {
-          const current = trialStatus
-            .parse(await this.request('/api/me/trial-status'))
-            .data.trials.find(item => item.id === trialId)
-          // The provider read above may have authoritatively closed a stale local trial.
-          if (current && !current.canConvert && (await this.owner()) === owner)
-            return this.offer(trialId, plan, method)
-        }
-        throw error
+        if (!(error instanceof AccountRequestError) || error.status !== 409 || !reconcileConflict) throw error
+        const current = trialStatus
+          .parse(await this.request('/api/me/trial-status', owner))
+          .data.trials.find(item => item.id === trialId)
+        // The provider may have closed the trial. Reconcile once and keep the original login.
+        if (current === undefined || current.canConvert) throw error
+        return this.offerForSession(trialId, plan, method, owner, false)
       }
       if (
         ['pix_pending', 'requires_action'].includes(result.state) &&
@@ -330,12 +339,7 @@ export class TrialCommerce {
           methods: ['card'],
         },
       }
-    } else if (
-      trial.source === 'stripe_trial' &&
-      trial.canConvert &&
-      trial.groupId !== plan.id &&
-      method === 'card'
-    ) {
+    } else if (trial.source === 'stripe_trial' && trial.canConvert) {
       const preview = z
         .object({
           data: z.object({
@@ -353,6 +357,7 @@ export class TrialCommerce {
         .parse(
           await this.request(
             `/api/me/subscriptions/${z.uuid().parse(trial.id)}/change-plan/preview`,
+            owner,
             'POST',
             {
               policyVersion: 2,
@@ -388,7 +393,7 @@ export class TrialCommerce {
       }
     } else {
       const result = quote.parse(
-        await this.request('/api/me/checkout/quotes', 'POST', {
+        await this.request('/api/me/checkout/quotes', owner, 'POST', {
           purchaseType: 'individual',
           offer: 'subscription',
           groupId: plan.id,
@@ -432,8 +437,10 @@ export class TrialCommerce {
       )
         this.offers.delete(key)
     if (this.offers.size >= 20) {
-      const oldest = this.offers.keys().next().value
-      if (oldest !== undefined) this.offers.delete(oldest)
+      for (const oldest of this.offers.keys()) {
+        this.offers.delete(oldest)
+        break
+      }
     }
     this.offers.set(held.view.id, held)
     return held.view
@@ -492,6 +499,7 @@ export class TrialCommerce {
         .parse(
           await this.request(
             `/api/me/subscriptions/${preview.subscription}/change-plan`,
+            held.owner,
             'POST',
             {
               targetGroupId: held.view.planId,
@@ -523,6 +531,7 @@ export class TrialCommerce {
         .parse(
           await this.request(
             '/api/me/free-tokens/activate',
+            held.owner,
             'POST',
             { token: held.token },
             requestId,
@@ -548,7 +557,7 @@ export class TrialCommerce {
         const response = z
           .object({ data: z.object({ url: z.string() }) })
           .parse(
-            await this.request(path + 'setup', 'POST', body, requestId),
+            await this.request(path + 'setup', held.owner, 'POST', body, requestId),
           ).data
         payment = {
           status: 'setup_required',
@@ -565,7 +574,7 @@ export class TrialCommerce {
             }),
           })
           .parse(
-            await this.request(path + 'confirm', 'POST', body, requestId),
+            await this.request(path + 'confirm', held.owner, 'POST', body, requestId),
           ).data
         payment = {
           status: response.status,
@@ -587,6 +596,7 @@ export class TrialCommerce {
         .parse(
           await this.request(
             `/api/me/groups/${held.view.planId}/checkout`,
+            held.owner,
             'POST',
             {
               ...(method === 'pix' ? { quotedPaymentMethod: 'pix' } : {}),
