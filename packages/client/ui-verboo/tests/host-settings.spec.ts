@@ -1,0 +1,13 @@
+import { Context } from '@deepseek-ai/cordis'
+import { expect, it, onTestFinished } from 'vitest'
+import * as ProductSettings from '../src/index.ts'
+
+it('loads the Host settings entry for the signed desktop profile', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(ProductSettings, { firstUseTourSeen: true })
+  const defaults = ProductSettings.Config({})
+  expect(defaults.minimumPaneWidth).toBe(360)
+  expect(ProductSettings.Config.dict?.firstUseTourSeen?.meta.volatile).toBe(true)
+  expect(ProductSettings.Config.dict?.staminaDebug?.meta.volatile).toBe(true)
+})

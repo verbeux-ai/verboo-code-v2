@@ -129,6 +129,48 @@ describe('account-scoped stamina resource', () => {
     expect(f.read).toHaveBeenCalledTimes(2)
     expect(f.source.getSnapshot().status).toBe('live')
   })
+  it.each(['resolved', 'rejected'] as const)('discards a read that %s while hidden and resumes on visibility', async (result) => {
+    const f = fixture()
+    const pending = Promise.withResolvers<Awaited<ReturnType<ClientRemote['verboo']['getStamina']>>>()
+    f.read.mockReturnValueOnce(pending.promise)
+    f.hold()
+    await vi.advanceTimersByTimeAsync(0)
+    const signal = f.read.mock.calls[0]?.[0]
+    visible = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(signal?.aborted).toBe(true)
+    if (result === 'resolved') {
+      pending.resolve({ ok: true, value: { ok: true, data: [{ ...reading, remainingPercent: 5 }] } })
+    } else {
+      pending.reject(new Error('hidden read interrupted'))
+    }
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.source.getSnapshot().value).toBeUndefined()
+    expect(f.source.getSnapshot().failure).toBeUndefined()
+    expect(f.read).toHaveBeenCalledOnce()
+    visible = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.source.getSnapshot()).toMatchObject({ status: 'live', value: [reading] })
+  })
+
+  it('ignores unchanged identity updates and a read rejected after the identity changes', async () => {
+    const f = fixture()
+    const pending = Promise.withResolvers<Awaited<ReturnType<ClientRemote['verboo']['getStamina']>>>()
+    f.read.mockReturnValueOnce(pending.promise)
+    f.hold()
+    await vi.advanceTimersByTimeAsync(0)
+    const signal = f.read.mock.calls[0]?.[0]
+    f.account.set(owner('account-a'))
+    expect(signal?.aborted).toBe(false)
+    f.account.set(owner('account-b'))
+    expect(signal?.aborted).toBe(true)
+    pending.reject(new Error('old account read interrupted'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(f.read).toHaveBeenCalledOnce()
+    expect(f.source.getSnapshot().value).toBeUndefined()
+    expect(f.source.getSnapshot().failure).toBeUndefined()
+  })
   it('aborts and discards an earlier account response before opening the next account', async () => {
     const f = fixture()
     const pending = Promise.withResolvers<Awaited<ReturnType<ClientRemote['verboo']['getStamina']>>>()

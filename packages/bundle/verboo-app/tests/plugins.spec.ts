@@ -7,7 +7,9 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import * as ProductBundle from '../src/index.ts'
 
 const read = (name: string): string =>
   readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), 'utf8')
@@ -19,6 +21,13 @@ const inserted = ((): Set<string> => {
 })()
 
 describe('product roster', () => {
+  it('loads the declarative product layer as a Cordis plugin', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const fiber = await ctx.plugin(ProductBundle)
+    await expect(fiber.dispose()).resolves.toBeUndefined()
+  })
+
   it('mounts the [OI] account and its route', () => {
     for (const pkg of ['@deepseek-ai/dsh-openai-account', '@deepseek-ai/dsh-llm-openai-account']) {
       expect(inserted).toContain(pkg)
