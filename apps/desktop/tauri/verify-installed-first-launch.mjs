@@ -1,5 +1,6 @@
 /** Observe one start of the installed native executable and terminate its owned process tree. */
 import { execFile, spawn } from 'node:child_process'
+import { realpath } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
@@ -82,11 +83,14 @@ async function stop(child, closed, verifyExitCode) {
  * @returns {Promise<Array<{ phase: string, elapsedMs: number }>>} Observed startup phases in order.
  */
 export async function verifyInstalledFirstLaunch(executable, { args = [], timeoutMs = 90_000 } = {}) {
+  // Tauri requires a canonical executable path on macOS, including when the
+  // signed application was extracted under the system's temporary directory.
+  const application = await realpath(executable)
   // The outer deadline also covers native window creation before the Host's 60-second deadline.
   const start = performance.now()
   const trace = []
-  const child = spawn(executable, args, {
-    cwd: dirname(executable), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32',
+  const child = spawn(application, args, {
+    cwd: dirname(application), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32',
   })
   const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
   const ready = Promise.withResolvers()
