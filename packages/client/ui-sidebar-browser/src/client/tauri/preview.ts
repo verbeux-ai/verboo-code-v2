@@ -72,26 +72,33 @@ function loaded(value: unknown): value is {
  * @param reload - Whether verification requires a new document.
  * @returns The observed status of the route and its expected content.
  */
-export async function verifyPreview(page: TauriPage | undefined, agent: TauriSidebarAgent | undefined,
+export async function verifyPreview(
+  page: Pick<TauriPage, 'getSnapshot' | 'selectionReady' | 'agentPaused' | 'handle' | 'reload'> | undefined,
+  agent: Pick<TauriSidebarAgent, 'command' | 'available'> | undefined,
   preview: PreviewSnapshot, signal: AbortSignal, reload: boolean): Promise<Verification> {
   const expectedUrl = preview.url
   if (page === undefined || expectedUrl === null) return 'page-unavailable'
-  const inspect = async (): Promise<unknown> => {
+  const readyPage = () => {
     const state = page.getSnapshot()
-    if (state.error !== undefined || state.target?.url !== expectedUrl || !page.selectionReady) return null
-    if (agent?.available !== true) return state.loading ? null : 'http-only'
-    if (state.loading) return null
-    return agent.command(page.handle, { type: 'inspectPreview', expectedUrl,
+    return state.error === undefined && state.target?.url === expectedUrl && page.selectionReady && !state.loading
+  }
+  const preserveInput = () => reload && (page.agentPaused || page.getSnapshot().agentControl?.actionInFlight)
+  const inspect = async (): Promise<unknown> => {
+    if (!readyPage()) return null
+    if (agent?.available !== true) return 'http-only'
+    const result = await agent.command(page.handle, { type: 'inspectPreview', expectedUrl,
       ...(preview.expectedText === null ? {} : { expectedText: preview.expectedText }) })
+    return readyPage() ? result : null
   }
   const deadline = Date.now() + 8_000
   let previousDocument: string | undefined
   let anyMissing = false
   while (Date.now() < deadline) {
     signal.throwIfAborted()
-    if (reload && (page.agentPaused || page.getSnapshot().agentControl?.actionInFlight)) return 'preserved'
+    if (preserveInput()) return 'preserved'
     const result = await inspect()
     signal.throwIfAborted()
+    if (preserveInput()) return 'preserved'
     if (result === 'http-only') return 'http-only'
     if (loaded(result) && result.documentId !== previousDocument) {
       if (reload && previousDocument === undefined) {
