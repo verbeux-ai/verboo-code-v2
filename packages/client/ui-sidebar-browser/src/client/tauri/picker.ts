@@ -23,8 +23,9 @@ type PickStatus = 'cancelled' | 'changed' | 'unavailable' | 'sensitive'
 export type PickedArea = { readonly status: 'captured'; readonly image: string }
   | { readonly status: PickStatus }
 
-type PickRequest = { readonly mode: 'change'; readonly onPick: (pick: PickedElement) => void }
-  | { readonly mode: 'area' }
+type ChangeRequest = { readonly mode: 'change'; readonly onPick: (pick: PickedElement) => void }
+type AreaRequest = { readonly mode: 'area' }
+type SelectablePage = Pick<TauriPage, 'tabId' | 'handle' | 'selectionReady' | 'getSnapshot' | 'beginPicking'>
 
 interface PagePickers {
   pickChangeTarget(sessionId: string, tabId: string, signal: AbortSignal,
@@ -61,9 +62,11 @@ function waitForPoll(signal: AbortSignal, delay: number): Promise<void> {
  * @returns Element and area pickers scoped to the current conversation.
  */
 export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted'>,
-  pages: ReadonlyMap<string, ReadonlySet<TauriPage>>, bridge: TauriSidebarAgent): PagePickers {
-  const pick = async (sessionId: string, tabId: string, signal: AbortSignal, request: PickRequest):
-  Promise<PickStatus | PickedArea> => {
+  pages: ReadonlyMap<string, ReadonlySet<SelectablePage>>, bridge: Pick<TauriSidebarAgent, 'command'>): PagePickers {
+  function pick(sessionId: string, tabId: string, signal: AbortSignal, request: ChangeRequest): Promise<PickStatus>
+  function pick(sessionId: string, tabId: string, signal: AbortSignal, request: AreaRequest): Promise<PickStatus | PickedArea>
+  async function pick(sessionId: string, tabId: string, signal: AbortSignal, request: ChangeRequest | AreaRequest):
+  Promise<PickStatus | PickedArea> {
     if (signal.aborted || sidebar.mounted.getSnapshot() !== sessionId) return 'cancelled'
     const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
     const expectedUrl = page?.getSnapshot().target?.url
@@ -74,6 +77,7 @@ export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted
     const handle = page.handle
     const moved = new AbortController()
     const unsubscribe = sidebar.mounted.subscribe(() => { moved.abort() })
+    const polling = AbortSignal.any([signal, moved.signal])
     const cancelled = (): boolean => signal.aborted
     const locationChanged = (): boolean =>
       moved.signal.aborted || page.handle !== handle || !page.selectionReady || page.getSnapshot().target?.url !== expectedUrl
@@ -101,8 +105,9 @@ export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted
               if (capture.status === 'captured' && 'image' in capture && typeof capture.image === 'string' && capture.image.length > 0) {
                 return { status: 'captured', image: capture.image }
               }
-              if (capture.status === 'sensitive') return { status: 'sensitive' }
-              if (capture.status === 'changed' || capture.status === 'cancelled') return capture.status
+              if (capture.status === 'sensitive' || capture.status === 'changed' || capture.status === 'cancelled') {
+                return capture.status
+              }
             }
             return 'unavailable'
           }
@@ -128,7 +133,7 @@ export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted
           return result.status === 'changed' || result.status === 'cancelled' ? result.status : 'unavailable'
         }
         phase = 'check'
-        await waitForPoll(signal, picked ? 500 : 160)
+        await waitForPoll(polling, picked ? 500 : 160)
       }
       return 'cancelled'
     } catch (_error) {
@@ -140,10 +145,9 @@ export function createPagePicker(sidebar: Pick<Context['sidebarRight'], 'mounted
     }
   }
   return {
-    async pickChangeTarget(sessionId: string, tabId: string, signal: AbortSignal,
+    pickChangeTarget(sessionId: string, tabId: string, signal: AbortSignal,
       onPick: (element: PickedElement) => void): Promise<PickStatus> {
-      const result = await pick(sessionId, tabId, signal, { mode: 'change', onPick })
-      return typeof result === 'string' ? result : 'unavailable'
+      return pick(sessionId, tabId, signal, { mode: 'change', onPick })
     },
     async pickArea(sessionId: string, tabId: string, signal: AbortSignal): Promise<PickedArea> {
       const result = await pick(sessionId, tabId, signal, { mode: 'area' })

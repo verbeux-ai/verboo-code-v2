@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import type { DeepSeekAccount, PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
@@ -39,16 +39,32 @@ const text: StreamChunk = { type: 'text-delta', index: 0, text: 'first token' }
 const authError: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: 'fixture rejected' } } }
 const stop: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }
 
+class ModelAccountFixture extends DeepSeekAccount {
+  override getState = vi.fn<DeepSeekAccount['getState']>()
+  override getProfile = vi.fn<DeepSeekAccount['getProfile']>()
+  override getBalance = vi.fn<DeepSeekAccount['getBalance']>()
+  override getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
+  override ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
+  override startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
+  override cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
+  override signOut = vi.fn<DeepSeekAccount['signOut']>()
+  override watch = vi.fn<DeepSeekAccount['watch']>()
+  override rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
+  override getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
+  override getPlatformSession = vi.fn(async () => this.session())
+  override resolveToken = vi.fn(async () => this.session()?.token)
+  override refreshRejectedToken = vi.fn<DeepSeekAccount['refreshRejectedToken']>()
+
+  constructor(ctx: Context, private readonly session: () => PlatformSession | null) {
+    super(ctx)
+  }
+}
+
 async function fixture() {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   let session: PlatformSession | null = initial
-  const account = {
-    getPlatformSession: vi.fn(async () => session),
-    resolveToken: vi.fn(async () => session?.token),
-    refreshRejectedToken: vi.fn<DeepSeekAccount['refreshRejectedToken']>(),
-  }
-  ctx.provide('deepseekAccount', account as DeepSeekAccount)
+  const account = new ModelAccountFixture(ctx, () => session)
   await ctx.plugin(LlmRuntime)
   const registration = vi.spyOn(ctx.llm, 'registerAdapter')
   const http = vi.spyOn(VerbooHttp.prototype, 'request').mockResolvedValue(catalog)
