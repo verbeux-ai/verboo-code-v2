@@ -47,6 +47,7 @@ export const eventSchema = z.object({
     'conversation_new', 'conversation_open', 'conversation_search', 'command_submit', 'integration_connect', 'mcp_connect', 'mcp_configure', 'mcp_probe']).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
+  errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout']).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
