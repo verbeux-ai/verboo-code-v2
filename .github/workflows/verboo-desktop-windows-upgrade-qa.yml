@@ -1,0 +1,62 @@
+name: Verify signed Verboo Desktop upgrade on Windows
+
+on:
+  push:
+    branches: [codex/desktop-windows-upgrade-qa]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    name: Upgrade on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      BUILD_RUN: '46959806183'
+      SOURCE_SHA: '403fdf86b8850bef4315791b86fc5a1cc8730c39'
+      BASELINE_TAG: v0.2.2-alpha.45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - name: Validate the source and signed build run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:BUILD_RUN -cnotmatch '^[1-9][0-9]*$' -or
+              $env:SOURCE_SHA -cnotmatch '^[a-f0-9]{40}$' -or
+              $env:BASELINE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$') {
+            throw 'Invalid qualification inputs'
+          }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -cne $env:SOURCE_SHA -or
+              $run.head_branch -cne 'master' -or
+              $run.path -cne '.github/workflows/verboo-desktop-release.yml') {
+            throw 'The candidate must come from the exact master release workflow run'
+          }
+          $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN/jobs?filter=latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read build jobs' }
+          $windows = @($jobs.jobs | Where-Object { $_.name -ceq 'Build Windows-x64' -and $_.conclusion -ceq 'success' })
+          if ($windows.Count -ne 1) { throw 'Expected one successful Windows x64 release build' }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          name: desktop-Windows-x64
+          path: candidate
+      - name: Install the baseline, upgrade with the signed candidate and reopen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./apps/desktop/tauri/verify-windows-upgrade.ps1 -CandidateDirectory ./candidate -SourceSha $env:SOURCE_SHA -BaselineTag $env:BASELINE_TAG
