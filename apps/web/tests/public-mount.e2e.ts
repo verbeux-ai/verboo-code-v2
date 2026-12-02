@@ -7,7 +7,7 @@ import {
   launchWebScaffold, watchConsole, webSnapshotMode, WELCOME_NOTICE_COPY,
   type WebConsoleTripwire, type WebScaffold,
 } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE } from './support.ts'
+import { usePageSocketForObservation, ZH_BROWSER_LOCALE } from './support.ts'
 
 const MODE = webSnapshotMode()
 const MOUNT = '/tools/dsh/'
@@ -32,6 +32,7 @@ describe.skipIf(MODE === 'record')('web e2e: public mount through a prefix-strip
     })
     tripwire = watchConsole(page)
     page.on('request', (request) => { requestUrls.push(request.url()) })
+    await usePageSocketForObservation(page)
     page.on('websocket', (socket) => {
       if (new URL(socket.url()).pathname !== `${MOUNT}api/remote.mux`) return
       socket.on('framesent', (frame) => { muxFrames.push(`sent ${String(frame.payload)}`) })

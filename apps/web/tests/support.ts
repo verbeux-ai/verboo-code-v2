@@ -12,6 +12,22 @@ export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.met
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
+/** Exercise the native WebSocket fallback when Playwright needs to intercept or observe Remote frames.
+ * @param page - browser page instrumented before navigation.
+ * @returns after the page's initialization script is installed.
+ */
+export async function usePageSocketForObservation(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const BrowserWorker = globalThis.Worker
+    globalThis.Worker = class extends BrowserWorker {
+      constructor(source: string | URL, options?: WorkerOptions) {
+        if (options?.name === 'dsh-connection') throw new DOMException('Remote worker blocked by test policy', 'SecurityError')
+        super(source, options)
+      }
+    }
+  })
+}
+
 /**
  * Read the `meta.description` an experimental bundle's plugin page shows for one locale.
  * @param bundle - Package directory under `packages/experimental`.

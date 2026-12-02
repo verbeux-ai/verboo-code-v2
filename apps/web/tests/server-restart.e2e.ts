@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
-import { REPO_ROOT, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
+import { usePageSocketForObservation, REPO_ROOT, newEnglishPage, saveFailureShot, writeComposerDraft } from './support.ts'
 
 class RestartableServer {
   private child: ChildProcess | undefined
@@ -150,6 +150,7 @@ it.each([false, true])('keeps the same revision, Session and page across a serve
   let sessionBaselines = 0
   let navigations = 0
   page.on('pageerror', (error) => { errors.push(String(error)) })
+  await usePageSocketForObservation(page)
   page.on('websocket', (socket) => {
     const endpoints = new Map<string, string>()
     socket.on('framesent', ({ payload }) => {
