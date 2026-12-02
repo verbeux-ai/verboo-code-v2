@@ -24,7 +24,7 @@ import type {
 } from '@deepseek-ai/dsh-credentials'
 import McpServerManager from '@deepseek-ai/dsh-mcp-manager'
 import VerbooMcpServers from '../src/index.ts'
-import { answerCallback, OAUTH_CALLBACK_PATH } from '../src/oauth.ts'
+import { answerCallback, authorizationHeader, OAUTH_CALLBACK_PATH } from '../src/oauth.ts'
 import type { McpServerInput } from '../src/types.ts'
 
 const roots: string[] = []
@@ -273,6 +273,9 @@ describe('browser sign-in against a real authorization server', () => {
     const expected = btoa(String.fromCharCode(...new Uint8Array(digest)))
       .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
     expect(issued.challenge).toBe(expected)
+
+    expect(await service.signInFromClient('remote')).toEqual({ ok: true, data: '' })
+    expect(await authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).toBe(`Bearer ${issued.token}`)
   })
 
   it('reuses the persisted discovery state instead of probing the well-known documents again', async () => {
@@ -301,5 +304,24 @@ describe('browser sign-in against a real authorization server', () => {
     const replay = await answerCallback(ctx, callback.searchParams)
     expect(replay.status).toBe(400)
     expect(replay.body).toContain('no sign-in is waiting')
+  })
+
+  it('cancels only the signed-out server’s pending authorization', async () => {
+    const issued = await authority()
+    const { ctx, service } = await mount(issued.origin)
+    await service.saveFromClient(oauthInput(issued.origin))
+    await service.saveFromClient({ ...oauthInput(issued.origin), name: 'second' })
+    await expect(authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).rejects.toThrow('no stored OAuth grant')
+    const first = await service.signInFromClient('remote')
+    const second = await service.signInFromClient('second')
+    if (!first.ok || !second.ok) throw new Error('fixture authorization did not start')
+    const firstCallback = await fetch(first.data, { redirect: 'manual' })
+    const secondCallback = await fetch(second.data, { redirect: 'manual' })
+    expect((await service.signOutFromClient('remote')).ok).toBe(true)
+    const cancelled = await answerCallback(ctx, new URL(firstCallback.headers.get('location') ?? '').searchParams)
+    expect(cancelled).toMatchObject({ status: 400 })
+    expect(cancelled.body).toContain('no sign-in is waiting')
+    const active = await answerCallback(ctx, new URL(secondCallback.headers.get('location') ?? '').searchParams)
+    expect(active).toEqual({ status: 200, body: 'Connected "second". You can close this window.' })
   })
 })

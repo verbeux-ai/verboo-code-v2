@@ -56,7 +56,8 @@ jobs:
   native:
     name: ${{ matrix.platform }}
     needs: matrix
-    runs-on: ${{ matrix.runner }}
+    # Match the desktop release image for the Apple Silicon native check.
+    runs-on: ${{ matrix.platform == 'darwin-arm64' && 'macos-26' || matrix.runner }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.matrix.outputs.ci) }}

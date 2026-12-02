@@ -150,6 +150,31 @@ it('keeps a transient 429 retryable as RATE_LIMIT', async () => {
   await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
 })
 
+it('removes an account-refused model from the catalog after translating its failure', async () => {
+  const ctx = await harness(session({ accountId: 'fixture-account' }))
+  const model = 'gpt-5.5'
+  expect((await ctx.llm.listModels('openai-account')).map(entry => entry.id)).toContain(model)
+  const item = { type: 'message', id: 'fixture-message', role: 'assistant',
+    content: [{ type: 'output_text', text: 'Fixture response', annotations: [] }] }
+  const events = [
+    { type: 'response.created', response: { id: 'fixture-response' } },
+    { type: 'response.output_item.added', output_index: 0, item },
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response: {
+      id: 'fixture-response', status: 'completed', output: [item],
+      usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
+    } },
+  ]
+  backend(200, events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { 'content-type': 'text/event-stream' })
+  await expect(finishOf(ctx, { model })).resolves.toEqual({ kind: 'stop' })
+  backend(429, { error: { message: 'rate limit reached, retry later' } })
+  await expect(finishOf(ctx, { model })).resolves.toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
+  expect((await ctx.llm.listModels('openai-account')).map(entry => entry.id)).toContain(model)
+  backend(400, { error: { message: 'The model is not supported when using Codex with a ChatGPT account.' } })
+  await expect(finishOf(ctx, { model })).resolves.toMatchObject({ kind: 'error', failure: { code: 'UNSUPPORTED_MODEL' } })
+  expect((await ctx.llm.listModels('openai-account')).map(entry => entry.id)).not.toContain(model)
+})
+
 it('reads usage through the Remote method', async () => {
   backend(200, {
     plan_type: 'plus',
