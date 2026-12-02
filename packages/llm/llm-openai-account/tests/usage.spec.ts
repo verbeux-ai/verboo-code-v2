@@ -114,6 +114,41 @@ it('ignores a credit balance header that is not a number', () => {
   })).not.toHaveProperty('credits')
 })
 
+it('keeps the numeric credit balance and both independent limits', () => {
+  expect(usageOf({
+    asOf: '2026-11-13T00:00:00.000Z',
+    body: {
+      credits: { balance: 7.5 },
+      rate_limit: {
+        primary_window: { used_percent: 12 },
+        secondary_window: { used_percent: 32, limit_window_seconds: 604_800, reset_after_seconds: 45 },
+      },
+    },
+  })).toMatchObject({
+    credits: 7.5,
+    usedPercent: 12,
+    additionalLimits: [{ id: 'secondary', usedPercent: 32, windowSeconds: 604_800, resetAfterSeconds: 45 }],
+  })
+})
+
+it('drops an invalid document balance and preserves a secondary limit without timing', () => {
+  expect(usageOf({
+    asOf: '2026-11-13T00:00:00.000Z',
+    body: {
+      credits: { balance: 'unknown' },
+      rate_limit: {
+        primary_window: { used_percent: 8 },
+        secondary_window: { used_percent: 10 },
+      },
+    },
+  })).toEqual({
+    asOf: '2026-11-13T00:00:00.000Z',
+    usedPercent: 8,
+    unlimited: false,
+    additionalLimits: [{ id: 'secondary', usedPercent: 10 }],
+  })
+})
+
 it('numbers an additional limit the provider left unidentified and skips one with no window', () => {
   expect(usageOf({
     asOf: '2026-11-13T00:00:00.000Z',

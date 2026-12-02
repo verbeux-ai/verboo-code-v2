@@ -58,7 +58,7 @@ describe('ThemeRuntime', () => {
   it('accepts a missing icon dictionary from an untyped contribution without changing the palette', () => {
     const { theme } = make()
     const previous = theme.getTheme().active.icons
-    const disposer: unknown = Reflect.apply(theme.overrideIcons, theme, ['missing', undefined])
+    const disposer: unknown = Reflect.apply(theme.overrideIcons.bind(theme), undefined, ['missing', undefined])
     expect(typeof disposer).toBe('function')
     if (typeof disposer === 'function') Reflect.apply(disposer, theme, [])
     expect(theme.getTheme().active.icons).toEqual(previous)
