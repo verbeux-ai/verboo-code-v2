@@ -1,7 +1,9 @@
 /** Sign one Windows binary and commit it only after a verified RFC 3161 timestamp. */
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
@@ -20,7 +22,7 @@ function runSignTool(executable, args) {
 }
 
 /**
- * Sign once, retry timestamp service failures on fresh copies, then replace the input.
+ * Sign once, retry timestamp service failures on fresh copies, then write and verify the bundled file.
  * @param options - SignTool, Azure DLL, profile metadata and input binary paths.
  * @param run - SignTool command runner.
  * @param pause - Delay between timestamp attempts.
@@ -43,7 +45,12 @@ export async function signWindowsArtifact({ signTool, library, metadata, file },
         if (!run(signTool, ['verify', '/pa', '/all', '/tw', stamped]).ok) {
           throw new Error(`Authenticode signature or timestamp verification failed for ${name}`)
         }
-        await rename(stamped, file)
+        // Tauri may keep the destination open without sharing deletion on Windows.
+        // Preserve the existing file while installing the verified bytes.
+        await pipeline(createReadStream(stamped), createWriteStream(file))
+        if (!run(signTool, ['verify', '/pa', '/all', '/tw', file]).ok) {
+          throw new Error(`Bundled Authenticode signature or timestamp verification failed for ${name}`)
+        }
         return
       }
       if (!timestamp.retryable || attempt === maxTimestampAttempts) {

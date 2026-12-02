@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -20,14 +20,15 @@ test('signs once and commits a verified timestamp after a transient failure', as
   const input = await fixture(t)
   const commands = []
   const pauses = []
+  const existing = await open(input.file)
+  t.after(() => existing.close())
   let timestampAttempts = 0
   await signWindowsArtifact(input, (executable, args) => {
     const [mode] = args
     const path = args.at(-1)
     commands.push(mode)
     assert.equal(executable, input.signTool)
-    assert.equal(readFileSync(input.file, 'utf8'), 'original')
-    assert.notEqual(path, input.file)
+    assert.equal(readFileSync(input.file, 'utf8'), path === input.file ? 'signed and timestamped' : 'original')
     if (mode === 'sign') {
       assert.deepEqual(args.slice(1, -1), ['/fd', 'SHA256', '/dlib', input.library, '/dmdf', input.metadata])
       assert.equal(readFileSync(path, 'utf8'), 'original')
@@ -46,9 +47,10 @@ test('signs once and commits a verified timestamp after a transient failure', as
     }
     return { ok: true }
   }, async milliseconds => { pauses.push(milliseconds) })
-  assert.deepEqual(commands, ['sign', 'timestamp', 'timestamp', 'verify'])
+  assert.deepEqual(commands, ['sign', 'timestamp', 'timestamp', 'verify', 'verify'])
   assert.deepEqual(pauses, [1000])
   assert.equal(readFileSync(input.file, 'utf8'), 'signed and timestamped')
+  assert.equal(await existing.readFile('utf8'), 'signed and timestamped')
   assert.deepEqual((await readdir(input.root)).sort(), ['Verboo Code_setup.exe', 'profile.json'])
 })
 
@@ -71,3 +73,12 @@ for (const [phase, retryable, expected, commands] of [
     assert.deepEqual((await readdir(input.root)).sort(), ['Verboo Code_setup.exe', 'profile.json'])
   })
 }
+
+test('rejects the bundle if verification of the actual output fails', async t => {
+  const input = await fixture(t)
+  await assert.rejects(signWindowsArtifact(input, (_executable, args) => {
+    const file = args.at(-1)
+    if (args[0] === 'timestamp') writeFileSync(file, 'signed and timestamped')
+    return { ok: file !== input.file }
+  }), /Bundled Authenticode signature or timestamp verification failed/)
+})
