@@ -38,8 +38,12 @@ export function AccountMenu({ name, wide, selected, go, t }: {
   t: SidebarProps['t']
 }) {
   const [open, setOpen] = useState(false)
-  const selectedItem = selected === panels.preferences ? 'preferences' : selected === panels.analytics ? 'analytics' :
-    selected === panels.plan ? 'plan' : undefined
+  const items = [
+    { id: panels.preferences, label: t('preferences'), icon: <Glyph name="settings-2" size={16} /> },
+    { id: panels.analytics, label: t('analytics'), icon: <Glyph name="chart-no-axes-combined" size={16} /> },
+    { id: panels.plan, label: t('plan'), icon: <Glyph name="credit-card" size={16} /> },
+  ]
+  const selectedItem = items.find(item => item.id === selected)?.id
   return <Menu
     open={open} onClose={() => { setOpen(false) }} side="top" portal align="start" autoFocus
     className={css.profileMenu} listClassName={css.profileMenuList}
@@ -51,12 +55,8 @@ export function AccountMenu({ name, wide, selected, go, t }: {
         {wide && <><span className={css.profileName}>{name ?? t('account')}</span><Glyph name="settings-2" size={17} /></>}
       </button>
     </Tooltip>}
-    items={[
-      { id: 'preferences', label: t('preferences'), icon: <Glyph name="settings-2" size={16} /> },
-      { id: 'analytics', label: t('analytics'), icon: <Glyph name="chart-no-axes-combined" size={16} /> },
-      { id: 'plan', label: t('plan'), icon: <Glyph name="credit-card" size={16} /> },
-    ]}
-    onSelect={(id) => { setOpen(false); if (id === 'preferences' || id === 'analytics' || id === 'plan') go(panels[id]) }}
+    items={items}
+    onSelect={(id) => { setOpen(false); go(id as MainPanelId) }}
   />
 }
 
@@ -90,6 +90,7 @@ function ConversationRow({
     >
       <button
         className={css.sessionRow}
+        aria-label={title}
         aria-current={active ? 'page' : undefined}
         title={title}
         onClick={() => {
@@ -148,7 +149,6 @@ export function ProjectGroup({
     const next = !expandedRef.current
     expandedRef.current = next
     if (!next && listRef.current?.contains(document.activeElement)) toggleRef.current?.focus()
-    if (listRef.current) listRef.current.inert = !next
     setExpanded(next)
   }
   const [action, setAction] = useState<'rename' | 'remove' | null>(null)
@@ -221,7 +221,8 @@ export function ProjectGroup({
         />
       </div>
       <div className={css.projectDisclosure} data-expanded={expanded}>
-        <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}>
+        <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}
+          {...{ inert: expanded ? undefined : '' }}>
           <div className={css.sessionList}>
             {query === '' && (
               <button
@@ -259,7 +260,7 @@ export function ProjectGroup({
             : 'removeProjectDescription',
         )}
         closeLabel={props.t('close')}
-        className={css.confirmDialog ?? ''}
+        className={css.confirmDialog as string}
         footer={
           <>
             <button
