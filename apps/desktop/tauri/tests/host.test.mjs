@@ -150,7 +150,9 @@ test('keeps chat in the native window even when a user patch enables browser sta
 
 test('serves authenticated application assets and disposes the same Host after repeated shutdown', { timeout: 45_000 }, async (t) => {
   const { child, event, exit, events, browserRequests } = await start(t)
-  const { url } = await event('ready')
+  const { url, computerUseProvider } = await event('ready')
+  if (process.env.VERBOO_TEST_CLI_MANIFEST !== undefined)
+    assert.equal(computerUseProvider, 'cua-driver-native', 'the packaged Host must register Desktop Computer Use')
   const origin = new URL(url).origin
   const unauthorized = await fetch(origin)
   assert.equal(unauthorized.status, 401)

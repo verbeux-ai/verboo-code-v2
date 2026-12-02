@@ -44,6 +44,15 @@ if (args.length === 1 && args[0] === '--check') {
       const configuration = JSON.parse(await readFile(join(desktop, 'src-tauri/tauri.conf.json'), 'utf8'))
       const application = join(directory, `${configuration.productName}.app`)
       await verifyApplication(application, signedEnvironment)
+      await apple(process.execPath, [
+        join(desktop, 'tauri/verify-installed-first-launch.mjs'),
+        join(application, 'Contents/MacOS', configuration.productName),
+      ], {
+        cwd: repository,
+        env: { ...signedEnvironment, DSH_HOME: join(directory, 'first-launch-home') },
+        timeout: 120_000,
+        stream: true,
+      })
       const runtime = join(application, 'Contents/Resources/runtime')
       await apple(join(runtime, 'node'), ['--test', join(desktop, 'tauri/tests/host.test.mjs')], {
         cwd: repository, env: { ...signedEnvironment,

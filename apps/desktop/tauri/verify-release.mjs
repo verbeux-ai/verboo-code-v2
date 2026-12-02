@@ -122,13 +122,9 @@ const platformNote = omitted.length
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
 const highlights = [
-  'Descubra e gerencie plugins em Conexões ou abra a aba com /plugin.',
-  'Importe plugins por pasta local, GitHub ou npm, para o projeto ou para o perfil. Use as skills instaladas durante a conversa.',
-  'Navegue com o painel de navegador do Desktop, acesse o histórico e gerencie downloads.',
-  'Use o controle de aplicativos pelo chat no Desktop, com revisão antes de ações que exigem aprovação.',
-  'Acesse seu plano no menu da conta e veja os detalhes da assinatura em uma tela simplificada.',
-  'A lista de modelos se recupera de falhas temporárias e tenta renovar a sessão quando o gateway rejeita o token.',
-  'Correções na abertura do aplicativo e na interface do Desktop.',
+  'A janela principal no Linux abre com dados de navegação isolados, inclusive após atualizar de versões anteriores.',
+  'O Desktop registra o provedor de Computer Use instalado junto ao aplicativo.',
+  'O pipeline verifica a abertura dos aplicativos empacotados em Linux, Windows e macOS antes da publicação.',
 ]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,

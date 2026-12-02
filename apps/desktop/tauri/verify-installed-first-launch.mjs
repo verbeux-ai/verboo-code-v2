@@ -40,8 +40,8 @@ async function closeWindowsWindow(pid) {
 
 async function stop(child, closed, verifyExitCode) {
   let closedWindow = false
-  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-    if (process.platform === 'win32') {
+  if (child.pid !== undefined) {
+    if (process.platform === 'win32' && child.exitCode === null && child.signalCode === null) {
       // WebView can own protected descendants that taskkill cannot terminate on Windows ARM.
       try {
         closedWindow = await closeWindowsWindow(child.pid)
@@ -50,8 +50,13 @@ async function stop(child, closed, verifyExitCode) {
           await execute('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { timeout: 10_000 })
         }
       }
-    } else {
-      child.kill('SIGTERM')
+    } else if (process.platform !== 'win32') {
+      // An extracted AppImage may launch a child that outlives its wrapper.
+      try {
+        process.kill(-child.pid, 'SIGTERM')
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+      }
     }
   }
   let timer
@@ -80,7 +85,9 @@ export async function verifyInstalledFirstLaunch(executable, { args = [], timeou
   // The outer deadline also covers native window creation before the Host's 60-second deadline.
   const start = performance.now()
   const trace = []
-  const child = spawn(executable, args, { cwd: dirname(executable), stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(executable, args, {
+    cwd: dirname(executable), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32',
+  })
   const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
   const ready = Promise.withResolvers()
   child.once('error', ready.reject)
@@ -116,9 +123,7 @@ export async function verifyInstalledFirstLaunch(executable, { args = [], timeou
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.platform !== 'win32' || process.argv.length !== 3) {
-    throw new Error('Run on Windows with exactly one path to the installed executable')
-  }
+  if (process.argv.length !== 3) throw new Error('Provide exactly one path to the installed executable')
   const trace = await verifyInstalledFirstLaunch(resolve(process.argv[2]))
-  for (const { phase, elapsedMs } of trace) console.log('Windows first launch: ' + phase + ' at ' + elapsedMs + ' ms')
+  for (const { phase, elapsedMs } of trace) console.log('Desktop first launch: ' + phase + ' at ' + elapsedMs + ' ms')
 }

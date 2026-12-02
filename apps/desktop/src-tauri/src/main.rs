@@ -454,8 +454,13 @@ fn main() {
                 eprintln!("Verboo Code: {code}");
             }
             setup_state.startup_install_phase.store(1, Ordering::SeqCst);
-            let window =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let main_view = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            // The main view connects to a new loopback origin each time. Linux
+            // WebKit must not reuse its old disk state for this private view.
+            // The native app profile and project browser stores own their own data.
+            #[cfg(target_os = "linux")]
+            let main_view = main_view.incognito(true);
+            let window = main_view
                     .title("Verboo Code")
                     .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
                     .min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)
