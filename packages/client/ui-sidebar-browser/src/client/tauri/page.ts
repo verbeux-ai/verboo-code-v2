@@ -124,14 +124,14 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
         this.opened = false
         this.id = randomUUID()
         this.agentEpoch = 0
+        this.pendingActions = 0
         this.picking = undefined
         const { agentControl: _control, ...state } = this.store.getSnapshot()
         this.store.set(state)
         const target = this.history[this.index]
-        if (target !== undefined) {
-          this.publish(target, true)
-          await this.open(target)
-        }
+        if (this.disposed || target === undefined) return
+        this.publish(target, true)
+        await this.open(target)
       } finally {
         this.profileChanges--
       }
@@ -187,6 +187,8 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
    * @returns A callback that clears the pending state and records a dispatched action.
    */
   beginAgentAction(): (action?: 'click' | 'type' | 'select') => void {
+    const handle = this.id
+    let settled = false
     this.pendingActions++
     const update = (lastAction?: 'click' | 'type' | 'select'): void => {
       const state = this.store.getSnapshot()
@@ -196,6 +198,9 @@ export class TauriPage implements BrowserFrame, BrowserPresentation {
     }
     update()
     return (action) => {
+      if (settled) return
+      settled = true
+      if (this.id !== handle) return
       this.pendingActions--
       update(action)
     }

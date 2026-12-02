@@ -25,7 +25,9 @@ function fixture() {
   const mounted = createSnapshotStore<SessionId | undefined>(session)
   const release = vi.fn()
   const beginPicking = vi.fn<() => (() => void) | undefined>(() => release)
-  const state = { handle: 'native-orders', ready: true, target: target as BrowserTarget | null }
+  const state: { handle: string; ready: boolean; target: BrowserTarget | undefined } = {
+    handle: 'native-orders', ready: true, target,
+  }
   const page = {
     tabId,
     get handle() { return state.handle },
@@ -58,7 +60,7 @@ it('acquires browser control only for the visible, available tab in the requesti
   f.state.ready = false
   await expect(f.change()).resolves.toBe('unavailable')
   f.state.ready = true
-  f.state.target = null
+  f.state.target = undefined
   await expect(f.change()).resolves.toBe('unavailable')
   f.state.target = target
   f.beginPicking.mockReturnValueOnce(undefined)
