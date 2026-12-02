@@ -44,3 +44,15 @@ it('wraps forward and backward from the current conversation, keeping the sequen
   expect(screen.getByRole('status').textContent).toBe('First, 1 of 3')
   view.unmount()
 })
+
+it('closes the preview without announcing a position after the selection disappears', () => {
+  const view = render(<ConversationSwitcher t={key => key}
+    useConversationSwitch={select => select({ rows: [row('Current')], selected: 0 })} />)
+  expect(screen.getByRole('status')).toBeTruthy()
+  view.rerender(<ConversationSwitcher t={key => key}
+    useConversationSwitch={select => select({ rows: [], selected: 0 })} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  view.rerender(<ConversationSwitcher t={key => key} useConversationSwitch={select => select(null)} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  view.unmount()
+})

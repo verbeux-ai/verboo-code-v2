@@ -1,6 +1,6 @@
 # Sandbox CI: the keyless real-kernel confinement proofs, plus the darwin
 # unit-parity job (unit-darwin) that needs the matrix's macOS image. This
-# master-only reference stays outside the pull-request verdict; rationale lives in
+# reference stays outside the pull-request verdict and supports manual validation; rationale lives in
 # .agents/notes/implemented/process/2026-07-21-serial-cross-platform-ci-reference.md.
 # A separate workflow from ci.yml because the axis is different — the e2e jobs
 # fan out over OS×runner (kernel capabilities), not node versions. The Landlock
@@ -11,6 +11,7 @@ name: Sandbox
 on:
   push:
     branches: [master]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -77,6 +78,9 @@ jobs:
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
 
+      - name: Build host library entries for sandbox integration
+        run: pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries
+
       # The bwrap rung needs bubblewrap on PATH and unprivileged user
       # namespaces. Ubuntu 24.04 gates the latter behind an AppArmor knob;
       # lift it best-effort — on images where the knob is absent the
@@ -109,7 +113,7 @@ jobs:
             packages/sandbox/sandbox-local/tests/${{ matrix.runner }}.e2e.ts \
             packages/shell/bash-sandbox/tests/${{ matrix.runner }}.e2e.ts 2>&1); status=$?
           echo "$out"
-          [ "$status" -eq 0 ]
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Both platform files must have RUN — a self-skip (runner missing on
           # the very platform that exists to prove it) is a failure, not a pass.
           echo "$out" | grep -qE 'Test Files[[:space:]]+2 passed \(2\)'
@@ -130,7 +134,7 @@ jobs:
           out=$(pnpm exec vitest run --config vitest.e2e.config.ts \
             packages/sandbox/sandbox-local/tests/packed-install.e2e.ts 2>&1); status=$?
           echo "$out"
-          [ "$status" -eq 0 ]
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           echo "$out" | grep -qE 'Test Files[[:space:]]+1 passed \(1\)'
 
   # The unit suite runs on ubuntu in ci.yml's Linux jobs; macos-latest is this

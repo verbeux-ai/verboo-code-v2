@@ -42,6 +42,42 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
 }
 
 describe('AgentRegistry', () => {
+  it('reserves an idle exit only after active initiators and every registered agent settle', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    const registry = ctx.agents
+    const admission = registry.exitAdmission
+    admission.registerRequired('jobs', () => 'idle')
+    admission.registerRequired('schedule', () => 'idle')
+    let activity: Agent['exitActivity'] = 'idle'
+    const agent = stubAgent('exit-activity')
+    Object.defineProperty(agent, 'exitActivity', { get: () => activity })
+    await registry.register(agent)
+
+    const idle = admission.tryReserve()
+    expect(idle.kind).toBe('reserved')
+    if (idle.kind === 'reserved') admission.cancel(idle.id)
+    activity = 'unknown'
+    expect(admission.tryReserve()).toEqual({ kind: 'unknown' })
+    activity = 'busy'
+    expect(admission.tryReserve()).toEqual({ kind: 'busy' })
+
+    activity = 'idle'
+    const release = Promise.withResolvers<undefined>()
+    const pending = registry.withInitiator(agent, () => release.promise)
+    try {
+      expect(admission.tryReserve()).toEqual({ kind: 'busy' })
+    } finally {
+      release.resolve(undefined)
+    }
+    await pending
+    const settled = admission.tryReserve()
+    expect(settled.kind).toBe('reserved')
+    if (settled.kind === 'reserved') admission.cancel(settled.id)
+  })
+
   it('waits for its projection owner and reads turn positions without a loop', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
@@ -203,13 +239,17 @@ describe('AgentRegistry', () => {
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
     const lifecycle: string[] = []
-    ctx.on('agent/created', ({ agent }) => void lifecycle.push(`created:${agent.id}`))
+    const factorySignal = new AbortController().signal
+    ctx.on('agent/created', ({ agent, signal }) => {
+      lifecycle.push(`created:${agent.id}`)
+      expect(signal).toBe(factorySignal)
+    })
     ctx.on('agent/disposed', ({ agent }) => void lifecycle.push(`disposed:${agent.id}`))
 
     const first = stubAgent('split')
     const detachFirst = ctx.agents.enter(first)
     expect(lifecycle).toEqual([])
-    await ctx.agents.announce(first, 'startup')
+    await ctx.agents.announce(first, 'startup', factorySignal)
     await expect(ctx.agents.announce(first, 'startup')).rejects.toThrow(/already announced/)
     detachFirst()
     detachFirst()

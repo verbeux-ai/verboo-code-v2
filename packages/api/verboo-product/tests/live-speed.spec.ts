@@ -18,6 +18,17 @@ describe('live speed frames', () => {
     expect(parseSpeedFrame({ ...base, generationRateContract: undefined, points: [row] })?.measurement).toBeNull()
     expect(parseSpeedFrame({ ...base, points: [row] })?.measurement?.value).toBe(8279)
   })
+  it('chooses the newest available point by instant when the live frame lacks a reading', () => {
+    const latest = '2026-11-26T10:59:58.000-01:00'
+    const points = [
+      { at: '2026-11-26T11:58:00.000Z', generationTokensPerSecond: 20, generationRateQuality: 'estimated' },
+      { at: latest, generationTokensPerSecond: 40, generationRateQuality: 'measured' },
+      { at: '2026-11-26T12:00:01.000Z', generationTokensPerSecond: 100, generationRateQuality: 'measured' },
+    ]
+    expect(parseSpeedFrame({ ...base, points })).toEqual({
+      at, stale: false, measurement: { at: latest, value: 40, quality: 'measured', partial: false, previous: true },
+    })
+  })
   it('rejects malformed and unsupported frames', () => {
     expect(parseSpeedFrame({ ...base, generationRateContract: 3 })).toBeNull()
     expect(parseSpeedFrame({ ...base, generationTokensPerSecond: -1 })).toBeNull()

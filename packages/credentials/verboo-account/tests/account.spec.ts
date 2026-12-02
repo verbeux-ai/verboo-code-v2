@@ -18,7 +18,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { VerbooAccount } from '../src/account.ts'
-import type {} from '../src/index.ts'
+import * as AccountProduct from '../src/index.ts'
 import { GrantVault } from '../src/vault.ts'
 import { Config, deploymentOf } from '../src/config.ts'
 import * as Models from '../src/models.ts'
@@ -28,6 +28,21 @@ const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
   vi.restoreAllMocks()
   while (cleanups.length) await cleanups.pop()!()
+})
+
+it('mounts the account and the compatible inference provider from the shipped entry', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'verboo-account-entry-'))
+  cleanups.push(() => rm(home, { recursive: true, force: true }))
+  const ctx = new Context()
+  cleanups.push(() => ctx.fiber.dispose())
+  await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yml'), watch: false })
+  await ctx.plugin(Authorization)
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(AccountProduct, {})
+  expect(ctx.deepseekAccount).toBeInstanceOf(VerbooAccount)
+  expect(ctx.llm.listConfigurableProviders()).toContainEqual(expect.objectContaining({
+    provider: 'deepseek-account', displayName: 'Verboo Code',
+  }))
 })
 
 async function until(check: () => Promise<boolean>): Promise<void> {

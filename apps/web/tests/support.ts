@@ -28,6 +28,16 @@ export async function usePageSocketForObservation(page: Page): Promise<void> {
   })
 }
 
+/** Open the product navigation before using controls that disappear in its rail view.
+ * @param page - booted Verboo page.
+ * @returns after the expanded navigation is visible.
+ */
+export async function expandVerbooNavigation(page: Page): Promise<void> {
+  const expand = page.locator('[data-sidebar-opener]:visible, [data-verboo-shell][data-wide="false"] [data-sidebar-toggle]:visible').first()
+  if (await expand.isVisible()) await expand.click()
+  await page.locator('[data-verboo-shell][data-wide="true"]:visible').first().waitFor()
+}
+
 /**
  * Read the `meta.description` an experimental bundle's plugin page shows for one locale.
  * @param bundle - Package directory under `packages/experimental`.

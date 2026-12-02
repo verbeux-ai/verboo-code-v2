@@ -38,6 +38,32 @@ describe('ThemeRuntime', () => {
     expect(theme.getTheme().active.icons?.[key]).toBe(original)
   })
 
+  it('restores an earlier icon owner when a later contribution is withdrawn', () => {
+    const { theme } = make()
+    const key = 'dsw-icon-new-chat-outline-regular'
+    const original = theme.getTheme().active.icons?.[key]
+    const product = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M1 1h2"/></svg>'
+    const temporary = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h3"/></svg>'
+    const releaseProduct = theme.overrideIcons('product', { [key]: product })
+    const releaseTemporary = theme.overrideIcons('temporary', { [key]: temporary })
+    const releaseEmpty = theme.overrideIcons('empty', {})
+    expect(theme.getTheme().active.icons?.[key]).toBe(temporary)
+    releaseEmpty()
+    releaseTemporary()
+    expect(theme.getTheme().active.icons?.[key]).toBe(product)
+    releaseProduct()
+    expect(theme.getTheme().active.icons?.[key]).toBe(original)
+  })
+
+  it('accepts a missing icon dictionary from an untyped contribution without changing the palette', () => {
+    const { theme } = make()
+    const previous = theme.getTheme().active.icons
+    const disposer: unknown = Reflect.apply(theme.overrideIcons.bind(theme), undefined, ['missing', undefined])
+    expect(typeof disposer).toBe('function')
+    if (typeof disposer === 'function') Reflect.apply(disposer, theme, [])
+    expect(theme.getTheme().active.icons).toEqual(previous)
+  })
+
   it('defaults to the system preference resolved against prefers-color-scheme', () => {
     const { theme } = make()
     const snapshot = theme.getTheme()

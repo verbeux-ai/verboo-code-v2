@@ -399,12 +399,17 @@ describe.skipIf(webSnapshotMode() === 'record').each([
       const slider = menu.getByRole('slider', { name: '推理等级' })
       await slider.waitFor()
       expect(Number(await slider.getAttribute('max'))).toBeGreaterThanOrEqual(6)
-      const point = await slider.evaluate((element) => {
+      const tapPoint = () => slider.evaluate((element) => {
         const rect = element.getBoundingClientRect()
         const viewport = window.visualViewport!
         return { x: rect.right - 2 - viewport.offsetLeft, y: rect.top + rect.height / 2 - viewport.offsetTop,
           width: viewport.width, height: viewport.height }
       })
+      await expect.poll(async () => {
+        const { x, y, width, height } = await tapPoint()
+        return x > 0 && y > 0 && x < width && y < height
+      }).toBe(true)
+      const point = await tapPoint()
       expect(point.x).toBeGreaterThan(0)
       expect(point.y).toBeGreaterThan(0)
       expect(point.x).toBeLessThan(point.width)

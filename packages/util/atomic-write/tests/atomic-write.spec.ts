@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   afterClaim: undefined as ((claim: string) => Promise<void>) | undefined,
   claimFailure: undefined as string | undefined,
   claimRemovalFails: false,
+  candidateRemovalFails: false,
   lockRemovalFails: false,
   lockPermissionFailures: 0,
   releaseLockBeforeProbe: false,
@@ -42,6 +43,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       return actual.rename(...args)
     }),
     rm: (async (...args: Parameters<typeof actual.rm>) => {
+      if (state.candidateRemovalFails && String(args[0]).includes('.lock.candidate-')) {
+        throw Object.assign(new Error('EBUSY: injected candidate removal failure'), { code: 'EBUSY' })
+      }
       if (state.claimRemovalFails && String(args[0]).includes('.lock.takeover-')) {
         throw Object.assign(new Error('EBUSY: injected claim removal failure'), { code: 'EBUSY' })
       }
@@ -73,6 +77,7 @@ afterEach(async () => {
   state.afterClaim = undefined
   state.claimFailure = undefined
   state.claimRemovalFails = false
+  state.candidateRemovalFails = false
   state.lockRemovalFails = false
   state.lockPermissionFailures = 0
   state.releaseLockBeforeProbe = false
@@ -447,6 +452,39 @@ describe('withFileLock', () => {
     await mkdir(`${target}.lock`)
 
     await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
+  })
+
+  it('still takes an exclusive writer lock on a filesystem without hard links', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.beforeLink = async () => { throw Object.assign(new Error('hard links unavailable'), { code: 'EXDEV' }) }
+    await withFileLock(target, async () => {
+      expect(await readFile(`${target}.lock`, 'utf8')).toBe(`${process.pid}\n`)
+      const other = vi.fn(async () => {})
+      await expect(withFileLock(target, other, { waitMs: 0 })).rejects.toThrow(/timed out waiting for the writer lock/)
+      expect(other).not.toHaveBeenCalled()
+    })
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps the write and releases its lock when candidate cleanup is temporarily blocked', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    state.candidateRemovalFails = true
+    await expect(withFileLock(target, async () => { await writeFile(target, 'saved'); return 'done' })).resolves.toBe('done')
+    expect(await readFile(target, 'utf8')).toBe('saved')
+    await expect(stat(`${target}.lock`)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('returns an unclassified filesystem failure to the caller without retrying it', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const failure = new Error('filesystem probe failed without an error code')
+    state.beforeLink = async () => { throw failure }
+    const operation = vi.fn(async () => {})
+    await expect(withFileLock(target, operation)).rejects.toBe(failure)
+    expect(operation).not.toHaveBeenCalled()
+    expect(await readdir(dir)).toEqual([])
   })
 
   it('leaves an exited holder\'s lock to the contender that claimed its record', async () => {

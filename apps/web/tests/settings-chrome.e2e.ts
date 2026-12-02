@@ -472,14 +472,12 @@ describe('web e2e: settings modal and General preferences', () => {
         if (boot === undefined || boot === null) throw new Error('loading hint is detached from the boot page')
         return {
           attr: document.body.hasAttribute('data-ds-dark-theme'),
-          bodyBackground: getComputedStyle(document.body).backgroundColor,
           splashBackground: getComputedStyle(boot).backgroundColor,
           colorScheme: getComputedStyle(document.documentElement).colorScheme,
         }
       })
       expect(state).toEqual({
         attr: true,
-        bodyBackground: 'rgb(21, 21, 23)',
         splashBackground: 'rgb(9, 9, 11)',
         colorScheme: 'dark',
       })

@@ -29,6 +29,29 @@ function storedValue(pool: MemoryMediaPool, id: string) {
 }
 
 describe('shared Schedule management', () => {
+  it('withholds an idle exit observation until the Schedule runtime starts', async () => {
+    const observed: string[] = []
+    let scheduleActivity: (() => string) | undefined
+    const test = await harness({
+      beforeService: async (ctx) => {
+        const admission = ctx.agents.exitAdmission
+        const registerRequired = admission.registerRequired.bind(admission)
+        const register = vi.spyOn(admission, 'registerRequired').mockImplementation((name, read) => {
+          if (name === 'schedule') {
+            scheduleActivity = read
+            observed.push(read())
+          }
+          return registerRequired(name, read)
+        })
+        ctx.effect(() => () => { register.mockRestore() })
+      },
+    })
+    tests.push(test)
+    expect(observed).toEqual(['unknown'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(scheduleActivity?.()).toBe('idle')
+  })
+
   it('validates unloaded targets and refuses new destinations without a creation provider', async () => {
     const test = await harness({ sessionController: false })
     tests.push(test)

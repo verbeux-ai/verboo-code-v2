@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import type { Plan, PlanId, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { Plan, PlanId, Subscription, UsageWindowsStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { BillingState } from '../src/client/billing-model.ts'
 import type { BillingQuoteId, BillingSubscriptionId, PlanChangeId } from '@deepseek-ai/dsh-api-verboo-product/types'
@@ -233,6 +233,54 @@ describe('subscription comparison', () => {
     fireEvent.click(allowance.getByRole('button', { name: pt.retry }))
     expect(props.refreshUsageWindows).toHaveBeenCalledOnce()
     expect(read).toHaveBeenCalledWith('dsh-resource://verboo-usage-windows/fixture/owner')
+  })
+
+  it('distinguishes pending accounting, exhausted allowance and missing readings', () => {
+    const { props, state } = fixture()
+    const lite = { ...subscription('active', 'Lite'), limitedUsage: { concurrentRequests: 0, apiRateLimitRpm: 0 } }
+    state.plans!.subscriptions = [lite]
+    state.view = { status: 'credential-stored', credentialRevision: 'fixture' as AccountCredentialRevision,
+      attempt: null, links: { usageUrl: '', topUpUrl: '' } }
+    state.profile = { id: 'owner' as AccountUserId, name: 'Fixture', contact: null }
+    const reading: UsageWindowsStatus = {
+      groupId: lite.planId, groupName: 'Lite', limited: true, blocked: true, accountingPending: true,
+      availableAt: '2026-12-04T12:00:00Z',
+      windows: [
+        { id: 'short', durationSeconds: 90, usedPercent: 99.999, resetsAt: '2026-12-04T12:00:00Z' },
+        { id: 'long', durationSeconds: 3600, usedPercent: 100, resetsAt: null },
+      ],
+    }
+    const read = vi.fn<() => {
+      status: 'none' | 'loading' | 'live' | 'failed'
+      value: UsageWindowsStatus[] | undefined
+      failure: undefined
+    }>().mockReturnValue({ status: 'none', value: undefined, failure: undefined })
+    props.useResource = read as typeof props.useResource
+    const view = render(<PlanPage {...props} />)
+    expect(screen.queryByRole('region', { name: pt.planUsageTitle })).toBeNull()
+    read.mockReturnValue({ status: 'loading', value: undefined, failure: undefined })
+    view.rerender(<PlanPage {...props} />)
+    expect(within(screen.getByRole('region', { name: pt.planUsageTitle })).getByRole('status').textContent).toBe(pt.loading)
+    read.mockReturnValue({ status: 'failed', value: undefined, failure: undefined })
+    view.rerender(<PlanPage {...props} />)
+    expect(screen.getByText(pt.planUsageUnavailable)).toBeTruthy()
+    read.mockReturnValue({ status: 'live', value: [{ ...reading, limited: false }], failure: undefined })
+    view.rerender(<PlanPage {...props} />)
+    expect(screen.queryByRole('region', { name: pt.planUsageTitle })).toBeNull()
+    read.mockReturnValue({ status: 'live', value: [reading], failure: undefined })
+    view.rerender(<PlanPage {...props} />)
+    const allowance = within(screen.getByRole('region', { name: pt.planUsageTitle }))
+    expect(allowance.getByText(pt.planUsagePending)).toBeTruthy()
+    expect(allowance.getByText(/Franquia esgotada até/)).toBeTruthy()
+    expect(allowance.getByText('Janela de 90 segundos')).toBeTruthy()
+    expect(allowance.getByText('99,9% utilizado')).toBeTruthy()
+    expect(allowance.getByText('100% utilizado')).toBeTruthy()
+    expect(allowance.getByText(pt.planUsageNotStarted)).toBeTruthy()
+    expect(allowance.queryByText(/requisições (por minuto|simultâneas)/)).toBeNull()
+    state.plans!.subscriptions = [subscription('active', 'Lite')]
+    read.mockReturnValue({ status: 'live', value: [{ ...reading, availableAt: null }], failure: undefined })
+    view.rerender(<PlanPage {...props} />)
+    expect(allowance.getByText(pt.planUsageBlocked)).toBeTruthy()
   })
 
   it('compares only real billing periods and supports keyboard selection without changing annual prices', () => {

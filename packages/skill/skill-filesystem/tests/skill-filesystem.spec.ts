@@ -7,6 +7,10 @@ import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { FileSystem, FsError, FsVersion, type FsDirEntry, type FsEditOutcome, type FsEditRequest, type FsInfo, type FsPathInfo, type FsTarget, type FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import * as SkillFileSystem from '../src/index.ts'
 
+it('rejects an invalid imported document even when the caller needs no warning', () => {
+  expect(SkillFileSystem.parseSkillDocument('# Missing skill metadata')).toBeUndefined()
+})
+
 /** Every temp dir created by this file, removed after each test. */
 const tempDirs: string[] = []
 afterEach(async () => {

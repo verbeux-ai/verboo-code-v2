@@ -79,6 +79,7 @@ vi.mock('@modelcontextprotocol/client', async importOriginal => ({
 
 import McpServerManager from '@deepseek-ai/dsh-mcp-manager/src/index.ts'
 import VerbooMcpServers from '../src/index.ts'
+import { mcpServerDomain, mcpServerSchema, type StoredMcpServer } from '../src/store.ts'
 import type { McpServerInput } from '../src/types.ts'
 
 /** Minimal real credential provider: the reference half is a map. */
@@ -133,7 +134,7 @@ afterEach(async () => {
 })
 
 /** Mount the MCP fleet, credentials and this service on one Host context. */
-async function mount(config: Record<string, unknown> = {}) {
+async function mount(config: Record<string, unknown> = {}, stored: readonly StoredMcpServer[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-verboo-mcp-'))
   roots.push(root)
   const ctx = new Context()
@@ -144,6 +145,14 @@ async function mount(config: Record<string, unknown> = {}) {
   await ctx.plugin(Storage)
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
+  if (stored.length > 0) {
+    const domain = await ctx.storageDomain.open(mcpServerDomain)
+    try {
+      for (const entry of stored) await domain.table('servers').put(entry.name, entry)
+    } finally {
+      await domain.close()
+    }
+  }
   const manager = ctx.plugin(McpServerManager, {})
   await manager.await()
   const service = ctx.plugin(VerbooMcpServers, config)
@@ -187,6 +196,25 @@ async function settled(
 }
 
 describe('definition writes', () => {
+  it('reads legacy server authentication from the stored headers', async () => {
+    const legacy = {
+      transport: 'streamable-http', url: 'https://mcp.example.com/mcp', enabled: false,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    }
+    const { service } = await mount({}, [
+      mcpServerSchema.parse({ ...legacy, name: 'public-docs' }),
+      mcpServerSchema.parse({
+        ...legacy, name: 'private-docs', headers: { Authorization: '${credential:FIXTURE_TOKEN}' },
+      }),
+    ])
+    expect(await service.listFromClient()).toMatchObject({
+      ok: true, data: [
+        { name: 'private-docs', auth: 'headers' },
+        { name: 'public-docs', auth: 'none' },
+      ],
+    })
+  })
+
   it('stores keys and credential references, never a secret value', async () => {
     const { service, credentials } = await mount()
     const result = await service.saveFromClient(httpInput())
