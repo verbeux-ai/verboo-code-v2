@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Browser type, Slot, locale, and HMR disposal through the real registries. */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/registry.ts'
 import type { ShortcutCommand, ShortcutPlatform } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { Context } from '@deepseek-ai/cordis'
@@ -15,12 +15,18 @@ import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../src/types.ts'
+import type { WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { TauriSidebarAgent } from '../src/client/tauri/agent.ts'
+import type { TauriSidebarBrowser } from '../src/client/tauri/page.ts'
+import type { BrowserProfileBridge, ProjectPreviewBridge } from '../src/client/tauri/preview.ts'
 
 const contexts: Context[] = []
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 interface Recorded {
@@ -54,22 +60,236 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
     }),
   }
   const openTabs = createSnapshotStore<readonly { sessionId: string; tabId: TabId }[]>([])
+  const mounted = createSnapshotStore<string | undefined>('session')
   const target = { sessionId: 'session', paneId: 'pane' }
-  const sidebar = { openTabs, commandTarget: vi.fn<() => typeof target | undefined>(() => target),
-    openTabFromTarget: vi.fn() }
+  const sidebar = { mounted, openTabs, commandTarget: vi.fn<() => typeof target | undefined>(() => target),
+    openTabFromTarget: vi.fn(), active: vi.fn<() => { id: TabId; kind: string } | undefined>(),
+    focus: vi.fn(), isExpanded: () => true }
   const registry = new ShortcutRegistry(runtime, platform)
+  const workspaces = createSnapshotStore<WorkspaceSnapshot>({
+    phase: 'ready', items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', error: null,
+  })
+  const removeListener = vi.fn()
+  const onRemote = vi.fn((_name: 'api-session/turn-completed', _listener: (id: SessionId) => void) => removeListener)
   ctx.provide('sidebarRight', sidebar as never)
   ctx.provide('shortcuts', { register: (command: ShortcutCommand) => registry.register(command) } as never)
   ctx.provide('sidebarRightTabs', tabs as never)
-  ctx.provide('workspaces', { list: createSnapshotStore({ phase: 'ready', items: [] }) } as never)
+  ctx.provide('workspaces', { list: workspaces } as never)
+  ctx.provide('remote', { $on: onRemote } as never)
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { tabs, registered, dictionaries, fiber, openTabs, registry, sidebar, target }
+  return { ctx, tabs, registered, dictionaries, fiber, openTabs, registry, sidebar, target, workspaces, onRemote, removeListener }
+}
+
+function browserController(host: Awaited<ReturnType<typeof boot>>, sessionId = 'session'): BrowserInjected {
+  const mount = host.registered.find(entry => entry.name === 'sidebar.right.pane.tab')?.inject as
+    (sessionId: string, actions: Parameters<BrowserInjected['rebind']>[0]) => BrowserInjected
+  const store = createBrowserStore().create(sessionId)
+  return mount(sessionId, store.actions)
+}
+
+const testPage = 'https://fixture.example/preview'
+const testTab = 'native-tab' as TabId
+
+function nativeHarness() {
+  vi.stubGlobal('ResizeObserver', class { observe = vi.fn(); disconnect = vi.fn() })
+  const browser = vi.fn<TauriSidebarBrowser>(async (_handle, action) => action.type === 'snapshot'
+    ? { url: testPage, title: 'Preview', loading: false, blocked: false } : null)
+  const removeAgent = vi.fn()
+  const subscribe = vi.fn<TauriSidebarAgent['subscribe']>(() => removeAgent)
+  const reply = vi.fn<TauriSidebarAgent['reply']>(async () => {})
+  const agent: TauriSidebarAgent = {
+    available: true,
+    command: vi.fn<TauriSidebarAgent['command']>(async (_handle, command) => command.type === 'inspectPreview'
+      ? { status: 'loaded', documentId: 'fixture', matchesText: true, canReload: true }
+      : { status: 'diagnostics', errors: [], resources: [] }),
+    reply,
+    subscribe,
+  }
+  return { browser, agent, subscribe, reply, removeAgent }
+}
+
+function mountNative(controller: BrowserInjected, tabId: TabId, url: string) {
+  const viewport = document.createElement('div')
+  viewport.id = `viewport-${tabId}`
+  viewport.dataset.browserTab = tabId
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 300, 200))
+  document.body.append(viewport)
+  const signal = new AbortController()
+  const unmount = controller.mount({ tabId, signal: signal.signal, viewportId: viewport.id, initial: undefined,
+    initialUrl: url, applicationOrigin: 'https://verboo.example', openTab: vi.fn() })
+  onTestFinished(() => {
+    unmount()
+    viewport.remove()
+  })
 }
 
 describe('ui-sidebar-browser apply', () => {
+  it('keeps native browser actions on the current conversation and forwards external destinations to its link policy', async () => {
+    const { browser, agent, subscribe, reply, removeAgent } = nativeHarness()
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', sidebarBrowser: browser, sidebarAgent: agent })
+    const h = await boot()
+    const openExternal = vi.fn(async () => 'window')
+    h.ctx.provide('externalLinks', { open: openExternal } as never)
+    const controller = browserController(h)
+    expect(h.tabs.get(BROWSER_KIND)?.keepMounted).toBe(true)
+    expect(subscribe).toHaveBeenCalledOnce()
+    controller.openExternal(testPage)
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(testPage)
+    expect(await controller.revealDownload!(testTab, 0)).toBe(false)
+    expect(await controller.readDiagnostics!(testTab, testPage)).toBeUndefined()
+    expect(await controller.captureSelection!(testTab)).toEqual({ status: 'unavailable' })
+    const onPick = vi.fn()
+    expect(await controller.pickChangeTarget!(testTab, new AbortController().signal, onPick)).toBe('unavailable')
+    expect(await controller.pickArea!(testTab, AbortSignal.abort())).toEqual({ status: 'cancelled' })
+    expect(onPick).not.toHaveBeenCalled()
+    controller.setManualControl!(testTab, true)
+    mountNative(controller, testTab, testPage)
+    mountNative(controller, 'second-tab' as TabId, testPage)
+    await vi.waitFor(() => {
+      expect(controller.keyedHooks.browserState(testTab)?.getSnapshot().frame).toMatchObject({
+        address: 'observed', target: { url: testPage },
+      })
+    })
+    expect(await controller.revealDownload!(testTab, 0)).toBe(true)
+    expect(browser).toHaveBeenCalledWith(expect.any(String), { type: 'revealDownload', index: 0 })
+    expect(await controller.readDiagnostics!(testTab, testPage)).toEqual({ errors: [], resources: [] })
+    h.sidebar.active.mockReturnValue({ id: testTab, kind: BROWSER_KIND })
+    const receive = subscribe.mock.lastCall?.[0]
+    receive?.({ type: 'request', id: 'attach-current-tab', sessionId: 'session', command: { type: 'attach' } })
+    await vi.waitFor(() => {
+      expect(reply).toHaveBeenCalledWith('attach-current-tab', expect.objectContaining({ status: 'attached', tabRef: testTab }))
+    })
+    controller.setManualControl!(testTab, true)
+    await vi.waitFor(() => { expect(browser).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'control', paused: true })) })
+
+    const before = browser.mock.calls.filter(([, action]) => action.type === 'control' || action.type === 'revealDownload')
+    h.sidebar.mounted.set('other-session')
+    expect(await controller.readDiagnostics!(testTab, testPage)).toBeUndefined()
+    expect(await controller.revealDownload!(testTab, 0)).toBe(false)
+    controller.setManualControl!(testTab, false)
+    expect(browser.mock.calls.filter(([, action]) => action.type === 'control' || action.type === 'revealDownload')).toEqual(before)
+    await h.fiber.dispose()
+    expect(removeAgent).toHaveBeenCalledOnce()
+    expect(browser.mock.calls.filter(([, action]) => action.type === 'close')).toHaveLength(2)
+  })
+
+  it('keeps a native viewport available when the account has no sidebar agent service', async () => {
+    const { browser, agent, subscribe } = nativeHarness()
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', sidebarBrowser: browser,
+      sidebarAgent: { ...agent, available: false } })
+    const h = await boot()
+    const controller = browserController(h)
+    expect(h.tabs.get(BROWSER_KIND)?.keepMounted).toBe(true)
+    expect(controller).not.toHaveProperty('captureSelection')
+    expect(subscribe).not.toHaveBeenCalled()
+    mountNative(controller, testTab, testPage)
+    await vi.waitFor(() => {
+      expect(browser).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'open', url: testPage }))
+    })
+  })
+
+  it('queues each browser change once and verifies whether the current model can accept an image', async () => {
+    const { browser, agent } = nativeHarness()
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', sidebarBrowser: browser, sidebarAgent: agent })
+    const h = await boot()
+    const controller = browserController(h)
+    const active = new AbortController()
+    const text = 'Update this heading'
+    const image = 'aW1hZ2U='
+    expect(await controller.submitChanges!('change-request', text)).toBe(false)
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('failed')
+    const completion = Promise.withResolvers<{ ok: true }>()
+    const prompt = vi.fn().mockReturnValueOnce(completion.promise)
+    h.ctx.provide('sessions', { binding: (id: string) => id === 'session' ? { session: { prompt } } : undefined } as never)
+    const first = controller.submitChanges!('change-request', text)
+    expect(controller.submitChanges!('different-request', 'another edit')).toBe(first)
+    expect(prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text }], 'queue', undefined, 'change-request')
+    completion.resolve({ ok: true })
+    expect(await first).toBe(true)
+    prompt.mockResolvedValueOnce({ ok: false, error: { details: {} } })
+    expect(await controller.submitChanges!('retry-change', text)).toBe(false)
+
+    const cancelled = AbortSignal.abort()
+    expect(await controller.submitAreaQuestion!('capture', text, image, cancelled)).toBe('failed')
+    h.sidebar.mounted.set('other-session')
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('failed')
+    expect(prompt).toHaveBeenCalledTimes(2)
+    h.sidebar.mounted.set('session')
+    prompt.mockResolvedValueOnce({ ok: true })
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('sent')
+    expect(prompt).toHaveBeenLastCalledWith([
+      { type: 'text', text }, { type: 'image', mediaType: 'image/png', name: 'browser-selection.png', data: image },
+    ], 'queue', active.signal, 'capture')
+    prompt.mockResolvedValueOnce({ ok: false, error: { details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' } } })
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('model')
+    prompt.mockResolvedValueOnce({ ok: false, error: { details: { reason: 'INVALID_IMAGE' } } })
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('failed')
+    prompt.mockResolvedValueOnce({ ok: false, error: { details: {} } })
+    expect(await controller.submitAreaQuestion!('capture', text, image, active.signal)).toBe('failed')
+  })
+
+  it.each([false, true])('registers preview and honors optional project browser storage (%s)', async (withProfile) => {
+    const { browser, agent } = nativeHarness()
+    const snapshot = { status: 'ready', url: testPage, expectedText: 'Preview', command: null, httpStatus: 200 } as const
+    const projectPreview = vi.fn<ProjectPreviewBridge>().mockResolvedValue(snapshot)
+    const projectBrowserProfile = vi.fn<BrowserProfileBridge>().mockResolvedValue(true)
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', sidebarBrowser: browser, sidebarAgent: agent,
+      projectPreview, ...(withProfile ? { projectBrowserProfile } : {}) })
+    const h = await boot()
+    h.workspaces.set({ ...h.workspaces.getSnapshot(), state: 'loading', phase: 'pending' })
+    const workspace: WorkspaceView = {
+      workspaceId: 'fixture-project' as WorkspaceView['workspaceId'], title: 'Preview project', path: '/work/preview',
+      sessionIds: ['session' as SessionId], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+    }
+    h.workspaces.set({ ...h.workspaces.getSnapshot(), state: 'idle', phase: 'ready', items: [workspace] })
+    const controller = browserController(h)
+    const otherController = browserController(h, 'other-session')
+    const signal = new AbortController().signal
+    const services = controller.projectPreview!
+    await expect(services.verify(testTab, snapshot, signal, false)).resolves.toBe('page-unavailable')
+    if (withProfile) await expect(services.profile!.clear(workspace.path, testTab)).rejects.toThrow('Browser tab unavailable')
+    mountNative(controller, testTab, testPage)
+    mountNative(otherController, 'other-tab' as TabId, testPage)
+    const callback = vi.fn()
+    const dispose = services.onTurnComplete(callback)
+    const notify = h.onRemote.mock.lastCall?.[1]
+    notify?.('other-session' as SessionId)
+    expect(callback).not.toHaveBeenCalled()
+    notify?.('session' as SessionId)
+    expect(callback).toHaveBeenCalledOnce()
+    dispose()
+    expect(h.removeListener).toHaveBeenCalledOnce()
+    expect(services.workspaceList.getSnapshot().items).toEqual([workspace])
+    expect(await services.run(workspace.path, { type: 'check' })).toBe(snapshot)
+    await expect(services.verify(testTab, snapshot, signal, false)).resolves.toBe('verified')
+    await expect(services.verify('missing-tab', snapshot, signal, false)).resolves.toBe('page-unavailable')
+
+    if (!withProfile) {
+      expect(services.profile).toBeUndefined()
+      return
+    }
+    const profile = services.profile!
+    expect(await profile.get(workspace.path)).toBe(true)
+    expect(projectBrowserProfile).toHaveBeenCalledWith(workspace.path, { type: 'get' })
+    const old = browser.mock.calls.find(([, action]) => action.type === 'open' && action.workspace === workspace.path)
+    expect(old).toBeDefined()
+    await expect(profile.clear(workspace.path, 'missing-tab')).rejects.toThrow('Browser tab unavailable')
+    expect(await profile.clear(workspace.path, testTab)).toBe(true)
+    expect(projectBrowserProfile).toHaveBeenCalledWith(workspace.path, { type: 'clear', id: old?.[0] })
+    await vi.waitFor(() => { expect(browser).toHaveBeenCalledWith(old?.[0], { type: 'reload' }) })
+    expect(await profile.remember(workspace.path, true)).toBe(true)
+    expect(projectBrowserProfile).toHaveBeenCalledWith(workspace.path, { type: 'remember', enabled: true })
+    expect(browser.mock.calls.filter(([, action]) => action.type === 'close').map(([handle]) => handle)).toEqual([old?.[0]])
+    const moved = '/work/moved'
+    h.workspaces.set({ ...h.workspaces.getSnapshot(), items: [{ ...workspace, path: moved }] })
+    await vi.waitFor(() => {
+      expect(browser).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'open', workspace: moved }))
+    })
+  })
+
   it.each([0, 1])('binds and rebinds session controllers under desktop protocol %s', async (protocolVersion) => {
     const acquire = vi.fn(async () => ({ lease: 'test-lease' as DesktopBrowserLeaseId, partition: 'test-partition' }))
     const bridge: DesktopBrowserBridge = {

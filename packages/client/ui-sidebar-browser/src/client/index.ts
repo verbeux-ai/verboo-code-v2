@@ -215,16 +215,14 @@ export function apply(ctx: Context): void {
       }, 'ui-sidebar-browser.project-profiles')
       const projectPages = (workspace: string): TauriPage[] => [...pages.entries()]
         .filter(([id]) => workspacePaths.get(id) === workspace).flatMap(([, tabs]) => [...tabs])
-      const reopen = async (workspace: string, enabled: boolean): Promise<boolean> => {
-        if (profile === undefined) return false
-        const result = await profile(workspace, { type: 'remember', enabled })
-        await Promise.all(projectPages(workspace).map(page => page.reopenProfile()))
-        return result
-      }
       installFrames(scope, factory, actions, sessionId => ({
         ...(profile === undefined ? {} : { profile: {
           get: workspace => profile(workspace, { type: 'get' }),
-          remember: reopen,
+          remember: async (workspace, enabled) => {
+            const result = await profile(workspace, { type: 'remember', enabled })
+            await Promise.all(projectPages(workspace).map(page => page.reopenProfile()))
+            return result
+          },
           clear: async (workspace, tabId) => {
             const page = [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
             if (page?.selectionReady !== true) throw new Error('Browser tab unavailable')
