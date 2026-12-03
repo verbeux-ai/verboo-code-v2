@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
 import { prepareCuaDriver } from './prepare-cua-driver.mjs'
 import { writeInstallationResolution } from './installation-resolution.mjs'
+import { signWindowsRuntime } from './windows-runtime-signing.mjs'
 
 async function run(command, args, cwd) {
   await new Promise((resolve, reject) => {
@@ -167,6 +168,13 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     await copyFile(join(desktop, 'tauri/host.mjs'), join(staging, 'host.mjs'))
     await copyFile(join(desktop, 'tauri/installation-resolution.mjs'), join(staging, 'installation-resolution.mjs'))
     await copyFile(join(desktop, 'tauri/desktop.patch.yml'), join(staging, 'desktop.patch.yml'))
+    // Smart App Control blocks unsigned DLLs and Node addons even inside a
+    // signed process, so every PE file the runtime loads is signed before the
+    // bundle is sealed. macOS signs its embedded Mach-O binaries the same way.
+    const signed = await signWindowsRuntime(staging)
+    if (signed.length > 0) {
+      console.log(`Verboo Code: signed ${signed.length} embedded Windows native binaries`)
+    }
     await writeFile(join(staging, 'manifest.json'), JSON.stringify({
       node, host: 'host.mjs', cliManifest, workingDirectory: 'application', home: null,
     }, null, 2) + '\n')

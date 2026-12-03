@@ -139,7 +139,11 @@ export function Onboarding(props: ProductProps) {
               )}
               {failed && (
                 <p className={css.error} role="alert">
-                  {props.t(phase === 'expired' ? 'authExpired' : 'authFailed')}
+                  {props.t(phase === 'expired'
+                    ? 'authExpired'
+                    : state.view?.attempt?.errorCode === 'storage'
+                      ? 'authStorage'
+                      : 'authFailed')}
                 </p>
               )}
               {!stored && (

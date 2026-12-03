@@ -180,7 +180,16 @@ export class VerbooAccount extends DeepSeekAccount {
       DEVICE,
       async (current) => {
         // One cross-process record lock also serializes first creation of the OS key.
-        await this.vault.prepare()
+        try {
+          await this.vault.prepare()
+        } catch (_error) {
+          // A blocked or missing OS credential store is a local environment
+          // failure, not a protocol error. Windows Smart App Control blocks the
+          // unsigned keyring addon before the browser handoff, so the user needs
+          // a diagnostic that names the credential store instead of a generic
+          // "could not sign in".
+          throw new AccountRequestError('credential_store_unavailable')
+        }
         if (current !== undefined) {
           if (current.kind !== 'grant')
             throw new AccountRequestError('contract_error')
@@ -281,7 +290,9 @@ export class VerbooAccount extends DeepSeekAccount {
             ? 'expired'
             : failure.code === 'network_error'
               ? 'network'
-              : 'protocol'
+              : failure.code === 'credential_store_unavailable'
+                ? 'storage'
+                : 'protocol'
         this.update(attempt, {
           phase: errorCode === 'expired' ? 'expired' : 'failed',
           errorCode,

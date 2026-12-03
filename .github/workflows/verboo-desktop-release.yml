@@ -121,7 +121,7 @@ jobs:
       - name: Check the built contracts
         run: pnpm run build:check
       - name: Test desktop lifecycle
-        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs apps/desktop/tauri/tests/windows-sign-artifact.test.mjs
+        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs apps/desktop/tauri/tests/windows-sign-artifact.test.mjs apps/desktop/tauri/tests/windows-runtime-signing.test.mjs
       - name: Test update window and ChatGPT connection
         run: >-
           pnpm exec vitest run apps/desktop/tests/update-window.spec.ts
@@ -148,6 +148,9 @@ jobs:
       - name: Package the signed Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # A release build must sign the runtime, not silently ship it unsigned.
+          VERBOO_REQUIRE_WINDOWS_SIGNING: 'true'
         run: |
           if (!$env:VERBOO_WINDOWS_ARTIFACT_SIGNING_CONFIG) { throw 'Windows Artifact Signing was not configured' }
           pnpm run build:desktop --skip-build --verbose --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
@@ -254,6 +257,26 @@ jobs:
             $uninstallerVerified = $true
             Assert-AuthenticodeSignature $application
             Assert-AuthenticodeSignature (Join-Path $destination 'native-host/verboo-browser-native-host.exe')
+
+            # Smart App Control blocks unsigned DLLs and Node addons even inside a
+            # signed process, so every PE file the installed runtime loads must
+            # carry its own Authenticode signature. Non-PE files (the macOS and
+            # Linux prebuilds shipped in the same tree) are skipped.
+            $runtime = Join-Path $destination 'runtime'
+            $unsigned = @(Get-ChildItem -LiteralPath $runtime -Recurse -File |
+              Where-Object { $_.Extension -in '.node', '.dll', '.exe' } |
+              Where-Object {
+                $stream = [IO.File]::OpenRead($_.FullName)
+                try { $magic = New-Object byte[] 2; $null = $stream.Read($magic, 0, 2) }
+                finally { $stream.Dispose() }
+                $magic[0] -eq 0x4D -and $magic[1] -eq 0x5A
+              } |
+              Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' })
+            if ($unsigned.Count -gt 0) {
+              $unsigned | ForEach-Object { Write-Host "Unsigned runtime binary: $($_.FullName)" }
+              throw "$($unsigned.Count) runtime binaries are not Authenticode signed"
+            }
+            Write-Host 'Verified Authenticode for every Windows PE file in the installed runtime'
 
             $product = Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
             $profile = Join-Path ([Environment]::GetFolderPath('ApplicationData')) $product.identifier

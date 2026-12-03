@@ -329,6 +329,23 @@ async function fixture(
   }
 }
 
+it('reports a blocked credential store as a storage failure before the browser handoff', async () => {
+  const app = await fixture()
+  // Windows Smart App Control blocks the unsigned keyring addon, so the OS
+  // credential store is unavailable before any authorization URL exists.
+  vi.spyOn(app.vault, 'prepare').mockRejectedValue(
+    new Error('Verboo Code: secure credential store unavailable'),
+  )
+  await app.ctx.deepseekAccount.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  await until(
+    async () =>
+      (await app.ctx.deepseekAccount.getState()).attempt?.phase === 'failed',
+  )
+  const view = await app.ctx.deepseekAccount.getState()
+  expect(view.attempt?.errorCode).toBe('storage')
+  expect(view.attempt?.authorizeUrl).toBeUndefined()
+})
+
 it('composes PKCE login, encrypted storage, exact account models and streaming through cordis.yml', async () => {
   const app = await fixture()
   const starts: string[] = []

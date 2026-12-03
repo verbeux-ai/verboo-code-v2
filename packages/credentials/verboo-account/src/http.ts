@@ -19,6 +19,7 @@ export class AccountRequestError extends Error {
       | 'lifecycle_not_started'
       | 'authentication_invalid'
       | 'authorization_denied'
+      | 'credential_store_unavailable'
       | 'unknown',
     readonly status?: number,
   ) {

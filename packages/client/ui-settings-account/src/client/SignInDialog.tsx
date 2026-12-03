@@ -35,7 +35,9 @@ export function SignInDialog({ account, colorScheme, start, cancel, close, useAp
   const localFailure = failed || account.loginFailed || account.failed
   const error = localFailure || phase === 'failed'
   const failureKey = !localFailure
-    && phase === 'failed' && attempt?.errorCode === 'no-response' ? 'noResponse' : 'failed'
+    && phase === 'failed' && attempt?.errorCode === 'no-response' ? 'noResponse'
+    : !localFailure && phase === 'failed' && attempt?.errorCode === 'storage' ? 'storage'
+      : 'failed'
   const waiting = active && !error
   const committing = phase === 'committing'
   useEffect(() => { if (account.view?.status === 'credential-stored') close() }, [account.view?.status, close])
