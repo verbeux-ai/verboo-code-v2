@@ -180,7 +180,12 @@ export class VerbooAccount extends DeepSeekAccount {
       DEVICE,
       async (current) => {
         // One cross-process record lock also serializes first creation of the OS key.
-        await this.vault.prepare()
+        try {
+          await this.vault.prepare()
+        } catch (_error) {
+          // The credential store can fail before we have a browser handoff.
+          throw new AccountRequestError('credential_store_unavailable')
+        }
         if (current !== undefined) {
           if (current.kind !== 'grant')
             throw new AccountRequestError('contract_error')
@@ -281,7 +286,9 @@ export class VerbooAccount extends DeepSeekAccount {
             ? 'expired'
             : failure.code === 'network_error'
               ? 'network'
-              : 'protocol'
+              : failure.code === 'credential_store_unavailable'
+                ? 'storage'
+                : 'protocol'
         this.update(attempt, {
           phase: errorCode === 'expired' ? 'expired' : 'failed',
           errorCode,

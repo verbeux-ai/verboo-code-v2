@@ -199,10 +199,16 @@ it.each([en, zh])('shows network advice only when the login request received no 
   expect(props.start).toHaveBeenCalledOnce()
 })
 
-it.each(['network', 'protocol', 'storage'] as const)('keeps generic copy for %s failures', (errorCode) => {
+it.each(['network', 'protocol'] as const)('keeps generic copy for %s failures', (errorCode) => {
   mount({ id, phase: 'failed', errorCode })
   expect(screen.getByText(en.failed)).toBeTruthy()
   expect(screen.queryByText(en.noResponse)).toBeNull()
+})
+
+it('names the unavailable credential store for a storage failure', () => {
+  mount({ id, phase: 'failed', errorCode: 'storage' })
+  expect(screen.getByText(en.storage).textContent).toContain('Could not access the secure credential store')
+  expect(screen.queryByText(en.failed)).toBeNull()
 })
 
 it('does not reuse network advice for a subsequent start failure', async () => {

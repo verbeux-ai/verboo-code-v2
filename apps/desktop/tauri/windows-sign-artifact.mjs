@@ -2,12 +2,14 @@
 import { spawnSync } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
-const timestampUrl = 'http://timestamp.acs.microsoft.com/'
+const azureTimestampUrl = 'http://timestamp.acs.microsoft.com/'
+const localTimestampUrl = 'http://timestamp.digicert.com'
 const maxTimestampAttempts = 3
 
 function runSignTool(executable, args) {
@@ -23,19 +25,23 @@ function runSignTool(executable, args) {
 
 /**
  * Sign once, retry timestamp service failures on fresh copies, then write and verify the bundled file.
- * @param options - SignTool, Azure DLL, profile metadata and input binary paths.
+ * @param options - SignTool, the Azure profile or local certificate thumbprint, and the binary path.
  * @param run - SignTool command runner.
  * @param pause - Delay between timestamp attempts.
  */
-export async function signWindowsArtifact({ signTool, library, metadata, file }, run = runSignTool, pause = delay) {
+export async function signWindowsArtifact({ signTool, library, metadata, thumbprint, file }, run = runSignTool, pause = delay) {
   const name = basename(file)
-  const staging = await mkdtemp(join(dirname(metadata), 'binary-'))
+  const local = thumbprint !== undefined
+  if (local && !/^[a-f0-9]{40}$/i.test(thumbprint)) throw new Error('Invalid Windows code signing certificate thumbprint')
+  const identity = local ? ['/sha1', thumbprint] : ['/dlib', library, '/dmdf', metadata]
+  const timestampUrl = local ? localTimestampUrl : azureTimestampUrl
+  const staging = await mkdtemp(join(local ? tmpdir() : dirname(metadata), 'verboo-sign-'))
   try {
     const signed = join(staging, `signed${extname(file)}`)
     const stamped = join(staging, `timestamped${extname(file)}`)
     await copyFile(file, signed)
-    if (!run(signTool, ['sign', '/fd', 'SHA256', '/dlib', library, '/dmdf', metadata, signed]).ok) {
-      throw new Error(`Azure Artifact Signing failed for ${name}`)
+    if (!run(signTool, ['sign', '/fd', 'SHA256', ...identity, signed]).ok) {
+      throw new Error(`${local ? 'Local Windows signing' : 'Azure Artifact Signing'} failed for ${name}`)
     }
 
     for (let attempt = 1; attempt <= maxTimestampAttempts; attempt++) {
@@ -65,9 +71,12 @@ export async function signWindowsArtifact({ signTool, library, metadata, file },
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [signTool, library, metadata, file] = process.argv.slice(2)
-  if (!signTool || !library || !metadata || !file || process.argv.length !== 6) {
-    throw new Error('Expected SignTool, Artifact Signing DLL, profile metadata and binary paths')
+  const [signTool, libraryOrFlag, metadataOrThumbprint, file] = process.argv.slice(2)
+  if (!signTool || !libraryOrFlag || !metadataOrThumbprint || !file || process.argv.length !== 6) {
+    throw new Error('Expected SignTool, a signing profile or certificate thumbprint, and the binary path')
   }
-  await signWindowsArtifact({ signTool, library, metadata, file })
+  const identity = libraryOrFlag === '--thumbprint'
+    ? { thumbprint: metadataOrThumbprint }
+    : { library: libraryOrFlag, metadata: metadataOrThumbprint }
+  await signWindowsArtifact({ signTool, ...identity, file })
 }
