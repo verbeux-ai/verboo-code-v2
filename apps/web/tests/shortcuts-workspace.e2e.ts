@@ -11,7 +11,7 @@ import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, readPersistedEvents,
   seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspace } from './support.ts'
+import { connectFreshWorkspace, openShortcutRecorder } from './support.ts'
 
 const root = fileURLToPath(new URL('./expected/shortcuts-workspace', import.meta.url))
 const seed = fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.v3.jsonl', import.meta.url))
@@ -60,13 +60,6 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
       has: page.getByRole('button', { name: editLabel(command), exact: true }),
     })
     const bindingOf = (command: string) => rowFor(command).locator('kbd').allTextContents()
-    const openRecorder = async (command: string) => {
-      await reference.getByRole('button', { name: editLabel(command), exact: true }).press('Enter')
-      const recorder = reference.getByRole('group', { name: command, exact: true })
-      const input = recorder.getByRole('button', { name: 'Press a shortcut', exact: true })
-      await expect.poll(() => input.evaluate(button => document.activeElement === button)).toBe(true)
-      return recorder
-    }
     if (['Rename session', 'Fork session', 'Archive session'].includes(label)) {
       const row = reference.getByRole('listitem').filter({ has: page.getByText(label, { exact: true }) })
       expect(await row.count()).toBe(1)
@@ -75,12 +68,12 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
     if (previous !== undefined) {
       const command = previous
       await expect.poll(() => bindingOf(command)).toEqual(['⇧', '⌘', ','])
-      const recorder = await openRecorder(command)
+      const recorder = await openShortcutRecorder(reference, command)
       await recorder.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
       await recorder.waitFor({ state: 'hidden' })
       await expect.poll(() => bindingOf(command)).toEqual([])
     }
-    const recorder = await openRecorder(label)
+    const recorder = await openShortcutRecorder(reference, label)
     await page.keyboard.press('Meta+Shift+Comma')
     await recorder.waitFor({ state: 'hidden' })
     await expect.poll(() => bindingOf(label)).toEqual(['⇧', '⌘', ','])

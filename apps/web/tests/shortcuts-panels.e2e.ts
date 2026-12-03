@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { connectFreshWorkspace } from './support.ts'
+import { connectFreshWorkspace, openShortcutRecorder } from './support.ts'
 
 const expected = fileURLToPath(new URL('./expected/shortcuts-panels', import.meta.url))
 const mode = webSnapshotMode()
@@ -17,19 +17,11 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
   await dialog.waitFor()
   const editButtonName = (command: string) => `Edit shortcut for ${command}`
-  const editButton = (command: string) => dialog.getByRole('button', { name: editButtonName(command), exact: true })
   const rowFor = (command: string) => dialog.getByRole('listitem').filter({
     has: page.getByRole('button', { name: editButtonName(command), exact: true }),
   })
   const expectedKeys = primary === 'Meta' ? ['⇧', '⌘', ','] : ['Ctrl', '+', 'Shift', '+', ',']
   const bindingOf = (command: string) => rowFor(command).locator('kbd').allTextContents()
-  const openRecorder = async (command: string) => {
-    await editButton(command).press('Enter')
-    const editor = dialog.getByRole('group', { name: command, exact: true })
-    const input = editor.getByRole('button', { name: 'Press a shortcut', exact: true })
-    await expect.poll(() => input.evaluate(button => document.activeElement === button)).toBe(true)
-    return editor
-  }
   if (label === 'Split' || label === 'Toggle panel fullscreen') {
     const row = rowFor(label)
     expect(await row.getByText(label, { exact: true }).count()).toBe(1)
@@ -38,12 +30,12 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   }
   if (previous !== undefined) {
     await expect.poll(() => bindingOf(previous)).toEqual(expectedKeys)
-    const previousRecorder = await openRecorder(previous)
+    const previousRecorder = await openShortcutRecorder(dialog, previous)
     await previousRecorder.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
     await previousRecorder.waitFor({ state: 'hidden' })
     await expect.poll(() => bindingOf(previous)).toEqual([])
   }
-  const recorder = await openRecorder(label)
+  const recorder = await openShortcutRecorder(dialog, label)
   await page.keyboard.press(`${primary}+Shift+,`)
   await recorder.waitFor({ state: 'hidden' })
   await expect.poll(() => bindingOf(label)).toEqual(expectedKeys)

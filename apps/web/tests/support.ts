@@ -12,6 +12,21 @@ export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.met
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
+/** Open the English shortcut editor through keyboard input and wait for its recorder.
+ * @param dialog - open shortcut reference.
+ * @param command - accessible name of the command to edit.
+ * @returns the ready inline editor for the selected command.
+ */
+export async function openShortcutRecorder(dialog: Locator, command: string): Promise<Locator> {
+  const edit = dialog.getByRole('button', { name: `Edit shortcut for ${command}`, exact: true })
+  await expect.poll(() => edit.isEnabled(), { timeout: 10_000 }).toBe(true)
+  await edit.press('Enter')
+  const editor = dialog.getByRole('group', { name: command, exact: true })
+  const recorder = editor.getByRole('button', { name: 'Press a shortcut', exact: true })
+  await expect.poll(() => recorder.evaluate(button => document.activeElement === button), { timeout: 10_000 }).toBe(true)
+  return editor
+}
+
 /** Exercise the native WebSocket fallback when Playwright needs to intercept or observe Remote frames.
  * @param page - browser page instrumented before navigation.
  * @returns after the page's initialization script is installed.
