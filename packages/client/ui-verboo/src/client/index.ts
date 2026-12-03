@@ -576,12 +576,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   ctx.effect(() => ctx.uiConversation.observeControlClicks((control) => {
     observeFeature(control, 'started', captureProductConsent())
   }), 'Verboo: conversation control analytics')
-  ctx.effect(() => ctx.uiConversation.observeMessageSubmissions((feature, selected) => {
+  ctx.effect(() => ctx.uiConversation.observeMessageSubmissions((feature, selected, sessionId) => {
     const owner = model.state.getSnapshot().profile?.id
     const consent = captureProductConsent()
     const revision = analyticsRevision
-    const dimensions = modelDimensions(selected)
     if (!owner || !consent) return undefined
+    const dimensions = modelDimensions(ctx.modelDirectories.directoryFor(sessionId).productMessageModel() ?? selected)
     return () => {
       if (!analyticsDisposed && owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision) {
         observeFeature(feature, 'started', consent, dimensions)

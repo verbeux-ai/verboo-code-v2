@@ -75,5 +75,5 @@ export interface ModelSelectInjected {
    * @param selection - model selection and optional adapter-owned effort.
    * @returns the Host outcome, or undefined when this Session cannot select a model.
    */
-  select: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
+  select: (selection: ModelSelection, intent?: 'model_selected' | 'effort_selected') => Promise<RemoteResult<void> | undefined>
 }

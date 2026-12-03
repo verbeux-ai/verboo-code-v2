@@ -54,7 +54,10 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   serverProof: z.string().regex(/^v1\.[1-9][0-9]{0,18}\.[a-f0-9]{64}$/).optional(),
   region: z.enum(['europe', 'outside_europe', 'unknown']).optional(),
   regionalDefault: z.boolean().optional(),
-  desktopAcquisitionSupported: z.boolean().optional() }) })
+  desktopAcquisitionSupported: z.boolean().optional(),
+  desktopTurnErrorReasonSupported: z.boolean().optional(),
+  desktopDetailedUsageSupported: z.boolean().optional(),
+}) })
 
 interface Owner {
   identity: AnalyticsIdentity
@@ -71,8 +74,20 @@ interface TurnOwner {
   attempted: boolean
 }
 
-interface OrderReference { order: bigint; serverTime: number; proof: string }
+interface OrderReference {
+  order: bigint
+  serverTime: number
+  proof: string
+  turnErrorReasonSupported: boolean
+  detailedUsageSupported: boolean
+}
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
+interface QueueCapture {
+  owner: Promise<Owner | undefined>
+  startedAt: number
+  reference: OrderReference
+  steered: boolean
+}
 
 // Never forward upstream messages or unknown provider-specific codes.
 const responseErrorCategories = new Map([
@@ -99,6 +114,26 @@ const responseErrorCategories = new Map([
   ['EMPTY_RESPONSE', 'empty_response'],
   ['TOOL_ACTIVATION_FAILED', 'tools'],
 ])
+
+type ResponseFailure = {
+  errorCategory: string
+  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout'
+  httpStatus?: number
+}
+
+function responseFailure(code: string, message: string): ResponseFailure {
+  if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
+  // Some account errors reach the turn with UNKNOWN. Match only the fixed
+  // public timeout wording. The exception text is never part of the payload.
+  if (code.toLowerCase() === 'request_timeout' ||
+    (code === 'UNKNOWN' && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) {
+    return { errorCategory: 'timeout', errorReason: 'request_timeout' }
+  }
+  if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) {
+    return { errorCategory: 'connection', errorReason: 'stream_interrupted' }
+  }
+  return { errorCategory: responseErrorCategories.get(code) ?? 'unknown' }
+}
 
 function positiveOrder(value: string | undefined): bigint | undefined {
   if (value === undefined || !/^[1-9][0-9]{0,18}$/.test(value)) return undefined
@@ -170,6 +205,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
   }>>()
   private readonly loginOwners = new Set<string>()
   private lastReference: OrderReference | undefined
+  private readonly queuedItems = new WeakMap<Session, Map<string, QueueCapture>>()
   private loginStart: { attemptId: string; reference: OrderReference | undefined } | undefined
 
   /** @param ctx - required Host services; no browser state or destination keys. @param config - public deployment configuration. */
@@ -209,6 +245,23 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const projection = await this.ctx.sessionProjections.register(productResponseProjection)
     this.ctx.on('session/event', (session, event) => {
       const facts = projection.stateOf(session)
+      if (event.type === 'agent/inbox/spliced' && this.config.surface === 'desktop' && facts.root) {
+        const reference = this.lastReference
+        for (const message of event.data.inserted) {
+          if (message.source.kind !== 'user') continue
+          const items = this.queuedItems.get(session) ?? new Map<string, QueueCapture>()
+          const existing = items.get(message.id)
+          if (existing !== undefined) {
+            if (event.data.target === 'next-step') existing.steered = true
+            continue
+          }
+          if (event.data.target !== 'next-turn' || !facts.stepped || facts.turn === null ||
+            reference?.detailedUsageSupported !== true) continue
+          items.set(message.id, { owner: this.owner().catch(() => undefined),
+            startedAt: event.time, reference, steered: false })
+          this.queuedItems.set(session, items)
+        }
+      }
       if (event.type === 'turn/start') {
         this.turnCheckpoints.set(session, { turn: event.data.turn, reference: this.lastReference })
         this.firstTextTurns.set(session, { turn: event.data.turn, reported: false })
@@ -285,11 +338,29 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.sidebarCalls.delete(session)
       if (this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped &&
         event.data.reason.kind === 'error' && capture?.turn === event.data.turn) {
-        const category = responseErrorCategories.get(event.data.reason.error.code) ?? 'unknown'
-        this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, category))
+        const { code, message, status } = event.data.reason.error
+        const failure = responseFailure(code, message)
+        if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
+          failure.httpStatus = status
+          if (failure.errorCategory === 'unknown') failure.errorCategory = status >= 500 ? 'service' : 'request'
+        }
+        this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, failure))
       }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
       if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
+    })
+    this.ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+      this.finishQueueItem(agent.session, message.id, 'claimed')
+    })
+    this.ctx.on('agent/inbox/discarded', ({ agent, message }) => {
+      if (!this.queuedItems.get(agent.session)?.has(message.id)) return
+      // Editing or promoting a queue item can remove and reinsert the same ID
+      // synchronously. Only an item that is still absent was removed.
+      queueMicrotask(() => {
+        if (this.lifetime.signal.aborted ||
+          [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(item => item.id === message.id)) return
+        this.finishQueueItem(agent.session, message.id, 'discarded')
+      })
     })
     this.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       if (this.config.surface !== 'desktop') return
@@ -361,6 +432,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private async request(owner: Owner, path: string, method = 'GET', body?: string): Promise<unknown> {
     if (!(await this.current(owner))) throw new AccountRequestError('request_cancelled')
     const headers = this.headers(owner)
+    if (this.config.surface === 'desktop' && path === '/api/analytics/product-consent') {
+      headers.set('X-Verboo-Analytics-Turn-Error-Reason', '1')
+      headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
+    }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
       ...(body === undefined ? {} : { body }),
@@ -386,13 +461,20 @@ export default class VerbooAnalytics extends TypertRemoteService {
         response = confirmed
       }
     }
-    const { serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
-      desktopAcquisitionSupported: _desktopAcquisitionSupported, ...consent } = response
+    const {
+      serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
+      desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported, desktopDetailedUsageSupported,
+      ...consent
+    } = response
     // The server supplies this separately from the persisted consent. Missing
     // or invalid references disable login observation on older backends.
     const order = positiveOrder(serverOrder)
     const reference = serverTime === undefined || order === undefined || serverProof === undefined ||
-      serverProof.split('.')[1] !== String(order) ? undefined : { order, serverTime: Date.parse(serverTime), proof: serverProof }
+      serverProof.split('.')[1] !== String(order) ? undefined : {
+        order, serverTime: Date.parse(serverTime), proof: serverProof,
+        turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
+        detailedUsageSupported: desktopDetailedUsageSupported === true,
+      }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
     await this.store.update((state) => {
@@ -573,7 +655,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     })
   }
 
-  private async currentCaptureOwner(capture: TurnOwner): Promise<{ owner: Owner; proof: string } | undefined> {
+  private async currentCaptureOwner(capture: Pick<TurnOwner, 'owner' | 'reference'>): Promise<{ owner: Owner; reference: OrderReference } | undefined> {
     const reference = capture.reference
     if (reference === undefined) return undefined
     const original = await capture.owner
@@ -582,7 +664,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       original.generation !== current.generation || original.identity.owner !== current.identity.owner ||
       original.sessionId !== current.sessionId || original.identity.consent.revision !== current.identity.consent?.revision ||
       !this.consentPrecedesReference(original.identity, reference)) return undefined
-    return { owner: current, proof: reference.proof }
+    return { owner: current, reference }
   }
 
   private async completed(session: Session, turn: number, facts: ProductResponseState, at: number, capture: TurnOwner): Promise<void> {
@@ -591,7 +673,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const id = responseOperationId(session.id, turn)
     await this.enqueue('product_response_completed', {
       operationId: id, modality: facts.modality, outcome: 'completed', durationMs: facts.durationMs,
-    }, at, id, facts.startedAt, current.owner, current.proof)
+    }, at, id, facts.startedAt, current.owner, current.reference.proof)
   }
 
   private async firstText(session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner): Promise<void> {
@@ -599,7 +681,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`first-text:${session.id}`, turn)
     const durationMs = Math.min(604800000, Math.max(0, Math.trunc(at - startedAt)))
-    await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current.owner, current.proof)
+    await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
   private async completedTool(
@@ -609,11 +691,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`tool:${session.id}`, seq)
     await this.enqueue('product_feature_used', { feature: 'tool', outcome },
-      at, id, startedAt, current.owner, current.proof)
+      at, id, startedAt, current.owner, current.reference.proof)
     if (fromSidebar) {
       const browserId = responseOperationId(`browser-tool:${session.id}`, seq)
       await this.enqueue('product_feature_used', { feature: 'browser', outcome },
-        at, browserId, startedAt, current.owner, current.proof)
+        at, browserId, startedAt, current.owner, current.reference.proof)
     }
   }
 
@@ -622,11 +704,28 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`schedule:${session.id}`, seq)
-    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.proof)
+    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.reference.proof)
     if (feature === 'schedule_create') {
       const timingId = responseOperationId(`schedule-rrule:${session.id}`, seq)
-      await this.enqueue('product_feature_used', { feature: 'schedule_rrule', outcome }, at, timingId, startedAt, current.owner, current.proof)
+      await this.enqueue('product_feature_used', { feature: 'schedule_rrule', outcome }, at, timingId, startedAt, current.owner, current.reference.proof)
     }
+  }
+
+  private finishQueueItem(session: Session, messageId: string, disposition: 'claimed' | 'discarded'): void {
+    const items = this.queuedItems.get(session)
+    if (items === undefined) return
+    const item = items.get(messageId)
+    if (item === undefined) return
+    items.delete(messageId)
+    const feature = disposition === 'discarded' ? 'queue_item_removed'
+      : item.steered ? 'queue_item_sent_now' : 'queue_item_sent_automatically'
+    const at = Date.now()
+    this.background((async () => {
+      const current = await this.currentCaptureOwner(item)
+      if (current === undefined) return
+      await this.enqueue('product_feature_used', { feature, outcome: 'completed' }, at,
+        responseOperationId(`queue-outcome:${session.id}:${messageId}`, 0), item.startedAt, current.owner, current.reference.proof)
+    })())
   }
 
   private async responseAttempt(session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner): Promise<void> {
@@ -636,17 +735,21 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`response-attempt:${session.id}`, turn)
     await this.enqueue('product_feature_used', { feature: 'desktop_response_attempt', outcome: 'started' },
-      at, id, startedAt, current.owner, current.proof)
+      at, id, startedAt, current.owner, current.reference.proof)
   }
 
   private async failedResponse(
-    session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner, errorCategory: string,
+    session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner, failure: ResponseFailure,
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`response-error:${session.id}`, turn)
-    await this.enqueue('product_feature_used', { feature: 'desktop_response_error', outcome: 'failed', errorCategory },
-      at, id, startedAt, current.owner, current.proof)
+    const { errorCategory, errorReason, httpStatus } = failure
+    await this.enqueue('product_feature_used', {
+      feature: 'desktop_response_error', outcome: 'failed', errorCategory,
+      ...(current.reference.turnErrorReasonSupported && errorReason !== undefined ? { errorReason } : {}),
+      ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
+    }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
   private consentPrecedesReference(identity: GrantedIdentity, reference: OrderReference): boolean {
@@ -689,6 +792,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       if (owner?.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
       await this.enqueue('product_feature_used', { feature, outcome,
         ...(model === undefined ? {} : { modelProvider: model.provider, modelName: model.model, modelEffort: model.effort }),
+        ...(model?.origin !== undefined && this.lastReference?.detailedUsageSupported ? { modelChoiceOrigin: model.origin } : {}),
       }, at, randomUUID(), at, owner, consentProof)
     })()
     this.background(work)

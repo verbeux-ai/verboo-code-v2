@@ -25,13 +25,18 @@ export const eventSchema = z.object({
   appVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$/),
   operationId: z.uuid().optional(), modality: z.enum(['verboo_gateway', 'external']).optional(),
   outcome: z.enum(['started', 'completed', 'failed', 'cancelled']).optional(),
-  feature: z.enum([...PRODUCT_FEATURES, 'desktop_response_attempt']).optional(),
+  feature: z.enum([
+    ...PRODUCT_FEATURES, 'desktop_response_attempt', 'queue_item_sent_automatically', 'queue_item_sent_now', 'queue_item_removed',
+  ]).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
+  errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout']).optional(),
+  httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
   modelEffort: z.enum(['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'other']).optional(),
+  modelChoiceOrigin: z.enum(['inherited', 'model_selected', 'effort_selected']).optional(),
 }).strict()
 
 const identitySchema = z.object({

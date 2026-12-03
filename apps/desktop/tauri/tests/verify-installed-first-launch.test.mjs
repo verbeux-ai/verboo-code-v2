@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { verifyInstalledFirstLaunch } from '../verify-installed-first-launch.mjs'
 
@@ -34,6 +34,24 @@ test('closes the application process spawned by a Unix package wrapper', {
       "const { spawn } = require('node:child_process')",
       'spawn(process.execPath, [' + JSON.stringify('--eval') + ', ' + JSON.stringify(app)
         + '], { stdio: ["ignore", "ignore", "inherit"] })',
+    ].join('\n')],
+  })
+  assert.deepEqual(trace.map(entry => entry.phase), ['native_client_ready'])
+})
+
+test('launches through the canonical path when the installer directory is a symlink', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'verboo-native-launch-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const application = await realpath(process.execPath)
+  const linkedDirectory = join(root, 'installer-directory')
+  await symlink(dirname(application), linkedDirectory, 'dir')
+  const trace = await verifyInstalledFirstLaunch(join(linkedDirectory, basename(application)), {
+    args: ['--eval', [
+      'if (process.argv0 !== ' + JSON.stringify(application) + ') process.exit(1)',
+      "console.error('Verboo Code: native_client_ready')",
+      'setInterval(() => {}, 1000)',
     ].join('\n')],
   })
   assert.deepEqual(trace.map(entry => entry.phase), ['native_client_ready'])

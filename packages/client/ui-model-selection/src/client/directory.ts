@@ -19,6 +19,7 @@ import type { ModelCatalogDirectory } from './catalog.ts'
 export type BeginModelSwitchObservation = () => ((outcome: 'completed' | 'failed') => void) | undefined
 /** Capture an explicit selection before the Host accepts it; no Session data is passed. */
 export type BeginModelChoiceObservation = (selection: { provider: string; name: string; effort?: string }) => (() => void) | undefined
+type ModelChoiceOrigin = 'inherited' | 'model_selected' | 'effort_selected'
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -49,6 +50,7 @@ export class ModelDirectory {
 
   /** Latest selection operation wins; an older response never overwrites a newer one. */
   private generation = 0
+  private productChoice: { selection: ModelSelection; origin: ModelChoiceOrigin } | undefined
   private disposed = false
   private readonly unsubscribeCatalog: () => void
   private readonly unsubscribeSelection: () => void
@@ -96,11 +98,18 @@ export class ModelDirectory {
    * projection frame updates the shared current; failures surface on the store
    * and return with the operation so each entry can present its own failure.
    * @param selection - provider, provider-owned model id, and optional adapter-owned effort.
+   * @param intent - the control used to make the explicit selection.
    * @returns the selection outcome, including the original Remote failure.
    */
-  async select(selection: ModelSelection): Promise<RemoteResult<void>> {
+  async select(selection: ModelSelection, intent: 'model_selected' | 'effort_selected' = 'model_selected'): Promise<RemoteResult<void>> {
     this.assertAvailable()
     const previous = this.store.getSnapshot().current
+    const unchanged = previous?.provider === selection.provider && previous.model === selection.model &&
+      previous.reasoningEffort === selection.reasoningEffort
+    if (unchanged && (intent === 'effort_selected' || previous === selection)) {
+      this.productChoice = { selection, origin: intent }
+      return { ok: true, value: undefined }
+    }
     const switching = previous !== null && (previous.provider !== selection.provider || previous.model !== selection.model)
     let observation: ReturnType<BeginModelSwitchObservation>
     try { observation = switching ? this.beginSwitchObservation?.() : undefined } catch (_error) {
@@ -143,6 +152,7 @@ export class ModelDirectory {
       return result
     }
     observe('completed')
+    this.productChoice = { selection, origin: intent }
     try { choice?.() } catch (_error) { /* Optional observation cannot block selection. */ }
     if (previous !== null) {
       const from = `${previous.provider}/${previous.model}`
@@ -155,6 +165,22 @@ export class ModelDirectory {
     this.store.update((s) => { s.status = 'ready'; s.pending = null; s.error = null })
     this.syncInputs()
     return { ok: true, value: undefined }
+  }
+
+  /** Snapshot only model routing and locally observed choice, never Session identity or content. */
+  productMessageModel(): { provider: string; name: string; effort?: string; origin?: ModelChoiceOrigin } | undefined {
+    const current = this.store.getSnapshot().current
+    if (current === null || this.store.getSnapshot().pending !== null) return undefined
+    const choice = this.productChoice
+    const sameChoice = choice?.selection.provider === current.provider && choice.selection.model === current.model &&
+      choice.selection.reasoningEffort === current.reasoningEffort
+    const origin = sameChoice ? choice.origin : this.isBlank() && modelSelectionProjection(this.projected.getSnapshot())?.next === null
+      ? 'inherited' : undefined
+    if (origin === 'inherited') this.productChoice = { selection: current, origin }
+    return { provider: current.provider, name: current.model,
+      ...(current.reasoningEffort === undefined ? {} : { effort: current.reasoningEffort }),
+      ...(origin === undefined ? {} : { origin }),
+    }
   }
 
   /**

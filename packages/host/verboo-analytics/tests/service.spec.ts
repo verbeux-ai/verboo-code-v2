@@ -679,6 +679,37 @@ it('isolates an optional storage failure from a live conversation', async () => 
   expect(f.ctx.sessions.get(session.id)).toBe(session)
 })
 
+it('captures queue outcomes only for eligible user messages with a stable owner', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopDetailedUsageSupported: true }))
+  await vi.advanceTimersByTimeAsync(0)
+  const session = f.ctx.sessions.create(SessionId('fixture-queued-observations'))
+  const agent = { session, inbox: { nextTurn: [], nextStep: [] } } as never
+  const message = () => createMessage({ role: 'user', content: [{ type: 'text', text: 'Private queue item' }], source: { kind: 'user' } })
+  const ignored = createMessage({ role: 'user', content: [{ type: 'text', text: 'Generated request' }],
+    source: { kind: 'model', provider: 'fixture', model: 'fixture' } })
+  const early = message()
+  const kept = message()
+  const unavailable = message()
+  session.append('turn/start', { turn: 1 })
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [early, ignored] })
+  f.ctx.emit('agent/inbox/claimed', { agent, message: early, turn: 1 })
+  f.ctx.emit('agent/inbox/discarded', { agent, message: ignored })
+  session.append('step/start', { turn: 1, step: 1 })
+  f.account.getPlatformSession.mockRejectedValueOnce(new Error('Fixture identity unavailable'))
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [unavailable, kept] })
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 2, inserted: [kept] })
+  f.ctx.emit('agent/inbox/claimed', { agent, message: unavailable, turn: 1 })
+  f.ctx.emit('agent/inbox/discarded', { agent, message: kept })
+  f.ctx.emit('agent/inbox/claimed', { agent, message: kept, turn: 1 })
+  f.ctx.emit('agent/inbox/claimed', { agent, message: kept, turn: 1 })
+  await vi.advanceTimersByTimeAsync(0)
+  const pending = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect(pending.filter(event => event.feature?.startsWith('queue_item_'))).toMatchObject([{
+    feature: 'queue_item_sent_automatically', eventId: responseOperationId(`queue-outcome:${session.id}:${kept.id}`, 0),
+  }])
+  expect(JSON.stringify(pending)).not.toMatch(/Private queue item|Generated request/)
+})
+
 it('coalesces the consent refresh while a delivery tick is still waiting for the API', async () => {
   const f = await runtime()
   await vi.advanceTimersByTimeAsync(0)
@@ -766,6 +797,7 @@ it('requires consent and sends only a completed root response through the real s
   const installationSecrets = new Set<string>()
   let rejectEvents = false
   let includeServerProof = true
+  let supportsTurnErrorReason = false
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -781,6 +813,12 @@ it('requires consent and sends only a completed root response through the real s
       }
       const issued = String(++serverOrder)
       res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
+        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
+          ? { desktopTurnErrorReasonSupported: true }
+          : {}),
+        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
+          ? { desktopDetailedUsageSupported: true }
+          : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -932,11 +970,60 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_response_error', errorCategory: 'unknown' }))
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
+  const observeFailure = async (turn: number, code: string, message: string, status?: number) => {
+    session.append('turn/start', { turn })
+    session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    session.append('step/start', { turn, step: 1 })
+    session.append('turn/end', { turn, reason: { kind: 'error', error: { code, message, ...(status === undefined ? {} : { status }) } } })
+    const eventId = responseOperationId(`response-error:${session.id}`, turn)
+    await vi.waitFor(() => {
+      expect(events.some(item => item.eventId === eventId), `missing error telemetry for turn ${turn}`).toBe(true)
+    }, { timeout: 5000 })
+    return events.find(item => item.eventId === eventId)
+  }
+  const legacyError = await observeFailure(5, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
+  expect(legacyError).toMatchObject({ errorCategory: 'service' })
+  expect(legacyError).not.toHaveProperty('errorReason')
+  supportsTurnErrorReason = true
+  await ctx.verbooAnalytics.status()
+  const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
+  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
+  const stream = await observeFailure(7, 'PI_AI_ERROR', 'stream interrupted')
+  expect(stream).toMatchObject({ errorReason: 'stream_interrupted', errorCategory: 'connection' })
+  const timeout = await observeFailure(8, 'UNKNOWN', 'Verboo Code: request_timeout')
+  expect(timeout).toMatchObject({ errorReason: 'request_timeout', errorCategory: 'timeout' })
+  const unknown = await observeFailure(9, 'PI_AI_ERROR', 'SECRET error that mentions stream interrupted')
+  expect(unknown).toMatchObject({ errorCategory: 'unknown' })
+  expect(unknown).not.toHaveProperty('errorReason')
+  const httpFailure = await observeFailure(10, 'UNKNOWN', 'SECRET HTTP BODY', 503)
+  expect(httpFailure).toMatchObject({ errorCategory: 'service', httpStatus: 503 })
+  const rejectedRequest = await observeFailure(11, 'UNKNOWN', 'SECRET HTTP BODY', 422)
+  expect(rejectedRequest).toMatchObject({ errorCategory: 'request', httpStatus: 422 })
+  const throttled = await observeFailure(12, 'RATE_LIMIT', 'SECRET HTTP BODY', 429)
+  expect(throttled).toMatchObject({ errorCategory: 'rate_limit', httpStatus: 429 })
+  expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
+  const queued = () => createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET QUEUE' }], source: { kind: 'user' } })
+  const [automatic, steered, removed] = [queued(), queued(), queued()]
+  session.append('turn/start', { turn: 13 })
+  session.append('step/start', { turn: 13, step: 1 })
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [automatic, steered, removed] })
+  const queueAgent = { session, inbox: { nextTurn: [], nextStep: [steered] } } as never
+  ctx.emit('agent/inbox/discarded', { agent: queueAgent, message: steered })
+  session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [steered] })
+  ctx.emit('agent/inbox/claimed', { agent: queueAgent, message: steered, turn: 13 })
+  ctx.emit('agent/inbox/discarded', { agent: queueAgent, message: removed })
+  ctx.emit('agent/inbox/claimed', { agent: queueAgent, message: automatic, turn: 14 })
+  session.append('turn/end', { turn: 13, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await vi.waitFor(() => {
+    const outcomes = events.filter(event => String(event.feature).startsWith('queue_item_')).map(event => event.feature).sort()
+    expect(outcomes).toEqual(['queue_item_removed', 'queue_item_sent_automatically', 'queue_item_sent_now'])
+  }, { timeout: 5000 })
+  expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
-    { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high' })
+    { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })
   await vi.waitFor(() => {
-    expect(events).toContainEqual(expect.objectContaining({ feature: 'message_enter', modelProvider: 'verboo', modelName: 'max/qwen3.6-27b', modelEffort: 'high' }))
+    expect(events).toContainEqual(expect.objectContaining({ feature: 'message_enter', modelProvider: 'verboo', modelName: 'max/qwen3.6-27b', modelEffort: 'high', modelChoiceOrigin: 'effort_selected' }))
   }, { timeout: 3000 })
   await ctx.verbooAnalytics.feature('preference_coding_tools_on', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
   await ctx.verbooAnalytics.feature('preference_preset_other', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
@@ -1087,7 +1174,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(second.installationSecret).toBe([...installationSecrets][0])
   expect(first.identity.anonymousLink).toBeNull()
   expect(second.identity.anonymousLink).toBeNull()
-}, 25_000)
+}, 45_000)
 
 it('retries the same queued observation after a Host restart', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-restart-'))

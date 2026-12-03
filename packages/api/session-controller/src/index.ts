@@ -368,9 +368,7 @@ export class SessionController extends TypertRemoteService {
       const fast = (id: string) => models.find(model => model.id.split('/').at(-1) === id)
       const model = fast('deepseek-v4.1-flash') ?? fast('deepseek-v4-flash') ?? models[0]
       if (model) {
-        fallback = { provider: 'deepseek-account', model: model.id,
-          ...model.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(model.reasoning.defaultEffort) },
-        }
+        fallback = { provider: 'deepseek-account', model: model.id }
       }
     }
     if (read === this.catalogRead) owner.setRuntimeFallback(configured, fallback)

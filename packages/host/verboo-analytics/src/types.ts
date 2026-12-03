@@ -65,6 +65,7 @@ export interface ProductModelDetails {
   provider: 'verboo' | 'openai' | 'deepseek' | 'other'
   model: string
   effort: 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'other'
+  origin?: 'inherited' | 'model_selected' | 'effort_selected'
 }
 
 /** Safe result for preference changes; no upstream messages cross Remote. */

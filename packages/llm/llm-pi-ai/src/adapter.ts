@@ -474,11 +474,14 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onMalformedResponse?.({ provider: options.provider, model: options.model, ...diagnostic })
       }
       const classifyHttpFailure = this.config.classifyHttpFailure
-      let httpFailure: Pick<LlmFailure, 'code' | 'status'> | undefined
+      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status'>> | undefined
       const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined ? undefined : async (input, init) => {
+        httpFailure = undefined
         const response = await fetch(input, init)
-        const code = response.ok ? undefined : classifyHttpFailure(response.status, response.headers)
-        httpFailure = code === undefined ? undefined : { code, status: response.status }
+        if (!response.ok && response.status >= 400 && response.status <= 599) {
+          const code = classifyHttpFailure(response.status, response.headers)
+          httpFailure = { status: response.status, ...(code === undefined ? {} : { code }) }
+        }
         return response
       }
       const events = snapshot.models.streamSimple(model, context, {
