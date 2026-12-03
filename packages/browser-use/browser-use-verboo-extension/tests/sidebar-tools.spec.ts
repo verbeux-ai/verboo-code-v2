@@ -1,5 +1,6 @@
 /** Verify that native sidebar tool calls respect tab ownership and confirmed results. */
 import { afterEach, expect, it, vi } from 'vitest'
+import type { TimerOptions } from 'node:timers'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -10,10 +11,10 @@ import { registerSidebarTools } from '../src/sidebar-tools.ts'
 const clock = vi.hoisted(() => ({ elapsed: 0 }))
 vi.mock(import('node:timers/promises'), async original => ({
   ...await original(),
-  async setTimeout<T>(milliseconds = 1, value?: T, options?: { signal?: AbortSignal }) {
+  async setTimeout<T = undefined>(milliseconds = 1, value?: T, options?: TimerOptions): Promise<T> {
     options?.signal?.throwIfAborted()
     clock.elapsed += milliseconds
-    return await Promise.resolve(value)
+    return await Promise.resolve(value as T)
   },
 }))
 
