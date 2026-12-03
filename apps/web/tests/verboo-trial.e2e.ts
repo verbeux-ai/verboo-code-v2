@@ -1,4 +1,4 @@
-/** Built app trial attention, explicit Pix authorization and restart recovery against a loopback fixture. */
+/** Built app trial attention, explicit card checkout and restart recovery against a loopback fixture. */
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,37 +14,53 @@ import {
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const PLAN = '00000000-0000-4000-8000-000000000001'
 const MAX = '00000000-0000-4000-8000-000000000004'
+const LITE = '00000000-0000-4000-8000-000000000006'
+const ULTRA = '00000000-0000-4000-8000-000000000007'
 const ACCOUNT = '00000000-0000-4000-8000-000000000002'
 const ATTEMPT = '00000000-0000-4000-8000-000000000005'
+const catalog = [
+  { id: PLAN, slug: 'pro', name: 'Pro', description: 'Seu ponto de partida para programar todos os dias.', currency: 'usd', priceCents: 4900, billingInterval: 'month' },
+  { id: MAX, slug: 'max', name: 'Max', description: 'Para projetos que exigem mais da sua IA.', currency: 'usd', priceCents: 11900, billingInterval: 'month' },
+  { id: LITE, slug: 'lite', name: 'Lite', description: 'Para explorar e usar de vez em quando.', currency: 'usd', priceCents: 2000, billingInterval: 'month' },
+  { id: ULTRA, slug: 'ultra', name: 'Ultra', description: 'Para quem precisa do máximo dos modelos.', currency: 'usd', priceCents: 19900, billingInterval: 'month' },
+]
 
-it('shows trial attention and an explicit quote, then resumes only the original Pix purchase after restart', async () => {
+it('shows the recommended plan, quotes alternative plans and resumes the original card checkout after restart', async () => {
   const cleanup: Array<() => Promise<unknown>> = []
   const artifacts = await mkdtemp(join(tmpdir(), 'verboo-trial-ui-qa-'))
   let page: Page | undefined
   let failure: unknown
   let ended = false
   let writes = 0
+  const quotedPlans: string[] = []
+  let savedCardReads = 0
   let completed = false
   let finalAttemptObserved = false
   const server = createServer((req, res) => {
     void (async () => {
       expect(req.headers.authorization).toBe(`Bearer stamina-fixture:${ACCOUNT}`)
       let data: unknown
-      if (req.url === '/api/me/subscriptions') data = [{ id: PLAN, groupId: PLAN, group: { name: 'Pro', slug: 'pro' }, status: completed ? 'active' : 'trialing', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null }]
-      else if (req.url?.startsWith('/api/marketplace')) data = [
-        { id: PLAN, slug: 'pro', name: 'Pro', description: 'Daily coding projects', currency: 'usd', priceCents: 6900, billingInterval: 'month' },
-        { id: MAX, slug: 'max', name: 'Max', description: 'More parallel projects', currency: 'usd', priceCents: 12900, billingInterval: 'month' },
-      ]
+      if (req.url === '/api/me/subscriptions') data = [{ id: PLAN, groupId: completed ? MAX : PLAN, group: completed ? { name: 'Max', slug: 'max' } : { name: 'Pro', slug: 'pro' }, status: completed ? 'active' : 'trialing', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null }]
+      else if (req.url?.startsWith('/api/marketplace')) data = catalog
       else if (req.url === '/api/me/stamina') data = []
-      else if (req.url === '/api/me/trial-status') data = { asOf: new Date().toISOString(), paidGroupIds: completed ? [PLAN] : [], trials: completed ? [] : [{ id: 'tokens:' + PLAN, groupId: PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true, tokensRemaining: ended ? 0 : 200, tokenLimit: 1000 }] }
-      else if (req.url === '/api/me/free-tokens/activation') data = { token: 'host-only-activation', attemptId: ATTEMPT, groupId: PLAN, amountCents: 6900, renewalAmountCents: 6900, currency: 'usd', billingInterval: 'month', expiresAt: new Date(Date.now() + 300000).toISOString(), card: { brand: 'visa', last4: '4242' } }
+      else if (req.url === '/api/me/trial-status') data = { asOf: new Date().toISOString(), paidGroupIds: completed ? [MAX] : [], trials: completed ? [] : [{ id: 'tokens:' + PLAN, groupId: PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true, tokensRemaining: ended ? 0 : 200, tokenLimit: 1000 }] }
+      else if (req.url === '/api/me/free-tokens/activation') {
+        savedCardReads++
+        data = { token: 'host-only-activation', attemptId: ATTEMPT, groupId: PLAN, amountCents: 4900, renewalAmountCents: 4900, currency: 'usd', billingInterval: 'month', expiresAt: new Date(Date.now() + 300000).toISOString(), card: { brand: 'visa', last4: '4242' } }
+      }
       else if (req.url === '/api/me/checkout/quotes') {
         let raw = ''; for await (const chunk of req) raw += String(chunk)
-        const pix = (JSON.parse(raw) as { paymentMethod?: string }).paymentMethod === 'pix'
-        data = { available: true, quoteId: pix ? 'host-only-pix' : 'host-only-card', expiresAt: new Date(Date.now() + 300000).toISOString(), initialAmountMinor: pix ? 36118 : 6900, renewalAmountMinor: pix ? 36118 : 6900, currency: pix ? 'brl' : 'usd', paymentMethods: [pix ? 'pix' : 'card'], pixAvailable: true, ...(pix ? { pixMandateAmountMinor: 37383 } : {}), billingInterval: 'month' }
-      } else if (req.url === `/api/me/groups/${PLAN}/checkout`) {
+        const { groupId, paymentMethod } = JSON.parse(raw) as { groupId: string; paymentMethod?: string }
+        const plan = catalog.find(item => item.id === groupId)
+        if (!plan) { res.writeHead(404).end('{}'); return }
+        expect(paymentMethod).toBeUndefined()
+        quotedPlans.push(plan.id)
+        data = { available: true, quoteId: `host-only-card-${plan.slug}`, expiresAt: new Date(Date.now() + 300000).toISOString(), initialAmountMinor: plan.priceCents, renewalAmountMinor: plan.priceCents, currency: 'usd', paymentMethods: ['card'], pixAvailable: true, billingInterval: 'month' }
+      } else if (req.url === `/api/me/groups/${MAX}/checkout`) {
         let raw = ''; for await (const chunk of req) raw += String(chunk)
-        expect(JSON.parse(raw)).toMatchObject({ checkoutQuoteId: 'host-only-pix', subscribeNow: true, quotedPaymentMethod: 'pix' })
+        const checkout = JSON.parse(raw)
+        expect(checkout).toMatchObject({ checkoutQuoteId: 'host-only-card-max', subscribeNow: true, paymentMethod: 'stripe' })
+        expect(checkout.quotedPaymentMethod).toBeUndefined()
         writes++
         data = { mode: 'stripe', attemptId: ATTEMPT, url: 'https://checkout.stripe.com/original-fixture' }
       } else if (req.url === `/api/me/purchase-attempts/${ATTEMPT}`) {
@@ -92,17 +108,37 @@ it('shows trial attention and an explicit quote, then resumes only the original 
     if (await openNavigation.isVisible()) await openNavigation.click()
     await page.locator('[data-verboo-session="trial-history"]').getByRole('button').first().click()
     await page.locator('[data-verboo-trial-notice]').waitFor()
-    expect(await page.locator('[data-verboo-trial-notice]').textContent()).toContain('200')
+    const dock = page.locator('[data-verboo-trial-notice]')
+    const meter = dock.getByRole('meter')
+    expect(await meter.getAttribute('aria-valuenow')).toBe('20')
+    expect(await meter.locator(':scope > span').count()).toBe(10)
     expect(await page.getByRole('dialog').count()).toBe(0)
     await page.screenshot({ path: join(artifacts, 'composer-notice.png'), animations: 'disabled' })
     ended = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const dialog = page.getByRole('dialog')
     await dialog.waitFor()
-    await dialog.getByText(/4242/).waitFor()
+    const choose = dialog.getByRole('button', { name: /^(Choose my plan|Escolher meu plano)$/ })
+    await choose.waitFor()
+    expect(quotedPlans).toEqual([])
+    expect(await dialog.locator('[data-verboo-trial-mascot]').evaluate(el => getComputedStyle(el).maskImage)).toContain('url(')
+    expect(await dialog.evaluate(el => getComputedStyle(el).backgroundImage)).toContain('radial-gradient')
+    await page.screenshot({ path: join(artifacts, 'exhausted-boo.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: /^(Maybe later|Agora não)$/ }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await dock.getByRole('button', { name: /^(View plans|Ver planos)$/ }).click()
+    await choose.click()
+    const maxCheckout = dialog.getByRole('button', { name: /^(Continue with card|Continuar com cartão).*119/ })
+    await maxCheckout.waitFor()
+    const lite = dialog.getByRole('button', { name: /^Lite\s*(Limited|Limitado)/ })
+    const max = dialog.getByRole('button', { name: /^Max\s*(Recommended|Recomendado)/ })
+    await lite.waitFor()
+    expect(await max.getAttribute('aria-pressed')).toBe('true')
+    await dialog.getByRole('button', { name: /^Pro / }).waitFor()
+    await dialog.getByRole('button', { name: /^Ultra / }).waitFor()
     expect(await dialog.textContent()).toContain('USD')
-    expect(await dialog.textContent()).toContain('Daily coding projects')
-    expect(await dialog.textContent()).toContain('More parallel projects')
+    expect(await dialog.getByRole('button', { name: /Pix/ }).count()).toBe(0)
+    expect(quotedPlans.at(-1)).toBe(MAX)
     expect(writes).toBe(0)
     const mode = webSnapshotMode()
     const expected = join(ROOT, 'apps/web/tests/expected/verboo-trial')
@@ -120,10 +156,19 @@ it('shows trial attention and an explicit quote, then resumes only the original 
         await page.screenshot({ path: join(artifacts, `offer-${theme}-${width}.png`), animations: 'disabled' })
       }
     }
-    await dialog.getByRole('button', { name: /^(Pay with Pix|Pagar com Pix)$/ }).click()
-    await dialog.getByText(/BRL/).first().waitFor()
+    await lite.click()
+    await dialog.getByRole('button', { name: /^(Continue with card|Continuar com cartão).*20/ }).waitFor()
+    expect(quotedPlans.at(-1)).toBe(LITE)
     expect(writes).toBe(0)
-    await dialog.getByRole('button', { name: /^(Confirm and pay|Confirmar e pagar)/ }).click()
+    await dialog.getByRole('button', { name: /^Pro / }).click()
+    await dialog.getByText(/4242/).waitFor()
+    expect(savedCardReads).toBe(1)
+    expect(quotedPlans.at(-1)).toBe(PLAN)
+    await max.click()
+    await maxCheckout.waitFor()
+    expect(quotedPlans.at(-1)).toBe(MAX)
+    expect(writes).toBe(0)
+    await maxCheckout.click()
     await expect.poll(() => writes).toBe(1)
     await page.reload({ waitUntil: 'load' })
     await page.getByRole('dialog').waitFor()

@@ -1020,7 +1020,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     return { ...product, hooks: { ...product.hooks, trial: trial.state },
       selectTrialGroup: (group) => { trial.selectGroup(group) },
       showTrial: () => { trial.show() }, closeTrial: () => { trial.close() },
-      quoteTrial: (id, method) => { void trial.quote(id, method) },
+      quoteTrial: (id) => { void trial.quote(id) },
       confirmTrial: (method) => {
         try {
           navigation.reserve()

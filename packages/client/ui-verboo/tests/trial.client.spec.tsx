@@ -13,7 +13,7 @@ import { en, pt, zh } from '../src/client/locales.ts'
 afterEach(cleanup)
 function fixture(locale = 'pt') {
   const state: TrialSnapshot = {
-    notices: [{ id: 'trial' as TrialId, groupId: 'pro' as never, source: 'free_tokens', state: 'ended', tokensRemaining: 0 }],
+    notices: [{ id: 'trial' as TrialId, groupId: 'pro' as never, source: 'free_tokens', state: 'ended', tokensRemaining: 0, tokenLimit: 5000000 }],
     open: true,
     loading: false,
     stale: false,
@@ -69,6 +69,15 @@ function fixture(locale = 'pt') {
     plans: {
       subscriptions: [],
       catalog: [
+        {
+          id: 'lite' as PlanId,
+          slug: 'lite',
+          name: 'Lite',
+          description: 'For occasional use',
+          currency: 'USD',
+          priceCents: 2000,
+          interval: 'month',
+        },
         {
           id: 'max' as PlanId,
           slug: 'max',
@@ -166,9 +175,29 @@ function fixture(locale = 'pt') {
   return { state, props }
 }
 describe('trial conversion interface', () => {
+  it('opens the Boo offer before fetching plans, with a dismissible subscription invitation', () => {
+    const f = fixture()
+    const view = render(<TrialModal {...f.props} />)
+    const dialog = screen.getByRole('dialog', { name: pt.trialExhaustedTitle })
+    expect(dialog.querySelector('[data-verboo-trial-mascot]')).not.toBeNull()
+    expect(f.props.loadPlans).not.toHaveBeenCalled()
+    expect(f.props.quoteTrial).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialLater }))
+    expect(f.props.closeTrial).toHaveBeenCalledOnce()
+    f.state.open = false
+    view.rerender(<TrialModal {...f.props} />)
+    f.state.open = true
+    f.state.offer = null
+    view.rerender(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialChoosePlan }))
+    expect(f.props.loadPlans).toHaveBeenCalledOnce()
+    expect(f.props.quoteTrial).toHaveBeenCalledWith('max')
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
+  })
   it.each(['pt', 'en', 'zh'])('shows USD prices, masked card, comparison and explicit authorization in %s', (locale) => {
     const f = fixture(locale)
     render(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: (locale === 'pt' ? pt : locale === 'zh' ? zh : en).trialChoosePlan }))
     const dialog = screen.getByRole('dialog')
     expect(dialog.textContent).toContain('USD')
     expect(dialog.textContent).toContain('4242')
@@ -178,26 +207,28 @@ describe('trial conversion interface', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(f.props.closeTrial).toHaveBeenCalledOnce()
   })
-  it('requests an exact BRL offer before allowing Pix authorization', () => {
+  it('marks Max as recommended and Lite as limited, and only offers card payment', () => {
+    const f = fixture()
+    render(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialChoosePlan }))
+    expect(screen.getByRole('button', { name: /^Max\s*Recomendado/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Lite\s*Limitado/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Pix/ })).toBeNull()
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar e pagar/ }))
+    expect(f.props.confirmTrial).toHaveBeenCalledWith('card')
+  })
+  it('retries the chosen plan after a quote fails', () => {
     const f = fixture()
     const view = render(<TrialModal {...f.props} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Pagar com Pix' }))
-    expect(f.props.quoteTrial).toHaveBeenCalledWith('pro', 'pix')
-    expect(f.props.confirmTrial).not.toHaveBeenCalled()
-    f.state.offer = {
-      ...f.state.offer!,
-      paymentMethod: 'pix',
-      currency: 'BRL',
-      amountMinor: 34900,
-      renewalAmountMinor: 34900,
-      card: null,
-      methods: ['pix'],
-      pixMandateAmountMinor: 36122,
-    }
+    fireEvent.click(screen.getByRole('button', { name: pt.trialChoosePlan }))
+    fireEvent.click(screen.getByRole('button', { name: /^Lite/ }))
+    f.state.offer = null
+    f.state.error = 'quote'
     view.rerender(<TrialModal {...f.props} />)
-    expect(screen.getByRole('dialog').textContent).toContain('BRL')
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar e pagar/ }))
-    expect(f.props.confirmTrial).toHaveBeenCalledWith('pix')
+    fireEvent.click(screen.getByRole('button', { name: pt.retry }))
+    expect(f.props.quoteTrial).toHaveBeenLastCalledWith('lite')
+    expect(f.props.confirmTrial).not.toHaveBeenCalled()
   })
   it('offers recovery without another payment button while confirmation is pending', () => {
     const f = fixture()
@@ -207,14 +238,19 @@ describe('trial conversion interface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retomar pagamento' }))
     expect(f.props.reopenTrial).toHaveBeenCalledOnce()
   })
-  it('puts the actual remaining token count next to the composer without a modal', () => {
+  it('shows a partial balance segment beside the composer without a modal', () => {
     const f = fixture()
     f.state.open = false
+    f.state.notices[0]!.state = 'ending'
     f.state.notices[0]!.tokensRemaining = 800000
     render(<TrialDock {...(f.props as ComponentProps<typeof TrialDock>)} />)
-    expect(screen.getByText(/800.000 tokens restantes/)).toBeTruthy()
+    const meter = screen.getByRole('meter', { name: pt.trialFreeBalance })
+    expect(meter.getAttribute('aria-valuenow')).toBe('16')
+    expect(meter.children).toHaveLength(10)
+    expect(Number.parseFloat(meter.children[1]?.querySelector('span')?.style.width ?? '')).toBeCloseTo(60)
+    expect(screen.queryByText(/800.000 tokens restantes/)).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Fazer upgrade' }))
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
     expect(f.props.showTrial).toHaveBeenCalledOnce()
   })
 })

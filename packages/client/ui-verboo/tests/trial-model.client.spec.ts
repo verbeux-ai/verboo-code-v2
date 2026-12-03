@@ -177,6 +177,24 @@ it('suppresses the offer for the paid selected group without lending access to a
   expect(f.model.state.getSnapshot().notices[0]?.groupId).toBe(plan)
 })
 
+it('clears an in-flight quote when the composer resolves to the trial group', async () => {
+  const f = fixture()
+  await f.model.refresh()
+  let settle!: (offer: Result<TrialOffer>) => void
+  vi.mocked(f.api.offer).mockImplementationOnce(() => new Promise((resolve) => { settle = resolve }))
+  const oldQuote = f.model.quote(plan)
+  expect(f.model.state.getSnapshot().quoting).toBe(true)
+
+  f.model.selectGroup(plan)
+  expect(f.model.state.getSnapshot()).toMatchObject({ open: true, offer: null, quoting: false })
+
+  settle({ ok: true, data: f.offer })
+  await oldQuote
+  expect(f.model.state.getSnapshot().offer).toBeNull()
+  await f.model.quote(plan)
+  expect(f.model.state.getSnapshot()).toMatchObject({ offer: f.offer, quoting: false })
+})
+
 it('persists the server quote attempt before charging a saved card and recovers it after timeout',async()=>{
   const f=fixture();const serverAttempt='00000000-0000-4000-8000-000000000007' as TrialAttemptId
   f.offer.attemptId=serverAttempt;f.offer.card={ brand:'visa',last4:'4242' }

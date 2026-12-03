@@ -1,13 +1,14 @@
 /** Trial offers live beside the composer and in one dismissible, accessible app modal. */
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal, Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   HostObservable,
   InjectFace,
   PropsRuntime,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import type { PlanId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { PlanId, TrialNotice } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'
+import type { ProductSnapshot } from './model.ts'
 import type { TrialSnapshot } from './trial-model.ts'
 import { Glyph } from './Glyph.tsx'
 import {
@@ -21,12 +22,37 @@ export interface TrialInjected {
   selectTrialGroup(this: void, group: PlanId | null): void
   showTrial(this: void): void
   closeTrial(this: void): void
-  quoteTrial(this: void, plan: PlanId, method?: 'card' | 'pix'): void
-  confirmTrial(this: void, method: 'card' | 'pix'): void
+  quoteTrial(this: void, plan: PlanId): void
+  confirmTrial(this: void, method: 'card'): void
   refreshTrial(this: void): void
   reopenTrial(this: void): void
 }
 type TrialProps = ProductProps & InjectFace<TrialInjected>
+
+const SEGMENT_COUNT = 10
+
+function exhaustedTokens(notice: TrialNotice | undefined): boolean {
+  return notice?.source === 'free_tokens' && notice.state === 'ended' && notice.tokensRemaining === 0
+}
+
+function TrialMeter({ remaining, limit, label }: {
+  remaining: number
+  limit: number
+  label: string
+}) {
+  const ratio = Math.min(remaining / limit, 1)
+  // Keep a visible sliver for a positive balance on the compact composer row.
+  const filled = ratio > 0 ? Math.max(ratio * SEGMENT_COUNT, 0.08) : 0
+  return (
+    <span className={css.meter} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={ratio * 100}>
+      {Array.from({ length: SEGMENT_COUNT }, (_, index) => (
+        <span key={index} className={css.segment} aria-hidden="true">
+          <span style={{ width: `${Math.min(1, Math.max(0, filled - index)) * 100}%` }} />
+        </span>
+      ))}
+    </span>
+  )
+}
 
 /** Quiet, actionable balance notice without a blocking modal while the trial is still valid. */
 export function TrialDock(
@@ -35,7 +61,6 @@ export function TrialDock(
     StaminaModelProps,
 ) {
   const state = props.useTrial(s => s)
-  const locale = props.usePreferences(s => s.locale)
   const plans = props.useProduct(s => s.plans)
   const model = props.useStaminaModel(s => s.current)
   const selected = selectStaminaForModel(plans, model, undefined)
@@ -48,23 +73,16 @@ export function TrialDock(
       )
     : state.notices[0]
   if (!notice) return null
+  const balance = notice.source === 'free_tokens' && notice.tokensRemaining !== undefined && notice.tokenLimit !== undefined && notice.tokenLimit > 0
+    ? { remaining: notice.state === 'ended' ? 0 : notice.tokensRemaining, limit: notice.tokenLimit }
+    : null
   return (
     <aside className={css.dock} data-verboo-trial-notice>
       <Glyph name="sparkles" size={14} />
       <span>
-        {props.t(notice.state === 'ended' ? 'trialEnded' : 'trialEnding')}
-        {notice.tokensRemaining !== undefined && (
-          <>
-            {' '}
-            ·{' '}
-            {props.t('trialTokens', {
-              count: new Intl.NumberFormat(locale).format(
-                notice.tokensRemaining,
-              ),
-            })}
-          </>
-        )}
+        {props.t(exhaustedTokens(notice) ? 'trialFreeTokensEnded' : notice.state === 'ended' ? 'trialEnded' : balance ? 'trialFreeBalance' : 'trialEnding')}
       </span>
+      {balance && <TrialMeter {...balance} label={props.t('trialFreeBalance')} />}
       <button
         onClick={() => {
           props.selectTrialGroup(groupId ?? null)
@@ -83,27 +101,44 @@ export function TrialDock(
   )
 }
 
-/** Pro is featured without hiding other plans or implying that viewing a quote authorizes payment. */
+/** Compare available plans and authorize payment only after reviewing a quote. */
 export function TrialModal(props: TrialProps) {
   const state = props.useTrial(s => s)
-  const offer = state.offer
   const product = props.useProduct(s => s)
+  if (!state.open || !product.profile) return null
+  return (
+    <OpenTrialModal
+      key={`${product.profile.id}:${state.notices[0]?.id ?? ''}`}
+      {...props}
+      state={state}
+      product={product}
+    />
+  )
+}
+
+function OpenTrialModal({ state, product, ...props }: TrialProps & {
+  state: TrialSnapshot
+  product: ProductSnapshot
+}) {
+  const offer = state.offer?.paymentMethod === 'card' ? state.offer : null
   const locale = props.usePreferences(s => s.locale)
-  const visible = state.open && product.profile !== null
+  const pending = state.payment !== null && state.payment.status !== 'completed'
+  const recovery = pending || state.paying || state.error === 'unconfirmed' || state.error === 'navigation'
+  const [choosing, setChoosing] = useState(() => recovery || !exhaustedTokens(state.notices[0]))
+  const [requestedPlanId, setRequestedPlanId] = useState<PlanId | null>(null)
+  const intro = !choosing && !recovery && exhaustedTokens(state.notices[0])
+  const planHeading = useRef<HTMLHeadingElement>(null)
   const plans =
     product.plans?.catalog.filter(
       (plan): plan is typeof plan & { priceCents: number; currency: string } => !plan.unavailable
         && plan.interval === 'month' && plan.priceCents !== null && plan.priceCents > 0
         && plan.currency?.toUpperCase() === 'USD',
     ) ?? []
-  const recommended =
-    plans.find(plan => plan.slug === 'pro') ??
-    plans.find(plan => plan.name.toLowerCase() === 'pro') ??
-    plans[0]
-  const sorted = [...plans].sort(
-    (a, b) =>
-      Number(b.id === recommended?.id) - Number(a.id === recommended?.id),
-  )
+  const sorted = [...plans].sort((a, b) => a.priceCents - b.priceCents)
+  const recommended = sorted.find(plan => plan.slug === 'max' || plan.name.toLowerCase() === 'max')
+  const defaultPlanId = recommended?.id ?? sorted[0]?.id
+  const planToQuote = requestedPlanId ?? defaultPlanId
+  const selectedPlanId = offer?.planId ?? planToQuote
   const money = (amount: number, currency: string) =>
     new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -111,88 +146,118 @@ export function TrialModal(props: TrialProps) {
       currencyDisplay: 'code',
     }).format(amount / 100)
   const ended = state.notices.some(notice => notice.state === 'ended')
-  const pending =
-    state.payment !== null && state.payment.status !== 'completed'
   useEffect(() => {
-    if (!visible) return
+    if (intro) return
     props.loadPlans()
-  }, [visible, props.loadPlans])
+  }, [intro, props.loadPlans])
   useEffect(() => {
     if (
-      visible &&
-      recommended &&
+      !intro &&
+      planToQuote &&
       !offer &&
       !state.quoting &&
       state.error === null &&
       !pending
     )
-      props.quoteTrial(recommended.id)
+      props.quoteTrial(planToQuote)
   }, [
-    visible,
-    recommended?.id,
+    intro,
+    planToQuote,
     offer,
     state.quoting,
     state.error,
     pending,
     props.quoteTrial,
   ])
-  if (!visible) return null
+  const showConfirmation = state.quoting || offer || pending || state.stale || state.error
+  const close = (
+    <Button variant="ghost" className={css.close} onClick={props.closeTrial} aria-label={props.t('close')}>
+      <Glyph name="x" size={18} />
+    </Button>
+  )
+  const focusPlans = useRef(false)
+  useEffect(() => {
+    if (!intro && focusPlans.current) {
+      focusPlans.current = false
+      planHeading.current?.focus()
+    }
+  }, [intro])
+
+  if (intro) return (
+    <Modal
+      headless
+      open
+      onClose={props.closeTrial}
+      title={props.t('trialExhaustedTitle')}
+      className={`${css.modal} ${css.exhaustedModal}`}
+    >
+      {close}
+      <div className={css.mascotLight} aria-hidden="true">
+        <span className={css.mascot} data-verboo-trial-mascot />
+      </div>
+      <p className={css.exhaustedLabel}>{props.t('trialFreeTokensEnded')}</p>
+      <h1 className={css.exhaustedTitle}>{props.t('trialExhaustedTitle')}</h1>
+      <p className={css.exhaustedDescription}>{props.t('trialExhaustedDescription')}</p>
+      <Button
+        variant="primary"
+        className={css.choosePlan}
+        onClick={() => {
+          focusPlans.current = true
+          setChoosing(true)
+        }}
+      >
+        {props.t('trialChoosePlan')}
+        <Glyph name="arrow-right" size={16} />
+      </Button>
+      <Button variant="ghost" className={css.later} onClick={props.closeTrial}>
+        {props.t('trialLater')}
+      </Button>
+    </Modal>
+  )
+
   return (
     <Modal
       headless
-      open={visible}
+      open
       onClose={props.closeTrial}
       title={props.t('trialHeadline')}
-      className={css.modal ?? ''}
-      backdropBlur={false}
+      className={`${css.modal} ${css.catalogModal}`}
     >
-      <Button
-        variant="ghost"
-        className={css.close}
-        onClick={props.closeTrial}
-        aria-label={props.t('close')}
-      >
-        <Glyph name="x" size={18} />
-      </Button>
+      {close}
       <header className={css.header}>
-        <div className={css.art} aria-hidden="true">
-          <span />
-          <Glyph name="sparkles" size={34} />
-          <i />
-          <b />
+        <div className={`${css.mascotLight} ${css.catalogMascot}`} aria-hidden="true">
+          <span className={css.mascot} />
         </div>
-        <span className={css.eyebrow}>
-          {props.t(ended ? 'trialEnded' : 'trialEnding')}
-        </span>
-        <h1 id="verboo-trial-title">{props.t('trialHeadline')}</h1>
-        <p id="verboo-trial-description">{props.t('trialDescription')}</p>
-        {state.notices[0]?.tokensRemaining !== undefined && (
-          <span className={css.balance}>
-            {props.t('trialTokens', {
-              count: new Intl.NumberFormat(locale).format(
-                state.notices[0].tokensRemaining,
-              ),
-            })}
+        <div className={css.catalogHeading}>
+          <span className={css.eyebrow}>
+            {props.t(ended ? 'trialEnded' : 'trialEnding')}
           </span>
-        )}
+          <h1 id="verboo-trial-title" tabIndex={-1} ref={planHeading}>{props.t('trialHeadline')}</h1>
+          <p id="verboo-trial-description">{props.t('trialDescription')}</p>
+        </div>
       </header>
       <div className={css.plans} aria-label={props.t('plansTitle')}>
         {sorted.map(plan => (
           <button
+            type="button"
             key={plan.id}
             className={css.plan}
             data-featured={plan.id === recommended?.id || undefined}
-            data-selected={plan.id === offer?.planId || undefined}
-            disabled={state.paying || pending}
+            data-selected={plan.id === selectedPlanId || undefined}
+            disabled={state.paying || pending || state.stale}
             onClick={() => {
+              setRequestedPlanId(plan.id)
               props.quoteTrial(plan.id)
             }}
-            aria-pressed={plan.id === offer?.planId}
+            aria-pressed={plan.id === selectedPlanId}
           >
             <div className={css.planHeading}>
               <strong>{plan.name}</strong>
               {plan.id === recommended?.id && (
                 <span>{props.t('trialRecommended')}</span>
+              )}
+              {(plan.slug === 'lite' || plan.name.toLowerCase() === 'lite') && (
+                <span className={css.limited}>{props.t('trialLimited')}</span>
               )}
             </div>
             <div className={css.price}>
@@ -202,11 +267,11 @@ export function TrialModal(props: TrialProps) {
                 {props.t(plan.interval === 'year' ? 'yearly' : 'monthly')}
               </small>
             </div>
-            <p>{plan.description}</p>
+            {plan.description && <p>{plan.description}</p>}
           </button>
         ))}
       </div>
-      {plans.length === 0 && (
+      {plans.length === 0 && !product.loadingPlans && (
         <p role="status">
           {props.t('trialCatalogUnavailable')}{' '}
           <button className={css.textButton} onClick={props.loadPlans}>
@@ -214,7 +279,7 @@ export function TrialModal(props: TrialProps) {
           </button>
         </p>
       )}
-      <section className={css.confirmation} aria-live="polite">
+      {showConfirmation && <section className={css.confirmation} aria-live="polite">
         {state.quoting && <p role="status">{props.t('trialQuoting')}</p>}
         {offer && !pending && (
           <>
@@ -251,13 +316,13 @@ export function TrialModal(props: TrialProps) {
                   Date.parse(offer.expiresAt) <= Date.now()
                 }
                 onClick={() => {
-                  props.confirmTrial(offer.paymentMethod)
+                  props.confirmTrial('card')
                 }}
               >
                 {state.paying
                   ? props.t('trialProcessing')
                   : props.t(
-                    offer.paymentMethod === 'pix' || offer.card
+                    offer.card
                       ? 'trialConfirmCard'
                       : 'trialContinueCard',
                     {
@@ -266,41 +331,7 @@ export function TrialModal(props: TrialProps) {
                   )}
                 <Glyph name="arrow-right" size={16} />
               </Button>
-              {offer.paymentMethod === 'card' && offer.pixAvailable && (
-                <Button
-                  variant="outline"
-                  className={css.secondary}
-                  disabled={state.paying || state.stale || state.quoting}
-                  onClick={() => {
-                    props.quoteTrial(offer.planId, 'pix')
-                  }}
-                >
-                  {props.t('trialPayPix')}
-                </Button>
-              )}
-              {offer.paymentMethod === 'pix' && (
-                <Button
-                  variant="outline"
-                  className={css.secondary}
-                  disabled={state.paying || state.quoting}
-                  onClick={() => {
-                    props.quoteTrial(offer.planId, 'card')
-                  }}
-                >
-                  {props.t('trialUseCard')}
-                </Button>
-              )}
             </div>
-            {offer.paymentMethod === 'pix' && offer.pixMandateAmountMinor && (
-              <p>
-                {props.t('trialPixMandate', {
-                  price: money(offer.pixMandateAmountMinor, 'BRL'),
-                })}
-              </p>
-            )}
-            {!offer.pixAvailable && offer.paymentMethod !== 'pix' && (
-              <p className={css.muted}>{props.t('trialPixUnavailable')}</p>
-            )}
           </>
         )}
         {pending && (
@@ -351,11 +382,8 @@ export function TrialModal(props: TrialProps) {
             <button
               className={css.textButton}
               onClick={
-                (state.error === 'quote' || state.error === 'payment') &&
-                recommended
-                  ? () => {
-                    props.quoteTrial(recommended.id)
-                  }
+                (state.error === 'quote' || state.error === 'payment') && planToQuote
+                  ? () => props.quoteTrial(planToQuote)
                   : props.refreshTrial
               }
             >
@@ -363,13 +391,11 @@ export function TrialModal(props: TrialProps) {
             </button>
           </p>
         )}
-      </section>
+      </section>}
       <footer className={css.footer}>
-        <Glyph name="shield-check" size={14} />
-        {props.t('trialSecure')}
-        <button className={css.textButton} onClick={props.closeTrial}>
+        <Button variant="ghost" className={css.later} onClick={props.closeTrial}>
           {props.t('trialLater')}
-        </button>
+        </Button>
       </footer>
     </Modal>
   )

@@ -305,6 +305,7 @@ export class TrialModel {
     this.patch({
       notices,
       offer: null,
+      quoting: false,
       ...(ended ? { open: true } : {}),
       ...(notices.length === 0 ? { open: false } : {}),
     })

@@ -1,25 +1,29 @@
-- dialog "Seu próximo projeto não precisa esperar":
+- dialog "Escolha seu plano":
   - button "Fechar"
   - banner:
     - text: Seu teste terminou
-    - heading "Seu próximo projeto não precisa esperar" [level=1]
-    - paragraph: Continue criando com um plano que acompanha seu ritmo. Compare as opções e escolha seu próximo passo.
-    - text: 0 tokens restantes
-  - button "Pro Recomendado USD 69,00 / mês Daily coding projects" [pressed]:
+    - heading "Escolha seu plano" [level=1]
+    - paragraph: Compare os planos disponíveis para continuar sua conversa.
+  - button "Lite Limitado USD 20,00 / mês Para explorar e usar de vez em quando.":
+    - strong: Lite
+    - text: Limitado USD 20,00 / mês
+    - paragraph: Para explorar e usar de vez em quando.
+  - button "Pro USD 49,00 / mês Seu ponto de partida para programar todos os dias.":
     - strong: Pro
-    - text: Recomendado USD 69,00 / mês
-    - paragraph: Daily coding projects
-  - button "Max USD 129,00 / mês More parallel projects":
+    - text: USD 49,00 / mês
+    - paragraph: Seu ponto de partida para programar todos os dias.
+  - button "Max Recomendado USD 119,00 / mês Para projetos que exigem mais da sua IA." [pressed]:
     - strong: Max
-    - text: USD 129,00 / mês
-    - paragraph: More parallel projects
-  - strong: Pro
-  - strong: USD 69,00
-  - paragraph: Renovação de USD 69,00 / mês.
-  - text: visa ···· 4242
+    - text: Recomendado USD 119,00 / mês
+    - paragraph: Para projetos que exigem mais da sua IA.
+  - button "Ultra USD 199,00 / mês Para quem precisa do máximo dos modelos.":
+    - strong: Ultra
+    - text: USD 199,00 / mês
+    - paragraph: Para quem precisa do máximo dos modelos.
+  - strong: Max
+  - strong: USD 119,00
+  - paragraph: Renovação de USD 119,00 / mês.
   - paragraph: Sua assinatura e o período contratado começam assim que o pagamento for confirmado.
-  - button "Confirmar e pagar USD 69,00"
-  - button "Pagar com Pix"
+  - button "Continuar com cartão · USD 119,00"
   - contentinfo:
-    - text: Você decide quando autorizar o pagamento.
     - button "Agora não"
