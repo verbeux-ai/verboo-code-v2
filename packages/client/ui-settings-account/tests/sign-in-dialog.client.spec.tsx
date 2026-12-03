@@ -205,9 +205,9 @@ it.each(['network', 'protocol'] as const)('keeps generic copy for %s failures', 
   expect(screen.queryByText(en.noResponse)).toBeNull()
 })
 
-it('names the blocked credential store for a storage failure', () => {
+it('names the unavailable credential store for a storage failure', () => {
   mount({ id, phase: 'failed', errorCode: 'storage' })
-  expect(screen.getByText(en.storage)).toBeTruthy()
+  expect(screen.getByText(en.storage).textContent).toContain('Could not access the secure credential store')
   expect(screen.queryByText(en.failed)).toBeNull()
 })
 

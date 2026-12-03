@@ -8,10 +8,11 @@
  * signed here, before packaging, the same way macOS signs its embedded Mach-O
  * binaries in `macos-signing.mjs`.
  */
-import { closeSync, globSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, globSync, openSync, readSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { delimiter, extname, isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** DOS header field holding the offset of the PE signature. */
 const PE_OFFSET_FIELD = 0x3c
@@ -55,34 +56,18 @@ export function readCertificateTable(file) {
 }
 
 /**
- * Whether a file is a Windows PE image, which is the only kind Authenticode can sign.
- * @param file - Absolute path of a candidate binary.
- * @returns true for a PE image.
- */
-export function isWindowsPe(file) {
-  return readCertificateTable(file) !== undefined
-}
-
-/**
- * Whether a PE image already carries an Authenticode certificate table.
- * @param file - Absolute path of a PE image.
- * @returns true when the image is signed.
- */
-export function hasAuthenticodeSignature(file) {
-  const table = readCertificateTable(file)
-  return table !== undefined && table.offset !== 0 && table.size !== 0
-}
-
-/**
  * List the Windows PE files under a directory that carry no Authenticode signature.
  * @param directory - Runtime root to scan.
  * @returns Absolute paths of unsigned PE images, sorted.
  */
 export function listUnsignedRuntimeBinaries(directory) {
-  return NATIVE_EXTENSIONS
-    .flatMap(extension => globSync(`**/*.${extension}`, { cwd: directory }))
-    .map(relative => join(directory, relative))
-    .filter(file => isWindowsPe(file) && !hasAuthenticodeSignature(file))
+  return readdirSync(directory, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && NATIVE_EXTENSIONS.includes(extname(entry.name).slice(1).toLowerCase()))
+    .map(entry => join(entry.parentPath, entry.name))
+    .filter(file => {
+      const table = readCertificateTable(file)
+      return table !== undefined && (table.offset === 0 || table.size === 0)
+    })
     .sort()
 }
 
@@ -103,13 +88,55 @@ async function readSignCommand(configPath) {
   return command
 }
 
+function locateWindowsSignTool() {
+  const programFiles = process.env['ProgramFiles(x86)'] ?? process.env.ProgramFiles
+  if (programFiles) {
+    const sdk = join(programFiles, 'Windows Kits', '10', 'bin')
+    const architectures = { x64: ['x64', 'x86'], arm64: ['arm64', 'x64', 'x86'], ia32: ['x86'] }[process.arch] ?? []
+    for (const architecture of architectures) {
+      const candidates = globSync(`10.*/${architecture}/signtool.exe`, { cwd: sdk })
+        .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }))
+      if (candidates[0]) return join(sdk, candidates[0])
+    }
+  }
+  const path = (process.env.PATH ?? '').split(delimiter)
+    .filter(isAbsolute)
+    .map(directory => join(directory, 'signtool.exe'))
+    .find(existsSync)
+  if (!path) throw new Error('Install Windows SDK SignTool or make signtool.exe available on PATH')
+  return path
+}
+
+/** Resolve one signing command for the Tauri installer, helper and embedded runtime. */
+export async function resolveWindowsSigning({
+  platform = process.platform,
+  configPath = process.env.VERBOO_WINDOWS_ARTIFACT_SIGNING_CONFIG,
+  thumbprint = process.env.VERBOO_WINDOWS_SIGNING_THUMBPRINT,
+  required = process.env.VERBOO_REQUIRE_WINDOWS_SIGNING === 'true',
+  locateSignTool = locateWindowsSignTool,
+} = {}) {
+  if (platform !== 'win32') {
+    if (configPath) throw new Error('Artifact Signing requires a Windows desktop build on Windows')
+    return undefined
+  }
+  if (configPath) return { command: await readSignCommand(configPath), tauriConfig: configPath }
+  if (thumbprint) {
+    if (!/^[a-f0-9]{40}$/i.test(thumbprint)) throw new Error('Invalid Windows code signing certificate thumbprint')
+    const signer = fileURLToPath(new URL('./windows-sign-artifact.mjs', import.meta.url))
+    const command = { cmd: process.execPath, args: [signer, locateSignTool(), '--thumbprint', thumbprint, '%1'] }
+    return { command, tauriConfig: JSON.stringify({ bundle: { windows: { signCommand: command } } }) }
+  }
+  if (required) throw new Error('Windows runtime signing is required but no signing configuration was provided')
+  return undefined
+}
+
 /**
  * Run the signing command for one file and fail the build when it does not succeed.
  * @param command - Signing command and arguments.
  * @param file - Binary to sign.
  * @returns After the command exits successfully.
  */
-function runSignCommand(command, file) {
+export function runSignCommand(command, file) {
   return new Promise((resolve, reject) => {
     const child = spawn(command.cmd, command.args.map(argument => argument === '%1' ? file : argument), {
       stdio: 'inherit',
@@ -130,21 +157,12 @@ function runSignCommand(command, file) {
  * and Linux prebuilds that ship inside the same tree) are ignored.
  *
  * @param directory - Staged runtime root.
- * @param options - Target platform, signing configuration, requirement and command runner.
+ * @param command - Optional signing command resolved for this build.
+ * @param run - Signing subprocess runner.
  * @returns The signed file paths.
  */
-export async function signWindowsRuntime(directory, {
-  platform = process.platform,
-  configPath = process.env.VERBOO_WINDOWS_ARTIFACT_SIGNING_CONFIG,
-  required = process.env.VERBOO_REQUIRE_WINDOWS_SIGNING === 'true',
-  run = runSignCommand,
-} = {}) {
-  if (platform !== 'win32') return []
-  if (configPath === undefined || configPath === '') {
-    if (required) throw new Error('Windows runtime signing is required but no signing configuration was provided')
-    return []
-  }
-  const command = await readSignCommand(configPath)
+export async function signWindowsRuntime(directory, command, run = runSignCommand) {
+  if (command === undefined) return []
   const files = listUnsignedRuntimeBinaries(directory)
   for (const file of files) await run(command, file)
   return files

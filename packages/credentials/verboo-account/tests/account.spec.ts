@@ -329,10 +329,8 @@ async function fixture(
   }
 }
 
-it('reports a blocked credential store as a storage failure before the browser handoff', async () => {
+it('reports an unavailable credential store before the browser handoff', async () => {
   const app = await fixture()
-  // Windows Smart App Control blocks the unsigned keyring addon, so the OS
-  // credential store is unavailable before any authorization URL exists.
   vi.spyOn(app.vault, 'prepare').mockRejectedValue(
     new Error('Verboo Code: secure credential store unavailable'),
   )

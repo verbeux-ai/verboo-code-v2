@@ -183,11 +183,7 @@ export class VerbooAccount extends DeepSeekAccount {
         try {
           await this.vault.prepare()
         } catch (_error) {
-          // A blocked or missing OS credential store is a local environment
-          // failure, not a protocol error. Windows Smart App Control blocks the
-          // unsigned keyring addon before the browser handoff, so the user needs
-          // a diagnostic that names the credential store instead of a generic
-          // "could not sign in".
+          // The credential store can fail before we have a browser handoff.
           throw new AccountRequestError('credential_store_unavailable')
         }
         if (current !== undefined) {

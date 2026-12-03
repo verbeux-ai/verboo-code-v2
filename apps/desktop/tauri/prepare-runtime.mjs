@@ -116,10 +116,10 @@ export async function discardRuntimeBuildInputs(application) {
 
 /**
  * Publish a checked runtime without modifying the development home or an earlier valid runtime.
- * @param options - Repository, desktop, output and pnpm paths owned by the launcher.
+ * @param options - Build paths and optional Windows signing command owned by the launcher.
  * @returns The published runtime directory.
  */
-export async function prepareRuntime({ repository, desktop, output, packageManager }) {
+export async function prepareRuntime({ repository, desktop, output, packageManager, windowsSignCommand }) {
   const runtime = join(output, 'runtime')
   const staging = join(output, 'runtime-staging')
   const previous = join(output, 'runtime-previous')
@@ -171,7 +171,7 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     // Smart App Control blocks unsigned DLLs and Node addons even inside a
     // signed process, so every PE file the runtime loads is signed before the
     // bundle is sealed. macOS signs its embedded Mach-O binaries the same way.
-    const signed = await signWindowsRuntime(staging)
+    const signed = await signWindowsRuntime(staging, windowsSignCommand)
     if (signed.length > 0) {
       console.log(`Verboo Code: signed ${signed.length} embedded Windows native binaries`)
     }

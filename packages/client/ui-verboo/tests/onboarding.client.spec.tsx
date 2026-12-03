@@ -173,5 +173,8 @@ it('shows browser recovery, local completion and retry at the appropriate sign-i
     expect(screen.getByRole('alert').textContent).toContain('authorization expired')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(props.start).toHaveBeenCalledOnce()
+    setSnapshot({ view: { ...account, attempt: { id, phase: 'failed', errorCode: 'storage' } } })
+    view.rerender(<Onboarding {...props} />)
+    expect(screen.getByRole('alert').textContent).toContain('Could not access the secure credential store')
   } finally { vi.unstubAllGlobals() }
 })

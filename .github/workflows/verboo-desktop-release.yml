@@ -263,7 +263,7 @@ jobs:
             # carry its own Authenticode signature. Non-PE files (the macOS and
             # Linux prebuilds shipped in the same tree) are skipped.
             $runtime = Join-Path $destination 'runtime'
-            $unsigned = @(Get-ChildItem -LiteralPath $runtime -Recurse -File |
+            $unsigned = @(Get-ChildItem -LiteralPath $runtime -Recurse -Force -File |
               Where-Object { $_.Extension -in '.node', '.dll', '.exe' } |
               Where-Object {
                 $stream = [IO.File]::OpenRead($_.FullName)

@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  hasAuthenticodeSignature,
-  isWindowsPe,
   listUnsignedRuntimeBinaries,
   readCertificateTable,
+  resolveWindowsSigning,
   signWindowsRuntime,
 } from '../windows-runtime-signing.mjs'
 
@@ -46,9 +45,6 @@ test('reads the certificate table of PE32 and PE32+ images', async t => {
   assert.deepEqual(readCertificateTable(plus), { offset: 0, size: 0 })
   assert.deepEqual(readCertificateTable(plain), { offset: 0, size: 0 })
   assert.deepEqual(readCertificateTable(signed), { offset: 0x400, size: 0x100 })
-  assert.equal(isWindowsPe(plus), true)
-  assert.equal(hasAuthenticodeSignature(plus), false)
-  assert.equal(hasAuthenticodeSignature(signed), true)
 })
 
 test('ignores files that are not Windows PE images', async t => {
@@ -60,9 +56,9 @@ test('ignores files that are not Windows PE images', async t => {
   await writeFile(macho, Buffer.from('cffaedfe00000000', 'hex'))
   await writeFile(elf, Buffer.from('7f454c4602010100', 'hex'))
   await writeFile(text, 'not a binary')
-  assert.equal(isWindowsPe(macho), false)
-  assert.equal(isWindowsPe(elf), false)
-  assert.equal(isWindowsPe(text), false)
+  assert.equal(readCertificateTable(macho), undefined)
+  assert.equal(readCertificateTable(elf), undefined)
+  assert.equal(readCertificateTable(text), undefined)
   assert.deepEqual(listUnsignedRuntimeBinaries(root), [])
 })
 
@@ -75,7 +71,11 @@ test('lists only unsigned Windows PE images under the runtime', async t => {
   await writeFile(join(nested, 'vcruntime140.dll'), peImage({ signed: true }))
   await writeFile(join(nested, 'pty.node'), Buffer.from('cffaedfe00000000', 'hex'))
   await writeFile(join(root, 'node.exe'), peImage({ signed: true }))
-  assert.deepEqual(listUnsignedRuntimeBinaries(root), [join(nested, 'keyring.win32-x64-msvc.node')])
+  const hidden = join(root, 'application/node_modules/.vendor')
+  await mkdir(hidden)
+  const helper = join(hidden, 'helper.DLL')
+  await writeFile(helper, peImage())
+  assert.deepEqual(listUnsignedRuntimeBinaries(root), [helper, join(nested, 'keyring.win32-x64-msvc.node')].sort())
 })
 
 test('signs every unsigned runtime binary with the configured command', async t => {
@@ -90,26 +90,43 @@ test('signs every unsigned runtime binary with the configured command', async t 
   await writeFile(config, JSON.stringify({
     bundle: { windows: { signCommand: { cmd: 'signer', args: ['--file', '%1'] } } },
   }))
+  const signing = await resolveWindowsSigning({ platform: 'win32', configPath: config })
+  assert.equal(signing.tauriConfig, config)
   const calls = []
-  const signed = await signWindowsRuntime(root, {
-    platform: 'win32',
-    configPath: config,
-    run: async (command, file) => { calls.push({ command, file }) },
-  })
+  const signed = await signWindowsRuntime(root, signing.command, async (command, file) => { calls.push({ command, file }) })
   assert.deepEqual(signed, [unsigned])
   assert.deepEqual(calls, [{ command: { cmd: 'signer', args: ['--file', '%1'] }, file: unsigned }])
 })
 
-test('does nothing outside Windows and refuses a required signing run without configuration', async t => {
+test('uses the local certificate for Tauri and embedded native binaries', async t => {
   const root = await mkdtemp(join(tmpdir(), 'verboo-pe-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  await writeFile(join(root, 'keyring.node'), peImage())
-  assert.deepEqual(await signWindowsRuntime(root, { platform: 'darwin', configPath: '/missing.json' }), [])
-  assert.deepEqual(await signWindowsRuntime(root, { platform: 'linux', configPath: '/missing.json' }), [])
-  assert.deepEqual(await signWindowsRuntime(root, { platform: 'win32', configPath: undefined }), [])
+  const file = join(root, 'keyring.node')
+  await writeFile(file, peImage())
+  const thumbprint = 'a'.repeat(40)
+  const tool = join(root, 'Windows SDK', 'signtool.exe')
+  const signing = await resolveWindowsSigning({ platform: 'win32', configPath: '', thumbprint, locateSignTool: () => tool })
+  assert.deepEqual(JSON.parse(signing.tauriConfig).bundle.windows.signCommand, signing.command)
+  assert.deepEqual(signing.command.args.slice(1), [tool, '--thumbprint', thumbprint, '%1'])
+  const signed = await signWindowsRuntime(root, signing.command, async (command, candidate) => {
+    assert.deepEqual(command, signing.command)
+    assert.equal(candidate, file)
+  })
+  assert.deepEqual(signed, [file])
+})
+
+test('leaves unsigned builds available and requires signing configuration where requested', async () => {
+  const unsigned = { configPath: '', thumbprint: '', required: false }
+  assert.equal(await resolveWindowsSigning({ ...unsigned, platform: 'darwin' }), undefined)
+  assert.equal(await resolveWindowsSigning({ ...unsigned, platform: 'win32' }), undefined)
+  assert.deepEqual(await signWindowsRuntime('/unused', undefined), [])
   await assert.rejects(
-    signWindowsRuntime(root, { platform: 'win32', configPath: undefined, required: true }),
+    resolveWindowsSigning({ ...unsigned, platform: 'win32', required: true }),
     /signing is required/,
+  )
+  await assert.rejects(
+    resolveWindowsSigning({ ...unsigned, platform: 'win32', thumbprint: 'invalid' }),
+    /invalid.*thumbprint/i,
   )
 })
 
@@ -120,7 +137,7 @@ test('rejects a signing configuration without a file placeholder', async t => {
   const config = join(root, 'tauri.json')
   await writeFile(config, JSON.stringify({ bundle: { windows: { signCommand: { cmd: 'signer', args: ['--file'] } } } }))
   await assert.rejects(
-    signWindowsRuntime(root, { platform: 'win32', configPath: config, run: async () => {} }),
+    resolveWindowsSigning({ platform: 'win32', configPath: config }),
     /file placeholder/,
   )
 })
@@ -129,13 +146,9 @@ test('fails the build when the signing command exits nonzero', async t => {
   const root = await mkdtemp(join(tmpdir(), 'verboo-pe-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   await writeFile(join(root, 'keyring.node'), peImage())
-  const config = join(root, 'tauri.json')
-  await writeFile(config, JSON.stringify({ bundle: { windows: { signCommand: { cmd: 'signer', args: ['%1'] } } } }))
   await assert.rejects(
-    signWindowsRuntime(root, {
-      platform: 'win32',
-      configPath: config,
-      run: async () => { throw new Error('Authenticode signing failed for keyring.node') },
+    signWindowsRuntime(root, { cmd: 'signer', args: ['%1'] }, async () => {
+      throw new Error('Authenticode signing failed for keyring.node')
     }),
     /Authenticode signing failed/,
   )

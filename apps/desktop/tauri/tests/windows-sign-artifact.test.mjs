@@ -82,3 +82,24 @@ test('rejects the bundle if verification of the actual output fails', async t =>
     return { ok: file !== input.file }
   }), /Bundled Authenticode signature or timestamp verification failed/)
 })
+
+test('signs a runtime addon with the local certificate and timestamp service', async t => {
+  const { root, signTool } = await fixture(t)
+  const file = join(root, 'keyring.node')
+  await writeFile(file, 'original')
+  const thumbprint = 'a'.repeat(40)
+  const calls = []
+  await signWindowsArtifact({ file, signTool, thumbprint }, (executable, args) => {
+    assert.equal(executable, signTool)
+    calls.push(args.slice(0, -1))
+    if (args[0] === 'timestamp') writeFileSync(args.at(-1), 'signed and timestamped')
+    return { ok: true }
+  })
+  assert.deepEqual(calls, [
+    ['sign', '/fd', 'SHA256', '/sha1', thumbprint],
+    ['timestamp', '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256'],
+    ['verify', '/pa', '/all', '/tw'],
+    ['verify', '/pa', '/all', '/tw'],
+  ])
+  assert.equal(readFileSync(file, 'utf8'), 'signed and timestamped')
+})
