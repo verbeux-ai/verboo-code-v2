@@ -2,15 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
-import type { AccountSessionId, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { BillingSubscriptionId, ConnectionId, PlanChangeId, PlanId } from '../src/types.ts'
+import type { AccountSessionId, AccountUserId, AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { BillingQuoteId, BillingSubscriptionId, ConnectionId, PlanChangeId, PlanId, PurchaseAttemptId, TrialAttemptId, TrialId } from '../src/types.ts'
 import { VerbooProduct } from '../src/index.ts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
 
 vi.mock('ws', () => ({ default: function mockSocket(url: string, options: unknown) {
   return Reflect.construct(globalThis.WebSocket, [url, options]) as object
@@ -130,6 +131,20 @@ const plan = {
 
 describe('account settings', () => {
   const user = { id: 'user-a', name: 'Ana', email: 'ana@example.test', hasPassword: true, publicProfile: false }
+  it('reads the profile projection through the authenticated route', async () => {
+    const f = fixture(Response.json({ data: { ...user, otherInternalField: 'fixture-data' } }))
+    expect(await f.product.getProfileSettings()).toEqual({ ok: true, data: user })
+    expect(f.fetch.mock.lastCall?.[0]).toBe('https://code.verboo.ai/api/me')
+  })
+  it('keeps profile mutations and plan reads unavailable until an account is present', async () => {
+    const f = fixture()
+    f.account.getPlatformSession.mockResolvedValue(null)
+    await expect(f.product.updateProfileSettings({ owner: user.id, publicProfile: true })).resolves.toEqual({ ok: false, code: 'signed_out' })
+    await expect(f.product.updateAccountPassword({ owner: user.id, newPassword: 'fixture-password' })).resolves.toEqual({ ok: false, code: 'failed' })
+    await expect(f.product.signOutAll(user.id)).resolves.toEqual({ ok: false, code: 'signed_out' })
+    await expect(f.product.getPlans()).resolves.toEqual({ ok: false, code: 'signed_out' })
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
   it('checks the account before updating the profile', async () => {
     const f = fixture(Response.json({ data: user }), Response.json({ data: { ...user, name: 'Ana Maria' } }))
     expect(await f.product.updateProfileSettings({ owner: user.id, name: 'Ana Maria' })).toMatchObject({ ok: true, data: { name: 'Ana Maria' } })
@@ -177,7 +192,91 @@ describe('account settings', () => {
   })
 })
 
+it('exposes plugin operations only while the Host owns the installation resources', async () => {
+  const f = fixture()
+  const path = await mkdtemp(join(tmpdir(), 'verboo-product-plugin-'))
+  roots.push(path)
+  const source = { kind: 'folder', path: join(path, 'source') } as const
+  const skill = join(source.path, 'skills', 'sample')
+  await mkdir(skill, { recursive: true })
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: sample\ndescription: Example skill\n---\nFixture content\n')
+  const unavailable = { ok: false, code: 'storage-error' }
+  const resources = { kind: 'profile' } as const
+  expect(f.product.pluginCatalog().length).toBeGreaterThan(0)
+  expect(f.product.pluginCatalog()).not.toBe(f.product.pluginCatalog())
+  await expect(f.product.listPlugins()).resolves.toEqual(unavailable)
+  await expect(f.product.inspectPlugin(source, f.signal)).resolves.toEqual(unavailable)
+  await expect(f.product.installPlugin('unreviewed', resources)).resolves.toEqual(unavailable)
+  await expect(f.product.removePlugin('unavailable')).resolves.toEqual(unavailable)
+  f.ctx.provide('profileContext', { dir: join(path, 'profile') })
+  f.ctx.provide('workspaceRegistry', { get: () => undefined })
+  const registry = f.ctx.plugin(SkillRegistry)
+  await registry
+  await expect(f.product.listPlugins()).resolves.toEqual({ ok: true, value: [] })
+  const inspected = await f.product.inspectPlugin(source, f.signal)
+  if (!inspected.ok) throw new Error(inspected.code)
+  expect(inspected.value.skills).toMatchObject([{ name: 'sample' }])
+  const installed = await f.product.installPlugin(inspected.value.token, resources)
+  if (!installed.ok) throw new Error(installed.code)
+  await expect(f.product.listPlugins()).resolves.toMatchObject({ ok: true, value: [{ id: installed.value.id, scope: resources }] })
+  await expect(f.product.removePlugin(installed.value.id)).resolves.toEqual({ ok: true, value: true })
+  await registry.dispose()
+  await expect(f.product.listPlugins()).resolves.toEqual(unavailable)
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
 describe('live account generation speed', () => {
+  it('never opens a speed socket for an absent, cancelled or replaced ticket owner', async () => {
+    const f = fixture(Response.json({ data: { ticket: 'fixture-ticket' } }))
+    const socket = vi.fn()
+    vi.stubGlobal('WebSocket', socket)
+    f.account.getPlatformSession.mockResolvedValue(null)
+    await expect(f.product.watchUsageSpeed(f.signal)[Symbol.asyncIterator]().next()).resolves.toMatchObject({ done: true })
+    f.account.getPlatformSession.mockResolvedValue(session('replacement'))
+    await expect(f.product.watchUsageSpeed(AbortSignal.abort())[Symbol.asyncIterator]().next()).resolves.toMatchObject({ done: true })
+    for (let remaining = 4; remaining > 0; remaining--) f.account.getPlatformSession.mockResolvedValueOnce(session('original'))
+    await expect(f.product.watchUsageSpeed(f.signal)[Symbol.asyncIterator]().next()).resolves.toMatchObject({ done: true })
+    expect(f.fetch).toHaveBeenCalledTimes(1)
+    expect(socket).not.toHaveBeenCalled()
+  })
+
+  it('drops oversized, stale and late frames from a locally configured speed stream', async () => {
+    let socket: FakeSocket | undefined
+    const register = (opened: FakeSocket) => { socket = opened }
+    class FakeSocket extends EventTarget {
+      sends: string[] = []
+      constructor(readonly url: string) { super(); register(this) }
+      send(value: string) { this.sends.push(value) }
+      close() { this.dispatchEvent(new Event('close')) }
+    }
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const origin = 'http://127.0.0.1:14131'
+    const f = configured({ apiOrigin: origin, routerBaseURL: origin + '/router/v1', allowLoopbackHttp: true },
+      Response.json({ data: { ticket: 'fixture-ticket' } }))
+    const iterator = f.product.watchUsageSpeed(f.signal)[Symbol.asyncIterator]()
+    const pending = iterator.next()
+    await vi.waitFor(() => { expect(socket?.url).toBe('ws://127.0.0.1:14131/ws/me/usage') })
+    const send = (data: string | Uint8Array) => socket?.dispatchEvent(new MessageEvent('message', { data }))
+    socket?.dispatchEvent(new Event('open'))
+    send(new Uint8Array(1))
+    send('x'.repeat(262_145))
+    send('{}')
+    const packet = { type: 'snapshot', generatedAt: '2026-11-26T12:00:00Z', points: [], generationTokensPerSecond: 92,
+      generationRateQuality: 'measured' }
+    send(JSON.stringify(packet))
+    await expect(pending).resolves.toMatchObject({ done: false, value: { measurement: { value: 92 } } })
+    const next = iterator.next()
+    send(JSON.stringify({ ...packet, generationTokensPerSecond: 8 }))
+    send(JSON.stringify({ ...packet, generatedAt: '2026-11-26T12:00:01Z', generationTokensPerSecond: 99 }))
+    await expect(next).resolves.toMatchObject({ done: false, value: { measurement: { value: 99 } } })
+    const disconnected = iterator.next()
+    socket?.dispatchEvent(new Event('close'))
+    socket?.dispatchEvent(new Event('open'))
+    send(JSON.stringify({ ...packet, generatedAt: '2026-11-26T12:00:02Z' }))
+    await expect(disconnected).resolves.toMatchObject({ done: true })
+    expect(socket?.sends).toHaveLength(1)
+  })
+
   it('subscribes with a private ticket and streams safe measurements', async () => {
     let socket: FakeSocket | undefined
     const register = (value: FakeSocket) => { socket = value }
@@ -584,6 +683,31 @@ it('keeps commercial reads available when the operational fallback logger fails'
 })
 
 describe('usage analytics', () => {
+  it('combines the explicit concurrency limit with only the applicable subscription tier', async () => {
+    const row = { id: '00000000-0000-4000-8000-000000000005', groupId: plan.id, status: 'active', cancelAtPeriodEnd: false,
+      group: { name: 'Named plan', usageLimitsEnabled: true, concurrentRequests: 3, apiRateLimitRpm: 25 },
+      concurrencyTier: { concurrentRequests: 2 }, management: { changePlan: true, updateCard: true, removeConcurrencyTier: true },
+      activePlanChangeId: '00000000-0000-4000-8000-000000000004',
+      cancellation: { collectionStatus: 'stopped', localStatus: 'complete', accessUntil: null },
+    }
+    const f = fixture(Response.json({ data: [row, { ...row, concurrencyRequestsOverride: 8 }, { ...row, concurrencyTier: null },
+      { ...row, group: { name: 'Unlimited', usageLimitsEnabled: true } },
+      { ...row, group: { name: 'Zero explicit', usageLimitsEnabled: true, concurrentRequests: 0 } },
+    ] }), Response.json({ data: [{ ...plan, apiAccessEnabled: false, structuredOutputEnabled: true, enableRanking: false,
+      seatPurchasesEnabled: true }, { ...plan, priceCents: null, currency: null }, { ...plan, offers: [null] }] }))
+    const result = await f.product.getPlans()
+    if (!result.ok) throw new Error(result.code)
+    expect(result.data.subscriptions.map(item => item.limitedUsage)).toEqual([
+      { concurrentRequests: 5, apiRateLimitRpm: 25 }, { concurrentRequests: 8, apiRateLimitRpm: 25 },
+      { concurrentRequests: 3, apiRateLimitRpm: 25 }, {}, { concurrentRequests: 0 },
+    ])
+    expect(result.data.subscriptions[0]).toMatchObject({ canRemoveTier: true, activeChangeId: row.activePlanChangeId,
+      permissions: { cardUpdate: true }, cancellation: row.cancellation })
+    expect(result.data.catalog).toMatchObject([
+      { apiAccessEnabled: false, structuredOutputEnabled: true, enableRanking: false, seatPurchasesEnabled: true },
+      { unavailable: true, priceCents: null, currency: null }, { unavailable: true, priceCents: null, currency: null },
+    ])
+  })
   it('keeps prepaid API models out of the subscription catalog', async () => {
     const prepaid = { ...plan, id: '00000000-0000-4000-8000-000000000002', name: 'API model', priceCents: 0, billingMode: 'prepaid_tokens' }
     const unpriced = { ...plan, id: '00000000-0000-4000-8000-000000000003', name: 'Custom plan', priceCents: 0, billingMode: 'subscription' }
@@ -667,13 +791,589 @@ describe('subscription billing', () => {
     currentPeriodEnd: accessEnd, cancelAtPeriodEnd: false,
     management: { changePlan: true, cancelSubscription: true },
   }
-  const quoteResponse = () => Response.json({ data: {
+  const quoteResponse = (fields: Record<string, unknown> = {}) => Response.json({ data: {
     policyVersion: 2, operationId: change, previewToken: 'signed-private-agent-preview', billingInterval: 'month',
     currency: 'USD', amountDueNowCents: 1200, creditNowCents: 0, nextRenewalAmountCents: 6900,
     nextRenewalAt: accessEnd, effectiveAt: accessEnd,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    undoesCancellation: false, removesConcurrencyTier: false, pixAuthorizationRequired: false,
+    undoesCancellation: false, removesConcurrencyTier: false, pixAuthorizationRequired: false, ...fields,
   } })
+  const purchase = '00000000-0000-4000-8000-000000000036' as PurchaseAttemptId
+  const paymentPage = 'https://checkout.stripe.com/fixture'
+  const target = plan.id as PlanId
+  const cardQuote = (fields: Record<string, unknown> = {}) => Response.json({ data: {
+    available: true, groupId: plan.id, billingInterval: 'month', purchaseType: 'individual', offer: 'subscription',
+    quantity: 1, quoteId: 'fixture-private-authorization', initialAmountMinor: 1000, renewalAmountMinor: 1200,
+    currency: 'USD', expiresAt: new Date(Date.now() + 30_000).toISOString(), paymentMethods: ['card'], ...fields,
+  } })
+  const step = (data: Record<string, unknown> = {}) => Response.json({ data: { mode: 'stripe', attemptId: purchase, url: paymentPage, ...data } })
+  const attempt = (fields: Record<string, unknown> = {}) => Response.json({ data: { id: purchase, groupId: plan.id, billingInterval: 'month',
+    kind: 'subscription', status: 'requires_action', provider: 'stripe', ...fields } })
+
+  async function setup(...responses: Response[]) {
+    const f = fixture(...responses)
+    f.account.getPlatformSession.mockResolvedValue(ownerSession)
+    await mountBillingStorage(f.ctx)
+    const reviewed = async () => {
+      const result = await f.product.quotePurchase(target, 'month')
+      if (!result.ok) throw new Error(result.code)
+      return result.data.id
+    }
+    return { ...f, reviewed }
+  }
+
+  it('projects only matching purchase options and the official terms URL', async () => {
+    const attemptId = '00000000-0000-4000-8000-000000000037'
+    const options = { version: 1, groupId: plan.id, billingInterval: 'month', additionalAllowed: false,
+      recommendation: 'checkout', subscriptions: [{ subscriptionId: subscription, action: 'resume', attemptId },
+        { subscriptionId: subscription, action: 'manage' }] }
+    const f = fixture(Response.json({ data: options }),
+      Response.json({ data: { ...options, additionalAllowed: true } }),
+      Response.json({ data: { ...options, recommendation: 'manage' } }),
+      Response.json({ data: { ...options, groupId: subscription } }),
+      Response.json({ data: { ...options, billingInterval: 'year' } }), new Response('{}', { status: 428 }))
+    const planId = plan.id as PlanId
+    const open = () => f.product.billingOptions(planId, 'month')
+    await expect(open()).resolves.toEqual({ ok: true, data: { action: 'support', subscriptions: options.subscriptions } })
+    await expect(open()).resolves.toMatchObject({ ok: true, data: { action: 'checkout' } })
+    await expect(open()).resolves.toMatchObject({ ok: true, data: { action: 'manage' } })
+    await expect(open()).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(open()).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(open()).resolves.toEqual({ ok: false, code: 'terms_required' })
+    await expect(f.product.billingTermsURL()).resolves.toEqual({ ok: false, code: 'signed_out' })
+    f.account.getPlatformSession.mockResolvedValue(ownerSession)
+    await expect(f.product.billingTermsURL()).resolves.toEqual({ ok: true, data: 'https://code.verboo.ai/pt/terms/accept' })
+    expect(f.fetch).toHaveBeenCalledTimes(6)
+  })
+
+  it.each(['exhausted', 'aborted', 'replaced', 'unavailable'] as const)('resolves the billing owner watch when %s', async (mode) => {
+    const f = fixture()
+    const controller = new AbortController()
+    f.account.getPlatformSession.mockResolvedValue(ownerSession)
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    const view: AccountView = { status: 'credential-stored', attempt: null, links: { usageUrl: '/usage', topUpUrl: '/top-up' } }
+    f.account.watch.mockImplementation(async function* () {
+      yield view
+      if (mode === 'aborted') controller.abort()
+      if (mode === 'replaced') f.account.getPlatformSession.mockResolvedValue({ ...ownerSession, sessionId: 'replacement' as AccountSessionId })
+      if (mode === 'unavailable') f.account.getPlatformSession.mockRejectedValue(new Error('Account provider unavailable'))
+      if (mode !== 'exhausted') yield view
+    })
+    expect(await bound.data.watchOwner(controller.signal)).toBe(mode === 'replaced' || mode === 'unavailable')
+    expect(f.account.watch).toHaveBeenCalledExactlyOnceWith(controller.signal, true)
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
+
+  it('rejects stale, foreign or non-card authorizations before the checkout write', async () => {
+    const f = await setup(cardQuote({ available: false }), cardQuote({ paymentMethods: ['pix'] }), cardQuote({ groupId: subscription }),
+      cardQuote({ billingInterval: 'year' }), cardQuote({ expiresAt: '2000-01-01T00:00:00Z' }), cardQuote())
+    const unreviewed = subscription as string as BillingQuoteId
+    await expect(f.product.confirmPurchase(unreviewed)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    const quote = () => f.product.quotePurchase(target, 'month')
+    await expect(quote()).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(quote()).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(quote()).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(quote()).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.confirmPurchase(await f.reviewed())).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    const correct = await f.reviewed()
+    await expect(f.product.confirmPurchase(unreviewed)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    f.account.getPlatformSession.mockResolvedValue({ ...ownerSession, sessionId: 'renewed-session' as AccountSessionId })
+    await expect(f.product.confirmPurchase(correct)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    expect(f.fetch).toHaveBeenCalledTimes(6)
+    expect(f.fetch.mock.calls.every(([url]) => url === 'https://code.verboo.ai/api/me/checkout/quotes')).toBe(true)
+  })
+
+  it('fences duplicate confirmations and removes the durable operation only after verified reactivation', async () => {
+    const f = await setup(cardQuote(), Response.json({ data: { mode: 'reactivated' } }))
+    const quote = await f.reviewed()
+    const [first, duplicate, current, dismissed] = await Promise.all([
+      f.product.confirmPurchase(quote), f.product.confirmPurchase(quote),
+      f.product.currentPurchase(f.signal), f.product.dismissPurchase(purchase),
+    ])
+    expect(first).toMatchObject({ ok: true, data: { status: 'reactivated', url: null } })
+    expect(duplicate).toMatchObject({ ok: false })
+    expect(current).toEqual({ ok: true, data: null })
+    expect(dismissed).toEqual({ ok: true, data: false })
+    expect(await f.product.currentPurchase(f.signal)).toEqual({ ok: true, data: null })
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for persisted payment after a provider returns directly to the product', async () => {
+    const f = await setup(cardQuote(), step({ url: 'https://code.verboo.ai/checkout/return?attempt=' + purchase }),
+      cardQuote(), attempt({ status: 'pending' }), attempt({ status: 'succeeded' }), attempt({ status: 'succeeded' }))
+    await expect(f.product.confirmPurchase(await f.reviewed())).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'pending', url: null } })
+    await expect(f.product.confirmPurchase(await f.reviewed())).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.dismissPurchase('00000000-0000-4000-8000-000000000042' as PurchaseAttemptId)).resolves.toEqual({ ok: true, data: false })
+    await expect(f.product.dismissPurchase(purchase)).resolves.toEqual({ ok: true, data: false })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'succeeded' } })
+    await expect(f.product.dismissPurchase(purchase)).resolves.toEqual({ ok: true, data: true })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: true, data: null })
+    expect(f.fetch.mock.calls.filter(([url]) => url === 'https://code.verboo.ai/api/me/groups/' + plan.id + '/checkout')).toHaveLength(1)
+  })
+
+  it('recovers a hosted checkout from its confirmed server identity and rejects unrelated replies', async () => {
+    const other = '00000000-0000-4000-8000-000000000042' as PurchaseAttemptId
+    const f = await setup(Response.json({ data: { mode: 'reactivated' } }), step({ attemptId: other }), step(), attempt({ id: other }),
+      step(), attempt(), step(), new Response('{}', { status: 404 }), new Response('{}', { status: 404 }), attempt({ id: other }), attempt(),
+      attempt({ status: 'failed', errorCode: 'checkout_abandoned' }), attempt({ status: 'failed', errorCode: 'checkout_abandoned' }))
+    for (let index = 0; index < 3; index++) {
+      await expect(f.product.resumePurchase(purchase)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    }
+    await expect(f.product.resumePurchase(purchase)).resolves.toEqual({ ok: true, data: paymentPage })
+    await expect(f.product.resumePurchase(purchase)).resolves.toEqual({ ok: true, data: paymentPage })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'unconfirmed' } })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.abandonPurchase(purchase)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'abandoned' } })
+    await expect(f.product.dismissPurchase(purchase)).resolves.toEqual({ ok: true, data: true })
+    const resume = f.fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/resume'))
+    expect(resume).toHaveLength(5)
+    expect(resume.every(([, init]) => new Headers(init?.headers).get('x-request-id') === purchase)).toBe(true)
+  })
+
+  it('never abandons or retries an unrelated purchase and validates its abandonment receipt', async () => {
+    const other = '00000000-0000-4000-8000-000000000042' as PurchaseAttemptId
+    const f = await setup(cardQuote(), step(), attempt({ status: 'pending' }), attempt({ status: 'pending' }),
+      attempt(), attempt({ groupId: subscription }), attempt(), attempt({ id: other }), attempt(), attempt({ billingInterval: 'year' }),
+      attempt({ status: 'succeeded' }))
+    await expect(f.product.confirmPurchase(await f.reviewed())).resolves.toMatchObject({ ok: true, data: { status: 'requires_action', id: purchase } })
+    await expect(f.product.retryPurchase(other)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.retryPurchase(purchase)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'pending' } })
+    for (let index = 0; index < 4; index++) {
+      await expect(f.product.abandonPurchase(purchase)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    }
+    const requests = f.fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/abandon'))
+    expect(requests).toHaveLength(3)
+    const initial = new Headers(f.fetch.mock.calls[1]?.[1]?.headers)
+    expect(requests.every(([, init]) => new Headers(init?.headers).get('x-verboo-operation-id') === initial.get('x-verboo-operation-id'))).toBe(true)
+  })
+
+  it('resumes the exact trial payment through its legacy invoice or a validated provider URL', async () => {
+    const id = purchase as string as TrialAttemptId
+    const trial = subscription as string as TrialId
+    const pending = () => Response.json({ data: { status: 'pending' } })
+    const conflict = () => new Response('{}', { status: 409 })
+    const invoice = 'https://invoice.stripe.com/fixture'
+    const f = fixture(pending(), Response.json({ data: { status: 'succeeded' } }), pending(), step(), pending(), step({ attemptId: subscription }),
+      pending(), Response.json({ data: { mode: 'other' } }), pending(), conflict(), pending(), conflict(),
+      pending(), conflict(), Response.json({ data: { state: 'requires_action', attemptId: subscription } }),
+      pending(), conflict(), Response.json({ data: { state: 'completed', attemptId: purchase } }),
+      pending(), conflict(), Response.json({ data: { state: 'requires_action', attemptId: purchase, hostedInvoiceUrl: invoice } }),
+      pending(), conflict(), Response.json({ data: { state: 'pix_pending', attemptId: purchase } }))
+    await expect(f.product.trialPaymentStatus(id)).resolves.toEqual({ ok: true, data: { status: 'pending' } })
+    await expect(f.product.resumeTrialPayment(id)).resolves.toEqual({ ok: true, data: { status: 'completed', attemptId: id, url: null } })
+    await expect(f.product.resumeTrialPayment(id)).resolves.toEqual({ ok: true, data: { status: 'requires_action', attemptId: id, url: paymentPage } })
+    await expect(f.product.resumeTrialPayment(id)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.resumeTrialPayment(id, trial)).resolves.toEqual({ ok: false, code: 'contract_error' })
+    await expect(f.product.resumeTrialPayment(id)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.resumeTrialPayment(id, 'tokens:retired' as TrialId)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.resumeTrialPayment(id, trial)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.resumeTrialPayment(id, trial)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.resumeTrialPayment(id, trial)).resolves.toMatchObject({ ok: true, data: { attemptId: id, url: invoice } })
+    await expect(f.product.resumeTrialPayment(id, trial)).resolves.toMatchObject({ ok: true, data: { attemptId: id,
+      url: 'https://code.verboo.ai/pt/settings/billing?subscription=' + subscription + '&action=convert' } })
+    expect(f.fetch.mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true)
+  })
+
+  it('keeps the token activation tied to the reviewed USD offer and original request identity', async () => {
+    const id = purchase as string as TrialAttemptId
+    const trial = ('tokens:' + plan.id) as TrialId
+    const usd = { ...plan, currency: 'USD' }
+    const productPlans = [Response.json({ data: [] }), Response.json({ data: [usd] })]
+    const expiresAt = new Date(Date.now() + 30_000).toISOString()
+    const offered = () => [Response.json({ data: { asOf: new Date().toISOString(), paidGroupIds: [], trials: [{ id: trial,
+      groupId: target, source: 'free_tokens', state: 'ended', tokensRemaining: 0, hasSavedCard: true,
+    }] } }), Response.json({ data: { token: 'fixture-token-activation', attemptId: id, groupId: target, amountCents: 1000,
+      renewalAmountCents: 1200, currency: 'usd', billingInterval: 'month', expiresAt, card: { brand: 'visa', last4: '4242' },
+    } }), Response.json({ data: { available: false, currency: 'USD', initialAmountMinor: 0, renewalAmountMinor: 0,
+      paymentMethods: [], billingInterval: 'month',
+    } })]
+    const invalid = fixture(Response.json({ data: [] }), Response.json({ data: [plan] }),
+      Response.json({ data: [] }), Response.json({ data: {} }))
+    await expect(invalid.product.trialOffer(trial, target, 'pix')).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(invalid.product.trialOffer(trial, target)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    const f = fixture(...productPlans, ...offered(), Response.json({ data: { state: 'converted', attemptId: id } }))
+    const review = await f.product.trialOffer(trial, target)
+    if (!review.ok) throw new Error(review.code)
+    expect(review.data).toMatchObject({ attemptId: id, paymentMethod: 'card', currency: 'USD' })
+    expect(JSON.stringify(review.data)).not.toContain('fixture-token-activation')
+    f.account.getPlatformSession.mockResolvedValue(null)
+    await expect(f.product.confirmTrialOffer(review.data.id, 'card', id)).resolves.toEqual({ ok: false, code: 'signed_out' })
+    f.account.getPlatformSession.mockResolvedValue(session('account-a'))
+    await expect(f.product.confirmTrialOffer(review.data.id, 'card', id))
+      .resolves.toEqual({ ok: true, data: { attemptId: id, status: 'completed', url: null } })
+    const [path, init] = f.fetch.mock.lastCall ?? []
+    expect(path).toBe('https://code.verboo.ai/api/me/free-tokens/activate')
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).get('x-request-id')).toBe(id)
+  })
+
+  it('uses only a reviewed plan change and forwards the original journey into recovery', async () => {
+    const tier = '00000000-0000-4000-8000-000000000038'
+    const progress = (status: string) => Response.json({ data: { operationId: change, status, effectiveAt: accessEnd } })
+    const f = await setup(quoteResponse({ billingInterval: 'year' }), quoteResponse({ pixAuthorizationRequired: true }),
+      quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }), quoteResponse({ pixAuthorizationRequired: true, pixMandateAmountCents: 350,
+        concurrencyTierId: tier }), progress('scheduled'), new Response('{}', { status: 404 }), progress('scheduled'), progress('scheduled'),
+      quoteResponse(), progress('scheduled'))
+    const preview = () => f.product.quotePlanChange(subscription, target, 'month', false)
+    const wrong = '00000000-0000-4000-8000-000000000039' as BillingQuoteId
+    await expect(f.product.confirmPlanChange(wrong)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(preview()).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(preview()).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    const expired = await preview()
+    if (!expired.ok) throw new Error(expired.code)
+    await expect(f.product.confirmPlanChange(expired.data.id)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    const current = await preview()
+    if (!current.ok) throw new Error(current.code)
+    expect(current.data).toMatchObject({ pixMandateAmountCents: 350 })
+    expect(JSON.stringify(current.data)).not.toContain('signed-private-agent-preview')
+    await expect(f.product.confirmPlanChange(wrong)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(f.product.confirmPlanChange(current.data.id)).resolves.toMatchObject({ ok: true, data: { id: change, status: 'scheduled' } })
+    await expect(f.product.currentBillingChange(subscription, f.signal))
+      .resolves.toMatchObject({ ok: true, data: { id: change, status: 'unconfirmed' } })
+    await expect(f.product.currentBillingChange(subscription, f.signal))
+      .resolves.toMatchObject({ ok: true, data: { id: change, status: 'scheduled' } })
+    await expect(f.product.billingChangeStatus(change, f.signal)).resolves.toMatchObject({ ok: true, data: { id: change, status: 'scheduled' } })
+    const later = await preview()
+    if (!later.ok) throw new Error(later.code)
+    await expect(f.product.confirmPlanChange(later.data.id)).resolves.toMatchObject({ ok: true, data: { id: change, status: 'scheduled' } })
+    const writes = f.fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/change-plan'))
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.[1]?.body).toBe(JSON.stringify({ targetGroupId: target, targetBillingInterval: 'month',
+      previewToken: 'signed-private-agent-preview', removeConcurrencyTier: false, targetConcurrencyTierId: tier }))
+    const checks = f.fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/plan-changes/' + change))
+    for (const [, init] of checks) {
+      const expected = new Headers(writes[0]?.[1]?.headers)
+      const actual = new Headers(init?.headers)
+      for (const header of ['x-verboo-journey-id', 'x-verboo-operation-id', 'x-request-id']) expect(actual.get(header)).toBe(expected.get(header))
+    }
+  })
+
+  it('releases a rejected plan change only after explicit no-write evidence', async () => {
+    const tier = '00000000-0000-4000-8000-000000000038'
+    const f = await setup(quoteResponse({ concurrencyTierId: tier, removesConcurrencyTier: true }),
+      new Response('{}', { status: 428 }), quoteResponse(),
+      new Response('{}', { status: 409, headers: { 'x-verboo-quote-rejected': 'true' } }),
+      quoteResponse(), Response.json({ data: { operationId: change, status: 'completed' } }),
+      new Response('{}', { status: 403 }))
+    const preview = async (remove = false) => {
+      const result = await f.product.quotePlanChange(subscription, target, 'month', remove)
+      if (!result.ok) throw new Error(result.code)
+      return result.data.id
+    }
+    await expect(f.product.confirmPlanChange(await preview(true))).resolves.toEqual({ ok: false, code: 'terms_required' })
+    expect(f.fetch.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ targetGroupId: target, targetBillingInterval: 'month',
+      previewToken: 'signed-private-agent-preview', removeConcurrencyTier: true }))
+    await expect(f.product.currentBillingChange(subscription, f.signal)).resolves.toEqual({ ok: true, data: null })
+    await expect(f.product.confirmPlanChange(await preview())).resolves.toEqual({ ok: false, code: 'quote_changed' })
+    await expect(f.product.currentBillingChange(subscription, f.signal)).resolves.toEqual({ ok: true, data: null })
+    await expect(f.product.confirmPlanChange(await preview())).resolves.toMatchObject({ ok: true, data: { status: 'completed' } })
+    await expect(f.product.currentBillingChange(subscription, f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+  })
+
+  it('allows an agent to read only the selected or persisted subscription operation', async () => {
+    const other = '00000000-0000-4000-8000-000000000039' as PlanChangeId
+    const f = await setup(Response.json({ data: { operationId: change, status: 'scheduled' } }), new Response('{}', { status: 404 }))
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    const selected = { id: subscription, planId: target, name: 'Pro', status: 'active', renewsAt: accessEnd, cancelAtEnd: false,
+      canUpgrade: true, billing: null }
+    await expect(bound.data.changeStatus(selected, undefined, f.signal)).resolves.toEqual({ ok: true, data: null })
+    await expect(bound.data.changeStatus({ ...selected, activeChangeId: change }, other, f.signal)).resolves.toEqual({ ok: false, code: 'not_found' })
+    await expect(bound.data.changeStatus({ ...selected, activeChangeId: change }, undefined, f.signal))
+      .resolves.toMatchObject({ ok: true, data: { id: change, status: 'scheduled' } })
+    await expect(bound.data.cancellationStatus(subscription, f.signal)).resolves.toEqual({ ok: true, data: null })
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  const lifecycleId = '00000000-0000-4000-8000-000000000041'
+  const cancellationReceipt = (fields: Record<string, unknown> = {}) => ({
+    collectionStatus: 'stopping', localStatus: 'pending', accessUntil: accessEnd, operationId: lifecycleId, ...fields,
+  })
+  const lifecycleRow = (fields: Record<string, unknown> = {}) => Response.json({ data: [{ ...ownedSubscription, ...fields }] })
+
+  it('retains unconfirmed cancellation state until the same persisted operation is complete', async () => {
+    const done = cancellationReceipt({ collectionStatus: 'stopped', localStatus: 'complete' })
+    const f = await setup(lifecycleRow(), new Response(null, { status: 204 }), new Response('{}', { status: 404 }),
+      Response.json({ data: cancellationReceipt() }), new Response('{}', { status: 404 }),
+      Response.json({ data: cancellationReceipt() }), Response.json({ data: done }), new Response('{}', { status: 403 }),
+      Response.json({ data: cancellationReceipt({ collectionStatus: 'reconciliation_required' }) }))
+    await expect(f.product.currentSubscriptionLifecycle(subscription, false, f.signal)).resolves.toEqual({ ok: true, data: null })
+    await expect(f.product.updateSubscription(subscription, 'cancel', 'en-US'))
+      .resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'unconfirmed', cancellation: null } })
+    await expect(f.product.updateSubscription(subscription, 'cancel', 'en-US'))
+      .resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'unconfirmed', cancellation: null } })
+    const read = (check = false) => f.product.currentSubscriptionLifecycle(subscription, check, f.signal)
+    await expect(read()).resolves.toMatchObject({ ok: true, data: { status: 'unconfirmed' } })
+    for (let index = 0; index < 3; index++) {
+      await expect(read()).resolves.toMatchObject({ ok: true, data: { status: 'pending', cancellation: { operationId: lifecycleId } } })
+    }
+    await expect(read()).resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'confirmed', cancellation: done } })
+    await expect(read()).resolves.toEqual({ ok: true, data: null })
+    await expect(read(true)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(read(true)).resolves.toMatchObject({ ok: true, data: { status: 'reconciliation_required' } })
+    expect(f.fetch.mock.calls[1]?.[1]?.body).toBe('{"locale":"en"}')
+    expect(f.fetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('checks lifecycle permission and clears the durable write on a verified success or rejection', async () => {
+    const kept = { cancelAtPeriodEnd: true, management: { changePlan: true, reactivateSubscription: true } }
+    const done = cancellationReceipt({ collectionStatus: 'stopped', localStatus: 'complete' })
+    const f = await setup(Response.json({ data: [] }), lifecycleRow(),
+      lifecycleRow({ ...kept, cancelAtPeriodEnd: false }), lifecycleRow(), new Response('{}', { status: 428 }),
+      lifecycleRow(), Response.json({ data: done }), lifecycleRow(kept), new Response(null, { status: 204 }))
+    await expect(f.product.updateSubscription(subscription, 'cancel')).resolves.toEqual({ ok: false, code: 'not_found' })
+    await expect(f.product.updateSubscription(subscription, 'reactivate')).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.updateSubscription(subscription, 'reactivate')).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.updateSubscription(subscription, 'cancel', 'zh-CN')).resolves.toEqual({ ok: false, code: 'terms_required' })
+    await expect(f.product.updateSubscription(subscription, 'cancel', 'zh-CN'))
+      .resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'confirmed', cancellation: done } })
+    await expect(f.product.updateSubscription(subscription, 'reactivate'))
+      .resolves.toEqual({ ok: true, data: { action: 'reactivate', status: 'confirmed', cancellation: null } })
+    await expect(f.product.currentSubscriptionLifecycle(subscription, false, f.signal)).resolves.toEqual({ ok: true, data: null })
+    const writes = f.fetch.mock.calls.filter(([, options]) => options?.method === 'POST')
+    expect(writes.map(([, options]) => options?.body)).toEqual(['{"locale":"zh"}', '{"locale":"zh"}', undefined])
+  })
+
+  it('keeps invoice and card reads safe when the server has no displayed provider URL', async () => {
+    const empty = { id: 'invoice', number: '001', created: accessEnd, amountDue: 1000, amountPaid: 0, currency: 'USD', status: 'open' }
+    const f = fixture(Response.json({ data: [empty] }), Response.json({ data: null }),
+      Response.json({ data: { id: lifecycleId, status: 'confirmed', url: paymentPage } }),
+      Response.json({ data: { id: lifecycleId, status: 'pending', url: 'https://invoice.stripe.com/fixture' } }),
+      Response.json({ data: { id: lifecycleId, status: 'pending', url: 'https://invalid.example.invalid' } }),
+      Response.json({ data: { status: 'pending' } }))
+    await expect(f.product.billingInvoices(subscription)).resolves.toEqual({ ok: true, data: [{ ...empty, url: null }] })
+    await expect(f.product.currentBillingCardUpdate(subscription, f.signal)).resolves.toEqual({ ok: true, data: null })
+    for (let index = 0; index < 4; index++) {
+      await expect(f.product.startBillingCardUpdate(subscription, lifecycleId)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    }
+  })
+
+  it('rejects a stale agent response after the verified account changes during its read', async () => {
+    const f = fixture()
+    f.account.getPlatformSession.mockResolvedValue(ownerSession)
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    f.fetch.mockImplementationOnce(async () => {
+      f.account.getPlatformSession.mockResolvedValue({ ...ownerSession, userId: 'another-billing-account' as AccountUserId })
+      return Response.json({ data: [] })
+    }).mockResolvedValueOnce(Response.json({ data: [plan] }))
+    await expect(bound.data.plans(f.signal)).resolves.toEqual({ ok: false, code: 'account_changed' })
+  })
+
+  it('keeps the original purchase when a canonical provider attempt is temporarily missing', async () => {
+    const f = await setup(cardQuote(), step(), new Response('{}', { status: 404 }),
+      attempt({ groupId: subscription }), attempt({ billingInterval: 'year' }))
+    await f.product.confirmPurchase(await f.reviewed())
+    await expect(f.product.currentPurchase(f.signal)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'unconfirmed' } })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    expect(f.fetch.mock.calls.slice(2).map(([address]) => address)).toEqual(Array.from({ length: 3 },
+      () => 'https://code.verboo.ai/api/me/purchase-attempts/' + purchase))
+  })
+
+  it('retries only one exact checkout while the original request is in flight', async () => {
+    const f = await setup(cardQuote(), new Response('{}', { status: 503 }))
+    const issued = await f.product.confirmPurchase(await f.reviewed())
+    if (!issued.ok) throw new Error(issued.code)
+    const attemptId = issued.data.id
+    const unresolved = () => attempt({ id: attemptId, status: 'pending', checkoutReferenceKnown: false })
+    f.fetch.mockResolvedValueOnce(new Response('{}', { status: 404 })).mockResolvedValueOnce(new Response('{}', { status: 403 }))
+    await expect(f.product.currentPurchase(f.signal)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    const sending = Promise.withResolvers<Response>()
+    f.fetch.mockResolvedValueOnce(unresolved()).mockResolvedValueOnce(unresolved()).mockReturnValueOnce(sending.promise)
+    const first = f.product.retryPurchase(attemptId)
+    const second = f.product.retryPurchase(attemptId)
+    await vi.waitFor(() => { expect(f.fetch).toHaveBeenCalledTimes(7) })
+    await expect(second).resolves.toEqual({ ok: false, code: 'request_failed' })
+    sending.resolve(step())
+    await expect(first).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'requires_action' } })
+    expect(f.fetch.mock.lastCall?.[1]?.body).toBe(f.fetch.mock.calls[1]?.[1]?.body)
+    expect(new Headers(f.fetch.mock.lastCall?.[1]?.headers).get('x-request-id')).toBe(attemptId)
+  })
+
+  it('refuses expired or mismatched close receipts after a purchase is unconfirmed', async () => {
+    const now = Date.now()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const f = await setup(cardQuote({ expiresAt: new Date(now + 1_000).toISOString() }), new Response('{}', { status: 503 }))
+      const issued = await f.product.confirmPurchase(await f.reviewed())
+      if (!issued.ok) throw new Error(issued.code)
+      const attemptId = issued.data.id
+      const pending = () => attempt({ id: attemptId, status: 'pending', checkoutReferenceKnown: false })
+      f.fetch.mockResolvedValueOnce(pending()).mockResolvedValueOnce(pending())
+      await expect(f.product.currentPurchase(f.signal)).resolves.toMatchObject({ ok: true, data: { canRetry: true } })
+      const currentPurchase = f.product.currentPurchase.bind(f.product)
+      const current = vi.spyOn(f.product, 'currentPurchase').mockImplementationOnce(async (signal) => {
+        const result = await currentPurchase(signal)
+        time.mockReturnValue(now + 2_000)
+        return result
+      })
+      await expect(f.product.retryPurchase(attemptId)).resolves.toEqual({ ok: false, code: 'request_failed' })
+      current.mockRestore()
+      f.fetch.mockResolvedValueOnce(pending())
+      const polled = await f.product.currentPurchase(f.signal)
+      expect(polled).toMatchObject({ ok: true, data: { status: 'pending' } })
+      if (polled.ok && polled.data !== null) expect(polled.data).not.toHaveProperty('canRetry')
+      f.fetch.mockResolvedValueOnce(new Response('{}', { status: 404 })).mockResolvedValueOnce(new Response('{}', { status: 404 }))
+        .mockResolvedValueOnce(Response.json({ data: { requestId: purchase, closed: true } }))
+      await expect(f.product.abandonPurchase(attemptId)).resolves.toEqual({ ok: false, code: 'request_failed' })
+      expect(new Headers(f.fetch.mock.lastCall?.[1]?.headers).get('x-request-id')).toBe(attemptId)
+      expect(f.fetch.mock.lastCall?.[0]).toContain('/by-request/' + attemptId + '/close-unstarted')
+    } finally { time.mockRestore() }
+  })
+
+  it('drops an in-flight purchase read after the verified purchase has been dismissed', async () => {
+    const f = await setup(cardQuote(), step())
+    await f.product.confirmPurchase(await f.reviewed())
+    const delayed = Promise.withResolvers<Response>()
+    f.fetch.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(attempt({ status: 'succeeded' }))
+    const reading = f.product.currentPurchase(f.signal)
+    await vi.waitFor(() => { expect(f.fetch).toHaveBeenCalledTimes(3) })
+    await expect(f.product.dismissPurchase(purchase)).resolves.toEqual({ ok: true, data: true })
+    delayed.resolve(attempt({ status: 'succeeded' }))
+    await expect(reading).resolves.toEqual({ ok: false, code: 'request_failed' })
+  })
+
+  it('preserves the first persisted identity when two callers resume the same attempt concurrently', async () => {
+    const f = await setup()
+    const firstRead = Promise.withResolvers<Response>()
+    const secondRead = Promise.withResolvers<Response>()
+    const lookup = 'https://code.verboo.ai/api/me/purchase-attempts/' + purchase
+    f.fetch.mockImplementation(async (url) => {
+      if (url === lookup + '/resume') return step()
+      if (url === lookup) {
+        const lookups = f.fetch.mock.calls.filter(([request]) => request === lookup)
+        return lookups.length === 1 ? firstRead.promise : secondRead.promise
+      }
+      throw new Error('Fixture checkout received an unexpected request')
+    })
+    const first = f.product.resumePurchase(purchase)
+    await vi.waitFor(() => { expect(f.fetch).toHaveBeenCalledTimes(2) })
+    const second = f.product.resumePurchase(purchase)
+    await vi.waitFor(() => { expect(f.fetch).toHaveBeenCalledTimes(4) })
+    firstRead.resolve(attempt())
+    await expect(first).resolves.toEqual({ ok: true, data: paymentPage })
+    secondRead.resolve(attempt())
+    await expect(second).resolves.toEqual({ ok: true, data: paymentPage })
+    const [firstLink] = f.fetch.mock.calls
+    f.fetch.mockResolvedValueOnce(attempt({ id: purchase, status: 'pending', checkoutReferenceKnown: false }))
+    const polled = await f.product.currentPurchase(f.signal)
+    expect(polled).toMatchObject({ ok: true, data: { id: purchase, status: 'pending' } })
+    expect(new Headers(f.fetch.mock.lastCall?.[1]?.headers).get('x-verboo-operation-id'))
+      .toBe(new Headers(firstLink?.[1]?.headers).get('x-verboo-operation-id'))
+  })
+
+  it('keeps a resolved purchase if the login changes after reading the terminal result', async () => {
+    const f = await setup(cardQuote(), step(), attempt({ status: 'succeeded' }), attempt({ status: 'succeeded' }))
+    await f.product.confirmPurchase(await f.reviewed())
+    const currentPurchase = f.product.currentPurchase.bind(f.product)
+    vi.spyOn(f.product, 'currentPurchase').mockImplementationOnce(async (signal) => {
+      const result = await currentPurchase(signal)
+      f.account.getPlatformSession.mockResolvedValue({ ...ownerSession, sessionId: 'new-login' as AccountSessionId })
+      return result
+    })
+    await expect(f.product.dismissPurchase(purchase)).resolves.toEqual({ ok: true, data: false })
+    await expect(f.product.currentPurchase(f.signal)).resolves.toMatchObject({ ok: true, data: { id: purchase, status: 'succeeded' } })
+  })
+
+  it('serializes plan changes and lifecycle writes for the same subscription', async () => {
+    const f = await setup(quoteResponse())
+    const pending = Promise.withResolvers<Response>()
+    const preview = () => f.product.quotePlanChange(subscription, target, 'month', false)
+    const firstQuote = await preview()
+    if (!firstQuote.ok) throw new Error(firstQuote.code)
+    f.fetch.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(quoteResponse())
+    const writing = f.product.confirmPlanChange(firstQuote.data.id)
+    await vi.waitFor(() => { expect(f.fetch).toHaveBeenCalledTimes(2) })
+    await expect(f.product.currentSubscriptionLifecycle(subscription, true, f.signal)).resolves.toEqual({ ok: true, data: null })
+    await expect(f.product.updateSubscription(subscription, 'cancel')).resolves.toEqual({ ok: false, code: 'request_failed' })
+    const secondQuote = await preview()
+    if (!secondQuote.ok) throw new Error(secondQuote.code)
+    await expect(f.product.confirmPlanChange(secondQuote.data.id)).resolves.toEqual({ ok: false, code: 'request_failed' })
+    pending.resolve(Response.json({ data: { operationId: change, status: 'completed' } }))
+    await expect(writing).resolves.toMatchObject({ ok: true, data: { status: 'completed', id: change } })
+    expect(f.fetch.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/change-plan'))).toHaveLength(1)
+  })
+
+  it('checks expiry again after the previous change is reconciled', async () => {
+    const now = Date.now()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const complete = () => Response.json({ data: { operationId: change, status: 'completed' } })
+      const f = await setup(quoteResponse(), complete())
+      const preview = () => f.product.quotePlanChange(subscription, target, 'month', false)
+      const first = await preview()
+      if (!first.ok) throw new Error(first.code)
+      await expect(f.product.confirmPlanChange(first.data.id)).resolves.toMatchObject({ ok: true, data: { status: 'completed' } })
+      f.fetch.mockResolvedValueOnce(quoteResponse({ expiresAt: new Date(now + 1000).toISOString() }))
+      const second = await preview()
+      if (!second.ok) throw new Error(second.code)
+      f.fetch.mockImplementationOnce(async () => { time.mockReturnValue(now + 2000); return complete() })
+      await expect(f.product.confirmPlanChange(second.data.id)).resolves.toEqual({ ok: false, code: 'quote_changed' })
+      expect(f.fetch).toHaveBeenCalledTimes(4)
+      expect(f.fetch.mock.lastCall?.[1]?.method).toBe('GET')
+    } finally { time.mockRestore() }
+  })
+
+  it('rejects an already cancelled agent submission before sending the reviewed quote', async () => {
+    const f = await setup(quoteResponse())
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    const preview = await bound.data.quoteChange(subscription, target, 'month', f.signal)
+    if (!preview.ok) throw new Error(preview.code)
+    await expect(preview.data.confirm(AbortSignal.abort())).resolves.toEqual({ ok: false, code: 'account_changed' })
+    expect(f.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a pending cancellation available through the same agent and subscription', async () => {
+    const pending = cancellationReceipt()
+    const f = await setup(lifecycleRow(), Response.json({ data: pending }), Response.json({ data: pending }))
+    const reviewed = { id: subscription, name: 'Pro', planId: target, status: 'active', renewsAt: accessEnd,
+      cancelAtEnd: false, canUpgrade: true, billing: null }
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    await expect(bound.data.cancel(reviewed, 'de-DE', f.signal))
+      .resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'pending', cancellation: pending } })
+    await expect(bound.data.cancellationStatus(subscription, f.signal))
+      .resolves.toEqual({ ok: true, data: { action: 'cancel', status: 'pending', cancellation: pending } })
+    expect(f.fetch.mock.calls[1]?.[1]?.body).toBe('{"locale":"en"}')
+    expect(new Headers(f.fetch.mock.calls[1]?.[1]?.headers).get('x-verboo-operation-id'))
+      .toBe(new Headers(f.fetch.mock.calls[2]?.[1]?.headers).get('x-verboo-operation-id'))
+  })
+
+  it('honors agent cancellation after the baseline read and before writing renewal changes', async () => {
+    const f = await setup()
+    const stopped = new AbortController()
+    const bound = await f.product.agentBilling()
+    if (!bound.ok) throw new Error(bound.code)
+    f.fetch.mockImplementationOnce(async () => {
+      f.account.getPlatformSession.mockImplementationOnce(async () => { stopped.abort(); return ownerSession })
+      return lifecycleRow()
+    })
+    const selected = { id: subscription, planId: target, name: 'Pro', status: 'active', renewsAt: accessEnd, cancelAtEnd: false,
+      canUpgrade: true, billing: null }
+    await expect(bound.data.cancel(selected, 'en', stopped.signal)).resolves.toEqual({ ok: false, code: 'account_changed' })
+    expect(f.fetch).toHaveBeenCalledTimes(1)
+    expect(f.fetch.mock.lastCall?.[1]?.method).toBe('GET')
+  })
+
+  it.each(['cancel', 'reactivate'] as const)('drops a late %s reconciliation after the observer is stopped', async (action) => {
+    const f = await setup(lifecycleRow({ cancelAtPeriodEnd: true,
+      management: { changePlan: true, cancelSubscription: true, reactivateSubscription: true } }), new Response('{}', { status: 503 }))
+    const stopped = new AbortController()
+    await expect(f.product.updateSubscription(subscription, action)).resolves.toMatchObject({ ok: true, data: { status: 'unconfirmed' } })
+    f.fetch.mockImplementationOnce(async () => {
+      f.account.getPlatformSession.mockImplementationOnce(async () => { stopped.abort(); return ownerSession })
+      return action === 'cancel' ? Response.json({ data: cancellationReceipt({ collectionStatus: 'stopped', localStatus: 'complete' }) }) : lifecycleRow()
+    })
+    await expect(f.product.currentSubscriptionLifecycle(subscription, false, stopped.signal)).resolves.toEqual({ ok: true, data: null })
+    f.fetch.mockResolvedValueOnce(action === 'cancel'
+      ? Response.json({ data: cancellationReceipt({ collectionStatus: 'stopped', localStatus: 'complete' }) }) : lifecycleRow())
+    await expect(f.product.currentSubscriptionLifecycle(subscription, false, f.signal))
+      .resolves.toMatchObject({ ok: true, data: { status: 'confirmed', action } })
+  })
 
   it('binds the Agent commercial capability to the original login before network I/O', async () => {
     const f = fixture(quoteResponse())

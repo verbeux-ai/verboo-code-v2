@@ -369,11 +369,8 @@ export class VerbooProduct extends TypertRemoteService {
       },
     )
     ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
-      const plugins = new VerbooSkillPlugins(scope)
-      this.plugins = plugins
-      scope.effect(() => () => {
-        if (this.plugins === plugins) delete this.plugins
-      }, 'Verboo skill plugin storage')
+      this.plugins = new VerbooSkillPlugins(scope)
+      scope.effect(() => () => { delete this.plugins }, 'Verboo skill plugin storage')
     })
   }
 
@@ -991,10 +988,7 @@ export class VerbooProduct extends TypertRemoteService {
           const active = subscription.activeChangeId
           const selected = change ?? active ?? saved?.id
           if (selected === undefined) return null
-          if (selected === saved?.id) {
-            const result = await this.readSavedPlanChange(key, owner.session, signal)
-            if (result?.id === selected) return result
-          }
+          if (selected === saved?.id) return this.readSavedPlanChange(saved, owner.session, signal)
           if (selected === active) return this.readPlanChange(owner, selected, signal)
           throw new AccountRequestError('authorization_denied', 404)
         }),
@@ -1388,7 +1382,7 @@ export class VerbooProduct extends TypertRemoteService {
       throw new AccountRequestError('unknown')
     this.subscriptionWrites.add(key)
     try {
-      const previous = await this.readSavedPlanChange(key, owner.session, signal)
+      const previous = await this.readSavedPlanChange(table.get(key), owner.session, signal)
       if (previous && !['completed', 'failed', 'canceled', 'cancelled', 'expired'].includes(previous.status))
         return previous
       if (signal?.aborted) throw new AccountRequestError('request_cancelled')
@@ -1447,13 +1441,17 @@ export class VerbooProduct extends TypertRemoteService {
   currentBillingChange(subscription: BillingSubscriptionId, signal: AbortSignal): Promise<Result<PlanChangeProgress | null>> {
     return this.result(async () => {
       const owner = await this.billingOwner()
-      return this.readSavedPlanChange(owner.key + '-' + billingSubscriptionId.parse(subscription), owner.session, signal)
+      const key = owner.key + '-' + billingSubscriptionId.parse(subscription)
+      const saved = (await this.billingStore()).table('changes').get(key)
+      return this.readSavedPlanChange(saved, owner.session, signal)
     })
   }
 
-  private async readSavedPlanChange(key: string, session: PlatformSession['sessionId'], signal?: AbortSignal) {
-    const table = (await this.billingStore()).table('changes')
-    const saved = table.get(key)
+  private async readSavedPlanChange(
+    saved: ({ id: PlanChangeId } & ReturnType<typeof operation>) | undefined,
+    session: PlatformSession['sessionId'],
+    signal?: AbortSignal,
+  ) {
     if (saved === undefined) return null
     try {
       const response = await this.request('/api/me/plan-changes/' + saved.id, 'GET',
