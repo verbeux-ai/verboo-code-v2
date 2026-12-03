@@ -55,19 +55,35 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
     await page.keyboard.press('Meta+Slash')
     const reference = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
     await reference.waitFor()
+    const editLabel = (command: string) => `Edit shortcut for ${command}`
+    const rowFor = (command: string) => reference.getByRole('listitem').filter({
+      has: page.getByRole('button', { name: editLabel(command), exact: true }),
+    })
+    const bindingOf = (command: string) => rowFor(command).locator('kbd').allTextContents()
+    const openRecorder = async (command: string) => {
+      await reference.getByRole('button', { name: editLabel(command), exact: true }).press('Enter')
+      const recorder = reference.getByRole('group', { name: command, exact: true })
+      const input = recorder.getByRole('button', { name: 'Press a shortcut', exact: true })
+      await expect.poll(() => input.evaluate(button => document.activeElement === button)).toBe(true)
+      return recorder
+    }
     if (['Rename session', 'Fork session', 'Archive session'].includes(label)) {
       const row = reference.getByRole('listitem').filter({ has: page.getByText(label, { exact: true }) })
       expect(await row.count()).toBe(1)
       expect(await row.getByText('Unavailable', { exact: true }).count()).toBe(0)
     }
     if (previous !== undefined) {
-      await reference.getByRole('button', { name: `Edit shortcut for ${previous}`, exact: true }).click()
-      await reference.getByRole('button', { name: 'Remove', exact: true }).click()
-      await reference.getByRole('group').waitFor({ state: 'hidden' })
+      const command = previous
+      await expect.poll(() => bindingOf(command)).toEqual(['⇧', '⌘', ','])
+      const recorder = await openRecorder(command)
+      await recorder.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
+      await recorder.waitFor({ state: 'hidden' })
+      await expect.poll(() => bindingOf(command)).toEqual([])
     }
-    await reference.getByRole('button', { name: `Edit shortcut for ${label}`, exact: true }).click()
+    const recorder = await openRecorder(label)
     await page.keyboard.press('Meta+Shift+Comma')
-    await expect.poll(() => reference.getByRole('group').count()).toBe(0)
+    await recorder.waitFor({ state: 'hidden' })
+    await expect.poll(() => bindingOf(label)).toEqual(['⇧', '⌘', ','])
     await page.keyboard.press('Escape')
     await reference.waitFor({ state: 'hidden' })
     previous = label

@@ -157,7 +157,7 @@ describe.skipIf(process.platform === 'win32')('Web sidebar shortcuts', () => {
       expect(await panel.locator('[data-sidebar-terminal]').count()).toBe(0)
       await page.keyboard.press('Escape')
       await page.getByRole('menu').waitFor({ state: 'detached' })
-      expect(await shellMenu.evaluate(element => element === document.activeElement)).toBe(true)
+      await expect.poll(() => shellMenu.evaluate(element => element === document.activeElement)).toBe(true)
 
       await bind(page, primary, 'Browser', 'Toggle right sidebar')
       const browserGuide = panel.locator('[data-sidebar-right-guide-entry="browser"]')
