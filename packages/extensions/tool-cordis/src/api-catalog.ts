@@ -8402,7 +8402,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProductModelDetails',
-    declaration: 'export interface ProductModelDetails {\n    provider: \'verboo\' | \'openai\' | \'deepseek\' | \'other\';\n    model: string;\n    effort: \'default\' | \'off\' | \'minimal\' | \'low\' | \'medium\' | \'high\' | \'xhigh\' | \'max\' | \'ultra\' | \'other\';\n}',
+    declaration: 'export interface ProductModelDetails {\n    provider: \'verboo\' | \'openai\' | \'deepseek\' | \'other\';\n    model: string;\n    effort: \'default\' | \'off\' | \'minimal\' | \'low\' | \'medium\' | \'high\' | \'xhigh\' | \'max\' | \'ultra\' | \'other\';\n    origin?: \'inherited\' | \'model_selected\' | \'effort_selected\';\n}',
   },
   {
     name: 'ProductTelemetryRecord',

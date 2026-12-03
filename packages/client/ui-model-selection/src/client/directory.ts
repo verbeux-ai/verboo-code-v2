@@ -167,7 +167,10 @@ export class ModelDirectory {
     return { ok: true, value: undefined }
   }
 
-  /** Snapshot only model routing and locally observed choice, never Session identity or content. */
+  /**
+   * Snapshot model routing and the locally observed choice.
+   * @returns Routing and choice details, or undefined while selection is pending or unavailable.
+   */
   productMessageModel(): { provider: string; name: string; effort?: string; origin?: ModelChoiceOrigin } | undefined {
     const current = this.store.getSnapshot().current
     if (current === null || this.store.getSnapshot().pending !== null) return undefined
