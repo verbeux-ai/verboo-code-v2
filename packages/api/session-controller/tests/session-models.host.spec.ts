@@ -952,8 +952,11 @@ describe('desktop startup model resolution', () => {
     const h = await desktop()
     h.ctx.llm.registerAdapter([provider], new CatalogAdapter('Account', models, reasoning))
     await h.controller.initializeDefaultModel()
-    const resolved = { provider, model, ...reasoning === undefined ? {} : { reasoningEffort: reasoning.defaultEffort } }
-    expect((await h.controller.modelCatalog()).default).toEqual(resolved)
+    const resolved = { provider, model }
+    const catalog = await h.controller.modelCatalog()
+    expect(catalog.default).toEqual(resolved)
+    const selected = catalog.groups.find(group => group.id === provider)?.models.find(entry => entry.id === model)
+    expect(selected?.reasoning?.defaultEffort).toBe(reasoning?.defaultEffort)
     expect(h.ctx.agentDefaultModel.currentSelection()).toEqual(resolved)
     expect(h.ctx.agentDefaultModel.configuredSelection()).toEqual(configured)
     expect(h.save).not.toHaveBeenCalled()
