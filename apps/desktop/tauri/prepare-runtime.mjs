@@ -112,6 +112,7 @@ export async function selectRuntimeTarget(application, { platform = process.plat
  */
 export async function discardRuntimeBuildInputs(application) {
   await rm(join(application, 'packages'), { recursive: true, force: true })
+  await rm(join(application, '.pnpmfile.cjs'), { force: true })
 }
 
 /**

@@ -25,10 +25,11 @@ function supported(values, current) {
  * @param options - Source repository, private staging directory and pinned package manager.
  * @returns The generated npm-project directory.
  */
-export async function packRuntime({ repository, staging, packageManager, registry = 'https://registry.npmjs.org', storeDir }) {
+export async function packRuntime({ repository, staging, packageManager, registry = 'https://registry.npmjs.org', storeDir, platform = process.platform }) {
   const require = createRequire(join(repository, 'package.json'))
   const yaml = require('js-yaml')
   const policy = yaml.load(readFileSync(join(repository, 'pnpm-workspace.yaml'), 'utf8'))
+  const reviewed = yaml.load(readFileSync(join(repository, 'pnpm-lock.yaml'), 'utf8'))
   const packages = new Map(globSync(policy.packages.map(pattern => `${pattern}/package.json`), { cwd: repository })
     .map(path => {
       const manifest = JSON.parse(readFileSync(join(repository, path), 'utf8'))
@@ -44,7 +45,7 @@ export async function packRuntime({ repository, staging, packageManager, registr
       for (const dependency of Object.keys(manifest[section] ?? {})) {
         const candidate = packages.get(dependency)
         if (section === 'optionalDependencies' && candidate !== undefined
-          && (!supported(candidate.os, process.platform) || !supported(candidate.cpu, process.arch))) continue
+          && (!supported(candidate.os, platform) || !supported(candidate.cpu, process.arch))) continue
         visit(dependency)
       }
     }
@@ -69,6 +70,26 @@ export async function packRuntime({ repository, staging, packageManager, registr
   }
   const rootManifest = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8'))
   dependencies.pnpm = rootManifest.devDependencies.pnpm
+  const overrides = { ...dependencies }
+  const zod = reviewed.importers?.['.']?.devDependencies?.zod?.version
+  if (platform === 'win32' && zod !== undefined) {
+    // The standalone lock resolves ranges again. Align compatible dependencies
+    // with the version we test so the hoisted Windows installer ships one copy.
+    const semver = require.resolve('semver')
+    dependencies.zod = zod
+    await writeFile(join(application, '.pnpmfile.cjs'), `const { satisfies } = require(${JSON.stringify(semver)})
+const version = ${JSON.stringify(zod)}
+module.exports.hooks = {
+  readPackage(manifest) {
+    for (const section of ['dependencies', 'optionalDependencies']) {
+      const entries = manifest[section]
+      if (typeof entries?.zod === 'string' && satisfies(version, entries.zod)) entries.zod = version
+    }
+    return manifest
+  },
+}
+`)
+  }
   await writeFile(join(application, 'package.json'), JSON.stringify({
     name: '@verboo-code/desktop-runtime', private: true, type: 'module', dependencies,
   }, null, 2) + '\n')
@@ -98,7 +119,7 @@ export async function packRuntime({ repository, staging, packageManager, registr
   await writeFile(join(application, 'pnpm-workspace.yaml'), yaml.dump({
     packages: [],
     nodeLinker: 'hoisted',
-    overrides: { ...policy.overrides, ...patchVersions, ...dependencies },
+    overrides: { ...policy.overrides, ...patchVersions, ...overrides },
     allowBuilds,
     minimumReleaseAgeExclude: policy.minimumReleaseAgeExclude,
     patchedDependencies: patches,
@@ -110,7 +131,6 @@ export async function packRuntime({ repository, staging, packageManager, registr
   await run(process.execPath, [packageManager, ...configuration, 'install', '--prod', '--lockfile-only', '--prefer-offline'], application)
   const bytes = readFileSync(join(application, 'pnpm-lock.yaml'))
   const lock = yaml.load(bytes.toString('utf8'))
-  const reviewed = yaml.load(readFileSync(join(repository, 'pnpm-lock.yaml'), 'utf8'))
   for (const spec of Object.keys(patches)) {
     const name = spec.slice(0, spec.lastIndexOf('@'))
     const present = Object.keys(lock.packages ?? {}).filter(key => key.startsWith(`${name}@`))

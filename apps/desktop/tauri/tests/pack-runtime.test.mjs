@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -80,18 +81,18 @@ test('Windows desktop stages only the target Visual C++ redistributable DLLs', a
 test('builds from an empty registry cache and freezes the resulting runtime', { timeout: 120000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'verboo-runtime-cache-'))
   const packages = new Map()
+  const archives = new Map()
   const requests = []
   const server = createServer((request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname.slice(1)
     requests.push(path)
-    const name = path.endsWith('.tgz') ? path.slice(0, -4) : path
-    const item = packages.get(name)
-    if (!item) { response.writeHead(404); response.end(); return }
-    if (path.endsWith('.tgz')) { response.end(item.bytes); return }
+    if (archives.has(path)) { response.end(archives.get(path)); return }
+    const releases = packages.get(path)
+    if (!releases) { response.writeHead(404); response.end(); return }
     response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ name, 'dist-tags': { latest: item.version },
-      time: { [item.version]: '2020-01-01T00:00:00.000Z' },
-      versions: { [item.version]: { ...item.manifest, dist: { tarball: `${registry}/${name}.tgz`, integrity: item.integrity } } } }))
+    response.end(JSON.stringify({ name: path, 'dist-tags': { latest: releases.at(-1).version },
+      time: Object.fromEntries(releases.map(item => [item.version, '2020-01-01T00:00:00.000Z'])),
+      versions: Object.fromEntries(releases.map(item => [item.version, item])) }))
   })
   t.after(async () => {
     server.closeAllConnections()
@@ -100,16 +101,23 @@ test('builds from an empty registry cache and freezes the resulting runtime', { 
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const registry = `http://127.0.0.1:${server.address().port}`
-  for (const [name, version] of [['pnpm', '11.28.5'], ['fixture-runtime-dependency', '1.0.0']]) {
-    const directory = join(root, 'registry', name)
+  for (const [name, version, dependencies] of [
+    ['pnpm', '11.28.5'], ['fixture-runtime-dependency', '1.0.0', { zod: '^4.4.3' }],
+    ['fixture-legacy-dependency', '1.0.0', { zod: '^3.0.0' }],
+    ['zod', '3.25.0'], ['zod', '4.4.3'], ['zod', '4.6.7'],
+  ]) {
+    const directory = join(root, 'registry', `${name}-${version}`)
     await mkdir(join(directory, 'package'), { recursive: true })
-    const manifest = { name, version, main: 'index.js' }
+    const manifest = { name, version, main: 'index.js', dependencies }
     await writeFile(join(directory, 'package/package.json'), JSON.stringify(manifest))
     await writeFile(join(directory, 'package/index.js'), 'module.exports = "locked-runtime-fixture"\n')
     const archive = join(directory, 'package.tgz')
     await run('tar', ['-czf', 'package.tgz', 'package'], { cwd: directory })
     const bytes = await readFile(archive)
-    packages.set(name, { version, manifest, bytes, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` })
+    const filename = `${name}-${version}.tgz`
+    archives.set(filename, bytes)
+    if (!packages.has(name)) packages.set(name, [])
+    packages.get(name).push({ ...manifest, dist: { tarball: `${registry}/${filename}`, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } })
   }
   const userconfig = join(root, 'npmrc')
   await writeFile(userconfig, '')
@@ -129,19 +137,26 @@ test('builds from an empty registry cache and freezes the resulting runtime', { 
   await mkdir(join(repository, 'apps/desktop-cua/lib'), { recursive: true })
   await mkdir(join(repository, 'node_modules'), { recursive: true })
   await symlink(join(repositoryRoot, 'node_modules/js-yaml'), join(repository, 'node_modules/js-yaml'), 'junction')
+  await symlink(join(repositoryRoot, 'node_modules/semver'), join(repository, 'node_modules/semver'), 'junction')
   await writeFile(join(repository, 'package.json'), JSON.stringify({ name: 'fixture-root', private: true, devDependencies: { pnpm: '11.28.5' } }))
   await writeFile(join(repository, 'pnpm-workspace.yaml'), 'packages: [apps/*]\nallowBuilds: {}\n')
-  await writeFile(join(repository, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
-  await writeFile(join(repository, 'apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.0.0', files: ['lib'], dependencies: { 'fixture-runtime-dependency': '^1.0.0' } }))
+  await writeFile(join(repository, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      zod:\n        specifier: ^4.4.3\n        version: 4.4.3\n")
+  await writeFile(join(repository, 'apps/cli/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.0.0', files: ['lib'], dependencies: { 'fixture-runtime-dependency': '^1.0.0', 'fixture-legacy-dependency': '^1.0.0' } }))
   await writeFile(join(repository, 'apps/cli/lib/profile-boot.js'), 'export const fixture = true\n')
   const desktopProvider = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
   await writeFile(join(repository, 'apps/desktop-cua/package.json'), JSON.stringify({ name: desktopProvider, version: '1.0.0', files: ['lib'] }))
   await writeFile(join(repository, 'apps/desktop-cua/lib/index.js'), 'export const fixture = true\n')
   const staging = join(root, 'staging')
-  const application = await packRuntime({ repository, staging, packageManager: manager, registry, storeDir: join(root, 'store') })
+  const application = await packRuntime({ repository, staging, packageManager: manager, registry, storeDir: join(root, 'store'), platform: 'win32' })
   assert.match(await readFile(join(application, 'node_modules', desktopProvider, 'lib/index.js'), 'utf8'), /fixture = true/)
   const manifest = JSON.parse(await readFile(join(application, 'node_modules/fixture-runtime-dependency/package.json'), 'utf8'))
   assert.equal(manifest.version, '1.0.0')
+  const cliRequire = createRequire(join(application, 'node_modules/@deepseek-ai/dsh/package.json'))
+  const runtimeRequire = createRequire(cliRequire.resolve('fixture-runtime-dependency/package.json'))
+  const legacyRequire = createRequire(cliRequire.resolve('fixture-legacy-dependency/package.json'))
+  assert.equal(runtimeRequire('zod/package.json').version, '4.4.3')
+  assert.equal(legacyRequire('zod/package.json').version, '3.25.0')
+  assert.ok(!requests.includes('zod-4.6.7.tgz'))
   assert.ok(requests.includes('pnpm') && requests.includes('fixture-runtime-dependency'))
   const lock = await readFile(join(application, 'pnpm-lock.yaml'), 'utf8')
   assert.match(lock, /sha512-/)
@@ -151,6 +166,7 @@ test('builds from an empty registry cache and freezes the resulting runtime', { 
   assert.ok((await readdir(join(application, 'packages'))).some(name => name.endsWith('.tgz')))
   await discardRuntimeBuildInputs(application)
   await assert.rejects(access(join(application, 'packages')), { code: 'ENOENT' })
+  await assert.rejects(access(join(application, '.pnpmfile.cjs')), { code: 'ENOENT' })
   const loaded = await run(process.execPath, ['-e', 'process.stdout.write(require(process.argv[1]))', join(application, 'node_modules/fixture-runtime-dependency')])
   assert.equal(loaded.stdout, 'locked-runtime-fixture')
   assert.equal(await readFile(join(application, 'pnpm-lock.yaml'), 'utf8'), lock)
