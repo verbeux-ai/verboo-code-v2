@@ -236,6 +236,20 @@ describe('manifest resolution', () => {
     expect(f.warnings.join('\n')).toContain('denied-plugin@1.0.0')
   })
 
+  it('checks current requirements even after the package service cached a different manifest', async () => {
+    const f = fixture()
+    f.plugin('updated-plugin')
+    const ctx = context(f)
+    await ctx.plugin(PluginPackages)
+    const base = pathToFileURL(f.configPath).href
+    expect(ctx.pluginPackages.packageOf('updated-plugin', base)?.version).toBe('1.0.0')
+
+    f.plugin('updated-plugin', { version: '2.0.0', peer: '^9.0.0' })
+    const rows = prepareProfileEntries(ctx, [{ id: 'plugin', name: 'updated-plugin' }], base)
+    expect(rows[0]?.disabled).toBe(true)
+    expect(f.warnings.join('\n')).toContain('updated-plugin@2.0.0')
+  })
+
   it('stops at a recursive Include instead of recursing forever', () => {
     const f = fixture()
     const inner = join(f.dir, 'inner.cordis.yml')

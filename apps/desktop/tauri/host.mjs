@@ -1,7 +1,8 @@
 /** Run the shared profile under Node and expose readiness and bounded shutdown to the Tauri parent. */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { delimiter, dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,6 +19,56 @@ let finishStartupFileCapture
 const startupFiles = new AbortController()
 const quitReservations = new Map()
 const sidebarRequests = new Map()
+
+/** Warm the native WebView on the same loopback listener the profile will adopt. */
+async function bindStartupSplash(require, signal) {
+  const bundle = createRequire(require.resolve('@deepseek-ai/dsh-web-app/package.json'))
+  const frontend = dirname(bundle.resolve('@deepseek-ai/dsh-web-frontend/package.json'))
+  const splash = await readFile(resolve(frontend, 'dist/desktop-startup.html'), { signal })
+  const serveSplash = (req, res) => {
+    if (req.url !== '/desktop-startup.html' || (req.method !== 'GET' && req.method !== 'HEAD')) return false
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': splash.length, 'Cache-Control': 'no-store' })
+    res.end(req.method === 'HEAD' ? undefined : splash)
+    return true
+  }
+  const onRequest = (req, res) => {
+    if (serveSplash(req, res)) return
+    res.writeHead(404).end()
+  }
+  const server = createServer(onRequest)
+  let taken = false
+  const close = () => {
+    server.close()
+    server.closeAllConnections()
+  }
+  server.on('error', close)
+  signal.addEventListener('abort', close, { once: true })
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+    signal.throwIfAborted()
+    send({ type: 'startup-preview', origin: `http://127.0.0.1:${server.address().port}` })
+  } catch (error) {
+    signal.removeEventListener('abort', close)
+    close()
+    throw error
+  }
+  return {
+    take() {
+      if (taken || signal.aborted || !server.listening) return undefined
+      taken = true
+      signal.removeEventListener('abort', close)
+      server.off('error', close)
+      server.off('request', onRequest)
+      return { server, serveSplash }
+    },
+  }
+}
 
 function requestSidebar(sessionId, command, signal) {
   signal.throwIfAborted()
@@ -127,17 +178,21 @@ async function boot() {
   if (cliManifest === undefined) throw new Error('missing-cli-manifest')
   // createRequire accepts nonexistent paths and NODE_PATH can otherwise select an unrelated CLI.
   if (!(await stat(cliManifest)).isFile()) throw new Error('invalid-cli-manifest')
+  const require = createRequire(pathToFileURL(cliManifest))
+  const preview = process.platform === 'win32' && process.env.VERBOO_TAURI_EARLY_SPLASH === '1'
+    ? bindStartupSplash(require, startupFiles.signal).catch(() => undefined)
+    : undefined
   if (process.platform === 'win32') {
     finishStartupFileCapture = await prepareWindowsStartupFiles(
       process.env.VERBOO_TAURI_CAPTURE_STARTUP_FILES === '1', startupFiles.signal,
     )
   }
-  const require = createRequire(pathToFileURL(cliManifest))
   const { runProfile } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh/profile-boot')).href)
   const { loadLayeredEnv } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')).href)
   const managerManifest = require.resolve('pnpm')
   const manager = require('pnpm')
   const managerEntry = resolve(dirname(managerManifest), manager.bin.pnpm)
+  const desktopStartupHttp = await preview
   console.error('Verboo Code: host_profile_starting')
   return runProfile({
     environment: loadLayeredEnv('dsh'),
@@ -145,6 +200,11 @@ async function boot() {
     patchFiles: [fileURLToPath(new URL('./desktop.patch.yml', import.meta.url))],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     installationEntries: await readInstallationResolution(cliManifest),
+    ...(desktopStartupHttp !== undefined ? {
+      configureHostContext(context) {
+        context.provide('desktopStartupHttp', desktopStartupHttp)
+      },
+    } : {}),
     packageManager: {
       command: process.execPath,
       args: [managerEntry],

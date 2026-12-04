@@ -262,6 +262,8 @@ export interface RunProfileOptions {
   packageManager?: ProfileContext['packageManager']
   /** Optional build-time inventory for the packaged Host installation. */
   installationEntries?: RuntimeResolution['entries'] | undefined
+  /** Supply host-owned services before the profile activates. */
+  configureHostContext?: (context: Context) => void
 }
 
 /**
@@ -326,6 +328,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     }
     const ctx = await boot(NAME, rootConfig, readProfilePatches(NAME, profileContext, composed.profile), async (hostCtx) => {
       app.current = hostCtx
+      options.configureHostContext?.(hostCtx)
       hostCtx.provide('profileContext', profileContext)
       // Before any config-tree entry mounts, so plugins resolve all launch-time
       // environment values from the same immutable launch snapshot.

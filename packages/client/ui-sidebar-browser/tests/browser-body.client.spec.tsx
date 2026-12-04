@@ -44,11 +44,11 @@ function mountBrowser(navigation?: { readonly url?: string },
     createPage?: BrowserPageFactory
     refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut']
     captureSelection?: BrowserInjected['captureSelection']
+    projectPreview?: BrowserInjected['projectPreview']
     insertQuote?: BrowserBodyProps['inputActions']['insertQuote']
     setManualControl?: BrowserInjected['setManualControl']
     running?: boolean
     pickChangeTarget?: BrowserInjected['pickChangeTarget']
-    submitChanges?: BrowserInjected['submitChanges']
     pickArea?: BrowserInjected['pickArea']
     submitAreaQuestion?: BrowserInjected['submitAreaQuestion']
   } = {}) {
@@ -86,8 +86,9 @@ function mountBrowser(navigation?: { readonly url?: string },
       },
     }
   const renderBody = () => render(<BrowserBody {...{
-    ...props, captureSelection: options.captureSelection, pickChangeTarget: options.pickChangeTarget,
-    inputActions: { insertQuote: options.insertQuote }, submitChanges: options.submitChanges,
+    ...props, captureSelection: options.captureSelection, projectPreview: options.projectPreview,
+    pickChangeTarget: options.pickChangeTarget,
+    inputActions: { insertQuote: options.insertQuote },
     pickArea: options.pickArea, submitAreaQuestion: options.submitAreaQuestion,
     setManualControl: options.setManualControl, useSession: () => options.running ?? false,
   } as BrowserBodyProps} />)
@@ -106,13 +107,34 @@ afterEach(async () => {
 })
 
 describe('BrowserBody', () => {
+  it('keeps the project preview and session controls behind one toggle', () => {
+    const now = new Date().toISOString()
+    const { view } = mountBrowser(undefined, { projectPreview: {
+      workspaceList: createSnapshotStore({
+        items: [{ workspaceId: 'workspace' as never, path: '/project', title: 'Project', sessionIds: [SESSION],
+          createdAt: now, updatedAt: now }],
+        archivedSessionIds: [], pinnedSessionIds: [], state: 'idle' as const, phase: 'ready' as const, error: null,
+      }),
+      run: vi.fn(), onTurnComplete: vi.fn(), verify: vi.fn(),
+      profile: { get: vi.fn(), remember: vi.fn(), clear: vi.fn() },
+    } })
+    const controls = view.getByRole('button', { name: zh['project.controls'] })
+    expect(controls.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('button', { name: zh['preview.title'] })).toBeNull()
+    expect(view.queryByRole('button', { name: zh['profile.title'] })).toBeNull()
+    fireEvent.click(controls)
+    expect(view.getByRole('button', { name: zh['preview.title'] })).toBeDefined()
+    expect(view.getByRole('button', { name: zh['profile.title'] })).toBeDefined()
+    fireEvent.click(controls)
+    expect(view.queryByRole('button', { name: zh['preview.title'] })).toBeNull()
+  })
+
   it('adds the pointed element once and closes the form after the browser releases the picker', async () => {
     const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
       target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
     let signal: AbortSignal | undefined
     const releasePicker = Promise.withResolvers()
-    const submitChanges = vi.fn(async () => true)
-    const mounted = mountBrowser(undefined, { submitChanges, pickChangeTarget: async (_tabId, lifetime, onPick) => {
+    const mounted = mountBrowser(undefined, { pickChangeTarget: async (_tabId, lifetime, onPick) => {
       signal = lifetime
       onPick({ text: 'Order summary', target: 'h2#summary', title: 'Orders', url: 'https://fixture.example/orders',
         capturedAt: '2026-11-28T18:00:00.000Z', x: 50 })
@@ -133,7 +155,7 @@ describe('BrowserBody', () => {
     expect(mounted.store.getSnapshot().changes?.items).toMatchObject([
       { instruction: 'Move this heading', element: { target: 'h2#summary', text: 'Order summary' } },
     ])
-    expect(submitChanges).not.toHaveBeenCalled()
+    expect(mounted.view.queryByRole('button', { name: zh['change.submit'] })).toBeNull()
     expect(signal?.aborted).toBe(true)
     expect(mounted.view.queryByRole('textbox', { name: zh['change.describe'] })).not.toBeNull()
     releasePicker.resolve(undefined)
@@ -188,27 +210,30 @@ describe('BrowserBody', () => {
     fireEvent.click(mounted.view.getByRole('button', { name: zh['control.resume'] }))
     expect(setManualControl.mock.calls).toEqual([[TAB, true], [TAB, false]])
   })
-  it('queues one quoted excerpt with its source and keeps the action available after an empty selection', async () => {
+  it('adds a completed selection to the draft automatically and ignores empty reads', async () => {
     const state = createSnapshotStore<BrowserFrameState>({ ...emptyBrowserFrame(), address: 'observed',
       target: { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } })
+    let capturedAt: string
     const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
-      .mockResolvedValueOnce({ status: 'empty' }).mockResolvedValueOnce({ status: 'selected',
-        title: 'Orders', url: 'https://fixture.example/orders', capturedAt: '2026-11-28T12:00:00.000Z', text: 'Order\tTotal\n4821\t129.90' })
+      .mockResolvedValue({ status: 'empty' })
+      .mockResolvedValueOnce({ status: 'empty' }).mockImplementationOnce(async () => {
+        capturedAt = new Date().toISOString()
+        return { status: 'selected', title: 'Orders', url: 'https://fixture.example/orders',
+          capturedAt, text: 'Order\tTotal\n4821\t129.90' }
+      })
     const insertQuote = vi.fn(() => true)
     const mounted = mountBrowser(undefined, { captureSelection, insertQuote, createPage: () => ({
       presentation: { mount: () => () => {} },
       frame: { ...state, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} },
     }) })
-    const attach = mounted.view.getByRole('button', { name: zh['selection.use'] })
-    fireEvent.click(attach)
-    expect((await mounted.view.findByRole('status')).textContent).toBe(zh['selection.empty'])
+    await waitFor(() => { expect(captureSelection).toHaveBeenCalledTimes(1) })
+    expect(mounted.view.queryByRole('status')).toBeNull()
     expect(insertQuote).not.toHaveBeenCalled()
-    fireEvent.click(attach)
-    fireEvent.click(attach)
     await waitFor(() => { expect(insertQuote).toHaveBeenCalledExactlyOnceWith(
-      '网页选段：Orders · https://fixture.example/orders · 采集于 2026-11-28T12:00:00.000Z\n\nOrder\tTotal\n4821\t129.90',
+      `网页选段：Orders · https://fixture.example/orders · 采集于 ${capturedAt}\n\nOrder\tTotal\n4821\t129.90`,
+      { focus: false },
     ) })
-    expect(captureSelection.mock.calls).toEqual([[TAB], [TAB]])
+    expect(captureSelection.mock.calls).toEqual([[TAB, expect.any(Number)], [TAB, expect.any(Number)]])
   })
   it('displays the effective browser refresh accelerator', () => {
     const mounted = mountBrowser(undefined, { refreshShortcut: { id: 'page.refresh' as never,

@@ -414,8 +414,15 @@
 }
 
 .changeQueue {
-  padding: 4px 8px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  box-sizing: border-box;
+  flex: none;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance, 16px));
+  max-width: var(--dsh-composer-card-max-width, 952px);
+  margin-inline: auto;
+  padding: 4px 6px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
   font: var(--dsw-font-xxs-12);
 }
 
@@ -430,7 +437,7 @@
 .changeItems {
   max-block-size: min(28vh, 220px);
   overflow: auto;
-  margin: 4px 0;
+  margin: 2px 0 0;
   padding-inline-start: 24px;
   padding-inline-end: 4px;
   overflow-wrap: anywhere;
@@ -438,7 +445,10 @@
 
 .changeItems li {
   padding: 6px 0;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.changeItems li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 
 .changeItems p {

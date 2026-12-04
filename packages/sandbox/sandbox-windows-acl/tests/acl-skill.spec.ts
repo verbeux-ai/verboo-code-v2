@@ -29,7 +29,12 @@ describe('bundled Windows ACL diagnosis skill', () => {
         invocation: { modelInvocable: true, userInvocable: true },
       })
 
-      const loaded = await ctx.skills.get(ACL_DIAGNOSIS_SKILL)
+      expect(entry.resourceBase).toBeUndefined()
+      const [loaded, concurrent] = await Promise.all([
+        ctx.skills.get(ACL_DIAGNOSIS_SKILL),
+        ctx.skills.get(ACL_DIAGNOSIS_SKILL),
+      ])
+      expect(concurrent?.resourceBase).toEqual(loaded?.resourceBase)
       expect(loaded?.resourceBase).toMatchObject({ kind: 'directory' })
       if (loaded?.resourceBase?.kind !== 'directory') throw new Error('Missing physical skill resource directory')
       const resourceDirectory = loaded.resourceBase.path

@@ -189,25 +189,79 @@
     setTimeout(() => visiblePointer.remove(), 750)
   }
 
-  function captureSelection(expectedUrl) {
-    if (location.href !== expectedUrl) return { status: 'changed' }
+  const editableSelection = 'input,textarea,[contenteditable]:not([contenteditable="false"])'
+  let pointerSelection
+  let keyboardSelection
+  let pendingSelection
+  const selectionBoundary = () => {
     const selection = window.getSelection()
-    if (!selection || selection.isCollapsed) return { status: 'empty' }
+    return selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null
+  }
+
+  function rememberSelection(before) {
+    const range = selectionBoundary()
+    if (picker || range === null || (before !== null
+      && range.startContainer === before.startContainer && range.startOffset === before.startOffset
+      && range.endContainer === before.endContainer && range.endOffset === before.endOffset)) return
+    const at = Date.now()
+    const result = captureSelection(range, at)
+    if (result.status !== 'empty') pendingSelection = { url: location.href, at, result }
+  }
+
+  function captureSelection(range, at) {
     for (const input of document.querySelectorAll('input')) {
-      if (!sensitive(input)) continue
-      for (let index = 0; index < selection.rangeCount; index++) {
-        if (selection.getRangeAt(index).intersectsNode(input)) return { status: 'sensitive' }
-      }
+      if (sensitive(input) && range.intersectsNode(input)) return { status: 'sensitive' }
     }
-    const text = selection.toString().trim()
+    if (Array.from(document.querySelectorAll(editableSelection)).some(field => range.intersectsNode(field))) return { status: 'empty' }
+    const text = range.toString().trim()
     if (!text) return { status: 'empty' }
     const encoder = new TextEncoder()
     if (text.length > 12_000 || encoder.encode(text).length > 12_000) return { status: 'too-large' }
     const result = {
       status: 'selected', text, title: bounded(document.title, 200),
-      url: location.origin + location.pathname, capturedAt: new Date().toISOString(),
+      url: location.origin + location.pathname, capturedAt: new Date(at).toISOString(),
     }
     return encoder.encode(JSON.stringify(result)).length <= 40 * 1024 ? result : { status: 'too-large' }
+  }
+
+  const selectionInput = event => event.composedPath().some(node => node instanceof Element && node.matches(editableSelection))
+  const selectionKey = event => event.shiftKey && /^(?:Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/u.test(event.key)
+    || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a'
+  window.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || !event.isPrimary) return
+    pointerSelection = !picker && event.button === 0 && !selectionInput(event)
+      ? { id: event.pointerId, before: selectionBoundary() } : undefined
+  }, { capture: true, passive: true })
+  window.addEventListener('pointerup', event => {
+    if (!event.isTrusted || pointerSelection?.id !== event.pointerId) return
+    const { before } = pointerSelection
+    pointerSelection = undefined
+    if (!selectionInput(event)) rememberSelection(before)
+  }, { capture: true, passive: true })
+  window.addEventListener('pointercancel', event => {
+    if (event.isTrusted && pointerSelection?.id === event.pointerId) pointerSelection = undefined
+  }, { capture: true, passive: true })
+  window.addEventListener('keydown', event => {
+    if (!event.isTrusted || event.repeat || event.isComposing || !selectionKey(event)) return
+    keyboardSelection = !picker && !selectionInput(event) ? { key: event.key, before: selectionBoundary() } : undefined
+  }, { capture: true, passive: true })
+  window.addEventListener('keyup', event => {
+    if (!event.isTrusted || keyboardSelection?.key !== event.key) return
+    const { before } = keyboardSelection
+    keyboardSelection = undefined
+    if (!selectionInput(event)) rememberSelection(before)
+  }, { capture: true, passive: true })
+  window.addEventListener('blur', event => {
+    if (event.target !== window) return
+    pointerSelection = undefined
+    keyboardSelection = undefined
+  }, { capture: true, passive: true })
+
+  function takeSelection(expectedUrl, after) {
+    const selected = pendingSelection
+    pendingSelection = undefined
+    if (location.href !== expectedUrl || (selected && selected.url !== expectedUrl)) return { status: 'changed' }
+    return selected && selected.at >= after && !picker ? selected.result : { status: 'empty' }
   }
 
   const styleProperties = ['padding', 'width', 'height', 'font-size', 'color', 'background-color']
@@ -541,7 +595,7 @@
             || verify(command.expectedText, location.origin).status === 'verified'
           return { status: 'loaded', documentId, canReload, matchesText }
         }
-        case 'selection': return captureSelection(command.expectedUrl)
+        case 'selection': return takeSelection(command.expectedUrl, command.after)
         case 'picker': return managePicker(command)
         case 'checkStyles': return checkStyles(command)
         case 'verify': return verify(command.expectedText, command.origin)

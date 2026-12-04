@@ -22,7 +22,7 @@ type Request = { readonly type: 'listTabs' }
 type Message = { readonly type: 'cancel'; readonly id: string }
   | { readonly type: 'request'; readonly id: string; readonly sessionId: string; readonly command: Request }
 
-type UserGuestCommand = { readonly type: 'selection'; readonly expectedUrl: string }
+type UserGuestCommand = { readonly type: 'selection'; readonly expectedUrl: string; readonly after: number }
   | { readonly type: 'diagnostics'; readonly expectedUrl: string }
   | { readonly type: 'inspectPreview'; readonly expectedUrl: string; readonly expectedText?: string }
   | { readonly type: 'picker'; readonly id: string; readonly expectedUrl: string; readonly phase: 'start' | 'check' | 'cancel' | 'capture'; readonly mode?: 'area' }

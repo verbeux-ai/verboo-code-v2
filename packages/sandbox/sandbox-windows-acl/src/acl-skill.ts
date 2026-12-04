@@ -1,15 +1,14 @@
 /**
  * Registers the bundled Windows sandbox ACL diagnosis skill.
  *
- * The provider owns a private filesystem copy of its resources so external
- * PowerShell can execute them even when the package lives inside ASAR or SEA.
+ * The provider extracts a private filesystem copy on first use so external
+ * PowerShell can execute the script even when the package lives inside ASAR or SEA.
  * Disposing the registration removes both the provider and its resource copy.
  *
  * @module @deepseek-ai/dsh-sandbox-windows-acl
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,39 +35,77 @@ function parseSkill(raw: string, path: string): { description: string; content: 
   return { description, content: raw.slice(frontmatter[0].length).trim() }
 }
 
-/**
- * Register the bundled diagnosis skill with a private resource directory owned by this fiber.
- * Missing or invalid packaged assets fail registration; disposal removes the directory.
- * @param ctx - Context carrying the skill registry.
- */
+/** Register the diagnostic catalog independently of its executable resources. */
 export function registerAclDiagnosisSkill(ctx: Context): void {
   const packaged = fileURLToPath(new URL(`../assets/${ACL_DIAGNOSIS_SKILL}/`, import.meta.url))
+  const locator = join(packaged, 'SKILL.md')
   ctx.effect(function* () {
-    const directory = mkdtempSync(join(tmpdir(), 'dsh-acl-skill-'))
-    yield async () => { await rm(directory, { recursive: true, force: true }) }
-    mkdirSync(join(directory, 'scripts'))
-    for (const path of ['SKILL.md', 'scripts/diagnose-windows-sandbox-acl.ps1']) {
-      writeFileSync(join(directory, path), readFileSync(join(packaged, path)), { flag: 'wx', mode: 0o600 })
+    const lifetime = new AbortController()
+    let metadata: Promise<{ raw: string; description: string }> | undefined
+    let resources: Promise<string> | undefined
+    yield async () => {
+      lifetime.abort()
+      const directory = await resources?.catch(() => undefined)
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true })
     }
-    const locator = join(directory, 'SKILL.md')
-    const { description } = parseSkill(readFileSync(locator, 'utf8'), locator)
-    const candidate: SkillCandidate = {
-      name: ACL_DIAGNOSIS_SKILL,
-      description,
-      invocation: { modelInvocable: true, userInvocable: true },
-      provider: PROVIDER,
-      source: 'bundled',
-      rank: BUNDLED_SKILL_RANK,
-      resourceBase: { kind: 'directory', path: directory },
-      locator,
+    const readMetadata = () => metadata ??= readFile(locator, { encoding: 'utf8', signal: lifetime.signal })
+      .then(raw => ({ raw, description: parseSkill(raw, locator).description }))
+      .catch((error: unknown) => {
+        metadata = undefined
+        throw error
+      })
+    const materialize = async (): Promise<string> => {
+      const { raw } = await readMetadata()
+      const signal = lifetime.signal
+      signal.throwIfAborted()
+      const directory = await mkdtemp(join(tmpdir(), 'dsh-acl-skill-'))
+      try {
+        await mkdir(join(directory, 'scripts'))
+        await writeFile(join(directory, 'SKILL.md'), raw, { flag: 'wx', mode: 0o600, signal })
+        const script = join('scripts', 'diagnose-windows-sandbox-acl.ps1')
+        const bytes = await readFile(join(packaged, script), { signal })
+        await writeFile(join(directory, script), bytes, { flag: 'wx', mode: 0o600, signal })
+        signal.throwIfAborted()
+        return directory
+      } catch (error) {
+        await rm(directory, { recursive: true, force: true })
+        throw error
+      }
     }
     const provider: SkillProvider = {
       name: PROVIDER,
-      list: () => Promise.resolve([candidate]),
+      async list(options) {
+        options.signal?.throwIfAborted()
+        const { description } = await readMetadata()
+        lifetime.signal.throwIfAborted()
+        options.signal?.throwIfAborted()
+        const candidate: SkillCandidate = {
+          name: ACL_DIAGNOSIS_SKILL,
+          description,
+          invocation: { modelInvocable: true, userInvocable: true },
+          provider: PROVIDER,
+          source: 'bundled',
+          rank: BUNDLED_SKILL_RANK,
+          locator,
+        }
+        return [candidate]
+      },
       async get(entry, options) {
-        const { rank: _rank, locator: entryPath, ...summary } = entry
-        const raw = await readFile(entryPath as string, { encoding: 'utf8', signal: options.signal })
-        return { ...summary, content: parseSkill(raw, entryPath as string).content }
+        options.signal?.throwIfAborted()
+        const directory = await (resources ??= materialize().catch((error: unknown) => {
+          resources = undefined
+          throw error
+        }))
+        lifetime.signal.throwIfAborted()
+        const { rank: _rank, locator: _entryPath, ...summary } = entry
+        const resourcePath = join(directory, 'SKILL.md')
+        const raw = await readFile(resourcePath, { encoding: 'utf8', signal: options.signal })
+        lifetime.signal.throwIfAborted()
+        return {
+          ...summary,
+          resourceBase: { kind: 'directory', path: directory },
+          content: parseSkill(raw, resourcePath).content,
+        }
       },
     }
     yield ctx.skills.registerProvider(() => provider)

@@ -187,12 +187,9 @@ export function Panes(props: PanesProps) {
     const element = host.current
     if (element === null) return
     const update = () => {
-      if (element.clientWidth > 0 && element.clientHeight > 0)
-        setSize(previous =>
-          previous.width === element.clientWidth && previous.height === element.clientHeight
-            ? previous
-            : { width: element.clientWidth, height: element.clientHeight },
-        )
+      const { clientWidth: width, clientHeight: height } = element
+      if (width > 0 && height > 0)
+        setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
     }
     update()
     const observer = new ResizeObserver(update)
@@ -204,11 +201,10 @@ export function Panes(props: PanesProps) {
   const { layout } = snapshot
   const panes = leaves(layout.root)
   const bounds = minimumSize(layout.root, minimumWidth, minimumHeight)
-  const width = Math.max(size.width, panes.length > 1 ? bounds.width : 0)
-  const height = Math.max(size.height, panes.length > 1 ? bounds.height : 0)
+  const split = panes.length > 1
   const boxes = rectangles(layout.root)
   return (
-    <div className={css.workspace} data-verboo-panes="" data-pane-split={panes.length > 1 || undefined}
+    <div className={css.workspace} data-verboo-panes="" data-pane-split={split || undefined}
       data-conversation-minimalist=""
       style={{ '--verboo-conversation-max-width': `${CONVERSATION_WIDTHS[conversationWidth]}px` } as CSSProperties}
       aria-label={t('paneWorkspace')}>
@@ -221,7 +217,7 @@ export function Panes(props: PanesProps) {
         </div>
       )}
       <div className={css.viewport} ref={host}>
-        <div className={css.canvas} style={{ width: width || '100%', height: height || '100%' }}>
+        <div className={css.canvas} style={split ? { minWidth: bounds.width, minHeight: bounds.height } : undefined}>
           {snapshot.restoring && <Busy label={t('loading')} />}
           {!snapshot.restoring &&
             panes.map((pane) => {
@@ -267,8 +263,8 @@ export function Panes(props: PanesProps) {
               key={node.id}
               node={node}
               box={boxAt(boxes, node.id)}
-              width={width}
-              height={height}
+              width={Math.max(size.width, bounds.width)}
+              height={Math.max(size.height, bounds.height)}
               minimumWidth={minimumWidth}
               minimumHeight={minimumHeight}
               resize={resizePane}

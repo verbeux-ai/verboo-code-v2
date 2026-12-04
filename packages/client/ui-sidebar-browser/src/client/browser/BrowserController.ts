@@ -188,7 +188,6 @@ export interface BrowserInjected {
   readonly projectPreview?: ProjectPreviewServices
   readonly readDiagnostics?: ReadPageDiagnostics
   revealDownload?(tabId: TabId, index: number): Promise<boolean>
-  submitChanges?(id: string, text: string): Promise<boolean>
   /** @param tabId - visible tab. @param signal - picker lifetime. @param onPick - selected element callback. @returns why picking ended. */
   pickChangeTarget?(tabId: TabId, signal: AbortSignal, onPick: (pick: PickedElement) => void): Promise<'cancelled' | 'changed' | 'unavailable' | 'sensitive'>
   /**
@@ -208,7 +207,7 @@ export interface BrowserInjected {
    */
   submitAreaQuestion?(id: string, text: string, image: string, signal: AbortSignal): Promise<'sent' | 'model' | 'failed'>
   /** @param tabId - visible tab of this conversation. @returns the explicitly requested page selection. */
-  captureSelection?(tabId: TabId): Promise<PageSelection>
+  captureSelection?(tabId: TabId, after: number): Promise<PageSelection>
   /** @param tabId - attached page. @param paused - whether the user is taking control. */
   setManualControl?(tabId: TabId, paused: boolean): void
   readonly keyedHooks: {

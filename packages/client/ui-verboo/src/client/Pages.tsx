@@ -136,6 +136,9 @@ export function PreferencesPage(props: PageProps) {
             ))}
           </ul>
         </details>
+        {props.viewTour && <button type="button" className={css.helpLink} onClick={props.viewTour}>
+          {props.t('settingsViewTour')}
+        </button>}
         <button className={css.helpLink} onClick={props.help}>
           {props.t('help')}
           <Glyph name="arrow-up-right" size={16} />

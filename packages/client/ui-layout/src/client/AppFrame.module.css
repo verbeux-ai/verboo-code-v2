@@ -274,8 +274,8 @@
  * The right column never clips: its occupant anchors a fixed-width panel to the
  * column's right edge (the frame's edge, which never moves) and lets the track
  * decide whether the centre makes room. With no track the panel hangs over the
- * centre from a zero-width column, and while the track animates the panel stays
- * where it is. The occupant draws its own left border.
+ * centre from a zero-width column. An open dock can size to the live track
+ * when the left sidebar changes how much space is available for it.
  */
 .rightbarCol {
   grid-column: 3;
@@ -283,6 +283,10 @@
   position: relative;
   min-width: 0;
   overflow: visible;
+}
+
+.frame:not([data-rightbar-collapsed]) .rightbarCol {
+  --dsh-sidebar-right-docked-width: 100%;
 }
 
 .frame[data-sidebar-drawer] {

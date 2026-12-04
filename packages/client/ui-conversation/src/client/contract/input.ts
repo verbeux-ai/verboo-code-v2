@@ -180,10 +180,20 @@ export interface InputTarget {
   insertReference(ref: ReferenceInsert, span: TokenSpan): boolean
 }
 
+/** Presentation of an accepted quote insertion. */
+export interface QuoteInsertionOptions {
+  readonly focus?: boolean
+}
+
 /** Per-session input facade owned by the conversation wiring layer. */
 export interface SessionInput extends InputTarget {
-  /** Insert selected transcript text as an atomic quote. @param text - nonblank selection. @returns whether editing accepted it. */
-  insertQuote(text: string): boolean
+  /**
+   * Insert selected text as an atomic quote.
+   * @param text - nonblank selection.
+   * @param options - focus behavior.
+   * @returns whether editing accepted it.
+   */
+  insertQuote(text: string, options?: QuoteInsertionOptions): boolean
 
   /** Replace the whole draft with plain text, removing inline reference chips. */
   setDraft(text: string): void
@@ -256,8 +266,8 @@ export type DraftInitializationResult = 'applied' | 'preserved' | 'blocked'
  * paste/…) stay InputBar-private and never ride this face.
  */
 export interface InputActions {
-  /** Insert one nonblank transcript quote. @param text - selected text. @returns whether editing accepted it. */
-  insertQuote(text: string): boolean
+  /** Insert one nonblank quote. @param text - selected text. @param options - focus behavior. @returns whether editing accepted it. */
+  insertQuote(text: string, options?: QuoteInsertionOptions): boolean
   /** @param position - optional document-end placement. @returns a revision-guarded insertion range. */
   captureInsertion(position?: 'end'): TokenSpan
   /**

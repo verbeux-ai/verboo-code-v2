@@ -3,8 +3,9 @@ import { useSyncExternalStore } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createBrowserStore } from '../src/client/browser/store.ts'
-import { BrowserChangeQueue } from '../src/client/view/BrowserChangeQueue.tsx'
+import { BrowserChangeDock } from '../src/client/view/BrowserChangeQueue.tsx'
 import { en } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -29,14 +30,23 @@ it('reviews 30 requests and retries the same batch after losing its acknowledgem
   const first = Promise.withResolvers<boolean>()
   const submit = vi.fn<(id: string, prompt: string) => Promise<boolean>>()
     .mockReturnValueOnce(first.promise).mockResolvedValueOnce(true)
-  const subscribe = (listener: () => void) => store.subscribe(listener)
-  const getSnapshot = () => store.getSnapshot()
-  function Conversation() {
-    const batch = useSyncExternalStore(subscribe, getSnapshot).changes
-    return batch && <BrowserChangeQueue batch={batch} actions={store.actions} submit={submit} picking={false} t={translate} />
+  const activity = createSnapshotStore({ pickers: 0, sending: false })
+  const submitChanges = async (id: string, prompt: string): Promise<void> => {
+    if (activity.getSnapshot().sending) return
+    activity.set({ pickers: 0, sending: true })
+    store.actions.startBatch(id)
+    try {
+      if (await submit(id, prompt)) store.actions.clearBatch(id)
+    } catch {
+      // The submitted batch stays available for retry.
+    } finally {
+      activity.set({ pickers: 0, sending: false })
+    }
   }
 
-  render(<Conversation />)
+  render(<BrowserChangeDock actions={store.actions} submitChanges={submitChanges} t={translate}
+    useStore={select => select(useSyncExternalStore(store.subscribe, store.getSnapshot))}
+    useBrowserChangeActivity={select => select(useSyncExternalStore(activity.subscribe, activity.getSnapshot))} />)
   fireEvent.click(screen.getByRole('button', { name: 'Requests (31)' }))
   fireEvent.click(screen.getByRole('button', { name: 'Edit request 1' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Change 1 with added detail' } })

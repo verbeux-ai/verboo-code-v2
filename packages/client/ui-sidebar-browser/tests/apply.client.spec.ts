@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
 import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
+import { BrowserChangeDock, type BrowserChangeActivity } from '../src/client/view/BrowserChangeQueue.tsx'
 import { BrowserTitle } from '../src/client/view/BrowserTitle.tsx'
 import type { BrowserInjected } from '../src/client/browser/BrowserController.ts'
 import { BROWSER_ID, BROWSER_KIND } from '../src/client/definition.tsx'
@@ -15,6 +16,7 @@ import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../src/types.ts'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 
 const contexts: Context[] = []
 
@@ -54,9 +56,12 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
     }),
   }
   const openTabs = createSnapshotStore<readonly { sessionId: string; tabId: TabId }[]>([])
+  const prompt = vi.fn()
   const target = { sessionId: 'session', paneId: 'pane' }
-  const sidebar = { openTabs, commandTarget: vi.fn<() => typeof target | undefined>(() => target),
-    openTabFromTarget: vi.fn() }
+  const sidebar = {
+    openTabs, mounted: createSnapshotStore(target.sessionId),
+    commandTarget: vi.fn<() => typeof target | undefined>(() => target), openTabFromTarget: vi.fn(),
+  }
   const registry = new ShortcutRegistry(runtime, platform)
   ctx.provide('sidebarRight', sidebar as never)
   ctx.provide('shortcuts', { register: (command: ShortcutCommand) => registry.register(command) } as never)
@@ -64,12 +69,62 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
   ctx.provide('workspaces', { list: createSnapshotStore({ phase: 'ready', items: [] }) } as never)
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
+  ctx.provide('sessions', { binding: (id: string) => id === target.sessionId ? { session: { prompt } } : undefined } as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  return { tabs, registered, dictionaries, fiber, openTabs, registry, sidebar, target }
+  return { tabs, registered, dictionaries, fiber, openTabs, registry, sidebar, target, prompt }
 }
 
 describe('ui-sidebar-browser apply', () => {
+  it('gives the composer the browser store and retains the same batch when submission must be retried', async () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', {
+      framework: 'tauri',
+      sidebarBrowser: vi.fn(),
+      sidebarAgent: { available: true, subscribe: () => () => {}, command: vi.fn(), reply: vi.fn() },
+    })
+    const h = await boot()
+    const body = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab')!
+    const dock = h.registered.find(entry => entry.name === 'conversation.input.dock')!
+    expect(dock.component).toBe(BrowserChangeDock)
+    expect(dock.store).toBe(body.store)
+
+    const store = (dock.store as ReturnType<typeof createBrowserStore>).create('composer-queue-apply')
+    store.actions.addChange({
+      id: 'annotation', instruction: 'Move the heading',
+      element: { title: 'Preview', text: 'Heading', target: 'h1', url: 'https://example.test/', capturedAt: '2026-11-28T21:00:00Z' },
+    })
+    const id = store.getSnapshot().changes!.id
+    const injectDock = dock.inject as (sessionId: string, actions: typeof store.actions) => {
+      hooks: { browserChangeActivity: HostObservable<BrowserChangeActivity> }
+      submitChanges(id: string, text: string): Promise<void>
+    }
+    const injected = injectDock(h.target.sessionId, store.actions)
+    const injectBrowser = body.inject as (sessionId: string, actions: typeof store.actions) => BrowserInjected
+    const browser = injectBrowser(h.target.sessionId, store.actions)
+    const picking = browser.pickChangeTarget!('tab' as TabId, new AbortController().signal, vi.fn())
+    expect(injected.hooks.browserChangeActivity.getSnapshot().pickers).toBe(1)
+    await injected.submitChanges(id, 'Move the heading')
+    expect(h.prompt).not.toHaveBeenCalled()
+    await picking
+
+    const acknowledgement = Promise.withResolvers<{ ok: boolean }>()
+    h.prompt.mockReturnValueOnce(acknowledgement.promise).mockResolvedValueOnce({ ok: true })
+    const firstSend = injected.submitChanges(id, 'Move the heading')
+    const remounted = injectDock(h.target.sessionId, store.actions)
+    expect(remounted.hooks.browserChangeActivity.getSnapshot().sending).toBe(true)
+    await remounted.submitChanges(id, 'Move the heading')
+    expect(h.prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Move the heading' }], 'queue', undefined, id)
+    acknowledgement.reject(new Error('connection lost'))
+    await firstSend
+    expect(store.getSnapshot().changes).toMatchObject({ id, submitted: true })
+
+    await remounted.submitChanges(id, 'Move the heading')
+    expect(h.prompt).toHaveBeenCalledTimes(2)
+    expect(h.prompt.mock.calls[1]).toEqual(h.prompt.mock.calls[0])
+    expect(store.getSnapshot().changes).toBeUndefined()
+    store.clearPersisted?.()
+  })
+
   it.each([0, 1])('binds and rebinds session controllers under desktop protocol %s', async (protocolVersion) => {
     const acquire = vi.fn(async () => ({ lease: 'test-lease' as DesktopBrowserLeaseId, partition: 'test-partition' }))
     const bridge: DesktopBrowserBridge = {

@@ -35,7 +35,7 @@ Web and Desktop mathematical rendering requires WOFF2 support. The [Web build](.
 
 ### What boot looks like
 
-Boot runs in two stages: the module stage adopts the parser-loaded bootstrap batch, builds the module system from the Host-provided boot graph, and prefetches the `immediately` tier through the shared application-batch URL, which executes once. The plugin stage then activates every graph entry and waits for all of them before handing the marked boot DOM to the UI renderer, which hydrates it and switches to the complete UI.
+The module stage adopts the parser-loaded bootstrap batch, builds the module system from the Host-provided boot graph, and prefetches the `immediately` tier through the shared application-batch URL, which executes once. Desktop restores its saved layout while these bundles arrive. Plugin factories run after layout restoration, and the UI renderer hydrates the boot DOM after the activation audit.
 
 ### The boot page
 

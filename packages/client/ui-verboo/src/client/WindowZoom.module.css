@@ -1,0 +1,70 @@
+.controls {
+  position: fixed;
+  z-index: 80;
+  inset-block-start: var(--dsh-frame-overlay-top, 12px);
+  inset-inline-end: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border: 1px solid var(--verboo-border);
+  border-radius: 12px;
+  color: var(--verboo-ink);
+  background: var(--verboo-surface);
+  box-shadow: var(--verboo-shadow);
+  -webkit-app-region: no-drag;
+  animation: appear 120ms ease-out;
+}
+
+.controls button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.controls button:hover:not(:disabled) { background: var(--verboo-accent-wash); }
+.controls button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+.controls button:disabled { opacity: 0.4; cursor: default; }
+
+.percent {
+  min-width: 40px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.controls .reset {
+  margin-inline-start: 3px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+.failure {
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-end: 0;
+  inline-size: max-content;
+  max-inline-size: 180px;
+  padding: 6px 8px;
+  border: 1px solid var(--verboo-border);
+  border-radius: 8px;
+  background: var(--verboo-surface);
+  font-size: 12px;
+}
+
+@keyframes appear {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .controls { animation: none; }
+}

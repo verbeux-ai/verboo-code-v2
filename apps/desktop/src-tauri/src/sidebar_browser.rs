@@ -118,7 +118,7 @@ pub(crate) enum BrowserAction {
 pub(crate) enum GuestCommand {
     Observe,
     Screenshot { observation_ref: String },
-    Selection { expected_url: String },
+    Selection { expected_url: String, after: u64 },
     InspectPreview { expected_url: String, expected_text: Option<String> },
     Diagnostics { expected_url: String },
     Picker {
@@ -178,7 +178,7 @@ impl GuestCommand {
         if let Self::Screenshot { observation_ref } = self {
             return (1..=80).contains(&observation_ref.len());
         }
-        if let Self::Selection { expected_url } | Self::Diagnostics { expected_url } = self {
+        if let Self::Selection { expected_url, .. } | Self::Diagnostics { expected_url } = self {
             return !expected_url.is_empty() && expected_url.len() <= 16 * 1024;
         }
         if let Self::Picker { id, expected_url, .. } = self {
@@ -623,9 +623,15 @@ async fn run_guest(guest: Webview, page: Page, command: GuestCommand, epoch: Opt
         page, generation, epoch, cancels_picker: command.cancels_picker(),
         deadline: Instant::now() + GUEST_TIMEOUT,
     };
+    let selection = matches!(command, GuestCommand::Selection { .. });
     let command = serde_json::to_string(&command).map_err(|_| "sidebar_guest_invalid_request")?;
     let epoch = epoch.map_or_else(|| "null".to_owned(), |value| value.to_string());
-    let script = format!("{GUEST_SCRIPT}; JSON.stringify(window.verbooSidebarGuest({command}, {epoch}))");
+    let script = if selection {
+        // The guest script is installed at document start. Selection is polled, so send only the command.
+        format!("JSON.stringify(window.verbooSidebarGuest?.({command}) ?? {{status:'empty'}})")
+    } else {
+        format!("{GUEST_SCRIPT}; JSON.stringify(window.verbooSidebarGuest({command}, {epoch}))")
+    };
     evaluate_guest(guest, fence, script).await
 }
 

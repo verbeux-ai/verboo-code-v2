@@ -1,6 +1,7 @@
 /** Register the HTTP(S) Browser tab type in the right Sidebar. */
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { Context } from '@deepseek-ai/cordis'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -11,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import { verifyPreview, type BrowserProfileBridge, type ProjectPreviewBridge, type ProjectPreviewServices } from './tauri/preview.ts'
 import { BrowserBody, type BrowserBodyProps } from './view/BrowserBody.tsx'
 import { BrowserTitle } from './view/BrowserTitle.tsx'
+import { BrowserChangeDock, type BrowserChangeActivity } from './view/BrowserChangeQueue.tsx'
 import { createBrowserControllers } from './browser/BrowserController.ts'
 import type { BrowserInjected } from './browser/BrowserController.ts'
 import { createTauriPage, type TauriPage, type TauriSidebarBrowser } from './tauri/page.ts'
@@ -97,17 +99,55 @@ export function apply(ctx: Context): void {
     nativeActions?: {
       readonly revealDownload: (sessionId: string, tabId: string, index: number) => Promise<boolean>
       readonly readDiagnostics: (sessionId: string, tabId: string, expectedUrl: string) => ReturnType<typeof readPageDiagnostics>
-      readonly captureSelection: (sessionId: string, tabId: string) => Promise<PageSelection>
+      readonly captureSelection: (sessionId: string, tabId: string, after: number) => Promise<PageSelection>
       readonly pickChangeTarget: ReturnType<typeof createPagePicker>['pickChangeTarget']
       readonly pickArea: ReturnType<typeof createPagePicker>['pickArea']
       readonly setManualControl: (sessionId: string, tabId: string, paused: boolean) => void
     }, projectPreview?: (sessionId: BrowserBodyProps['sessionId']) => ProjectPreviewServices): void => {
     const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected>()
+    const changeActivities = new Map<BrowserBodyProps['sessionId'], SnapshotStore<BrowserChangeActivity>>()
+    const changeActivityFor = (sessionId: BrowserBodyProps['sessionId']): SnapshotStore<BrowserChangeActivity> => {
+      let activity = changeActivities.get(sessionId)
+      if (activity === undefined) {
+        activity = createSnapshotStore<BrowserChangeActivity>({ pickers: 0, sending: false })
+        changeActivities.set(sessionId, activity)
+      }
+      return activity
+    }
     scope.effect(() => async () => {
       const pending = [...controllers.values()].map(controller => controller.dispose())
       controllers.clear()
+      changeActivities.clear()
       await Promise.all(pending)
     }, 'ui-sidebar-browser.frames')
+    if (nativeActions !== undefined) {
+      scope.effect(() => scope.slots.inject('conversation.input.dock', () => scope.slots.register({
+        name: 'conversation.input.dock', id: 'sidebar-browser.requests', order: 30, locale: namespace, store,
+        inject: (sessionId, actions) => {
+          const activity = changeActivityFor(sessionId)
+          return {
+            hooks: { browserChangeActivity: activity },
+            async submitChanges(id: string, text: string): Promise<void> {
+              const current = activity.getSnapshot()
+              if (current.sending || current.pickers > 0) return
+              activity.set({ ...current, sending: true })
+              try {
+                actions.startBatch(id)
+                const session = scope.get('sessions')?.binding(sessionId)?.session
+                if (session === undefined) return
+                const result = await session.prompt([{ type: 'text', text }], 'queue', undefined,
+                  id as Parameters<typeof session.prompt>[3])
+                if (result.ok) actions.clearBatch(id)
+              } catch (_error) {
+                // The saved batch retains its ID for retry after a lost acknowledgement.
+              } finally {
+                activity.set({ ...activity.getSnapshot(), sending: false })
+              }
+            },
+          }
+        },
+      }, BrowserChangeDock)), 'ui-sidebar-browser.requests')
+    }
     scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
       name: 'sidebar.right.pane.tab', key: BROWSER_ID, locale: namespace, store,
       inject: (sessionId, actions) => {
@@ -124,24 +164,24 @@ export function apply(ctx: Context): void {
           // policy, the same one every other link uses.
           (url) => { void ctx.get('externalLinks')?.open(url) },
         )
-        let pendingChanges: Promise<boolean> | undefined
-        const submitChanges = (id: string, text: string): Promise<boolean> => {
-          if (pendingChanges !== undefined) return pendingChanges
-          const session = scope.get('sessions')?.binding(sessionId)?.session
-          if (session === undefined) return Promise.resolve(false)
-          pendingChanges = session.prompt([{ type: 'text', text }], 'queue', undefined,
-            id as Parameters<typeof session.prompt>[3]).then(result => result.ok).finally(() => { pendingChanges = undefined })
-          return pendingChanges
-        }
         const controller = { ...frames,
           ...(projectPreview === undefined ? {} : { projectPreview: projectPreview(sessionId) }),
           ...(nativeActions === undefined ? {} : {
             revealDownload: (tabId: string, index: number) => nativeActions.revealDownload(sessionId, tabId, index),
             readDiagnostics: (tabId: string, expectedUrl: string) => nativeActions.readDiagnostics(sessionId, tabId, expectedUrl),
-            captureSelection: (tabId: TabId) => nativeActions.captureSelection(sessionId, tabId),
-            pickChangeTarget: (tabId: TabId, signal: AbortSignal, onPick: Parameters<NonNullable<BrowserInjected['pickChangeTarget']>>[2]) =>
-              nativeActions.pickChangeTarget(sessionId, tabId, signal, onPick),
-            submitChanges,
+            captureSelection: (tabId: TabId, after: number) => nativeActions.captureSelection(sessionId, tabId, after),
+            async pickChangeTarget(tabId: TabId, signal: AbortSignal, onPick: Parameters<NonNullable<BrowserInjected['pickChangeTarget']>>[2]) {
+              const activity = changeActivityFor(sessionId)
+              const current = activity.getSnapshot()
+              if (current.sending) return 'cancelled' as const
+              activity.set({ ...current, pickers: current.pickers + 1 })
+              try {
+                return await nativeActions.pickChangeTarget(sessionId, tabId, signal, onPick)
+              } finally {
+                const latest = activity.getSnapshot()
+                activity.set({ ...latest, pickers: latest.pickers - 1 })
+              }
+            },
             pickArea: (tabId: TabId, signal: AbortSignal) => nativeActions.pickArea(sessionId, tabId, signal),
             async submitAreaQuestion(id: string, text: string, image: string, signal: AbortSignal) {
               const session = scope.get('sessions')?.binding(sessionId)?.session

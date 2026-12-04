@@ -9,7 +9,7 @@ export type PageSelection =
   | { readonly status: 'empty' | 'too-large' | 'sensitive' | 'changed' | 'unavailable' }
 
 /**
- * Read the current text selection and its source from the requested tab.
+ * Consume a completed text selection and its source from the requested tab.
  * @param sidebar - Sidebar that identifies the current conversation.
  * @param pages - Native pages retained for each conversation.
  * @param bridge - Desktop guest command transport.
@@ -17,8 +17,8 @@ export type PageSelection =
  */
 export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'mounted'>,
   pages: ReadonlyMap<string, ReadonlySet<Pick<TauriPage, 'tabId' | 'handle' | 'selectionReady' | 'getSnapshot'>>>,
-  bridge: Pick<TauriSidebarAgent, 'command'>): (sessionId: string, tabId: string) => Promise<PageSelection> {
-  return async (sessionId, tabId) => {
+  bridge: Pick<TauriSidebarAgent, 'command'>): (sessionId: string, tabId: string, after: number) => Promise<PageSelection> {
+  return async (sessionId, tabId, after) => {
     if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'changed' }
     const findPage = () => [...(pages.get(sessionId) ?? [])].find(candidate => candidate.tabId === tabId)
     const page = findPage()
@@ -30,7 +30,7 @@ export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'm
     const unsubscribe = sidebar.mounted.subscribe(() => { conversation.abort() })
     let result: unknown
     try {
-      result = await bridge.command(page.handle, { type: 'selection', expectedUrl })
+      result = await bridge.command(page.handle, { type: 'selection', expectedUrl, after })
     } catch (_error) {
       return { status: 'unavailable' }
     } finally {
@@ -48,7 +48,7 @@ export function createSelectionCapture(sidebar: Pick<Context['sidebarRight'], 'm
         if ('text' in result && typeof result.text === 'string' && result.text.trim() !== ''
           && 'title' in result && typeof result.title === 'string'
           && 'url' in result && result.url === origin + pathname
-          && 'capturedAt' in result && typeof result.capturedAt === 'string' && Number.isFinite(Date.parse(result.capturedAt))) {
+          && 'capturedAt' in result && typeof result.capturedAt === 'string' && Date.parse(result.capturedAt) >= after) {
           return { status: 'selected', text: result.text, title: result.title, url: result.url, capturedAt: result.capturedAt }
         }
         break

@@ -8,6 +8,7 @@ const session = 'conversation-a' as SessionId
 const url = 'https://orders.example/pedidos?state=private'
 const selection = { status: 'selected', text: 'Order etc', title: 'Orders', url: 'https://orders.example/pedidos',
   capturedAt: '2026-11-28T18:00:00.000Z' }
+const after = Date.parse(selection.capturedAt) - 1
 
 it('reads the visible tab from the current conversation and drops a capture across any conversation switch', async () => {
   const mounted = createSnapshotStore<SessionId | undefined>(session)
@@ -17,18 +18,18 @@ it('reads the visible tab from the current conversation and drops a capture acro
   const command = vi.fn().mockReturnValueOnce(reply.promise).mockResolvedValue(selection)
   const capture = createSelectionCapture({ mounted }, new Map([[session, new Set([page])]]), { command })
 
-  await expect(capture('other-conversation', page.tabId)).resolves.toEqual({ status: 'changed' })
-  await expect(capture(session, 'other-tab')).resolves.toEqual({ status: 'unavailable' })
+  await expect(capture('other-conversation', page.tabId, after)).resolves.toEqual({ status: 'changed' })
+  await expect(capture(session, 'other-tab', after)).resolves.toEqual({ status: 'unavailable' })
   expect(command).not.toHaveBeenCalled()
 
-  const pending = capture(session, page.tabId)
+  const pending = capture(session, page.tabId, after)
   mounted.set('conversation-b' as SessionId)
   mounted.set(session)
   reply.resolve(selection)
   await expect(pending).resolves.toEqual({ status: 'changed' })
-  await expect(capture(session, page.tabId)).resolves.toEqual(selection)
+  await expect(capture(session, page.tabId, after)).resolves.toEqual(selection)
   expect(command.mock.calls).toEqual([
-    ['orders-guest', { type: 'selection', expectedUrl: url }],
-    ['orders-guest', { type: 'selection', expectedUrl: url }],
+    ['orders-guest', { type: 'selection', expectedUrl: url, after }],
+    ['orders-guest', { type: 'selection', expectedUrl: url, after }],
   ])
 })

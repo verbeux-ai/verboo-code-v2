@@ -12,18 +12,33 @@ function guest(t, html) {
   t.after(() => window.close())
   window.TextEncoder = TextEncoder
   window.HTMLElement.prototype.getClientRects = () => [{ x: 0, y: 0, width: 100, height: 20 }]
+  const listeners = new Map()
+  const add = window.addEventListener.bind(window)
+  window.addEventListener = (type, listener, options) => {
+    listeners.set(type, [...(listeners.get(type) ?? []), listener])
+    add(type, listener, options)
+  }
   window.eval(source)
+  const select = (selector) => {
+    const selection = window.getSelection()
+    const range = window.document.createRange()
+    range.selectNodeContents(window.document.querySelector(selector))
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
   return {
     window,
-    select(selector) {
-      const selection = window.getSelection()
-      const range = window.document.createRange()
-      range.selectNodeContents(window.document.querySelector(selector))
-      selection.removeAllRanges()
-      selection.addRange(range)
+    select,
+    finishSelection(selector) {
+      const target = window.document.querySelector(selector)
+      const gesture = { isTrusted: true, isPrimary: true, pointerId: 1, button: 0, pointerType: 'mouse',
+        composedPath: () => [target] }
+      for (const listener of listeners.get('pointerdown')) listener(gesture)
+      select(selector)
+      for (const listener of listeners.get('pointerup')) listener(gesture)
     },
-    capture(expectedUrl = url) {
-      return JSON.parse(JSON.stringify(window.verbooSidebarGuest({ type: 'selection', expectedUrl })))
+    capture(expectedUrl = url, after = 0) {
+      return JSON.parse(JSON.stringify(window.verbooSidebarGuest({ type: 'selection', expectedUrl, after })))
     },
   }
 }
@@ -32,8 +47,12 @@ test('captures only the selected text with a dated page source and omits URL ses
   const page = guest(t, '<p>Outside</p><pre>Order\tTotal\n4821\t12990</pre>')
   assert.deepEqual(page.capture(), { status: 'empty' })
   page.select('pre')
+  assert.deepEqual(page.capture(), { status: 'empty' })
   assert.deepEqual(page.capture('https://orders.example/other'), { status: 'changed' })
+  page.window.getSelection().removeAllRanges()
+  page.finishSelection('pre')
   const result = page.capture()
+  assert.deepEqual(page.capture(), { status: 'empty' })
   assert.equal(new Date(result.capturedAt).toISOString(), result.capturedAt)
   assert.deepEqual({ ...result, capturedAt: undefined }, {
     status: 'selected',
@@ -104,11 +123,11 @@ test('requires fresh confirmation for a form submit and refuses to click when th
 test('refuses selections across sensitive inputs and measures the UTF-8 limit before returning any text', t => {
   const page = guest(t, '<section>Secret <input autocomplete="one-time-code"> field</section>'
     + '<p id="exact">' + 'á'.repeat(6_000) + '</p><p id="long">' + 'á'.repeat(6_001) + '</p>')
-  page.select('section')
+  page.finishSelection('section')
   assert.deepEqual(page.capture(), { status: 'sensitive' })
-  page.select('#exact')
+  page.finishSelection('#exact')
   assert.equal(page.capture().text, 'á'.repeat(6_000))
-  page.select('#long')
+  page.finishSelection('#long')
   assert.deepEqual(page.capture(), { status: 'too-large' })
 })
 

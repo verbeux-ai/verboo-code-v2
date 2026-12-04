@@ -13,9 +13,15 @@ describe('Browser persistence store', () => {
     store.actions.replace(TAB, first.snapshot)
     const other = 'other-tab' as TabId
     store.actions.replace(other, BrowserNavigation.empty())
+    store.actions.addChange({
+      id: 'request', instruction: 'Move the heading',
+      element: { title: 'Preview', text: 'Heading', target: 'h1', url: 'https://example.test/', capturedAt: '2026-11-28T21:00:00Z' },
+    })
     expect(BrowserNavigation.current(store.getSnapshot().byTab[TAB])?.url).toBe('https://example.test/')
     store.actions.forget(TAB)
     expect(store.getSnapshot().byTab[TAB]).toBeUndefined()
     expect(store.getSnapshot().byTab[other]).toBeDefined()
+    store.actions.forget(other)
+    expect(store.getSnapshot().changes?.items.map(item => item.id)).toEqual(['request'])
   })
 })

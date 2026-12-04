@@ -10,6 +10,7 @@ import {
   IconQuestionOutlineRegular,
   IconRefreshOutlineRegular, Tooltip,
   IconRightUpOutlineRegular,
+  IconSettingsOutlineRegular,
   MenuSurface,
   SHIELD_OUTLINE_PATH,
   ICON_REGULAR_STROKE,
@@ -22,11 +23,10 @@ import { searchBrowserVisits } from '../browser/visits.ts'
 import type { BrowserStore } from '../browser/store.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { changeRequestLimit } from '../browser/changeRequests.ts'
-import { BrowserChangeQueue } from './BrowserChangeQueue.tsx'
 import { BrowserAreaQuestion } from './BrowserAreaQuestion.tsx'
 import { BrowserChangeRequest } from './BrowserChangeRequest.tsx'
 import type { PickedElement } from '../tauri/picker.ts'
-import { ProjectPreview } from './ProjectPreview.tsx'
+import { ProjectPreview, useProjectBrowserWorkspace } from './ProjectPreview.tsx'
 import { BrowserDownloads } from './BrowserDownloads.tsx'
 import { BrowserDiagnostics } from './BrowserDiagnostics.tsx'
 import css from './Browser.module.css'
@@ -63,18 +63,20 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
   const saved = useStore(state => state.byTab[tab.id])
   const changes = useStore(state => state.changes)
-  const canQueueChange = props.submitChanges !== undefined && !changes?.submitted
+  const canQueueChange = !changes?.submitted
     && (changes?.items.length ?? 0) < changeRequestLimit
   const initial = useRef(saved)
   const initialUrl = useRef(tab.navigation.params?.url)
   const viewportId = useId()
+  const projectControlsId = useId()
+  const workspace = useProjectBrowserWorkspace(props.projectPreview, props.sessionId)
+  const [projectControlsOpen, setProjectControlsOpen] = useState(false)
   const historyId = useId()
   const visits = useStore(state => state.visits)
   const [downloadsOpen, setDownloadsOpen] = useState(false)
   const [addressSearching, setAddressSearching] = useState(false)
   const [historyIndex, setHistoryIndex] = useState(-1)
   const [mountEpoch, setMountEpoch] = useState(0)
-  const capturePending = useRef(false)
   const [selectionNotice, setSelectionNotice] = useState<{ revision: number; text: string }>()
   const state = useBrowserState(tab.id)
   const picker = useRef<AbortController>()
@@ -196,27 +198,50 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     cancelChange()
     return true
   }
-  const useSelection = async (): Promise<void> => {
-    if (capturePending.current || captureSelection === undefined) return
-    capturePending.current = true
-    setSelectionNotice(undefined)
-    const revision = state?.addressRevision ?? 0
-    const notify = (text: string): void => { setSelectionNotice({ revision, text }) }
-    try {
-      const result = await captureSelection(tab.id)
-      if (tab.signal.aborted) return
-      if (result.status !== 'selected') {
-        notify(t(`selection.${result.status}`))
-        return
-      }
-      const source = t('selection.source', { title: result.title || result.url, url: result.url, time: result.capturedAt })
-      if (!props.inputActions.insertQuote(`${source}\n\n${result.text}`)) notify(t('selection.draft-unavailable'))
-    } catch (_error) {
-      if (!tab.signal.aborted) notify(t('selection.unavailable'))
-    } finally {
-      capturePending.current = false
+  const insertQuote = props.inputActions.insertQuote
+  const selectingText = tab.visible && frame.address === 'observed' && !frame.loading
+    && currentChange === undefined && currentArea === undefined
+  useEffect(() => {
+    if (!selectingText || captureSelection === undefined) return
+    const active = new AbortController()
+    let since = Date.now()
+    let timer: number
+    let pending = false
+    const read = async (): Promise<void> => {
+      if (document.hidden || tab.signal.aborted) return
+      const after = since
+      try {
+        const result = await captureSelection(tab.id, after)
+        if (active.signal.aborted || tab.signal.aborted || document.hidden || since !== after) return
+        if (result.status === 'selected') {
+          const source = t('selection.source', { title: result.title || result.url, url: result.url, time: result.capturedAt })
+          setSelectionNotice(insertQuote(`${source}\n\n${result.text}`, { focus: false })
+            ? undefined : { revision, text: t('selection.draft-unavailable') })
+        } else if (result.status === 'sensitive' || result.status === 'too-large') {
+          setSelectionNotice({ revision, text: t(`selection.${result.status}`) })
+        }
+      } catch (_error) { /* The guest can go away between reads. */ }
     }
-  }
+    const schedule = (): void => {
+      window.clearTimeout(timer)
+      if (active.signal.aborted || tab.signal.aborted || document.hidden || pending) return
+      timer = window.setTimeout(() => {
+        pending = true
+        void read().finally(() => { pending = false; schedule() })
+      }, 350)
+    }
+    const onVisibility = (): void => {
+      since = Date.now()
+      schedule()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    schedule()
+    return () => {
+      active.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [captureSelection, insertQuote, revision, selectingText, tab.id, tab.signal, t])
 
   return (
     <div className={css.root} onKeyDown={(event) => {
@@ -271,11 +296,6 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         <button type="button" className={css.tool} aria-label={t('external')} title={t('external')} disabled={externalUrl === undefined}
           onClick={externalUrl === undefined ? undefined : () => { openExternal(externalUrl) }}
         ><IconRightUpOutlineRegular size={14} /></button>
-        {captureSelection !== undefined && frame.address === 'observed' && <button type="button"
-          className={`${css.tool} ${css.selection}`} title={t('selection.hint')}
-          onMouseDown={(event) => { event.preventDefault() }} onClick={() => { void useSelection() }}>
-          {t('selection.use')}
-        </button>}
         {props.pickChangeTarget !== undefined && frame.address === 'observed' && <button type="button"
           className={`${css.tool} ${css.selection} ${css.changeButton}`} title={t('change.request')} aria-pressed={currentChange !== undefined}
           disabled={currentArea !== undefined || (currentChange === undefined && !canQueueChange)}
@@ -294,6 +314,13 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           <button type="button" className={`${css.tool} ${css.changeButton}`} aria-label={t('downloads.title')}
             aria-pressed={downloadsOpen} onClick={() => { setDownloadsOpen(!downloadsOpen) }}>
             <IconDownloadOutlineRegular size={16} />
+          </button>
+        </Tooltip>}
+        {workspace !== undefined && <Tooltip label={t('project.controls')} side="bottom" delayMs={400}>
+          <button type="button" className={css.tool} aria-label={t('project.controls')}
+            aria-controls={projectControlsId} aria-expanded={projectControlsOpen}
+            onClick={() => { setProjectControlsOpen(open => !open) }}>
+            <IconSettingsOutlineRegular size={16} />
           </button>
         </Tooltip>}
         {sandboxed !== undefined && <button
@@ -315,9 +342,11 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       </MenuSurface>}
       {downloadsOpen && revealDownload !== undefined && <BrowserDownloads entries={frame.downloads ?? []}
         reveal={id => revealDownload(tab.id, id)} t={t} />}
-      {props.projectPreview !== undefined && <ProjectPreview services={props.projectPreview}
-        sessionId={props.sessionId} tabId={tab.id} visible={tab.visible} currentUrl={frame.target?.url} browserBusy={running}
-        navigate={(url) => { loadUrl(tab.id, url) }} t={t} />}
+      {props.projectPreview !== undefined && workspace !== undefined && <div id={projectControlsId} hidden={!projectControlsOpen}>
+        <ProjectPreview services={props.projectPreview} workspace={workspace}
+          tabId={tab.id} visible={tab.visible} currentUrl={frame.target?.url} browserBusy={running}
+          navigate={(url) => { loadUrl(tab.id, url) }} t={t} />
+      </div>}
       {props.readDiagnostics !== undefined && frame.address === 'observed' && frame.target !== undefined && <BrowserDiagnostics
         tabId={tab.id} visible={tab.visible} url={frame.target.url} t={t} read={props.readDiagnostics}
         add={quote => props.inputActions.insertQuote(quote)} />}
@@ -334,9 +363,6 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           <Button type="button" size="sm" onClick={cancelArea}>{t('change.cancel')}</Button></div>
         : <BrowserAreaQuestion key={currentArea.id} image={currentArea.image} t={t}
           onCancel={cancelArea} onSubmit={submitArea} />)}
-      {changes !== undefined && props.submitChanges !== undefined && <BrowserChangeQueue
-        key={changes.id} batch={changes} actions={props.actions} submit={props.submitChanges}
-        picking={currentChange !== undefined} t={t} />}
       {control !== undefined && setManualControl !== undefined && (running || control.mode !== 'agent') && <div className={css.handoff}>
         <div role="status">
           <div>{t(`control.${control.mode}`)}</div>

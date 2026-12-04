@@ -44,7 +44,7 @@ function panelBounds(viewport: HTMLElement): Bounds | null {
   if (right - x < 2 || bottom - y < 2) return null
   // A native guest covers renderer portals, so temporarily hide it for
   // dialogs and menus that overlap the viewport.
-  const overlays = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="menu"], [role="listbox"]')
+  const overlays = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="menu"], [role="listbox"], [data-verboo-window-zoom]')
   for (const overlay of overlays) {
     if (overlay.closest('[aria-hidden="true"],[inert]') !== null || getComputedStyle(overlay).visibility !== 'visible') continue
     const box = overlay.getBoundingClientRect()

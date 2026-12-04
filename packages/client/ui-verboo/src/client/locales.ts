@@ -81,6 +81,11 @@ const pluginSourceExamples = {
 
 /** Default product language dictionary. */
 export const en = {
+  windowZoom: 'App zoom',
+  windowZoomIn: 'Zoom in',
+  windowZoomOut: 'Zoom out',
+  windowZoomReset: 'Reset',
+  windowZoomFailed: 'Couldn’t change zoom.',
   settingsFontPreview: 'Text, code and terminal',
   settingsFontVerySmall: 'Very small',
   settingsFontSmall: 'Small',
@@ -579,6 +584,7 @@ export const en = {
   dark: 'Dark',
   system: 'Match system',
   language: 'Language',
+  settingsViewTour: 'View guided tour',
   help: 'Help & documentation',
   accountDescription: 'Manage your Verboo account and workspace preferences.',
   signedIn: 'Signed in',
@@ -743,6 +749,11 @@ export type Key = keyof typeof en
 /** Brazilian Portuguese product copy. */
 export const pt: Record<Key, string> = {
   ...en,
+  windowZoom: 'Zoom do aplicativo',
+  windowZoomIn: 'Aumentar zoom',
+  windowZoomOut: 'Diminuir zoom',
+  windowZoomReset: 'Redefinir',
+  windowZoomFailed: 'Não foi possível alterar o zoom.',
   settingsFontPreview: 'Texto, código e terminal',
   settingsFontVerySmall: 'Muito pequeno',
   settingsFontSmall: 'Pequeno',
@@ -1314,6 +1325,7 @@ export const pt: Record<Key, string> = {
   dark: 'Escura',
   system: 'Usar sistema',
   language: 'Idioma',
+  settingsViewTour: 'Rever tour guiado',
   help: 'Ajuda e documentação',
   accountDescription:
     'Gerencie sua conta Verboo e as preferências da sua área de trabalho.',
@@ -1480,6 +1492,11 @@ export const pt: Record<Key, string> = {
 /** Simplified Chinese product copy. */
 export const zh: Record<Key, string> = {
   ...en,
+  windowZoom: '应用缩放',
+  windowZoomIn: '放大',
+  windowZoomOut: '缩小',
+  windowZoomReset: '重置',
+  windowZoomFailed: '无法调整缩放。',
   settingsFontPreview: '文字、代码和终端',
   settingsFontVerySmall: '极小',
   settingsFontSmall: '小',
@@ -1926,6 +1943,7 @@ export const zh: Record<Key, string> = {
   dark: '深色',
   system: '跟随系统',
   language: '语言',
+  settingsViewTour: '查看引导教程',
   help: '帮助与文档',
   accountDescription: '管理你的 Verboo 账户和工作空间偏好。',
   signedIn: '已登录',
@@ -2116,6 +2134,11 @@ export const zh: Record<Key, string> = {
 /** Japanese product copy. */
 export const ja: Record<Key, string> = {
   ...en,
+  windowZoom: 'アプリのズーム',
+  windowZoomIn: '拡大',
+  windowZoomOut: '縮小',
+  windowZoomReset: 'リセット',
+  windowZoomFailed: 'ズームを変更できませんでした。',
   settingsFontPreview: 'テキスト・コード・ターミナル',
   settingsFontVerySmall: '最小',
   settingsFontSmall: '小',
@@ -2578,6 +2601,7 @@ export const ja: Record<Key, string> = {
   dark: 'ダーク',
   system: 'システムに合わせる',
   language: '言語',
+  settingsViewTour: 'ガイドツアーを見る',
   help: 'ヘルプとドキュメント',
   accountDescription: 'Verboo アカウントとワークスペースの設定を管理します。',
   signedIn: 'サインイン済み',
@@ -2740,6 +2764,11 @@ export const ja: Record<Key, string> = {
 /** Spanish product copy. */
 export const es: Record<Key, string> = {
   ...en,
+  windowZoom: 'Zoom de la aplicación',
+  windowZoomIn: 'Acercar',
+  windowZoomOut: 'Alejar',
+  windowZoomReset: 'Restablecer',
+  windowZoomFailed: 'No se pudo cambiar el zoom.',
   settingsFontPreview: 'Texto, código y terminal',
   settingsFontVerySmall: 'Muy pequeño',
   settingsFontSmall: 'Pequeño',
@@ -3194,6 +3223,7 @@ export const es: Record<Key, string> = {
   dark: 'Oscuro',
   system: 'Igual que el sistema',
   language: 'Idioma',
+  settingsViewTour: 'Ver visita guiada',
   help: 'Ayuda y documentación',
   accountDescription: 'Gestiona tu cuenta de Verboo y las preferencias del espacio de trabajo.',
   signedIn: 'Sesión iniciada',
@@ -3345,6 +3375,11 @@ export const es: Record<Key, string> = {
 /** French product copy. */
 export const fr: Record<Key, string> = {
   ...en,
+  windowZoom: 'Zoom de l’application',
+  windowZoomIn: 'Agrandir',
+  windowZoomOut: 'Réduire',
+  windowZoomReset: 'Réinitialiser',
+  windowZoomFailed: 'Le zoom n’a pas pu être modifié.',
   settingsFontPreview: 'Texte, code et terminal',
   settingsFontVerySmall: 'Très petit',
   settingsFontSmall: 'Petit',
@@ -3807,6 +3842,7 @@ export const fr: Record<Key, string> = {
   dark: 'Sombre',
   system: 'Suivre le système',
   language: 'Langue',
+  settingsViewTour: 'Voir la visite guidée',
   help: 'Aide et documentation',
   accountDescription: 'Gérez votre compte Verboo et les préférences de votre espace de travail.',
   signedIn: 'Connecté',
@@ -3969,6 +4005,11 @@ export const fr: Record<Key, string> = {
 /** German product copy. */
 export const de: Record<Key, string> = {
   ...en,
+  windowZoom: 'App-Zoom',
+  windowZoomIn: 'Vergrößern',
+  windowZoomOut: 'Verkleinern',
+  windowZoomReset: 'Zurücksetzen',
+  windowZoomFailed: 'Der Zoom konnte nicht geändert werden.',
   settingsFontPreview: 'Text, Code und Terminal',
   settingsFontVerySmall: 'Sehr klein',
   settingsFontSmall: 'Klein',
@@ -4431,6 +4472,7 @@ export const de: Record<Key, string> = {
   dark: 'Dunkel',
   system: 'Systemeinstellung folgen',
   language: 'Sprache',
+  settingsViewTour: 'Geführte Einführung ansehen',
   help: 'Hilfe & Dokumentation',
   accountDescription: 'Verwalten Sie Ihr Verboo-Konto und Ihre Arbeitsbereichseinstellungen.',
   signedIn: 'Angemeldet',
@@ -4593,6 +4635,11 @@ export const de: Record<Key, string> = {
 /** Russian product copy. */
 export const ru: Record<Key, string> = {
   ...en,
+  windowZoom: 'Масштаб приложения',
+  windowZoomIn: 'Увеличить',
+  windowZoomOut: 'Уменьшить',
+  windowZoomReset: 'Сбросить',
+  windowZoomFailed: 'Не удалось изменить масштаб.',
   settingsFontPreview: 'Текст, код и терминал',
   settingsFontVerySmall: 'Очень маленький',
   settingsFontSmall: 'Маленький',
@@ -5047,6 +5094,7 @@ export const ru: Record<Key, string> = {
   dark: 'Тёмная',
   system: 'Как в системе',
   language: 'Язык',
+  settingsViewTour: 'Посмотреть обзор',
   help: 'Справка и документация',
   accountDescription: 'Управляйте аккаунтом Verboo и настройками рабочего пространства.',
   signedIn: 'Вход выполнен',

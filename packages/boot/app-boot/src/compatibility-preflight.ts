@@ -30,8 +30,8 @@ function manifestOf(ctx: Context, name: string, parentURL: string): object | und
   if (name.startsWith('cordis:')) return undefined
   const specifier = name.startsWith('#') ? resolvePluginResource(name, parentURL) : name
   const packages = ctx.get('pluginPackages')
-  const pkg = packages?.packageOf(specifier, parentURL)
-  if (pkg !== undefined) return readManifest(pkg.manifestPath)
+  const pkg = packages?.packageOf(specifier, parentURL, { fresh: true })
+  if (pkg !== undefined) return pkg.manifest
   const bare = barePackageName(specifier)
   if (bare !== undefined && packages === undefined) {
     // An embedder without the package service falls back to Node's own lookup, as `packageDirFromParent` does.

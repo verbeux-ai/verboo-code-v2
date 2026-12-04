@@ -17,7 +17,7 @@ mod startup_diagnostics;
 mod update;
 mod update_logic;
 
-use host::{authenticated_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig, STARTUP_DEADLINE};
+use host::{authenticated_url, startup_preview_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig, STARTUP_DEADLINE};
 use std::{
     path::PathBuf,
     sync::{
@@ -25,6 +25,7 @@ use std::{
         mpsc, Arc, Mutex, OnceLock,
     },
     thread,
+    time::Instant,
 };
 use tauri::{
     ipc::CapabilityBuilder, webview::NewWindowResponse, Manager, RunEvent, WebviewUrl,
@@ -35,7 +36,7 @@ use tauri_plugin_opener::OpenerExt;
 
 mod navigation;
 
-use navigation::{navigation_decision, NavigationDecision};
+use navigation::{navigation_decision, NavigationDecision, StartupAction, StartupPage};
 
 const MAIN_WINDOW_SIZE: (f64, f64) = (1320.0, 860.0);
 const MAIN_WINDOW_MIN_SIZE: (f64, f64) = (900.0, 600.0);
@@ -57,7 +58,7 @@ fn windows_main_window_sizes(
 struct HostState {
     process: Mutex<Option<HostProcess>>,
     origin: OnceLock<url::Origin>,
-    bootstrap: Mutex<Option<url::Url>>,
+    startup_page: Mutex<StartupPage>,
     quitting: AtomicBool,
     client_ready: AtomicBool,
     quit_confirmation: AtomicBool,
@@ -120,6 +121,17 @@ fn owned_main_view(window: &Webview, state: &HostState) -> Result<(), String> {
         return Err("desktop_access_denied".into());
     }
     Ok(())
+}
+
+fn authenticate_from_preview(window: &Webview, state: &HostState, url: &url::Url) {
+    if state.quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    // The same-origin exchange preserves Strict cookies on the redirect.
+    let target = serde_json::to_string(url.as_str()).expect("URL is serializable");
+    if window.eval(format!("window.location.replace({target})")).is_err() {
+        startup_failure(window.app_handle(), state, "desktop_authentication_failed");
+    }
 }
 
 #[tauri::command]
@@ -215,6 +227,15 @@ fn desktop_layout_write(window: Webview, state: tauri::State<'_, Arc<HostState>>
     owned_main_view(&window, &state)?;
     let root = window.app_handle().path().app_data_dir().map_err(|_| "layout_storage_unavailable")?;
     layout_storage::write(&root, &key, value).map_err(str::to_owned)
+}
+
+#[tauri::command]
+fn desktop_set_zoom(window: Webview, state: tauri::State<'_, Arc<HostState>>, percent: u16) -> Result<(), String> {
+    owned_main_view(&window, &state)?;
+    if !(50..=300).contains(&percent) || percent % 10 != 0 {
+        return Err("desktop_zoom_invalid".into());
+    }
+    window.set_zoom(f64::from(percent) / 100.0).map_err(|_| "desktop_zoom_unavailable".into())
 }
 
 #[tauri::command]
@@ -334,7 +355,8 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()
         });
-        if recovery.is_ok() {
+        if let Ok(recovery) = recovery {
+            menu::hide_window_bar(&recovery);
             if let Some(main) = app.get_window("main") { let _ = main.hide(); }
         } else {
             app.dialog().message(locale::startup_failure()).title("Verboo Code").blocking_show();
@@ -435,6 +457,7 @@ fn main() {
             client_ready,
             desktop_layout_read,
             desktop_layout_write,
+            desktop_set_zoom,
             desktop_startup_take_diagnostic,
             client_diagnostic,
             card_setup::open_card_setup,
@@ -462,6 +485,7 @@ fn main() {
             let main_view = main_view.incognito(true);
             let window = main_view
                     .title("Verboo Code")
+                    .zoom_hotkeys_enabled(false)
                     .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
                     .min_inner_size(MAIN_WINDOW_MIN_SIZE.0, MAIN_WINDOW_MIN_SIZE.1)
                     // The document canvas before the page paints: a native
@@ -489,34 +513,26 @@ fn main() {
                             if payload.event() == tauri::webview::PageLoadEvent::Started {
                                 sidebar_browser::close_guests(window.app_handle());
                             }
-                            if payload.event() != tauri::webview::PageLoadEvent::Finished
-                                || state.origin.get() != Some(&payload.url().origin())
-                            {
+                            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                                return;
+                            }
+                            let preview = state.startup_page.lock().ok().and_then(|mut page| {
+                                page.is_preview(payload.url()).then(|| page.loaded())
+                            });
+                            if let Some(bootstrap) = preview {
+                                eprintln!("Verboo Code: native_startup_preview_loaded");
+                                if let Some(url) = bootstrap {
+                                    authenticate_from_preview(window.as_ref(), &state, &url);
+                                }
+                                return;
+                            }
+                            if state.origin.get() != Some(&payload.url().origin()) {
                                 return;
                             }
                             // A navigation invalidates any renderer-owned confirmation. Cancel it
                             // rather than leaving the native exit worker waiting on a lost dialog.
                             if let Ok(mut pending) = state.quit_response.lock() {
                                 if let Some(sender) = pending.take() { let _ = sender.send(false); }
-                            }
-                            let bootstrap =
-                                state.bootstrap.lock().ok().and_then(|mut url| url.take());
-                            if let Some(url) = bootstrap {
-                                // Strict cookies on a redirect from tauri:// are cross-site in WebKit.
-                                // Start the exchange from a document already on the owned Host origin.
-                                let target = serde_json::to_string(url.as_str())
-                                    .expect("URL is serializable");
-                                if window
-                                    .eval(format!("window.location.replace({target})"))
-                                    .is_err()
-                                {
-                                    startup_failure(
-                                        window.app_handle(),
-                                        &state,
-                                        "desktop_authentication_failed",
-                                    );
-                                }
-                                return;
                             }
                             eprintln!("Verboo Code: native_page_loaded");
                             let _title = window.set_title("Verboo Code");
@@ -525,13 +541,18 @@ fn main() {
                     .on_navigation({
                         let state = setup_state.clone();
                         let app = app.handle().clone();
-                        move |url| match navigation_decision(url, state.origin.get()) {
-                            NavigationDecision::NavigateHere => true,
-                            NavigationDecision::OpenExternally => {
-                                open_externally(&app, url);
-                                false
+                        move |url| {
+                            if state.startup_page.lock().is_ok_and(|page| page.is_preview(url)) {
+                                return true;
                             }
-                            NavigationDecision::Deny => false,
+                            match navigation_decision(url, state.origin.get()) {
+                                NavigationDecision::NavigateHere => true,
+                                NavigationDecision::OpenExternally => {
+                                    open_externally(&app, url);
+                                    false
+                                }
+                                NavigationDecision::Deny => false,
+                            }
                         }
                     })
                     .on_new_window({
@@ -562,6 +583,7 @@ fn main() {
                 _ => window,
             };
             let window = window.build()?;
+            menu::hide_window_bar(&window);
             let app = app.handle().clone();
             let setup_state = setup_state.clone();
             thread::spawn(move || {
@@ -604,14 +626,38 @@ fn main() {
             let app = app.clone();
             let state = setup_state.clone();
             thread::spawn(move || {
-                let ready = match events.recv_timeout(STARTUP_DEADLINE) {
-                    Ok(HostEvent::Ready { url }) => authenticated_url(&url),
-                    Ok(HostEvent::Fatal { code }) => Err(code),
-                    Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {
-                        Err("host_startup_failed".into())
+                let deadline = Instant::now() + STARTUP_DEADLINE;
+                let ready = loop {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        break Err("host_ready_timeout".into());
+                    };
+                    match events.recv_timeout(remaining) {
+                        Ok(HostEvent::StartupPreview { origin }) => {
+                            if state.quitting.load(Ordering::SeqCst) {
+                                continue;
+                            }
+                            if let Some(preview) = startup_preview_url(&origin) {
+                                let requested = state.startup_page.lock()
+                                    .is_ok_and(|mut page| page.request_preview(preview.clone()));
+                                if requested && window.navigate(preview).is_err() {
+                                    if let Ok(mut page) = state.startup_page.lock() {
+                                        page.preview_failed();
+                                    }
+                                } else if requested {
+                                    eprintln!("Verboo Code: native_startup_preview_requested");
+                                }
+                            }
+                        }
+                        Ok(HostEvent::Ready { url }) => break authenticated_url(&url),
+                        Ok(HostEvent::Fatal { code }) => break Err(code),
+                        Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {
+                            break Err("host_startup_failed".into());
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => break Err("host_ready_timeout".into()),
+                        Ok(HostEvent::Stopped) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            break Err("host_exited_before_ready".into());
+                        }
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => Err("host_ready_timeout".into()),
-                    Ok(HostEvent::Stopped) | Err(mpsc::RecvTimeoutError::Disconnected) => Err("host_exited_before_ready".into()),
                 };
                 let url = match ready {
                     Ok(url) => url,
@@ -637,13 +683,20 @@ fn main() {
                     .permission("desktop-native")
                     .permission("opener:allow-open-url")
                     .permission("opener:allow-default-urls");
-                let origin_url =
-                    url::Url::parse(&format!("{}/desktop-startup.html", url.origin().ascii_serialization()))
-                        .expect("validated Host origin");
-                *state.bootstrap.lock().expect("Host bootstrap lock") = Some(url);
-                if app.add_capability(capability).is_err() || window.navigate(origin_url).is_err() {
+                if app.add_capability(capability).is_err() {
                     startup_failure(&app, &state, "desktop_navigation_failed");
                     return;
+                }
+                let startup = state.startup_page.lock().expect("Host startup lock").authenticate(url);
+                match startup {
+                    StartupAction::Navigate(preview) => {
+                        if window.navigate(preview).is_err() {
+                            startup_failure(&app, &state, "desktop_navigation_failed");
+                            return;
+                        }
+                    }
+                    StartupAction::Authenticate(url) => authenticate_from_preview(window.as_ref(), &state, &url),
+                    StartupAction::WaitForPreview => {}
                 }
                 eprintln!("Verboo Code: tauri_host_ready");
                 update::spawn(&app);

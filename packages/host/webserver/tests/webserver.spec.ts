@@ -11,6 +11,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
+import { createServer as createHttpServer, type RequestListener } from 'node:http'
 import { Agent, request as httpsRequest } from 'node:https'
 import { connect, createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -141,6 +142,39 @@ async function loadComposition(
   await context.loader.await()
   return context
 }
+
+it('adopts the desktop splash listener at the same origin and closes it with the profile', async () => {
+  const context = new Context()
+  const serveSplash: RequestListener = (_request, response) => { response.end('booting') }
+  const startup = createHttpServer(serveSplash)
+  startup.listen(0, '127.0.0.1')
+  await once(startup, 'listening')
+  const origin = `http://127.0.0.1:${(startup.address() as AddressInfo).port}`
+  try {
+    expect(await (await fetch(`${origin}/desktop-startup.html`)).text()).toBe('booting')
+    context.provide('desktopStartupHttp', {
+      take() {
+        startup.off('request', serveSplash)
+        return {
+          server: startup,
+          serveSplash(request, response) {
+            if (request.url !== '/desktop-startup.html') return false
+            serveSplash(request, response)
+            return true
+          },
+        }
+      },
+    })
+    await context.plugin(HttpServer, { host: '127.0.0.1', port: 0 })
+    expect(context.webServer.getOrigin()).toBe(origin)
+    context.webServer.registerFallback((_request, response) => { response.end('application') })
+    expect(await (await fetch(origin)).text()).toBe('application')
+    expect(await (await fetch(`${origin}/desktop-startup.html`)).text()).toBe('booting')
+  } finally {
+    await context.fiber.dispose()
+    expect(startup.listening).toBe(false)
+  }
+})
 
 /** The webserver row's fiber in a Loaded composition. */
 function webserverFiber(context: Context) {

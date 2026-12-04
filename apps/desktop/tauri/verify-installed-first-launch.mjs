@@ -126,8 +126,29 @@ export async function verifyInstalledFirstLaunch(executable, { args = [], timeou
   return trace
 }
 
+/** Check the Windows startup budgets on a trace from one cold launch. */
+export function assertWindowsStartupPerformance(trace) {
+  const elapsed = phase => trace.find(entry => entry.phase === phase)?.elapsedMs
+  const spawned = elapsed('native_host_spawned')
+  const hostReady = elapsed('native_host_ready')
+  const clientReadyMs = elapsed('native_client_ready')
+  const hostReadyMs = hostReady - spawned
+  if (!Number.isFinite(hostReadyMs) || hostReadyMs < 0
+    || !Number.isFinite(clientReadyMs) || clientReadyMs < hostReady || spawned < 0) {
+    throw new Error('Incomplete Windows startup performance trace')
+  }
+  if (hostReadyMs > 35_000 || clientReadyMs > 45_000) {
+    throw new Error(`Windows startup exceeded its budget (Host ${hostReadyMs}/35000 ms, client ${clientReadyMs}/45000 ms)`)
+  }
+  return { hostReadyMs, clientReadyMs }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.argv.length !== 3) throw new Error('Provide exactly one path to the installed executable')
-  const trace = await verifyInstalledFirstLaunch(resolve(process.argv[2]))
+  const args = process.argv.slice(2)
+  const checkPerformance = args[0] === '--windows-performance'
+  if (checkPerformance) args.shift()
+  if (args.length !== 1) throw new Error('Provide exactly one path to the installed executable')
+  const trace = await verifyInstalledFirstLaunch(resolve(args[0]))
   for (const { phase, elapsedMs } of trace) console.log('Desktop first launch: ' + phase + ' at ' + elapsedMs + ' ms')
+  if (checkPerformance) assertWindowsStartupPerformance(trace)
 }

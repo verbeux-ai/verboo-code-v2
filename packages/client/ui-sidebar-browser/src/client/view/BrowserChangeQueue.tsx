@@ -1,55 +1,66 @@
-import { useRef, useState } from 'react'
-import { Button, ChangeRequestForm } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useId, useState } from 'react'
+import { Button, ChangeRequestForm, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import { changeBatchPrompt, type ChangeBatch } from '../browser/changeRequests.ts'
-import type { BrowserBodyProps } from './BrowserBody.tsx'
+import type { BrowserStore } from '../browser/store.ts'
 import css from './Browser.module.css'
+
+/** Transient picker and submission state shared by the browser and composer. */
+export interface BrowserChangeActivity {
+  readonly pickers: number
+  readonly sending: boolean
+}
+
+interface BrowserChangeDockInjected {
+  readonly hooks: { readonly browserChangeActivity: HostObservable<BrowserChangeActivity> }
+  submitChanges(id: string, text: string): Promise<void>
+}
+
+type BrowserChangeDockProps = PropsStore<BrowserStore> & PropsLocale<'sidebarBrowser'> & InjectFace<BrowserChangeDockInjected>
+
+/** Mount the current conversation's browser requests above its composer. */
+export function BrowserChangeDock({ actions, submitChanges, useBrowserChangeActivity, useStore, t }: BrowserChangeDockProps) {
+  const batch = useStore(state => state.changes)
+  const { pickers, sending } = useBrowserChangeActivity(state => state)
+  if (batch === undefined) return null
+  return <BrowserChangeQueue key={batch.id} batch={batch} actions={actions}
+    submit={submitChanges} picking={pickers > 0} sending={sending} t={t} />
+}
 
 interface Props {
   readonly batch: ChangeBatch
-  readonly actions: BrowserBodyProps['actions']
-  readonly submit: (id: string, text: string) => Promise<boolean>
+  readonly actions: BrowserChangeDockProps['actions']
+  readonly submit: BrowserChangeDockInjected['submitChanges']
   readonly picking: boolean
+  readonly sending: boolean
   readonly t: TranslateNS<'sidebarBrowser'>
 }
 
 /** Review and submit all changes for the current conversation. */
-export function BrowserChangeQueue({ batch, actions, submit, picking, t }: Props) {
-  const active = useRef(false)
-  const [sending, setSending] = useState(false)
+export function BrowserChangeQueue({ batch, actions, submit, picking, sending, t }: Props) {
+  const itemsId = useId()
   const [editing, setEditing] = useState<string>()
   const [expanded, setExpanded] = useState(false)
-  const [failed, setFailed] = useState(false)
   const editable = !batch.submitted && !sending
+  const editingActive = editable && batch.items.some(item => item.id === editing)
   const title = t('change.queue', { count: String(batch.items.length) })
-
-  const send = async (): Promise<void> => {
-    if (active.current || editing !== undefined || picking) return
-    active.current = true
-    setSending(true)
-    setFailed(false)
-    actions.startBatch(batch.id)
-    try {
-      if (await submit(batch.id, changeBatchPrompt(batch, t))) actions.clearBatch(batch.id)
-      else setFailed(true)
-    } catch (_error) {
-      setFailed(true)
-    } finally {
-      active.current = false
-      setSending(false)
-    }
-  }
 
   return <section className={css.changeQueue} aria-label={title}>
     <div className={css.changeQueueBar}>
-      <Button size="sm" aria-expanded={expanded} onClick={() => { setExpanded(!expanded) }}>{title}</Button>
-      <Button size="sm" variant="primary" disabled={picking || sending || editing !== undefined} onClick={() => { void send() }}>
+      <Button size="sm" variant="ghost" aria-expanded={expanded} aria-controls={itemsId}
+        onClick={() => { setExpanded(open => !open) }}>
+        <IconListPenOutlineRegular size={14} /> {title}
+        {expanded ? <IconChevronUpOutlineRegular size={12} /> : <IconChevronDownOutlineRegular size={12} />}
+      </Button>
+      <Button size="sm" variant="primary" disabled={picking || sending || editingActive}
+        onClick={() => { void submit(batch.id, changeBatchPrompt(batch, t)) }}>
         {t(sending ? 'change.sending' : batch.submitted ? 'change.retry' : 'change.submit')}
       </Button>
     </div>
-    {failed && <div className={css.changeNotice} role="alert">{t('change.send-failed')}</div>}
-    {expanded && <ol className={css.changeItems}>
-      {batch.items.map((item, index) => <li key={item.id}>
+    {batch.submitted && !sending && <div className={css.changeNotice} role="alert">{t('change.send-failed')}</div>}
+    <ol id={itemsId} className={css.changeItems} hidden={!expanded}>
+      {expanded && batch.items.map((item, index) => <li key={item.id}>
         {editing === item.id && editable
           ? <ChangeRequestForm title={t('change.edit')} selection={item.element.text || item.element.title || item.element.url}
             placeholder={t('change.describe')} initialInstruction={item.instruction} add={t('change.save')} cancel={t('change.cancel')}
@@ -70,6 +81,6 @@ export function BrowserChangeQueue({ batch, actions, submit, picking, t }: Props
             </div>}
           </>}
       </li>)}
-    </ol>}
+    </ol>
   </section>
 }

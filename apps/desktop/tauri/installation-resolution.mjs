@@ -7,8 +7,10 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 
 const filename = 'installation-resolution.json'
 const startupFilename = 'startup-sources.json.gz'
-const sourceExtensions = new Set(['.js', '.mjs', '.cjs'])
+const sourceExtensions = new Set(['.js', '.mjs', '.cjs', '.json'])
 const runtimeRoot = dirname(fileURLToPath(import.meta.url))
+const applicationRoot = resolve(runtimeRoot, 'application')
+const resolvedFormats = new Set(['module', 'commonjs', 'json', 'addon'])
 
 function resolveInside(root, path) {
   if (typeof path !== 'string' || path === '' || isAbsolute(path)) return undefined
@@ -73,9 +75,42 @@ export async function readInstallationResolution(cliManifest, root = runtimeRoot
   return entries
 }
 
+/** Only cache imports between files owned by the packaged application. */
+function applicationPath(url) {
+  if (typeof url !== 'string' || !url.startsWith('file:')) return undefined
+  const target = new URL(url)
+  if (target.search || target.hash) return undefined
+  const path = relative(applicationRoot, fileURLToPath(target))
+  if (resolveInside(applicationRoot, path) === undefined) return undefined
+  return path.split(sep).join('/')
+}
+
+function startupRequest(specifier, context) {
+  if (specifier.includes(':') || specifier.startsWith('/') || specifier.startsWith('\\')
+    || Object.keys(context.importAttributes ?? {}).length !== 0) return undefined
+  const parent = applicationPath(context.parentURL)
+  if (parent === undefined) return undefined
+  return JSON.stringify([parent, specifier, context.conditions])
+}
+
+function readStartupRoutes(archive) {
+  const routes = new Map()
+  if (archive?.version !== 2 || archive.node !== process.versions.node || !Array.isArray(archive.routes)) return routes
+  for (const entry of archive.routes) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string') return new Map()
+    const [, target, format] = entry
+    const path = resolveInside(applicationRoot, target)
+    if (path === undefined || (format !== null && !resolvedFormats.has(format)) || routes.has(entry[0])) return new Map()
+    routes.set(entry[0], { url: pathToFileURL(path).href, ...(format === null ? {} : { format }), shortCircuit: true })
+  }
+  return routes
+}
+
 /**
  * Load the shipped JavaScript used during an ordinary Windows Host boot from
- * one contiguous file. Module resolution still belongs to Node and Cordis.
+ * one contiguous file, together with Node's successful resolution results for
+ * the same packaged dependencies. Cordis still selects the profile's routing
+ * layer and Node resolves every import outside the exact staged requests.
  * @param {boolean} capture Whether this is a packaging smoke launch.
  * @param {AbortSignal} signal The Host is ready or is stopping.
  * @returns {Promise<(() => Promise<void>) | undefined>} Optional staging recorder.
@@ -85,48 +120,95 @@ export async function prepareWindowsStartupFiles(capture, signal) {
   const raw = await readFile(manifest, { signal }).catch(() => undefined)
   if (signal.aborted) return undefined
   if (raw !== undefined) {
-    let sources
-    try { sources = JSON.parse(gunzipSync(raw).toString('utf8')) } catch { return undefined }
+    let archive
+    try { archive = JSON.parse(gunzipSync(raw).toString('utf8')) } catch { return undefined }
+    const sources = Array.isArray(archive) ? archive : archive?.version === 2 ? archive.sources : undefined
     if (!Array.isArray(sources)) return undefined
+    const routes = readStartupRoutes(archive)
     const files = new Map()
+    const implicitFiles = new Map()
     for (const entry of sources) {
       if (!Array.isArray(entry) || typeof entry[2] !== 'string'
-        || (entry[1] !== 'module' && entry[1] !== 'commonjs')) return undefined
-      const path = resolveInside(runtimeRoot, entry[0])
+        || (entry[1] !== null && entry[1] !== 'module' && entry[1] !== 'commonjs' && entry[1] !== 'json')) return undefined
+      const [relativePath, format, source] = entry
+      const path = resolveInside(runtimeRoot, relativePath)
       if (path === undefined || !sourceExtensions.has(extname(path))) return undefined
-      files.set(path, { format: entry[1], source: entry[2], shortCircuit: true })
+      if (format === null) implicitFiles.set(path, { source, shortCircuit: true })
+      else files.set(path, { format, source, shortCircuit: true })
     }
     const registration = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (routes.size > 0) {
+          const key = startupRequest(specifier, context)
+          if (key !== undefined) {
+            const cached = routes.get(key)
+            if (cached !== undefined) return cached
+          }
+        }
+        return nextResolve(specifier, context)
+      },
       load(url, context, nextLoad) {
         if (url.startsWith('file:') && Object.keys(context.importAttributes ?? {}).length === 0) {
-          const cached = files.get(fileURLToPath(url))
+          const path = fileURLToPath(url)
+          // An untyped CJS load returns its bytes before Node detects the module format.
+          // A typed ESM load of the same file must keep its own load path.
+          if (context.format == null && context.conditions?.includes('require')) {
+            const implicit = implicitFiles.get(path)
+            if (implicit !== undefined) return implicit
+          }
+          const cached = files.get(path)
           if (cached !== undefined && (context.format == null || context.format === cached.format)) return cached
         }
         return nextLoad(url, context)
       },
     })
-    signal.addEventListener('abort', () => { registration.deregister(); files.clear() }, { once: true })
+    signal.addEventListener('abort', () => { registration.deregister(); files.clear(); implicitFiles.clear(); routes.clear() }, { once: true })
     return undefined
   }
   if (!capture) return undefined
 
   const files = new Map()
+  const implicitFiles = new Map()
+  const routes = new Map()
   const registration = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const result = nextResolve(specifier, context)
+      const key = startupRequest(specifier, context)
+      if (key !== undefined && (result.format === undefined || resolvedFormats.has(result.format))
+        && Object.keys(result.importAttributes ?? {}).length === 0) {
+        const target = applicationPath(result.url)
+        if (target !== undefined) routes.set(key, [target, result.format ?? null])
+      }
+      return result
+    },
     load(url, context, nextLoad) {
       const result = nextLoad(url, context)
-      if (!url.startsWith('file:') || (result.format !== 'commonjs' && result.format !== 'module')) return result
+      const implicit = result.format == null && context.conditions?.includes('require')
+      if (!url.startsWith('file:') || (!implicit && result.format !== 'commonjs'
+        && result.format !== 'module' && result.format !== 'json')) return result
       const path = fileURLToPath(url)
       const portable = relative(runtimeRoot, path)
       if (sourceExtensions.has(extname(path)) && resolveInside(runtimeRoot, portable) !== undefined
         && result.source !== null && result.source !== undefined) {
         const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString('utf8')
-        files.set(portable.split(sep).join('/'), [result.format, source])
+        const key = portable.split(sep).join('/')
+        if (implicit) implicitFiles.set(key, source)
+        else files.set(key, [result.format, source])
       }
       return result
     },
   })
   return async () => {
     registration.deregister()
-    await writeFile(manifest, gzipSync(JSON.stringify([...files].map(([path, [format, source]]) => [path, format, source]))))
+    const archive = {
+      version: 2,
+      node: process.versions.node,
+      sources: [
+        ...[...files].map(([path, [format, source]]) => [path, format, source]),
+        ...[...implicitFiles].map(([path, source]) => [path, null, source]),
+      ],
+      routes: [...routes].map(([key, [target, format]]) => [key, target, format]),
+    }
+    await writeFile(manifest, gzipSync(JSON.stringify(archive)))
   }
 }

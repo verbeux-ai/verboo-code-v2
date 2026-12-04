@@ -11,6 +11,7 @@ interface ChangeRequestProps {
   readonly cancel: string
   readonly unavailable: string
   readonly initialInstruction?: string
+  readonly submitOnEnter?: boolean
   readonly onCancel: () => void
   readonly onAdd: (instruction: string) => boolean
 }
@@ -37,6 +38,22 @@ export function ChangeRequestForm(props: ChangeRequestProps): ReactNode {
     <strong className={css.title} id={heading}>{props.title}</strong>
     <div className={css.selection}>{props.selection}</div>
     <textarea rows={2} maxLength={4000} value={draft} autoFocus
+      onKeyDown={(event) => {
+        if (!props.submitOnEnter || event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.ctrlKey || event.altKey) {
+          event.preventDefault()
+          const field = event.currentTarget
+          const { selectionStart, selectionEnd, value, maxLength } = field
+          if (value.length - (selectionEnd - selectionStart) < maxLength) {
+            field.setRangeText('\n', selectionStart, selectionEnd, 'end')
+            setDraft(field.value)
+            if (failed) setFailed(false)
+          }
+        } else if (!event.shiftKey && !event.metaKey) {
+          event.preventDefault()
+          if (!event.repeat) event.currentTarget.form?.requestSubmit()
+        }
+      }}
       aria-label={props.placeholder} placeholder={props.placeholder} onChange={(event) => {
         setDraft(event.currentTarget.value)
         if (failed) setFailed(false)

@@ -59,7 +59,10 @@
 }
 .canvas {
   position: relative;
-  min-height: 100%;
+  /* Follow the grid in the same layout pass so sidebar transitions cannot
+     create scrollbars from the previous frame's pane dimensions. */
+  width: 100%;
+  height: 100%;
 }
 .pane {
   position: absolute;

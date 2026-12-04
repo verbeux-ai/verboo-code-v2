@@ -2,7 +2,7 @@
 /** Composer selection survives focus transfers and background editor reconciliation. */
 import * as uiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { $getRoot, $getSelection, $isRangeSelection, SELECTION_CHANGE_COMMAND, UNDO_COMMAND } from 'lexical'
+import { $getRoot, $getSelection, $isRangeSelection, SELECTION_CHANGE_COMMAND, SKIP_DOM_SELECTION_TAG, UNDO_COMMAND } from 'lexical'
 import { DraftEditorRuntime } from '../src/client/input/editor/runtime.ts'
 import { focusDraftEditor, installDraftKeyboardDismissal } from '../src/client/input/editor/view-binding.ts'
 
@@ -125,6 +125,16 @@ it('keeps background insertion and undo outside the editor until focus is explic
   expect(f.domSelection()).toMatchObject({ anchor: 1, focus: 4, text: 'lph' })
   expect(f.selection()).toEqual(selected)
   expect(reveal).toHaveBeenCalledOnce()
+})
+
+it('adds a background quote without synchronizing the DOM selection', () => {
+  const f = fixture()
+  const tags = vi.fn<(value: ReadonlySet<string>) => void>()
+  onTestFinished(f.editor.registerUpdateListener((update) => { tags(update.tags) }))
+
+  expect(f.runtime.insertQuote('Selected page text', { remove: 'Remove quote' }, false)).toBe(true)
+  expect(f.runtime.projection.quotes).toContainEqual(expect.objectContaining({ text: 'Selected page text' }))
+  expect(tags.mock.calls.some(([value]) => value.has(SKIP_DOM_SELECTION_TAG))).toBe(true)
 })
 
 it('restores a pending selection when blur and explicit focus share one update batch', () => {

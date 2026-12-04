@@ -34,6 +34,7 @@ export { Config } from '../config.ts'
 import { ExternalNavigation, ExternalNavigationError } from './navigation.ts'
 import { AnalyticsPage, type AnalyticsActions } from './Analytics.tsx'
 import { DesktopQuitHold } from './QuitHold.tsx'
+import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
 import { TrialModel } from './trial-model.ts'
 import { TrialDock, TrialModal, type TrialInjected } from './Trial.tsx'
@@ -780,13 +781,13 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const previous = firstUse.getSnapshot()
     if (previous.visible !== visible || previous.measurable !== measurable) firstUse.set({ visible, measurable })
   }
+  const viewTour = () => {
+    if (!signedInForTour() || firstUse.getSnapshot().visible) return
+    firstUseReplay = true
+    updateFirstUse()
+  }
   if (globalThis.__VERBOO_DESKTOP__) {
     ctx.effect(() => {
-      const viewTour = () => {
-        if (!signedInForTour() || firstUse.getSnapshot().visible) return
-        firstUseReplay = true
-        updateFirstUse()
-      }
       const unsubscribe = [
         model.state.subscribe(updateFirstUse), ctx.sessions.list.subscribe(updateFirstUse),
         analyticsStatus.subscribe(updateFirstUse), firstUseSetting.subscribe(updateFirstUse),
@@ -983,6 +984,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     retryModel: () => {
       void model.initializeModel()
     },
+    ...(globalThis.__VERBOO_DESKTOP__ === undefined ? {} : { viewTour }),
     help: () => {
       void open('https://code.verboo.ai/pt/docs').catch(() =>{
         model.reportActionFailure() },
@@ -1155,6 +1157,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       OpenAiSignInDialog,
     )
     yield ctx.slots.register({ name: 'shell.overlay', id: 'verboo.quit-hold', order: 120, locale: 'verboo' }, DesktopQuitHold)
+    yield ctx.slots.register({ name: 'shell.overlay', id: 'verboo.window-zoom', order: 121, locale: 'verboo' }, WindowZoom)
     yield ctx.slots.register(
       {
         name: 'shell.overlay',

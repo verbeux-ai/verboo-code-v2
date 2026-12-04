@@ -1,10 +1,17 @@
 /** Native capabilities are present only on the owned, authenticated Host origin. */
 (() => {
-  if (window.location.hostname !== '127.0.0.1' || window.top !== window) return
+  if (window.location.hostname !== '127.0.0.1' || window.top !== window
+    || window.location.pathname === '/desktop-startup.html') return
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
+  const zoomKey = 'dsh.verboo.zoom.v1'
+  let zoomPercent = 100
+  const applyZoom = async percent => {
+    await invoke('desktop_set_zoom', { percent })
+    zoomPercent = percent
+  }
   // The Host uses a fresh loopback port on each launch. Restore only layout and
   // terminal bookkeeping before client stores enumerate this origin's storage.
-  const layoutKey = key => key === 'dsh.verboo.layout.v1' || key === 'dsh.verboo.notifications.v1' || key === 'dsh.terminal.shell'
+  const layoutKey = key => key === zoomKey || key === 'dsh.verboo.layout.v1' || key === 'dsh.verboo.notifications.v1' || key === 'dsh.terminal.shell'
     || key.startsWith('dsh.sidebar-right.v1.') || key.startsWith('dsh.terminal.binding.v1.')
     || key.startsWith('dsh.terminal.close.v1.')
   const setStorage = Storage.prototype.setItem
@@ -21,7 +28,7 @@
   const layoutReady = Promise.race([
     invoke('desktop_layout_read'),
     new Promise((_, reject) => { readTimer = setTimeout(() => reject(new Error('layout_storage_timeout')), 2000) }),
-  ]).then(saved => {
+  ]).then(async saved => {
     if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('layout_storage_invalid')
     const storage = window.localStorage
     for (let i = storage.length - 1; i >= 0; i--) {
@@ -32,6 +39,10 @@
       if (layoutKey(key) && typeof value === 'string') setStorage.call(storage, key, value)
     }
     canWriteLayout = true
+    const percent = Number(saved[zoomKey])
+    if (percent >= 50 && percent <= 300 && percent % 10 === 0 && percent !== zoomPercent) {
+      await applyZoom(percent).catch(() => { console.error('Verboo Code: desktop_zoom_unavailable') })
+    }
   }).catch(() => { console.error('Verboo Code: layout_storage_unavailable') })
     .finally(() => { clearTimeout(readTimer) })
   Storage.prototype.setItem = function (key, value) {
@@ -124,7 +135,23 @@
   Object.defineProperty(window, '__VERBOO_DESKTOP__', {
     value: Object.freeze({
       framework: 'tauri', protocolVersion: 1,
-      sidebarBrowser: (id, action) => invoke('sidebar_browser', { id, action }),
+      sidebarBrowser(id, action) {
+        // Browser bounds are CSS pixels. The native guest expects window logical
+        // pixels, so compensate for app zoom separately from the display scale.
+        if (action.bounds && zoomPercent !== 100) {
+          const { x, y, width, height } = action.bounds
+          const scale = zoomPercent / 100
+          action = { ...action, bounds: { x: x * scale, y: y * scale, width: width * scale, height: height * scale } }
+        }
+        return invoke('sidebar_browser', { id, action })
+      },
+      zoom: Object.freeze({
+        read: () => layoutReady.then(() => zoomPercent),
+        async set(percent) {
+          await applyZoom(percent)
+          writeLayout(zoomKey, String(percent))
+        },
+      }),
       projectPreview: (workspace, action) => invoke('project_preview', { workspace, action }),
       projectBrowserProfile: typeof sidebarProfileAvailable !== 'undefined' && sidebarProfileAvailable
         ? (workspace, action) => invoke('project_browser_profile', { workspace, action }) : undefined,

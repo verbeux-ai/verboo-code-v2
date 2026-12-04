@@ -134,6 +134,7 @@ export interface ProductInjected {
   setLocale(locale: string): void
   retryModel(): void
   help(): void
+  viewTour?(): void
 }
 /** Localized product observations and commands for a root component. */
 export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>

@@ -61,6 +61,7 @@ impl RuntimeConfig {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum HostEvent {
+    StartupPreview { origin: String },
     Ready { url: String },
     Fatal { code: String },
     Stopped,
@@ -71,6 +72,24 @@ pub enum HostEvent {
         command: serde_json::Value,
     },
     SidebarCancel { id: String },
+}
+
+/// Accept a loopback origin from the child for the single unprivileged splash document.
+pub fn startup_preview_url(value: &str) -> Option<Url> {
+    let mut url = Url::parse(value).ok()?;
+    if url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    url.set_path("/desktop-startup.html");
+    Some(url)
 }
 
 /// Correlated reply to a private exit-admission request; never enters the Host lifecycle stream.
@@ -139,6 +158,7 @@ impl HostProcess {
             .env("DSH_CLIENT_VERSION", app_version)
             .env("VERBOO_TAURI_SIDEBAR_AGENT", "1")
             .env("VERBOO_TAURI_COMPUTER_USE", "1")
+            .env("VERBOO_TAURI_EARLY_SPLASH", if cfg!(windows) { "1" } else { "0" })
             .env_remove("ELECTRON_RUN_AS_NODE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -37,6 +37,7 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
+  width: var(--dsh-sidebar-width);
   min-width: 0;
   /* Hidden docked items sit past the frame's right edge. Unclipped, they widen
      the frame's scrollable overflow, and a caret reveal (PageUp in a text field
@@ -45,6 +46,18 @@
      not clip fixed floating children, whose containing block is the viewport. */
   overflow: clip;
   pointer-events: none;
+}
+
+/* An open dock shares the grid's live width as the left sidebar moves. The
+   dock's own slide uses its destination width on entry and exit. */
+.panel[data-sidebar-right-panel='push'][data-sidebar-right-open] {
+  width: var(--dsh-sidebar-right-docked-width, var(--dsh-sidebar-width));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel[data-sidebar-right-opening] {
+    --dsh-sidebar-right-docked-width: initial;
+  }
 }
 
 /* Only docked Grid items slide. Their common ancestor remains untransformed

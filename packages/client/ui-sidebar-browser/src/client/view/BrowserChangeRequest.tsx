@@ -13,5 +13,5 @@ interface Props {
 export function BrowserChangeRequest({ element, t, onCancel, onAdd }: Props) {
   return <ChangeRequestForm title={t('change.request')} selection={element.region === undefined ? element.text || element.title || t('type.label') : t('change.region')}
     placeholder={t('change.describe')} add={t('change.add')} cancel={t('change.cancel')} unavailable={t('change.add-failed')}
-    onCancel={onCancel} onAdd={onAdd} />
+    submitOnEnter onCancel={onCancel} onAdd={onAdd} />
 }

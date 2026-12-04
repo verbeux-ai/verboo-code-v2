@@ -15,6 +15,62 @@ pub(crate) enum NavigationDecision {
     Deny,
 }
 
+/// Coordinates the unprivileged startup page and the authenticated handoff.
+#[derive(Default)]
+pub(crate) struct StartupPage {
+    url: Option<url::Url>,
+    loaded: bool,
+    bootstrap: Option<url::Url>,
+}
+
+impl StartupPage {
+    pub(crate) fn request_preview(&mut self, url: url::Url) -> bool {
+        if self.url.is_some() {
+            return false;
+        }
+        self.url = Some(url);
+        true
+    }
+
+    pub(crate) fn preview_failed(&mut self) {
+        self.url = None;
+        self.loaded = false;
+    }
+
+    pub(crate) fn is_preview(&self, url: &url::Url) -> bool {
+        self.url.as_ref() == Some(url)
+    }
+
+    pub(crate) fn loaded(&mut self) -> Option<url::Url> {
+        self.loaded = true;
+        self.bootstrap.take()
+    }
+
+    /// An in-flight preview hands off on load. A missing or different preview needs navigation.
+    pub(crate) fn authenticate(&mut self, url: url::Url) -> StartupAction {
+        let mut preview = url.clone();
+        preview.set_query(None);
+        preview.set_path("/desktop-startup.html");
+        if self.is_preview(&preview) {
+            if self.loaded {
+                return StartupAction::Authenticate(url);
+            }
+            self.bootstrap = Some(url);
+            return StartupAction::WaitForPreview;
+        }
+        self.loaded = false;
+        self.bootstrap = Some(url);
+        self.url = Some(preview.clone());
+        StartupAction::Navigate(preview)
+    }
+}
+
+pub(crate) enum StartupAction {
+    Navigate(url::Url),
+    WaitForPreview,
+    Authenticate(url::Url),
+}
+
 /// Decide one navigation request without touching the application or the system.
 ///
 /// The application protocol and the owned Host origin belong to this Webview.
@@ -55,6 +111,40 @@ mod tests {
 
     fn owned() -> url::Origin {
         url::Url::parse("http://127.0.0.1:31501/").unwrap().origin()
+    }
+
+    #[test]
+    fn a_loaded_preview_hands_off_immediately() {
+        let mut page = StartupPage::default();
+        let preview = url::Url::parse("http://127.0.0.1:31501/desktop-startup.html").unwrap();
+        let authenticated = url::Url::parse("http://127.0.0.1:31501/?token=fixture").unwrap();
+        assert!(page.request_preview(preview.clone()));
+        assert!(!page.request_preview(preview));
+        assert_eq!(page.loaded(), None);
+        assert!(matches!(page.authenticate(authenticated.clone()), StartupAction::Authenticate(url) if url == authenticated));
+    }
+
+    #[test]
+    fn an_in_flight_preview_hands_off_once_after_loading() {
+        let mut page = StartupPage::default();
+        page.request_preview(url::Url::parse("http://127.0.0.1:31501/desktop-startup.html").unwrap());
+        let authenticated = url::Url::parse("http://127.0.0.1:31501/?token=fixture").unwrap();
+        assert!(matches!(page.authenticate(authenticated.clone()), StartupAction::WaitForPreview));
+        assert_eq!(page.loaded(), Some(authenticated));
+        assert_eq!(page.loaded(), None);
+    }
+
+    #[test]
+    fn a_missing_or_different_preview_navigates_to_the_authenticated_origin() {
+        let mut page = StartupPage::default();
+        let other = url::Url::parse("http://127.0.0.1:31502/desktop-startup.html").unwrap();
+        page.request_preview(other.clone());
+        page.loaded();
+        let authenticated = url::Url::parse("http://127.0.0.1:31501/?token=fixture").unwrap();
+        assert!(matches!(page.authenticate(authenticated.clone()), StartupAction::Navigate(url)
+            if url.as_str() == "http://127.0.0.1:31501/desktop-startup.html"));
+        assert!(!page.is_preview(&other));
+        assert_eq!(page.loaded(), Some(authenticated));
     }
 
     fn decide(address: &str, origin: Option<&url::Origin>) -> NavigationDecision {

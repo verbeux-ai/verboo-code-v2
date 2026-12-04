@@ -22,6 +22,8 @@ pnpm run start:desktop
 
 If startup fails, a local recovery window shows a safe error code and description, retry when the Host has stopped safely, and expandable checks only for recognized causes. Desktop restores sidebar layout and terminal identity from a bounded native store before mounting the client, so a new Host port does not discard them. Startup opens only the native chat window, including when a user profile enables automatic browser startup. Browser sign-in and explicitly requested external links use the system browser.
 
+On Windows the Host binds a loopback listener for the splash before loading the profile. WebView2 opens that page while Host plugins activate. The profile adopts the same listener, keeping the origin stable. The preview carries no native capabilities or launch credential. The authenticated handoff starts after both the preview document and the Host are ready.
+
 Desktop sign-in shows when the browser needs attention, when the app is finishing authorization and when a new attempt is required. A refused browser handoff can be reopened from the same attempt. Product analytics keeps these stages separate and requires the current trusted consent before recording eligible observations.
 
 The packaged app retains the latest bounded startup diagnosis locally. The next successful launch of the same version can report that recovery within 24 hours if product analytics is enabled for the current scope. The report contains a fixed reason and the normal platform and version dimensions. A failure with no later successful launch is visible only in local diagnostics.
@@ -30,11 +32,11 @@ The native Close command (Command+W on macOS, Control+W on Windows) closes the f
 
 The development home is `apps/desktop/.desktop-build/tauri/home`; `DSH_HOME` overrides it. Generated configuration contains paths, never credentials. Build outputs and development state are gitignored.
 
-After sign-in, **Help → View tour** opens the guided tour again, including for profiles with existing conversations. Clicking outside the welcome dialog keeps it open. An explicit dismissal or completion of the initial tour records that it was seen in the local profile. A replay leaves that preference and first-use telemetry untouched.
+After sign-in, **Preferences → General → View guided tour** reopens the tour, including for profiles with existing conversations. Clicking outside the welcome dialog keeps it open. Dismissing or completing the initial tour records that it was seen in the local profile. A replay leaves that preference and first-use telemetry untouched.
 
 ## Project preview
 
-In the right Sidebar, open Browser and choose **Project preview**. Start the detected `dev` script, or `start` when the project provides only that script. The package manager is resolved from the workspace’s package manifest and lockfile. The command receives a local address and port. Vite and Next.js receive explicit arguments, and other scripts can use `HOST` and `PORT`.
+In the right Sidebar, open Browser, select **Project controls**, then open **Project preview**. Start the detected `dev` script, or `start` when the project provides only that script. The package manager is resolved from the workspace’s package manifest and lockfile. The command receives a local address and port. Vite and Next.js receive explicit arguments, and other scripts can use `HOST` and `PORT`.
 
 An optional `.verboo/preview.json` in the workspace configures the local route, port, or visible text to verify. For example:
 
@@ -46,7 +48,7 @@ The app checks the HTTP response and verifies the rendered page in the open tab.
 
 ### Visual adjustments
 
-In the sidebar browser, choose **Request changes**, select a page element, and describe the change in the comment bubble. Select **Add to queue** and repeat as needed. Open the request list to edit or remove entries. **Submit requests** sends the whole list to the agent in one conversation turn. The agent uses the captured page context to locate the code, verify edits in the preview, and report each outcome.
+In the sidebar browser, choose **Request changes**, select a page element, and describe the change in the comment bubble. Press Enter or choose **Add to queue**. Ctrl+Enter and Alt+Enter insert a newline. Open **Requests** above the conversation composer to edit or remove entries. **Submit requests** sends the whole list to the agent in one conversation turn.
 
 ### Page diagnostics
 

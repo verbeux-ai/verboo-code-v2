@@ -8,6 +8,13 @@ const css = readFileSync(fileURLToPath(new URL('../src/client/shell/SidebarRight
 const host = String.raw`:global\(\[data-dockkit-host='dock'\]\)`
 
 describe('SidebarRight.module.css', () => {
+  it('sizes a settled dock to the current track, with the target width available during its own slide', () => {
+    expect(css).toMatch(new RegExp(String.raw`\.panel\[data-sidebar-right-panel='push'\]\[data-sidebar-right-open\]\s*\{`
+      + String.raw`\s*width: var\(--dsh-sidebar-right-docked-width, var\(--dsh-sidebar-width\)\);`))
+    expect(css).toMatch(new RegExp(String.raw`@media \(prefers-reduced-motion: no-preference\)\s*\{`
+      + String.raw`\s*\.panel\[data-sidebar-right-opening\]\s*\{\s*--dsh-sidebar-right-docked-width: initial;`))
+  })
+
   it('starts docked items mounted by an opening at the closed position', () => {
     expect(css).toMatch(new RegExp(String.raw`@starting-style\s*\{\s*\.panel\[data-sidebar-right-opening\] ${host},[^{}]*\{`
       + String.raw`\s*transform: translateX\(var\(--dsh-sidebar-width\)\);\s*}\s*}`))

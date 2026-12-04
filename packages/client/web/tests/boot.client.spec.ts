@@ -342,24 +342,36 @@ it('draws the shared boot page before Host injections and resumes without replac
   }
 })
 
-it('waits for desktop layout hydration before starting client modules', async () => {
+it('prefetches bundles while desktop layout restores and activates plugins afterwards', async () => {
   const gate = Promise.withResolvers<undefined>()
+  const fetched = Promise.withResolvers<undefined>()
   vi.stubGlobal('__VERBOO_LAYOUT_STORAGE__', { ready: gate.promise })
   const container = document.createElement('div')
   document.body.append(container)
-  const create = vi.fn(() => { throw new Error('layout consumed') })
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  installFacade(create)
-  const entry = new AppWebEntry(container)
+  const target = installFacade()
+  win.__DSH_BOOT__ = {
+    rev: 'graph',
+    entries: [{ id: 'renderer', url: '/renderer.js', rev: '1', immediately: true }],
+    batches: [{ phase: 'application', url: '/application.js', rev: '1', entries: ['renderer'] }],
+  }
+  const mount = vi.fn<(element: HTMLElement) => () => void>(() => () => {})
+  const factory = vi.fn(() => ({
+    apply(ctx: Context) { ctx.reflect.provide('uiRenderer', { mount }) },
+  }))
+  const entry = new AppWebEntry(container, {
+    loadBundle: async () => {
+      target.load({ id: 'renderer', factory })
+      fetched.resolve(undefined)
+    },
+  })
   const boot = entry.run()
   try {
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(create).not.toHaveBeenCalled()
+    await fetched.promise
+    expect(factory).not.toHaveBeenCalled()
     gate.resolve(undefined)
     await boot
-    expect(create).toHaveBeenCalledOnce()
-    expect(error.mock.calls.flat().map(String).join(' ')).toContain('layout consumed')
+    expect(factory).toHaveBeenCalledOnce()
+    expect(mount).toHaveBeenCalledExactlyOnceWith(container)
   } finally {
     gate.resolve(undefined)
     await boot

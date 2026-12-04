@@ -7,7 +7,6 @@ import css from './Browser.module.css'
 
 interface Props {
   readonly services: ProjectPreviewServices
-  readonly sessionId: string
   readonly tabId: string
   readonly visible: boolean
   readonly currentUrl: string | undefined
@@ -25,19 +24,22 @@ interface State {
 
 const EMPTY = {}
 
+/** Find the workspace that owns a conversation, if it has one. */
+export function useProjectBrowserWorkspace(services: ProjectPreviewServices | undefined, sessionId: string): string | undefined {
+  const workspaceList = services?.workspaceList
+  const subscribe = useCallback((listener: () => void) => workspaceList?.subscribe(listener) ?? (() => {}), [workspaceList])
+  const getSnapshot = useCallback(() => workspaceList?.getSnapshot().items
+    .find(item => item.sessionIds.some(id => id === sessionId))?.path, [workspaceList, sessionId])
+  return useSyncExternalStore(subscribe, getSnapshot)
+}
+
 /** Own preview lifecycle in the current browser tab and bind it to completed turns. */
-export function ProjectPreview(props: Props) {
-  const { services, sessionId } = props
-  const workspaceList = services.workspaceList
-  const subscribe = useCallback((listener: () => void) => workspaceList.subscribe(listener), [workspaceList])
-  const getSnapshot = useCallback(() => workspaceList.getSnapshot(), [workspaceList])
-  const workspace = useSyncExternalStore(subscribe, getSnapshot)
-    .items.find(item => item.sessionIds.some(id => id === sessionId))
-  if (workspace === undefined) return null
-  return <Fragment key={workspace.path}>
-    <PreviewControls {...props} workspace={workspace.path} />
+export function ProjectPreview({ workspace, ...props }: Props & { readonly workspace: string }) {
+  const { services } = props
+  return <Fragment key={workspace}>
+    <PreviewControls {...props} workspace={workspace} />
     {services.profile !== undefined && <ProjectProfile
-      services={services.profile} workspace={workspace.path} tabId={props.tabId}
+      services={services.profile} workspace={workspace} tabId={props.tabId}
       visible={props.visible} hasPage={props.currentUrl !== undefined} busy={props.browserBusy} t={props.t} />}
   </Fragment>
 }

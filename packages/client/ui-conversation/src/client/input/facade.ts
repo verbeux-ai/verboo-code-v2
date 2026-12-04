@@ -16,7 +16,7 @@ import {
 import type { LexicalEditor } from 'lexical'
 import type {
   CommandClaim, ConsumeTokenRequest, DraftAttachmentId, DraftInitializationOptions, DraftInitializationResult,
-  InputActions, InputEffect, InputNotice, InputState, InputTriggerController, PickOutcome,
+  InputActions, InputEffect, InputNotice, InputState, InputTriggerController, PickOutcome, QuoteInsertionOptions,
   SessionInput, SubmitAttempt, SubmitAttachment, SubmitOutcome,
 } from '../contract/input.ts'
 import type {
@@ -143,7 +143,7 @@ export class SessionInputShell implements SessionInput {
   }
   /** The public provide-channel action face (one stable identity per session). */
   readonly actions: InputActions = {
-    insertQuote: text => this.insertQuote(text),
+    insertQuote: (text, options) => this.insertQuote(text, options),
     captureInsertion: (position) => {
       const end = this.projection.detectText.length
       return { ...(position === 'end' ? { start: end, end } : this.caretSpan()), draftRev: this.rev }
@@ -236,11 +236,12 @@ export class SessionInputShell implements SessionInput {
     this.restoreCommand()
   }
 
-  /** @param text - selected transcript text. @returns whether the editable draft accepted the quote. */
-  insertQuote(text: string): boolean {
+  /** @param text - selected text. @param options - focus behavior. @returns whether the editable draft accepted the quote. */
+  insertQuote(text: string, options?: QuoteInsertionOptions): boolean {
     if (this.disposed || this.snapshot.phase !== 'plain' || this.deps.quoteInsertionAllowed?.() === false || text.trim() === '') return false
-    const inserted = this.draftEditor.insertQuote(text.replace(/\r\n?/gu, '\n'), { remove: this.deps.quoteRemoveLabel?.() ?? '' })
-    if (inserted) this.focus()
+    const focus = options?.focus ?? true
+    const inserted = this.draftEditor.insertQuote(text.replace(/\r\n?/gu, '\n'), { remove: this.deps.quoteRemoveLabel?.() ?? '' }, focus)
+    if (inserted && focus) this.focus()
     return inserted
   }
 

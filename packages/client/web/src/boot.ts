@@ -57,7 +57,6 @@ export class AppWebEntry {
       // row, or rejects it into the failure rendering below. An absent global
       // means no bootstrap owns the document and there is nothing to wait for.
       await (globalThis as { __DSH_BOOT_READY__?: { promise: Promise<void> } }).__DSH_BOOT_READY__?.promise
-      await (globalThis as { __VERBOO_LAYOUT_STORAGE__?: { ready: Promise<void> } }).__VERBOO_LAYOUT_STORAGE__?.ready
       const win = globalThis as DshWindow
       const moduleLoader = win.__ModuleLoader__
       if (moduleLoader === undefined) {
@@ -84,7 +83,10 @@ export class AppWebEntry {
       const ctx = new Context()
       this.ctx = ctx
       this.page.setTotal(this.manifest.plugins.length)
-      await prefetching
+      // Prefetch registers factories without running them. Plugin activation
+      // still waits for the restored desktop layout before it reads storage.
+      const layoutReady = (globalThis as { __VERBOO_LAYOUT_STORAGE__?: { ready: Promise<void> } }).__VERBOO_LAYOUT_STORAGE__?.ready
+      await Promise.all([prefetching, layoutReady])
       await bootClient({
         ctx,
         modules: this.modules,

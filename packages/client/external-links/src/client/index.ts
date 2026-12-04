@@ -83,6 +83,8 @@ declare global {
     readonly protocolVersion: number
     /** Host-reported runtime identity shown in the account sheet. */
     deviceInfo?(): Promise<string>
+    /** Main window zoom in percent, independent of system display scaling. */
+    zoom?: { read(): Promise<number>; set(percent: number): Promise<void> }
     /** Consume a bounded startup diagnostic for the current desktop version. */
     takeStartupDiagnostic?(): Promise<unknown>
     /** Ask the desktop notification backend for permission after explicit opt-in. */

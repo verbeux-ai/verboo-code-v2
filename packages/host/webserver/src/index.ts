@@ -30,6 +30,8 @@ export type { IndexInjection, IndexInjectionPlacement } from './injections.ts'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webServer: WebServer
+    /** Optional listener already bound by the desktop startup screen. */
+    desktopStartupHttp: DesktopStartupHttp
   }
   interface Events {
     /**
@@ -43,6 +45,10 @@ declare module '@deepseek-ai/cordis' {
      */
     'webserver/index-inject'(table: IndexInjection[], peer: PeerScope): void
   }
+}
+
+export interface DesktopStartupHttp {
+  take(): { server: Server; serveSplash(req: IncomingMessage, res: ServerResponse): boolean } | undefined
 }
 
 /** Route match kind: 'exact' matches the pathname verbatim; 'prefix' p matches p and p/<anything>. */
@@ -544,7 +550,9 @@ export class WebServer extends Service {
     // rejection killing the process on one malformed request (bad %-escape,
     // client dropping mid-body). Per-request failures log and answer 400 —
     // never a process exit.
+    let startup: ReturnType<DesktopStartupHttp['take']>
     const listener = (req: IncomingMessage, res: ServerResponse): void => {
+      if (startup?.serveSplash(req, res)) return
       const next = (): void => {
         void handle(req, res).catch((err: unknown) => {
           this.ctx.logger.warn(err instanceof Error ? err : new Error(String(err)))
@@ -562,7 +570,13 @@ export class WebServer extends Service {
     const tls = this.tlsConfig
     // Disposal waits for in-flight acquisition and closes any listener it produces.
     await this.ctx.effect(async () => {
-      if (tls === undefined) {
+      if (tls === undefined && this.config.host === '127.0.0.1' && this.config.port === 0) {
+        startup = this.ctx.get('desktopStartupHttp')?.take()
+      }
+      if (startup !== undefined) {
+        this.server = startup.server
+        this.server.on('request', listener)
+      } else if (tls === undefined) {
         this.server = createServer(listener)
       } else {
         const certFile = resolve(tls.certFile)
@@ -616,15 +630,20 @@ export class WebServer extends Service {
         }
       })
 
-      await new Promise<void>((resolve, reject) => {
-        this.server.once('error', reject)
-        this.server.listen(this.config.port, this.config.host, () => {
-          this.server.off('error', reject)
-          this.server.on('error', (err) => { this.ctx.logger.error(err) })
-          this.listenedPort = (this.server.address() as AddressInfo).port
-          resolve()
+      const onListening = (): void => {
+        this.server.on('error', (err) => { this.ctx.logger.error(err) })
+        this.listenedPort = (this.server.address() as AddressInfo).port
+      }
+      if (startup === undefined) {
+        await new Promise<void>((resolve, reject) => {
+          this.server.once('error', reject)
+          this.server.listen(this.config.port, this.config.host, () => {
+            this.server.off('error', reject)
+            onListening()
+            resolve()
+          })
         })
-      })
+      } else onListening()
 
       // Node does not include upgraded sockets in closeAllConnections(), and a TLS
       // connection joins that table only after its handshake. The service owns both

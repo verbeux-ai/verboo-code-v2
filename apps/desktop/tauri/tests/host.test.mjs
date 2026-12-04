@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveWindowsKeyring } from '../prepare-runtime.mjs'
 
@@ -101,6 +102,57 @@ test('the startup source archive relocates and gives ordinary module loading bac
   assert.equal((await import(pathToFileURL(join(relocated, 'extension.mjs')).href)).value, 'extension')
   abort.abort()
   assert.equal((await import(entry + '?after')).value, 'disk')
+})
+
+test('replays packaged module resolution and untyped CommonJS sources after relocation', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'verboo-startup-resolution-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const stage = join(root, 'stage')
+  const relocated = join(root, 'relocated')
+  const plugin = join('application', 'node_modules', 'conditional')
+  const helper = 'installation-resolution.mjs'
+  const writeExports = (dir, esm, cjs) => writeFile(join(dir, plugin, 'package.json'),
+    JSON.stringify({ name: 'conditional', exports: { import: esm, require: cjs } }))
+  await mkdir(join(stage, plugin), { recursive: true })
+  await copyFile(new URL('../' + helper, import.meta.url), join(stage, helper))
+  await writeExports(stage, './import.mjs', './require.js')
+  await writeFile(join(stage, plugin, 'import.mjs'), 'export default "packaged import"')
+  await writeFile(join(stage, plugin, 'require.js'), 'module.exports = require("./value.json").value')
+  await writeFile(join(stage, plugin, 'value.json'), '{"value":"packaged require"}')
+  const relativeEntry = join('application', 'entry.mjs')
+  await writeFile(join(stage, relativeEntry), [
+    'import { createRequire } from "node:module"',
+    'import chosen from "conditional"',
+    'export default [chosen, createRequire(import.meta.url)("conditional")]',
+  ].join('\n'))
+  const capture = await import(pathToFileURL(join(stage, helper)).href)
+  const record = await capture.prepareWindowsStartupFiles(true, new AbortController().signal)
+  assert.deepEqual((await import(pathToFileURL(join(stage, relativeEntry)).href)).default,
+    ['packaged import', 'packaged require'])
+  await record()
+  const archive = JSON.parse(gunzipSync(await readFile(join(stage, 'startup-sources.json.gz'))))
+  assert.ok(archive.sources.some(([path, format]) => path.endsWith('/require.js') && format === null))
+  assert.ok(archive.sources.some(([path, format]) => path.endsWith('/value.json') && (format === null || format === 'json')))
+
+  await rename(stage, relocated)
+  await writeExports(relocated, './disk.mjs', './disk.cjs')
+  await writeFile(join(relocated, plugin, 'disk.mjs'), 'export default "disk import"')
+  await writeFile(join(relocated, plugin, 'disk.cjs'), 'module.exports = "disk require"')
+  await rm(join(relocated, plugin, 'require.js'))
+  await rm(join(relocated, plugin, 'value.json'))
+  const external = join(root, 'extension.mjs')
+  await writeFile(external, 'export default "external plugin"')
+  const load = await import(pathToFileURL(join(relocated, helper)).href)
+  const abort = new AbortController()
+  t.after(() => { abort.abort() })
+  await load.prepareWindowsStartupFiles(false, abort.signal)
+  assert.deepEqual((await import(pathToFileURL(join(relocated, relativeEntry)).href)).default,
+    ['packaged import', 'packaged require'])
+  assert.equal((await import(pathToFileURL(external).href)).default, 'external plugin')
+  abort.abort()
+  const laterEntry = join(relocated, 'application', 'later.mjs')
+  await writeFile(laterEntry, 'export { default } from "conditional"')
+  assert.equal((await import(pathToFileURL(laterEntry).href)).default, 'disk import')
 })
 
 test('idle exit admission can be cancelled without terminating the Host', { timeout: 45_000 }, async (t) => {

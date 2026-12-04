@@ -348,11 +348,13 @@ export class DraftEditorRuntime {
    * Insert one quote after the retained draft selection as an independent undo edit.
    * @param text - nonblank selected transcript text.
    * @param labels - current localized editor controls.
+   * @param focus - synchronize the DOM selection when the caller is focusing the composer.
    * @returns whether the insertion position accepted the node.
    */
-  insertQuote(text: string, labels: QuoteNodeLabels): boolean {
+  insertQuote(text: string, labels: QuoteNodeLabels, focus = true): boolean {
     let applied = false
     this.applyEdit(() => {
+      if (!focus) $addUpdateTag(SKIP_DOM_SELECTION_TAG)
       const projection = $projectComposer(key => this.occurrenceIdOf(key))
       const at = projection.selection?.end ?? projection.detectText.length
       applied = $replaceDetectSpanWithNodes({ start: at, end: at }, [$createQuoteNode(text, labels), $createTextNode(' ')])

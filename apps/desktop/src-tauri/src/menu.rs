@@ -1,12 +1,19 @@
 //! Preserve native menus while routing Close to the focused conversation pane.
 use tauri::{
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID},
-    AppHandle,
+    AppHandle, WebviewWindow,
 };
 
 pub const CLOSE_PANE: &str = "verboo.close-pane";
 pub const QUIT: &str = "verboo.quit";
 pub const VIEW_TOUR: &str = "verboo.view-tour";
+
+/// Hide the in-window menu bar while leaving macOS's global menu in place.
+pub fn hide_window_bar(window: &WebviewWindow) {
+    if window.hide_menu().is_err() {
+        eprintln!("Verboo Code: window_menu_hide_failed");
+    }
+}
 
 /// Replace native Close window entries without changing editing or application commands.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {

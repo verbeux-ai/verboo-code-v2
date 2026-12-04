@@ -89,6 +89,12 @@ interface ResolvedPkgMeta {
   meta: PkgMeta
 }
 
+interface LocatedPackageManifest {
+  path: string
+  packageName: string
+  manifest?: Record<string, unknown>
+}
+
 /** One active Loader source and the browser package manifest it resolves to. */
 interface ClientPackageSource extends ResolvedPkgMeta {
   /** Loader specifier from the active row. */
@@ -899,7 +905,7 @@ export class ClientModuleRegistry extends Service {
       return null
     }
     const { packageName, path: pkgPath } = located
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as Record<string, unknown>
+    const pkg = located.manifest ?? (JSON.parse(readFileSync(pkgPath, 'utf8')) as Record<string, unknown>)
     const dsh = pkg.dsh
     const decl = parseDshClient(
       packageName,
@@ -932,7 +938,7 @@ export class ClientModuleRegistry extends Service {
    * @param baseUrl - resolution base of the tree that owns the row.
    * @returns the manifest path, or `undefined` when the name resolves to no package root.
    */
-  private locatePkgJson(loaderName: string, baseUrl: string): { path: string; packageName: string } | undefined {
+  private locatePkgJson(loaderName: string, baseUrl: string): LocatedPackageManifest | undefined {
     if (loaderName.startsWith('cordis:')) return undefined
     const pathLike = loaderName.startsWith('.') || loaderName.startsWith('file:') || isAbsolute(loaderName)
     const expectedPackageName = pathLike ? undefined : exactPackageSpecifier(loaderName)
@@ -972,16 +978,17 @@ export class ClientModuleRegistry extends Service {
   private nearestPackage(
     moduleUrl: string,
     expectedPackageName?: string,
-  ): { path: string; packageName: string } | undefined {
+  ): LocatedPackageManifest | undefined {
     if (!moduleUrl.startsWith('file:')) return undefined
     let dir = dirname(fileURLToPath(moduleUrl))
     while (true) {
       const candidate = join(dir, 'package.json')
       if (existsSync(candidate)) {
         try {
-          const name = (JSON.parse(readFileSync(candidate, 'utf8')) as { name?: unknown }).name
+          const manifest = JSON.parse(readFileSync(candidate, 'utf8')) as Record<string, unknown>
+          const name = manifest.name
           if (typeof name === 'string' && (expectedPackageName === undefined || name === expectedPackageName)) {
-            return { path: candidate, packageName: name }
+            return { path: candidate, packageName: name, manifest }
           }
         } catch {
           // An unreadable or malformed intermediate manifest cannot own the

@@ -6,8 +6,8 @@ import { JSDOM } from 'jsdom'
 
 const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8')
 
-function page(t, content) {
-  const dom = new JSDOM(`<div id="root">${content}</div>`, { url: 'http://127.0.0.1:43128/', runScripts: 'outside-only' })
+function page(t, content, path = '/') {
+  const dom = new JSDOM(`<div id="root">${content}</div>`, { url: `http://127.0.0.1:43128${path}`, runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const ready = Promise.withResolvers()
   const calls = []
@@ -41,6 +41,12 @@ test('waits for the boot page to be replaced by the mounted client', { timeout: 
   dom.window.document.getElementById('root').innerHTML = '<main data-verboo-shell>workspace</main>'
   await ready
   assert.equal(calls.filter(command => command === 'client_ready').length, 1)
+})
+
+test('keeps the loopback preview unprivileged while the Host finishes startup', (t) => {
+  const { dom, calls } = page(t, '<main>Preparing the application…</main>', '/desktop-startup.html')
+  assert.deepEqual(calls, [])
+  assert.equal(dom.window.__VERBOO_DESKTOP__, undefined)
 })
 
 test('does not report successful product startup for a generic mounted root', async (t) => {
@@ -193,6 +199,30 @@ test('does not overwrite saved layout when desktop hydration fails', async (t) =
   dom.window.localStorage.setItem('dsh.verboo.layout.v1', '{"sidebar":0}')
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(calls.includes('desktop_layout_write'), false)
+})
+
+test('restores app zoom and maps browser guest bounds to window pixels', async (t) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:43131/', runScripts: 'outside-only' })
+  t.after(() => dom.window.close())
+  const requests = []
+  dom.window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+    if (command === 'desktop_layout_read') return { 'dsh.verboo.zoom.v1': '150' }
+    requests.push({ command, args: JSON.parse(JSON.stringify(args ?? null)) })
+    return null
+  } }
+  dom.window.eval(source)
+  const bridge = dom.window.__VERBOO_DESKTOP__
+  assert.equal(await bridge.zoom.read(), 150)
+  assert.deepEqual(requests.find(request => request.command === 'desktop_set_zoom')?.args, { percent: 150 })
+  const action = { type: 'bounds', bounds: { x: 20, y: 40, width: 300, height: 200 } }
+  await bridge.sidebarBrowser('page', action)
+  assert.deepEqual(requests.at(-1)?.args.action.bounds, { x: 30, y: 60, width: 450, height: 300 })
+  assert.equal(action.bounds.width, 300)
+  await bridge.zoom.set(100)
+  await bridge.sidebarBrowser('page', action)
+  assert.deepEqual(requests.at(-1)?.args.action, action)
+  assert.deepEqual(requests.find(request => request.command === 'desktop_layout_write')?.args,
+    { key: 'dsh.verboo.zoom.v1', value: '100' })
 })
 
 test('bounds startup when desktop layout storage never answers', { timeout: 4000 }, async (t) => {

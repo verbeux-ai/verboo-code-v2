@@ -3,7 +3,7 @@ import { mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
-import { verifyInstalledFirstLaunch } from '../verify-installed-first-launch.mjs'
+import { assertWindowsStartupPerformance, verifyInstalledFirstLaunch } from '../verify-installed-first-launch.mjs'
 
 test('accepts the native product shell and waits for the owned process to close', async t => {
   const root = await mkdtemp(join(tmpdir(), 'verboo-native-launch-test-'))
@@ -80,4 +80,19 @@ test('bounds a live launch that never reports the native shell', async () => {
     args: ['--eval', 'setInterval(() => {}, 1000)'],
     timeoutMs: 500,
   }), /did not reach native readiness on first launch/)
+})
+
+
+test('requires Windows Host and client readiness within their startup budgets', () => {
+  const trace = (spawned, host, client) => [
+    { phase: 'native_host_spawned', elapsedMs: spawned },
+    { phase: 'native_host_ready', elapsedMs: host },
+    { phase: 'native_client_ready', elapsedMs: client },
+  ]
+  assert.deepEqual(assertWindowsStartupPerformance(trace(4_000, 39_000, 45_000)),
+    { hostReadyMs: 35_000, clientReadyMs: 45_000 })
+  assert.throws(() => assertWindowsStartupPerformance(trace(4_000, 39_001, 45_000)), /Host 35001\/35000 ms/)
+  assert.throws(() => assertWindowsStartupPerformance(trace(4_000, 39_000, 45_001)), /client 45001\/45000 ms/)
+  assert.throws(() => assertWindowsStartupPerformance(trace(4_000, 3_000, 45_000)), /Incomplete/)
+  assert.throws(() => assertWindowsStartupPerformance(trace(4_000, 39_000, 45_000).slice(1)), /Incomplete/)
 })
