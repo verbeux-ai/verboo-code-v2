@@ -410,8 +410,16 @@ mod tests {
             home: None,
         };
         let (mut host, events) = HostProcess::start(&config, &home, "0.0.0-test").unwrap();
-        let HostEvent::Ready { url } = events.recv_timeout(STARTUP_DEADLINE).unwrap() else {
-            panic!("Host did not become ready")
+        let deadline = Instant::now() + STARTUP_DEADLINE;
+        let url = loop {
+            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(HostEvent::StartupPreview { origin }) => {
+                    assert!(startup_preview_url(&origin).is_some());
+                }
+                Ok(HostEvent::Ready { url }) => break url,
+                Ok(HostEvent::Fatal { code }) => panic!("Host failed before becoming ready: {code}"),
+                _ => panic!("Host did not become ready"),
+            }
         };
         let url = authenticated_url(&url).unwrap();
         let address = ("127.0.0.1", url.port().unwrap());
