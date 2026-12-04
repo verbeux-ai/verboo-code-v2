@@ -31,6 +31,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
   let page: Page | undefined
   let failure: unknown
   let ended = false
+  let tokensRemaining = 200
   let writes = 0
   const quotedPlans: string[] = []
   let savedCardReads = 0
@@ -43,7 +44,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
       if (req.url === '/api/me/subscriptions') data = [{ id: PLAN, groupId: completed ? MAX : PLAN, group: completed ? { name: 'Max', slug: 'max' } : { name: 'Pro', slug: 'pro' }, status: completed ? 'active' : 'trialing', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null }]
       else if (req.url?.startsWith('/api/marketplace')) data = catalog
       else if (req.url === '/api/me/stamina') data = []
-      else if (req.url === '/api/me/trial-status') data = { asOf: new Date().toISOString(), paidGroupIds: completed ? [MAX] : [], trials: completed ? [] : [{ id: 'tokens:' + PLAN, groupId: PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true, tokensRemaining: ended ? 0 : 200, tokenLimit: 1000 }] }
+      else if (req.url === '/api/me/trial-status') data = { asOf: new Date().toISOString(), paidGroupIds: completed ? [MAX] : [], trials: completed ? [] : [{ id: 'tokens:' + PLAN, groupId: PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true, tokensRemaining: ended ? 0 : tokensRemaining, tokenLimit: 1000 }] }
       else if (req.url === '/api/me/free-tokens/activation') {
         savedCardReads++
         data = { token: 'host-only-activation', attemptId: ATTEMPT, groupId: PLAN, amountCents: 4900, renewalAmountCents: 4900, currency: 'usd', billingInterval: 'month', expiresAt: new Date(Date.now() + 300000).toISOString(), card: { brand: 'visa', last4: '4242' } }
@@ -94,7 +95,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await seedSession(scaffold, await readFile(await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl')), 'utf8'), 'trial-history')
     const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {})
     cleanup.push(() => browser.close())
-    const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, locale: 'pt-BR' })
+    const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, locale: 'pt-BR', reducedMotion: 'no-preference' })
     page = await context.newPage()
     page.setDefaultTimeout(15000)
     // Loading all built bundles is startup work, bounded separately from interaction assertions.
@@ -109,11 +110,19 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await page.locator('[data-verboo-session="trial-history"]').getByRole('button').first().click()
     await page.locator('[data-verboo-trial-notice]').waitFor()
     const dock = page.locator('[data-verboo-trial-notice]')
-    const meter = dock.getByRole('meter')
+    const meter = dock.getByRole('meter', { includeHidden: true })
     expect(await meter.getAttribute('aria-valuenow')).toBe('20')
-    expect(await meter.locator(':scope > span').count()).toBe(10)
+    const fill = meter.locator('[data-verboo-trial-fill]')
+    expect(await fill.locator('span').count()).toBe(10)
+    await fill.evaluate(el => el.addEventListener('transitionrun', (event) => {
+      if ((event as TransitionEvent).propertyName === 'clip-path') el.setAttribute('data-animated', '')
+    }, { once: true }))
     expect(await page.getByRole('dialog').count()).toBe(0)
     await page.screenshot({ path: join(artifacts, 'composer-notice.png'), animations: 'disabled' })
+    tokensRemaining = 120
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('12')
+    await expect.poll(() => fill.getAttribute('data-animated')).toBe('')
     ended = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const dialog = page.getByRole('dialog')
@@ -121,8 +130,14 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     const choose = dialog.getByRole('button', { name: /^(Choose my plan|Escolher meu plano)$/ })
     await choose.waitFor()
     expect(quotedPlans).toEqual([])
-    expect(await dialog.locator('[data-verboo-trial-mascot]').evaluate(el => getComputedStyle(el).maskImage)).toContain('url(')
+    expect(await dialog.locator('[data-verboo-trial-mascot]').evaluate(el => getComputedStyle(el).maskImage)).toContain('data:image/png;base64,')
     expect(await dialog.evaluate(el => getComputedStyle(el).backgroundImage)).toContain('radial-gradient')
+    expect(await dialog.evaluate(el => getComputedStyle(el).animationDuration)).toBe('0.36s')
+    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('0')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    expect(await dialog.evaluate(el => getComputedStyle(el).animationName)).toBe('none')
+    expect(await fill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.screenshot({ path: join(artifacts, 'exhausted-boo.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: /^(Maybe later|Agora não)$/ }).click()
     await dialog.waitFor({ state: 'hidden' })

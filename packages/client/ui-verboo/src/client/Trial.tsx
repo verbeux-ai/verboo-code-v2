@@ -30,6 +30,7 @@ export interface TrialInjected {
 type TrialProps = ProductProps & InjectFace<TrialInjected>
 
 const SEGMENT_COUNT = 10
+const TRIAL_MODAL_MOTION = { durationMs: 360, closing: false }
 
 function exhaustedTokens(notice: TrialNotice | undefined): boolean {
   return notice?.source === 'free_tokens' && notice.state === 'ended' && notice.tokensRemaining === 0
@@ -42,14 +43,23 @@ function TrialMeter({ remaining, limit, label }: {
 }) {
   const ratio = Math.min(remaining / limit, 1)
   // Keep a visible sliver for a positive balance on the compact composer row.
-  const filled = ratio > 0 ? Math.max(ratio * SEGMENT_COUNT, 0.08) : 0
+  const percent = ratio * 100
+  const fill = percent > 0 ? Math.max(percent, 0.8) : 0
   return (
-    <span className={css.meter} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={ratio * 100}>
+    <span className={css.meter} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
       {Array.from({ length: SEGMENT_COUNT }, (_, index) => (
-        <span key={index} className={css.segment} aria-hidden="true">
-          <span style={{ width: `${Math.min(1, Math.max(0, filled - index)) * 100}%` }} />
-        </span>
+        <span key={index} className={css.segment} aria-hidden="true" />
       ))}
+      <span
+        className={css.fill}
+        aria-hidden="true"
+        data-verboo-trial-fill
+        style={{ clipPath: `inset(0 ${100 - fill}% 0 0)` }}
+      >
+        {Array.from({ length: SEGMENT_COUNT }, (_, index) => (
+          <span key={index} className={css.segment} />
+        ))}
+      </span>
     </span>
   )
 }
@@ -188,6 +198,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
       headless
       open
       onClose={props.closeTrial}
+      motion={TRIAL_MODAL_MOTION}
       title={props.t('trialExhaustedTitle')}
       className={`${css.modal} ${css.exhaustedModal}`}
     >
@@ -220,6 +231,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
       headless
       open
       onClose={props.closeTrial}
+      motion={TRIAL_MODAL_MOTION}
       title={props.t('trialHeadline')}
       className={`${css.modal} ${css.catalogModal}`}
     >
