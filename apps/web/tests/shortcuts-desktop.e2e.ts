@@ -342,21 +342,25 @@ it.each([
         await page.getByText('DONE', { exact: true }).waitFor()
         await openReference()
         await dialog.getByRole('searchbox').fill('New Session')
-        for (const code of ['a', 'F1', 'ArrowLeft', 'Tab']) {
-          await dialog.getByRole('button', { name: 'Edit shortcut for New Session', exact: true }).click()
-          const recorder = dialog.getByRole('button', { name: 'Press a shortcut', exact: true })
-          await expect.poll(() => recorder.isEnabled()).toBe(true)
+        const recorder = dialog.getByRole('button', { name: 'Press a shortcut', exact: true })
+        const edit = dialog.getByRole('button', { name: 'Edit shortcut for New Session', exact: true })
+          .and(dialog.locator('button:enabled'))
+        const openRecorder = async (): Promise<void> => {
+          await page.waitForFunction(() => !window.shortcutFixture.recording)
+          await edit.press('Enter')
+          await page.waitForFunction(() => window.shortcutFixture.recording)
+          await recorder.and(dialog.locator('button:enabled')).waitFor()
           await recorder.focus()
+        }
+        for (const code of ['a', 'F1', 'ArrowLeft', 'Tab']) {
+          await openRecorder()
           await page.keyboard.press(code)
           await dialog.getByRole('group').waitFor({ state: 'hidden' })
           expect(snapshot.document.profiles[`desktop:${platform}`]?.['session.new']).toEqual({
             code: code === 'a' ? 'KeyA' : code, modifiers: [],
           })
         }
-        await dialog.getByRole('button', { name: 'Edit shortcut for New Session', exact: true }).click()
-        const recorder = dialog.getByRole('button', { name: 'Press a shortcut', exact: true })
-        await expect.poll(() => recorder.isEnabled()).toBe(true)
-        await recorder.focus()
+        await openRecorder()
         const accepted = snapshot.document
         const mutationsBeforeRecording = fontMutations.length
         for (const key of [`${primary}+Equal`, `${primary}+Shift+Equal`, `${primary}+Minus`, `${primary}+Slash`, 'Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Shift+Enter', `${primary}+Enter`, 'Slash', 'Shift+Digit2']) {
