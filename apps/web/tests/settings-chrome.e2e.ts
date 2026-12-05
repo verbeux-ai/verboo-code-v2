@@ -478,7 +478,7 @@ describe('web e2e: settings modal and General preferences', () => {
       })
       expect(state).toEqual({
         attr: true,
-        splashBackground: 'rgb(9, 9, 11)',
+        splashBackground: 'rgb(21, 21, 23)',
         colorScheme: 'dark',
       })
     } finally {
@@ -538,8 +538,8 @@ describe('web e2e: settings modal and General preferences', () => {
     // Pin the OS scheme to light so the default `system` preference resolves
     // light and the dark flip below is unambiguously the gesture's doing.
     await page.emulateMedia({ colorScheme: 'light' })
+    await expect.poll(async () => (await readState()).attr, { timeout: 5_000 }).toBe(false)
     const light = await readState()
-    expect(light.attr).toBe(false)
     expect(light.faviconPaths).toEqual(['/favicon.svg'])
     expectThemeColorSynchronized(light)
 

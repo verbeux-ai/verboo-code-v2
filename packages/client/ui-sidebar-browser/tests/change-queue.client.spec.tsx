@@ -35,6 +35,43 @@ it('uses selection text, then the page title or a generic label for the request 
   expect(screen.getByText(messages['change.region']!)).toBeTruthy()
 })
 
+it('adds an element request with Enter and keeps modified Enter available for composing the draft', () => {
+  const onAdd = vi.fn<(text: string) => boolean>().mockReturnValueOnce(false).mockReturnValue(true)
+  const cancel = vi.fn()
+  render(<BrowserChangeRequest element={selected} onAdd={onAdd} onCancel={cancel} t={translate} />)
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+  fireEvent.change(input, { target: { value: 'Move title' } })
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+  fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+  fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+  expect(onAdd).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith('Move title')
+  expect(screen.getByRole('alert')).toBeTruthy()
+
+  input.setSelectionRange(4, 5)
+  fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+  expect(input.value).toBe('Move\ntitle')
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onAdd).toHaveBeenLastCalledWith('Move\ntitle')
+  input.setSelectionRange(4, 4)
+  fireEvent.keyDown(input, { key: 'Enter', altKey: true })
+  expect(input.value).toBe('Move\n\ntitle')
+
+  const full = 'x'.repeat(input.maxLength)
+  fireEvent.change(input, { target: { value: full } })
+  input.setSelectionRange(1, 1)
+  fireEvent.keyDown(input, { key: 'Enter', altKey: true })
+  expect(input.value).toBe(full)
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(cancel).not.toHaveBeenCalled()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(onAdd).toHaveBeenCalledTimes(2)
+})
+
 it('keeps request ordering, named DOM targets and screenshot regions in the visible prompt', () => {
   const batch: ChangeBatch = { id: 'batch', items: [
     { id: 'first', instruction: 'Rename the label', element: { ...selected, selector: '#name' } },

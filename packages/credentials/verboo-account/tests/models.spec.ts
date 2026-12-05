@@ -119,7 +119,19 @@ it('preserves exact IDs, supported aliases, limits and vision for mixed catalog 
   expect(rows).toEqual([
     { id: 'pro/vision', name: 'Vision', contextWindow: 32_768, maxTokens: 32_768, input: ['text', 'image'], reasoning: false },
     { id: 'max/legacy', name: 'Legacy', contextWindow: 4096, maxTokens: 2048, input: ['text'], reasoning: false },
-    { id: 'basic/fallback', name: 'basic/fallback', contextWindow: 128_000, maxTokens: 8_192, input: ['text'], reasoning: false },
+    { id: 'basic/fallback', name: 'Verboo Code', contextWindow: 128_000, maxTokens: 8_192, input: ['text'], reasoning: false },
+  ])
+})
+
+it('uses public names without changing model route IDs', () => {
+  const id = 'max/glm-5.3-flash-cheap'
+  const rows = parseModels({ data: [
+    { id, name: 'Max (glm-5.3-flash-cheap)' },
+    { id: 'max/alias', name: 'max/alias', display_name: 'GLM-5.4' },
+  ] }, deployment)
+  expect(rows.map(({ id, name }) => ({ id, name }))).toEqual([
+    { id, name: 'GLM-5.3-Flash' },
+    { id: 'max/alias', name: 'GLM-5.4' },
   ])
 })
 
