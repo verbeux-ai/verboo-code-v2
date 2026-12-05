@@ -1,0 +1,133 @@
+.bar {
+  --verboo-toolbar-height: 46px;
+  --verboo-toolbar-inset: 14px;
+  --verboo-toolbar-start: var(--verboo-toolbar-inset);
+  --verboo-toolbar-button: 28px;
+  --verboo-toolbar-icon: 16px;
+  --verboo-toolbar-gap: 6px;
+  --verboo-toolbar-navigation-end: calc(var(--verboo-toolbar-start) + 2 * var(--verboo-toolbar-button) + var(--verboo-toolbar-gap));
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  min-height: var(--verboo-toolbar-height);
+  background: var(--dsw-alias-bg-base);
+  color: var(--verboo-ink);
+}
+
+.bar[data-verboo-window-bar='overlay'] {
+  /* The window controls use points. Keep their clearance independent of WebView zoom. */
+  --verboo-toolbar-height: calc(46px / var(--verboo-window-zoom, 1));
+  --verboo-toolbar-start: calc(86px / var(--verboo-window-zoom, 1));
+}
+
+/* The separator follows the same animated track as the sidebar below. */
+.bar[data-sidebar-docked]::before {
+  content: '';
+  grid-area: 1 / 1;
+  border-inline-end: 0.5px solid var(--dsh-frame-sidebar-divider);
+  pointer-events: none;
+}
+
+.navigation {
+  grid-area: 1 / 1 / 2 / -1;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--verboo-toolbar-gap);
+  height: var(--verboo-toolbar-height);
+  padding-inline-start: var(--verboo-toolbar-start);
+}
+
+.conversation {
+  --dsh-conversation-utility-gap: var(--verboo-toolbar-gap);
+  --dsh-conversation-corner-outset: 0px;
+  grid-area: 1 / 2 / 2 / -1;
+  min-width: 0;
+  /* The difference between the window and this grid area is the sidebar width.
+     Clear the fixed navigation controls while the sidebar is narrow or closed. */
+  margin-inline-start: max(var(--verboo-toolbar-inset), calc(100% - 100vw + var(--verboo-toolbar-navigation-end) + var(--verboo-toolbar-inset)));
+  margin-inline-end: var(--verboo-toolbar-inset);
+}
+
+.conversation :global([data-conversation-header]),
+.conversation :global([data-verboo-empty-pane-header]) {
+  min-height: var(--verboo-toolbar-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.conversation :global([data-conversation-header-leading]) {
+  display: none;
+}
+
+.conversation :global([data-conversation-title-row]) {
+  min-height: var(--verboo-toolbar-height);
+  padding-inline-start: 0;
+}
+
+.conversation :global([data-conversation-header-actions]) {
+  margin-inline-start: auto;
+  gap: var(--verboo-toolbar-gap);
+}
+
+.conversation :global([data-verboo-tour-split]) {
+  gap: var(--verboo-toolbar-gap);
+}
+
+.navigation button,
+.conversation :global([data-verboo-tour-split]) button,
+.conversation :global([data-session-header-more]),
+.conversation :global([data-sidebar-right-expand]) {
+  width: var(--verboo-toolbar-button);
+  height: var(--verboo-toolbar-button);
+  padding: 0;
+}
+
+.navigation button svg,
+.conversation :global([data-verboo-tour-split]) button svg,
+.conversation :global([data-session-header-more]) svg,
+.conversation :global([data-sidebar-right-expand]) svg,
+.conversation :global([data-open-target='directory']) button > :is(img, svg) {
+  width: var(--verboo-toolbar-icon);
+  height: var(--verboo-toolbar-icon);
+}
+
+.conversation :global([data-open-target='directory']) {
+  height: var(--verboo-toolbar-button);
+}
+
+.conversation :global([data-open-target='directory']) button {
+  width: var(--verboo-toolbar-button);
+  padding: 0;
+}
+
+.conversation :global([data-open-target='directory']) button + button {
+  width: 20px;
+}
+
+.conversation :global([data-conversation-selector]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: min(440px, 50vw);
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--verboo-ink);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.conversation :global([data-conversation-selector]) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation :global([data-conversation-selector]) > svg {
+  flex: none;
+  color: var(--verboo-muted);
+}

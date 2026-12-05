@@ -126,6 +126,30 @@ describe('completed tool-call arguments through the public runtime', () => {
   })
 
   it.each([
+    ['tool_calls', '{', '}', { kind: 'error', failure: { code: 'MALFORMED_RESPONSE' } }],
+    ['tool_calls', '{}', '{}', { kind: 'error', failure: { code: 'MALFORMED_RESPONSE' } }],
+    ['length', '{', '}', { kind: 'max-tokens' }],
+    [undefined, '{', '}', { kind: 'error', failure: { code: 'TRANSPORT' } }],
+  ] as const)('does not finish a duplicate call when OpenAI reports %s', async (finish, first, second, reason) => {
+    const events = [
+      JSON.stringify({ choices: [{ index: 0, delta: {
+        role: 'assistant', content: 'Before the tool request', tool_calls: [
+          { index: 0, id: 'shared', type: 'function', function: { name: 'count', arguments: first } },
+          { index: 1, id: 'shared', type: 'function', function: { name: 'count', arguments: second } },
+        ],
+      }, finish_reason: null }] }),
+    ]
+    if (finish !== undefined) events.push(
+      JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 3, completion_tokens: 2 } }),
+      '[DONE]',
+    )
+    const { chunks, assembler } = await collect('openai-completions', events)
+    expect(assembler.finish).toMatchObject(reason)
+    expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
+    expect(assembler.finish).not.toHaveProperty('failure.requestId')
+  })
+
+  it.each([
     ['', 'count', 'Tool call completed without an id'],
     ['call', '', 'Tool call completed without a name'],
   ])('rejects a completed call missing protocol fields', async (id, name, message) => {

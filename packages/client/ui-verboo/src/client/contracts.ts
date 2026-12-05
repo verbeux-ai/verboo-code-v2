@@ -145,6 +145,8 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
   & InjectFace<ExecutionInjected & {
     hooks: { desktopUpdate: HostObservable<DesktopUpdateState> }
     installDesktopUpdate(confirmed: boolean): Promise<void>
+    pauseDesktopUpdate(paused: boolean): Promise<void>
+    cancelDesktopUpdate(): Promise<void>
     retryDesktopUpdate(): Promise<void>
   }>
 /** The desktop tour step recorded by privacy-gated observations. */

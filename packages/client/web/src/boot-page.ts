@@ -27,9 +27,7 @@ export class BootPage {
   private readonly wordmark: HTMLDivElement
   private readonly spinner: HTMLDivElement
   private readonly hint: HTMLDivElement
-  private readonly states = new Map<string, LoaderEntryState>()
-  private readonly active = new Set<string>()
-  private total = 0
+  private readonly failed = new Set<string>()
   private failure: string | undefined
   private readonly copy = navigator.language.startsWith('pt') ? bootCopy.pt : navigator.language.startsWith('zh') ? bootCopy.zh : bootCopy.en
 
@@ -42,22 +40,13 @@ export class BootPage {
     this.root.dataset.dshBoot = ''
     this.card = div(css.card)
     this.wordmark = div(css.wordmark, 'Verboo Code')
-    this.spinner = div(css.spinner)
+    this.spinner = div(`${css.spinner} verboo-startup-symbol`, '∞')
     this.spinner.dataset.dshBootSpinner = ''
+    this.spinner.setAttribute('aria-hidden', 'true')
     this.hint = div(css.hint, this.copy.loading)
     this.card.append(this.wordmark, this.spinner, this.hint)
     this.root.append(this.card)
     container.append(this.root)
-    this.updateProgress()
-  }
-
-  /**
-   * Set the number of loader entries represented by the progress arc.
-   * @param total - Complete boot roster size.
-   */
-  setTotal(total: number): void {
-    this.total = total
-    this.updateProgress()
   }
 
   /**
@@ -66,9 +55,8 @@ export class BootPage {
    * @param state - Projected fiber state.
    */
   setState(id: string, state: LoaderEntryState): void {
-    this.states.set(id, state)
-    if (state === 'active') this.active.add(id)
-    this.updateProgress()
+    if (state === 'failed') this.failed.add(id)
+    else this.failed.delete(id)
     this.render()
   }
 
@@ -88,8 +76,7 @@ export class BootPage {
 
   /** Redraw the state-dependent content below the wordmark. */
   private render(): void {
-    const failed = [...this.states].filter(([, state]) => state === 'failed').map(([id]) => id)
-    if (this.failure === undefined && failed.length === 0) {
+    if (this.failure === undefined && this.failed.size === 0) {
       if (this.spinner.parentElement !== this.card) {
         this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
       }
@@ -104,11 +91,5 @@ export class BootPage {
     retry.addEventListener('click', () => { location.reload() })
     report.append(retry)
     this.card.replaceChildren(this.wordmark, report)
-  }
-
-  /** Grow the rotating arc monotonically as loader entries activate. */
-  private updateProgress(): void {
-    const ratio = this.total === 0 ? 0 : Math.min(this.active.size / this.total, 1)
-    this.spinner.style.setProperty('--dsh-boot-arc', `${String(Math.round(72 + ratio * 216))}deg`)
   }
 }

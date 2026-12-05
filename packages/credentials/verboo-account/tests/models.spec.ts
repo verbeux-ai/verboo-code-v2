@@ -58,6 +58,10 @@ describe('reasoning levels from the router', () => {
     expect(parse({ effort_levels: [' HIGH ', 'Max'] }).reasoningEfforts).toMatchObject({ high: 'high', max: 'max' })
   })
 
+  it('keeps off alongside the reasoning levels the server supports', () => {
+    expect(parse({ effort_levels: ['off', 'high'] }).reasoningEfforts).toEqual({ off: null, high: 'high' })
+  })
+
   it('drops a level the adapter cannot spell rather than guessing a value', () => {
     const profile = parse({ effort_levels: ['turbo', 'high'] })
     expect(profile.reasoningEfforts).toEqual({ high: 'high' })
@@ -91,6 +95,9 @@ describe('a malformed capability hint never costs the listing', () => {
     ['a numeric default', { default_effort: 3 }],
     ['an empty object', {}],
     ['a nested object', { reasoning: { effort_levels: ['low'] } }],
+    ['an unexpected array', ['high']],
+    ['an unexpected number', 1],
+    ['an explicit null', null],
   ])('keeps every model when the router sends %s', (_case, reasoning) => {
     // A capability hint is optional decoration. Rejecting the response over it
     // leaves the account with no models at all, which is what a strict schema
@@ -102,6 +109,37 @@ describe('a malformed capability hint never costs the listing', () => {
     expect(parse({ effort_levels: ['low', 'high'] }).reasoningEfforts).toMatchObject({ low: 'low', high: 'high' })
   })
 })
+
+it('preserves exact IDs, supported aliases, limits and vision for mixed catalog versions', () => {
+  const rows = parseModels({ data: [
+    { id: 'pro/vision', name: 'Vision', contextWindow: 32_768, maxOutputTokens: 65_536, vision: true },
+    { id: 'max/legacy', displayName: 'Legacy', context_window: 4096, max_tokens: 2048, reasoning: false },
+    { id: 'basic/fallback' },
+  ] }, deployment)
+  expect(rows).toEqual([
+    { id: 'pro/vision', name: 'Vision', contextWindow: 32_768, maxTokens: 32_768, input: ['text', 'image'], reasoning: false },
+    { id: 'max/legacy', name: 'Legacy', contextWindow: 4096, maxTokens: 2048, input: ['text'], reasoning: false },
+    { id: 'basic/fallback', name: 'Verboo Code', contextWindow: 128_000, maxTokens: 8_192, input: ['text'], reasoning: false },
+  ])
+})
+
+it('uses public names without changing model route IDs', () => {
+  const id = 'max/glm-5.3-flash-cheap'
+  const rows = parseModels({ data: [
+    { id, name: 'Max (glm-5.3-flash-cheap)' },
+    { id: 'max/alias', name: 'max/alias', display_name: 'GLM-5.4' },
+  ] }, deployment)
+  expect(rows.map(({ id, name }) => ({ id, name }))).toEqual([
+    { id, name: 'GLM-5.3-Flash' },
+    { id: 'max/alias', name: 'GLM-5.4' },
+  ])
+})
+
+it.each([{ data: [{ id: '' }] }, { data: [{ id: 'pro/model' }, { id: 'pro/model' }] }])(
+  'rejects malformed model identity %o', (listing) => {
+    expect(() => parseModels(listing, deployment)).toThrow(/contract_error/u)
+  },
+)
 
 describe('a parsed listing survives the pi-ai adapter', () => {
   /**

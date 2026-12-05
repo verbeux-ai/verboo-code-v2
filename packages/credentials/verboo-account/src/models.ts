@@ -4,7 +4,7 @@ import { addAbortListener } from 'node:events'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { z } from 'zod'
-import { LlmError, resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {
   LlmModelInfo,
   LlmResolvedModelInfo,
@@ -22,6 +22,7 @@ import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
+import { publicModelName } from './model-names.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -49,7 +50,7 @@ const listing = z.object({
           // Accepted as the router spells it and read defensively below: a
           // capability hint must never fail the whole listing, which would leave
           // the account with no models at all.
-          reasoning: z.union([z.boolean(), z.object({}).loose()]).optional(),
+          reasoning: z.union([z.boolean(), z.object({}).loose()]).optional().catch(undefined),
         })
         .loose(),
     )
@@ -79,11 +80,10 @@ type DispatchLevel = typeof DISPATCH_LEVELS[number]
  * @returns the offered levels keyed by name, or `undefined` when the router named none.
  */
 function reasoningEffortsOf(
-  reasoning: unknown,
+  reasoning: boolean | Record<string, unknown> | undefined,
 ): Partial<Record<DispatchLevel, string | null>> | undefined {
-  if (reasoning === null || typeof reasoning !== 'object' || Array.isArray(reasoning)) return undefined
-  const record = reasoning as Record<string, unknown>
-  const named = [record['effort_levels'], record['effortLevels']].find(Array.isArray)
+  if (typeof reasoning !== 'object') return undefined
+  const named = [reasoning['effort_levels'], reasoning['effortLevels']].find(Array.isArray)
   if (named === undefined) return undefined
   const offered = named
     // Anything that is not a string names no level this adapter can spell.
@@ -120,7 +120,7 @@ export function parseModels(
       deployment.fallbackContextWindow
     return {
       id: row.id,
-      name: row.displayName ?? row.display_name ?? row.name ?? row.id,
+      name: publicModelName(row.id, row.display_name ?? row.displayName ?? row.name),
       contextWindow,
       maxTokens: Math.min(
         row.maxOutputTokens ??
@@ -151,7 +151,7 @@ const CATALOG_RETRY_INTERVAL_MS = 10_000
 async function waitForCatalog(work: Promise<boolean>, signal?: AbortSignal): Promise<boolean> {
   if (signal === undefined) return work
   const aborted = Promise.withResolvers<never>()
-  const listener = addAbortListener(signal, () => aborted.reject(signal.reason))
+  const listener = addAbortListener(signal, () => { aborted.reject(signal.reason) })
   try {
     return await Promise.race([work, aborted.promise])
   } finally {
@@ -182,7 +182,6 @@ class VerbooAdapter extends PiAiAdapter {
     private readonly deployment: Deployment,
   ) {
     const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
-    if (normalRetry.mode !== 'normal') throw new Error('Verboo account requires a bounded retry policy')
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
     const state = { profiles: new Map<string, ResolvedPiAiProviderProfile>() }
     super({
@@ -220,8 +219,6 @@ class VerbooAdapter extends PiAiAdapter {
         },
       },
       resolveAttachments: () => ctx.get('attachments'),
-      resolveImageAccess: (attachments, ref) =>
-        resolveImageAttachmentAccess(attachments, () => undefined, ref),
       onMalformedResponse: ({ provider, model, category, responseId }) => {
         ctx.logger.warn('Verboo model response rejected: %o', {
           provider, model, category, ...responseId === undefined ? {} : { responseId },
@@ -273,7 +270,7 @@ class VerbooAdapter extends PiAiAdapter {
       this.generation.abort()
       this.generation = new AbortController()
     })
-    ctx.on('deepseek-account/signed-out', () => this.clearCatalog())
+    ctx.on('deepseek-account/signed-out', () => { this.clearCatalog() })
     ctx.effect(
       () => () => {
         this.lifetime.abort()

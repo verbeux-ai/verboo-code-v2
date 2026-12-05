@@ -81,6 +81,8 @@ declare global {
   var __VERBOO_DESKTOP__: {
     readonly framework: 'tauri'
     readonly protocolVersion: number
+    /** Placement of the native controls relative to the application toolbar. */
+    readonly titlebar?: 'overlay' | 'native'
     /** Host-reported runtime identity shown in the account sheet. */
     deviceInfo?(): Promise<string>
     /** Main window zoom in percent, independent of system display scaling. */
@@ -94,7 +96,7 @@ declare global {
     /** Quit the native application after the user holds the shortcut. */
     quit?(this: void): Promise<void>
     /** Present a separate, unprivileged payment WebView until the user closes the modal. */
-    openCardSetup?(setup: NativeCardSetup): Promise<boolean>
+    openCardSetup?(this: void, setup: NativeCardSetup): Promise<boolean>
     /** Dismiss the native payment modal associated with an invalidated operation. */
     closeCardSetup?(operation: string): Promise<void>
     /**

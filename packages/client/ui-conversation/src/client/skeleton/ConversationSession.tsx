@@ -144,7 +144,7 @@ export function ConversationSessionHeader({
   const currentInMore = moreTabs.some(tab => tab.id === active?.id)
   return (
     <>
-      <div className={css.titleRow}>
+      <div className={css.titleRow} data-conversation-title-row>
         {!hideChrome && (
           <>
             <div className={css.titleCluster}>

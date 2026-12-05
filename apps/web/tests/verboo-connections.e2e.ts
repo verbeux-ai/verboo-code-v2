@@ -488,12 +488,13 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
 
   it('keeps a failed catalog read actionable and stays within a narrow viewport', async () => {
     const unavailable = /indisponíveis/i
+    const catalogFailure = pageRegion().getByRole('alert').filter({ hasText: unavailable })
     platform.state.connectionsDown = true
     await pageRegion().getByRole('button', { name: 'Atualizar' }).first().click()
-    await expect.poll(() => pageRegion().getByRole('alert').filter({ hasText: unavailable }).count()).toBeGreaterThan(0)
+    await catalogFailure.waitFor({ state: 'visible' })
     platform.state.connectionsDown = false
-    await pageRegion().getByRole('button', { name: 'Atualizar' }).first().click()
-    await expect.poll(() => pageRegion().getByRole('alert').filter({ hasText: unavailable }).count()).toBe(0)
+    await catalogFailure.getByRole('button', { name: 'Tentar novamente', exact: true }).click()
+    await catalogFailure.waitFor({ state: 'hidden' })
 
     await pageRegion().getByRole('button', { name: 'Atualizar' }).first().click()
     for (const theme of ['light', 'dark'] as const) {

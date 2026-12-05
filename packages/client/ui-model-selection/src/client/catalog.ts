@@ -1,8 +1,50 @@
 /** One Host-generation model catalog shared by every Session selector. */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ModelCatalog, ModelSelection, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalog, ModelCatalogModel, ModelSelection, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+
+const CATALOG_TTL_MS = 10 * 60_000
+
+function planFromRoute(id: string): string | undefined {
+  const separator = id.indexOf('/')
+  return separator < 0 ? undefined : id.slice(0, separator)
+}
+
+/**
+ * Disambiguate equal display names within one provider's model list.
+ * @param group - all routes offered by the provider.
+ * @param model - the option to label.
+ * @returns the plan slug or route ID when the name alone is ambiguous.
+ */
+export function modelRouteHint(group: ModelProviderGroup, model: ModelCatalogModel): string | undefined {
+  if (!group.models.some(other => other.id !== model.id && other.name === model.name)) return undefined
+  return group.id === 'deepseek-account' ? planFromRoute(model.id) : model.id
+}
+
+/**
+ * Present one option per public model name in the Verboo account catalog.
+ * @param group - provider catalog with the exact selectable routes.
+ * @param current - the conversation's accepted model route, when set.
+ * @returns entries in catalog order, preferring the current route and then its plan.
+ */
+export function compactMenuModels(group: ModelProviderGroup, current: ModelSelection | null): readonly ModelCatalogModel[] {
+  if (group.id !== 'deepseek-account') return group.models
+  const selected = current?.provider === group.id ? current.model : undefined
+  const plan = selected === undefined ? undefined : planFromRoute(selected)
+  const byName = new Map<string, ModelCatalogModel>()
+  const rank = (model: ModelCatalogModel): number => {
+    if (model.id === selected) return 2
+    return plan !== undefined && planFromRoute(model.id) === plan ? 1 : 0
+  }
+  for (const model of group.models) {
+    // Unnamed routes can all have the provider name as a placeholder.
+    const name = model.name === group.name ? model.id : model.name
+    const previous = byName.get(name)
+    if (previous === undefined || rank(model) > rank(previous)) byName.set(name, model)
+  }
+  return [...byName.values()]
+}
 
 /** Observable lifecycle of the shared model catalog. */
 export interface ModelCatalogState {
@@ -11,7 +53,7 @@ export interface ModelCatalogState {
   error: string | null
 }
 
-/** Loads at most one model catalog for the current Host generation. */
+/** Shares a ten-minute catalog and one in-flight load for the current Host generation. */
 export class ModelCatalogDirectory {
   /** Current shared catalog value and load lifecycle. */
   readonly store: SnapshotStore<ModelCatalogState> = createSnapshotStore({
@@ -33,6 +75,7 @@ export class ModelCatalogDirectory {
 
   private generation = 0
   private inflight: Promise<ModelCatalog> | undefined
+  private expiresAt = 0
 
   /**
    * @param ctx - the providing plugin's context, whose `remote.session`
@@ -41,13 +84,15 @@ export class ModelCatalogDirectory {
   constructor(private readonly ctx: ClientContext) {}
 
   /**
-   * Return the current generation's catalog, sharing its one in-flight load.
+   * Return the current generation's fresh catalog or join its in-flight load.
+   * @param retry - whether to bypass a cached response after an explicit retry.
    * @returns the loaded global catalog.
    */
-  load(): Promise<ModelCatalog> {
+  load(retry = false): Promise<ModelCatalog> {
     const state = this.store.getSnapshot()
-    if (state.status === 'ready' && state.value !== null) return Promise.resolve(state.value)
     if (this.inflight !== undefined) return this.inflight
+    if (!retry && state.status === 'ready' && state.value !== null && performance.now() < this.expiresAt)
+      return Promise.resolve(state.value)
     const generation = this.generation
     this.store.update((draft) => {
       draft.status = 'loading'
@@ -63,6 +108,7 @@ export class ModelCatalogDirectory {
             this.reasoning.set(JSON.stringify([group.id, model.id]), model.reasoning)
           }
         }
+        this.expiresAt = performance.now() + CATALOG_TTL_MS
         this.store.set({ value: response.value, status: 'ready', error: null })
       }
       return response.value
@@ -98,7 +144,7 @@ export class ModelCatalogDirectory {
     void this.load().catch(() => { /* the selector exposes the shared error */ })
   }
 
-  /** Clear Host-specific values and load the replacement Host generation. */
+  /** Clear identity-specific values and load the current Host catalog. */
   resetGeneration(): void {
     this.reasoning.clear()
     this.invalidate(true)

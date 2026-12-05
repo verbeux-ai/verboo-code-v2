@@ -1,6 +1,6 @@
 [package]
 name = "verboo-code-desktop"
-version = "0.2.2-alpha.48"
+version = "0.2.2-alpha.49"
 description = "Verboo Code desktop application"
 edition = "2021"
 rust-version = "1.97"
@@ -22,7 +22,9 @@ url = "2"
 sys-locale = "0.3"
 dunce = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["net", "io-util", "time", "sync"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tempfile = "3"
+tokio = { version = "1", features = ["net", "io-util", "macros", "time", "sync"] }
 tauri-plugin-notification = "2"
 
 [target.'cfg(unix)'.dependencies]

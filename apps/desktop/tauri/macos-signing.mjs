@@ -6,6 +6,7 @@ import { open, readdir } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as pause } from 'node:timers/promises'
 import { assertMacOSSignatureDetails, assertMacOSRuntimeSignatureDetails } from '../scripts/macos-signature-details.mjs'
 
 const execute = promisify(execFile)
@@ -33,7 +34,9 @@ export async function apple(command, args, options = {}) {
   } catch (error) {
     const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`
     const terminalHTTP = /HTTP[^\n]{0,60}\b(?:400|401|403|404|409|422)\b/i.test(output)
+    const internalAssessment = command === '/usr/sbin/spctl' && /internal error in Code Signing subsystem/i.test(output)
     const retryable = !terminalHTTP && !executionOptions.signal?.aborted && (error.killed
+      || internalAssessment
       || ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ENETUNREACH'].includes(error.code)
       || /NSURLErrorDomain[^\n]*Code=-(?:1001|1003|1004|1005|1006|1009)\b|network connection was lost|connection (?:reset|timed out)|request timed out|HTTP[^\n]{0,60}\b(?:408|429|5\d\d)\b/i.test(output))
     const retryAfter = /\bRetry-After:\s*([^\r\n]+)/i.exec(output)?.[1].trim()
@@ -164,11 +167,17 @@ export async function verifyApplication(application, environment, run = apple) {
   const files = await resourceNativeFiles(join(application, 'Contents/Resources'))
   for (const path of files) await verifyCode(path, expected, run)
   await run('/usr/bin/xcrun', ['stapler', 'validate', application], { stream: true })
-  try {
-    await run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', application], { stream: true })
-  } catch (error) {
-    await diagnoseGatekeeperRejection(application, run)
-    throw error
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', application], { stream: true })
+      return
+    } catch (error) {
+      if (attempt === 3 || error.retryable !== true) {
+        await diagnoseGatekeeperRejection(application, run)
+        throw error
+      }
+      await pause(attempt * 1000)
+    }
   }
 }
 

@@ -32,12 +32,12 @@ it.skipIf(MODE === 'record')('introduces the desktop tools and points to the Con
       server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve() })
     })
     cleanup.push(() => new Promise<void>((resolve) => {
-      server.close(() => resolve())
+      server.close(() => { resolve() })
       server.closeAllConnections()
     }))
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('Tour fixture listener did not start')
-    const origin = 'http://127.0.0.1:' + address.port
+    const origin = 'http://127.0.0.1:' + String(address.port)
     const directory = await mkdtemp(join(tmpdir(), 'verboo-tour-browser-'))
     cleanup.push(() => rm(directory, { recursive: true, force: true }))
     const overlay = join(directory, 'tour.patch.yml')
@@ -82,11 +82,49 @@ it.skipIf(MODE === 'record')('introduces the desktop tools and points to the Con
       Object.defineProperty(window, '__VERBOO_DESKTOP__', {
         value: { framework: 'tauri', protocolVersion: 1, openExternal: async () => {} },
       })
+      Object.defineProperty(window, '__VERBOO_LAYOUT_STORAGE__', {
+        value: {
+          ready: new Promise<void>((resolve) => {
+            window.addEventListener('fixture-layout-ready', () => { resolve() }, { once: true })
+          }),
+        },
+      })
     })
-    await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+    const loadBootstrap = Promise.withResolvers<undefined>()
+    const loadEntry = Promise.withResolvers<undefined>()
+    await page.route(url => url.pathname === '/plugins/' && url.search.startsWith('??'), async (route) => {
+      await loadBootstrap.promise
+      await route.continue()
+    })
+    await page.route('**/assets/index-*.js', async (route) => {
+      await loadEntry.promise
+      await route.continue()
+    })
+    const loading = page.locator('#verboo-startup')
+    try {
+      await page.goto(scaffold.authenticatedUrl, { waitUntil: 'commit' })
+      await page.waitForFunction(() => getComputedStyle(document.documentElement, '::after').content.includes('∞'))
+      expect(await loading.count()).toBe(0)
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(21, 21, 23)')
+      loadBootstrap.resolve(undefined)
+      await loading.waitFor()
+      expect(await page.locator('#root').textContent()).toBe('')
+      expect(await loading.innerText()).toBe('∞')
+      expect(await loading.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(21, 21, 23)')
+    } finally {
+      loadBootstrap.resolve(undefined)
+      loadEntry.resolve(undefined)
+    }
+    const bootIndicator = page.locator('[data-dsh-boot-spinner]')
+    await bootIndicator.waitFor({ state: 'attached' })
+    expect(await bootIndicator.textContent()).toBe('∞')
+    expect(await bootIndicator.evaluate(element => getComputedStyle(element).backgroundImage)).not.toContain('url(')
+    expect(await loading.isVisible()).toBe(true)
+    await page.evaluate(() => window.dispatchEvent(new Event('fixture-layout-ready')))
     await page.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
     const welcome = page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
     await welcome.waitFor()
+    expect(await loading.isVisible()).toBe(false)
     await page.mouse.click(1, 1)
     expect(await welcome.isVisible()).toBe(true)
     const expected = join(ROOT, 'apps/web/tests/expected/verboo-first-use-tour')

@@ -581,6 +581,29 @@ describe('workspaces', () => {
       await runtime.dispose()
     }
   })
+
+  it('records a project move and forwards its stop-activity decision to the fixture', async () => {
+    const runtime = await SlotTestRuntime.create()
+    try {
+      const sessionId = 'scenario' as SessionId
+      const workspaceId = 'destination' as WorkspaceId
+      const workspace = { workspaceId, title: 'Destination', path: '/destination', sessionIds: [],
+        createdAt: '2026-09-20T00:00:00Z', updatedAt: '2026-09-20T00:00:00Z' }
+      await expect(runtime.workspaces.moveSession(sessionId, workspaceId))
+        .resolves.toMatchObject({ workspaceId, projectPath: '', workspace: { sessionIds: [sessionId] } })
+      await runtime.workspaces.update((draft) => { draft.items = [...draft.items, workspace] })
+      await expect(runtime.workspaces.moveSession(sessionId, workspaceId))
+        .resolves.toEqual({ sessionId, workspaceId, projectPath: workspace.path, workspace })
+      const moved = vi.fn(async () => ({ sessionId, workspaceId, projectPath: workspace.path, workspace }))
+      runtime.workspaces.stub('moveSession', moved)
+      const options = { stopActivity: true }
+      await runtime.workspaces.moveSession(sessionId, workspaceId, options)
+      expect(moved).toHaveBeenCalledExactlyOnceWith(sessionId, workspaceId, options)
+      expect(runtime.workspaces.calls.at(-1)).toEqual({ method: 'moveSession', args: [sessionId, workspaceId, options] })
+    } finally {
+      await runtime.dispose()
+    }
+  })
 })
 
 describe('feature mount and disposal', () => {

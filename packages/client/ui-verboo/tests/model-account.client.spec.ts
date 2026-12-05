@@ -167,6 +167,28 @@ describe('browser sign-in', () => {
     expect(api.start).not.toHaveBeenCalled()
   })
 
+  it('keeps a newer handoff in flight when a previous browser opening settles', async () => {
+    const firstWindow = Promise.withResolvers<undefined>()
+    const secondWindow = Promise.withResolvers<undefined>()
+    const open = vi.fn<() => Promise<void>>()
+      .mockReturnValueOnce(firstWindow.promise)
+      .mockReturnValueOnce(secondWindow.promise)
+    const { model } = fixture({ open })
+    model.adopt(waiting('first'))
+    const first = model.reopen()
+    model.adopt(waiting('second'))
+    const second = model.reopen()
+    try {
+      firstWindow.resolve(undefined)
+      await first
+      await model.reopen()
+      expect(open).toHaveBeenCalledTimes(2)
+    } finally {
+      secondWindow.resolve(undefined)
+      await second
+    }
+  })
+
   it('does nothing on reopen without an observed view', async () => {
     const { api, model } = fixture()
     await model.reopen()
@@ -182,7 +204,7 @@ describe('browser sign-in', () => {
       open,
     })
     await model.start()
-    await vi.waitFor(() => expect(model.state.getSnapshot().actionFailed).toBe('sign-in-browser'))
+    await vi.waitFor(() => { expect(model.state.getSnapshot().actionFailed).toBe('sign-in-browser') })
     await model.reopen()
     expect(model.state.getSnapshot().actionFailed).toBeNull()
     expect(api.start).toHaveBeenCalledOnce()

@@ -22,8 +22,11 @@ Promise<{ driver: CuaDriver; close: () => Promise<void> }> {
     try {
       await host?.stop()
     } finally {
-      host?.uniffiDestroy()
-      await rm(home, { recursive: true, force: true })
+      try {
+        host?.uniffiDestroy()
+      } finally {
+        await rm(home, { recursive: true, force: true })
+      }
     }
   }
   try {

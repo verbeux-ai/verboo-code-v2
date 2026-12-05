@@ -6,9 +6,8 @@ import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
  * CI performance gate. Node CPU cases use compiled plain-Node workers under
  * `benchmarks/.dsh-build/`; browser cases drive built Client artifacts through
  * the shared shipped-composition Web scaffold.
- * Two files run at a time so the four-vCPU CI runner keeps both cores busy.
- * Budgets keep their reviewed CI scale and headroom; a pairing that inflates an
- * endpoint surfaces as a failing budget and is never loosened to accept it.
+ * The corpus tolerates a second file. The runner script selects the sensitive
+ * wall-clock benchmarks separately and runs those files one at a time.
  */
 export default defineConfig({
   plugins: [tsconfigPaths({ projects: ['./tsconfig.base.json'] }), standardDecoratorPlugin()],

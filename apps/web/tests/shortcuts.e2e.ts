@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { openSettings } from './support.ts'
+import { openSettings, openShortcutRecorder } from './support.ts'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
 
 const expected = fileURLToPath(new URL('./expected/shortcuts', import.meta.url))
@@ -336,9 +336,10 @@ describe('web e2e: shortcut reference', () => {
       await newSession.waitFor()
       if (platform === 'MacIntel') await page.evaluate(() => { document.documentElement.dataset.platform = 'darwin' })
       await page.keyboard.press(`${primary}+/`)
-      await page.getByRole('button', { name: 'Edit shortcut for New Session', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
+      const editor = await openShortcutRecorder(dialog, 'New Session')
       await page.keyboard.press(platform === 'Win32' ? 'Control+Alt+N' : 'Meta+Alt+Shift+F12')
-      await page.getByRole('group', { name: 'New Session', exact: true }).waitFor({ state: 'hidden' })
+      await editor.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme })
@@ -394,14 +395,15 @@ describe('web e2e: shortcut reference', () => {
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.getByRole('button', { name: 'Account menu', exact: true }).waitFor()
       const referenceKey = `${modifier}+Slash`
-      const open = async () => {
-        await page.keyboard.press(referenceKey)
-        await page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true }).waitFor()
+      const open = async (target = page) => {
+        await target.keyboard.press(referenceKey)
+        const dialog = target.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
+        await dialog.waitFor()
+        return dialog
       }
-      await open()
-      await page.getByRole('button', { name: 'Edit shortcut for Toggle left sidebar', exact: true }).click()
-      const editor = page.getByRole('group', { name: 'Toggle left sidebar', exact: true })
-      await editor.getByRole('button', { name: 'Press a shortcut', exact: true }).focus()
+      const command = 'Toggle left sidebar'
+      const dialog = await open()
+      const editor = await openShortcutRecorder(dialog, command)
       await page.keyboard.press(referenceKey)
       await page.getByRole('alert').filter({ hasText: 'Already used by “Open keyboard shortcuts”' }).waitFor()
       expect(await editor.getByRole('button', { name: 'Press a shortcut', exact: true }).getAttribute('aria-invalid')).toBe('true')
@@ -425,14 +427,13 @@ describe('web e2e: shortcut reference', () => {
       if (wasOpen) await page.keyboard.press(sidebarKey)
       await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).waitFor()
       await open()
-      await page.getByRole('button', { name: 'Edit shortcut for Toggle left sidebar', exact: true }).click()
-      await editor.getByRole('button', { name: 'Press a shortcut', exact: true }).focus()
+      await openShortcutRecorder(dialog, command)
       const other = await context.newPage()
       await other.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await other.getByRole('button', { name: 'Account menu', exact: true }).waitFor()
-      await other.keyboard.press(referenceKey)
-      await other.getByRole('button', { name: 'Edit shortcut for Toggle left sidebar', exact: true }).click()
-      await other.getByRole('button', { name: 'Remove', exact: true }).click()
+      const otherEditor = await openShortcutRecorder(await open(other), command)
+      await otherEditor.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
+      await otherEditor.waitFor({ state: 'hidden' })
       await editor.getByText('Shortcut configuration or available commands changed. Review the latest bindings before saving.', { exact: true }).waitFor()
       await page.bringToFront()
       await editor.getByRole('button', { name: 'Press a shortcut', exact: true }).focus()
@@ -443,8 +444,8 @@ describe('web e2e: shortcut reference', () => {
       await editor.getByRole('button', { name: 'I have reviewed the latest configuration', exact: true }).click()
       await editor.getByRole('button', { name: 'Retry save', exact: true }).click()
       await editor.waitFor({ state: 'hidden' })
-      await page.getByRole('button', { name: 'Edit shortcut for Toggle left sidebar', exact: true }).click()
-      await editor.getByRole('button', { name: 'Restore default', exact: true }).click()
+      await openShortcutRecorder(dialog, command)
+      await editor.getByRole('button', { name: 'Restore default', exact: true }).press('Enter')
       await editor.waitFor({ state: 'hidden' })
       await page.keyboard.press('Escape')
       expect(await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).getAttribute('aria-keyshortcuts'))

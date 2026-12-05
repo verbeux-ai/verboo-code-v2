@@ -1,5 +1,6 @@
 /** Default model references remain live without a settings service. */
 import { Context } from '@deepseek-ai/cordis'
+import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import DefaultModel from '../src/index.ts'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
@@ -19,7 +20,6 @@ it('reads complete selections from volatile config and clears omitted reasoning 
 
 it('persists complete selections through its owning profile entry', async () => {
   const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
-  const { ReasoningEffortId } = await import('@deepseek-ai/dsh-llm')
   const { ctx } = await configurationFixture({ hmr: false })
   await ctx.agentDefaultModel.saveSelection({ provider: 'test', model: 'next', reasoningEffort: ReasoningEffortId('high') })
   expect(ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'test', model: 'next', reasoningEffort: 'high' })
@@ -30,6 +30,30 @@ it('persists complete selections through its owning profile entry', async () => 
   await standalone.plugin(DefaultModel, { provider: 'test', model: 'original' })
   await standalone.agentDefaultModel.saveSelection({ provider: 'test', model: 'ignored' })
   expect(standalone.agentDefaultModel.currentSelection().model).toBe('original')
+})
+
+it('uses a runtime fallback only while the checked route still owns the default', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  const configured = { provider: 'p', model: 'm' }
+  const fallback = { provider: 'q', model: 'n' }
+  const live = await liveConfig(ctx, DefaultModel, configured)
+  const model = ctx.agentDefaultModel
+  model.setRuntimeFallback(configured, fallback)
+  expect(model.configuredSelection()).toEqual(configured)
+  expect(model.currentSelection()).toEqual(fallback)
+  const detached = model.currentSelection()
+  detached.model = 'mutated'
+  expect(model.currentSelection()).toEqual(fallback)
+  for (const change of [
+    { provider: 'other' }, { model: 'other' }, { reasoningEffort: ReasoningEffortId('high') },
+  ]) {
+    await live.replace({ ...configured, ...change })
+    expect(model.currentSelection()).toEqual({ ...configured, ...change })
+  }
+  await live.replace(configured)
+  model.setRuntimeFallback(configured)
+  expect(model.currentSelection()).toEqual(configured)
 })
 
 it('keeps the configured default when remembering session selections is disabled', async () => {

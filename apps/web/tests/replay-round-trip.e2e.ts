@@ -28,7 +28,7 @@ import {
   compareOrRefreshGolden, fixtureUserPrompts,
   launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import {
+import { usePageSocketForObservation,
   connectFreshWorkspace, expandTurnProcesses, newEnglishPage, REPO_ROOT, saveFailureShot,
 } from './support.ts'
 
@@ -76,6 +76,7 @@ describe('web e2e: fresh round trip through the real assembly', () => {
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     await page.clock.setFixedTime(browserNow)
+    await usePageSocketForObservation(page)
     await page.routeWebSocket('**/api/remote.mux', (route) => {
       remoteSocket = route
       route.connectToServer()

@@ -47,7 +47,12 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** The desktop Host's loopback listener while the startup document is visible. */
 export interface DesktopStartupHttp {
+  /**
+   * Transfer the startup listener to the running profile.
+   * @returns The listener and splash handler, or undefined after adoption or cancellation.
+   */
   take(): { server: Server; serveSplash(req: IncomingMessage, res: ServerResponse): boolean } | undefined
 }
 

@@ -5,7 +5,10 @@ import type { PageProps } from './contracts.ts'
 import css from './Product.module.css'
 
 /** Editable account fields are loaded from, and saved to, the authenticated account. */
-export function AccountSettings({ props, owner }: { props: PageProps; owner: string }) {
+export function AccountSettings({ props, owner }: {
+  props: Pick<PageProps, 't' | 'getProfileSettings' | 'updateProfileSettings' | 'updateAccountPassword'>
+  owner: string
+}) {
   const [profile, setProfile] = useState<ProfileSettings | null>(null)
   const [name, setName] = useState('')
   const [current, setCurrent] = useState('')
@@ -109,7 +112,7 @@ export function AccountSettings({ props, owner }: { props: PageProps; owner: str
       onClose={closePassword}
       title={passwordAction}
       closeLabel={props.t('close')}
-      className={css.confirmDialog ?? ''}
+      className={css.confirmDialog as string}
       footer={<>
         <button className={css.secondary} type="button" onClick={closePassword} disabled={busy}>{props.t('cancel')}</button>
         <button className={css.primary} type="submit" form={passwordFormId} disabled={busy}>{props.t('settingsSavePassword')}</button>

@@ -1815,9 +1815,9 @@ describe.skipIf(MODE === 'record')('web e2e: Host Office preview', () => {
       const after = await canvas.evaluate(node => node.getBoundingClientRect().top)
       expect(after).toBe(before)
       const topInset = await preview.evaluate((node) => {
-        const body = node.querySelector('[data-textpreview-body]')!.getBoundingClientRect()
-        const canvas = node.querySelector('canvas')!.getBoundingClientRect()
-        return canvas.top - body.top
+        const pages = node.querySelector('[data-pdf-preview]')!.getBoundingClientRect()
+        const paper = node.querySelector('[data-pdf-page]')!.getBoundingClientRect()
+        return paper.top - pages.top
       })
       expect(topInset).toBe(12)
       await expectPdfPageSpacing(preview)

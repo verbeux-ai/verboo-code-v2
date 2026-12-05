@@ -10,9 +10,16 @@
     <link rel="icon" type="image/svg+xml" href="/favicon-dark.svg" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" media="(prefers-color-scheme: light)" />
     <title>Verboo Code</title>
+    <script>
+      if (window.__VERBOO_DESKTOP__) document.documentElement.dataset.verbooDesktop = 'tauri'
+    </script>
+    <!-- dsh:index-head -->
   </head>
   <body>
     <div id="root"></div>
+    <div id="verboo-startup" aria-hidden="true" hidden>
+      <span class="verboo-startup-symbol">∞</span>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

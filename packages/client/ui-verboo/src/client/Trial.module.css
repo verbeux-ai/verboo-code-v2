@@ -64,7 +64,7 @@
   overflow: auto;
   padding: 32px;
   border: 1px solid color-mix(in srgb, var(--verboo-accent) 22%, var(--verboo-border));
-  border-radius: 24px;
+  border-radius: var(--dsw-radius-xl);
   background: radial-gradient(
     ellipse at 20% 0%,
     color-mix(in srgb, var(--verboo-accent-solid) 23%, transparent),
@@ -82,7 +82,6 @@
   width: min(448px, 100%);
   padding: 30px clamp(22px, 7vw, 36px) 20px;
   border: 1px solid color-mix(in srgb, var(--verboo-accent) 20%, var(--verboo-border));
-  border-radius: 24px;
   background: radial-gradient(
     ellipse at 50% 8%,
     color-mix(in srgb, var(--verboo-accent-solid) 24%, transparent),
@@ -147,8 +146,10 @@
   color: var(--verboo-on-accent);
   font-weight: 700;
 }
-.exhaustedModal .choosePlan:hover {
-  background: color-mix(in srgb, var(--verboo-accent-solid) 78%, black);
+@media (hover: hover) {
+  .exhaustedModal .choosePlan:hover {
+    background: color-mix(in srgb, var(--verboo-accent-solid) 78%, black);
+  }
 }
 .exhaustedModal .later {
   min-height: 40px;
@@ -225,7 +226,7 @@
   flex-direction: column;
   padding: 14px;
   border: 1px solid color-mix(in srgb, var(--verboo-accent) 25%, var(--verboo-border));
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-md);
   color: inherit;
   background: color-mix(in srgb, var(--verboo-bg) 94%, var(--verboo-accent-solid));
   cursor: pointer;
@@ -241,7 +242,7 @@
   box-shadow: inset 0 0 0 1px var(--verboo-accent);
 }
 .plan:focus-visible {
-  outline: 2px solid var(--verboo-accent);
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 3px;
 }
 @media (hover: hover) {
@@ -268,6 +269,7 @@
   font-size: 10px;
   font-weight: 700;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--verboo-accent-wash);
   padding: 2px 7px;
 }
@@ -296,7 +298,7 @@
 }
 .confirmation {
   border: 1px solid color-mix(in srgb, var(--verboo-accent) 25%, var(--verboo-border));
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-md);
   background: color-mix(in srgb, var(--verboo-bg) 96%, var(--verboo-accent-solid));
   margin-top: 16px;
   padding: 16px;

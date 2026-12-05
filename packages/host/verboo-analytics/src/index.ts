@@ -82,7 +82,6 @@ interface OrderReference {
   detailedUsageSupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
-type QueueOutcome = 'queue_item_sent_automatically' | 'queue_item_sent_now' | 'queue_item_removed'
 interface QueueCapture {
   owner: Promise<Owner | undefined>
   startedAt: number
@@ -142,20 +141,25 @@ function positiveOrder(value: string | undefined): bigint | undefined {
   return parsed <= 9223372036854775807n ? parsed : undefined
 }
 
-function allowed(identity: AnalyticsIdentity, at = Date.now()): boolean {
+type GrantedIdentity = AnalyticsIdentity & { consent: NonNullable<AnalyticsIdentity['consent']> }
+
+function allowed(identity: AnalyticsIdentity): identity is GrantedIdentity {
   const consent = identity.consent
-  return identity.pendingDecision === null && consent?.enabled === true && consent.decision === 'granted' && Date.parse(consent.expiresAt) > at
+  return identity.pendingDecision === null && consent?.enabled === true && consent.decision === 'granted' && Date.parse(consent.expiresAt) > Date.now()
+}
+
+function forgetOpening(state: AnalyticsStorage, identity: AnalyticsIdentity, eventId: string): boolean {
+  if (eventId === identity.firstOpenEventId) identity.firstOpenEventId = null
+  if (eventId !== state.installationFirstOpenEventId) return false
+  state.installationFirstOpenEventId = null
+  return true
 }
 
 function discardPendingForOwner(state: AnalyticsStorage, identity: AnalyticsIdentity): boolean {
   let firstOpenDiscarded = false
   state.pending = state.pending.filter((item) => {
     if (item.owner !== identity.owner) return true
-    if (item.eventId === state.installationFirstOpenEventId) {
-      state.installationFirstOpenEventId = null
-      firstOpenDiscarded = true
-    }
-    if (item.eventId === identity.firstOpenEventId) identity.firstOpenEventId = null
+    if (forgetOpening(state, identity, item.eventId)) firstOpenDiscarded = true
     return false
   })
   return firstOpenDiscarded
@@ -239,7 +243,6 @@ export default class VerbooAnalytics extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     const projection = await this.ctx.sessionProjections.register(productResponseProjection)
-    if (this.lifetime.signal.aborted) return
     this.ctx.on('session/event', (session, event) => {
       const facts = projection.stateOf(session)
       if (event.type === 'agent/inbox/spliced' && this.config.surface === 'desktop' && facts.root) {
@@ -344,12 +347,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
         this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, failure))
       }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
-      if (capture?.turn === event.data.turn) this.background(this.completed(session, facts, event.time, capture))
+      if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
     })
     this.ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-      const item = this.queuedItems.get(agent.session)?.get(message.id)
-      if (item !== undefined) this.finishQueueItem(agent.session, message.id,
-        item.steered ? 'queue_item_sent_now' : 'queue_item_sent_automatically')
+      this.finishQueueItem(agent.session, message.id, 'claimed')
     })
     this.ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       if (!this.queuedItems.get(agent.session)?.has(message.id)) return
@@ -358,7 +359,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       queueMicrotask(() => {
         if (this.lifetime.signal.aborted ||
           [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(item => item.id === message.id)) return
-        this.finishQueueItem(agent.session, message.id, 'queue_item_removed')
+        this.finishQueueItem(agent.session, message.id, 'discarded')
       })
     })
     this.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
@@ -453,7 +454,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
       // An offline grant cannot overwrite a newer refusal from another client.
       // A refusal may adopt a fresh revision because it only restricts collection.
       if (decision === 'denied' || response.revision === revision) {
-        response = consentResponse.parse(await this.request(owner, '/api/analytics/product-consent', 'PUT', JSON.stringify({ decision, revision: decision === 'denied' ? response.revision : revision, policyVersion: 1 }))).data
+        const confirmed = consentResponse.parse(await this.request(owner, '/api/analytics/product-consent', 'PUT', JSON.stringify({
+          decision, revision: decision === 'denied' ? response.revision : revision, policyVersion: 1,
+        }))).data
+        if (confirmed.decision !== decision) throw new AccountRequestError('contract_error')
+        response = confirmed
       }
     }
     const {
@@ -470,16 +475,16 @@ export default class VerbooAnalytics extends TypertRemoteService {
         turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
         detailedUsageSupported: desktopDetailedUsageSupported === true,
       }
-    this.lastReference = reference
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
-    const discarded = { firstOpen: false }
+    const outcome = { committed: false, firstOpenDiscarded: false }
     await this.store.update((state) => {
       const identity = state.contexts.find(item => item.owner === owner.identity.owner)
       if (identity === undefined || identity.pendingDecision !== decision || owner.generation !== this.generation) return
+      outcome.committed = true
       identity.consent = next
       identity.pendingDecision = null
       identity.pendingRevision = null
-      if (next.decision !== 'granted') discarded.firstOpen = discardPendingForOwner(state, identity)
+      if (next.decision !== 'granted') outcome.firstOpenDiscarded = discardPendingForOwner(state, identity)
       else state.pending = state.pending.filter((item) => {
         if (item.owner !== identity.owner) return true
         try {
@@ -487,26 +492,22 @@ export default class VerbooAnalytics extends TypertRemoteService {
           if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) &&
             (raw as { schemaVersion?: unknown }).schemaVersion === 1 && !('consentProof' in raw)) {
             // Events from an older collector cannot prove prior consent.
-            if (identity.firstOpenEventId === item.eventId) identity.firstOpenEventId = null
-            if (state.installationFirstOpenEventId === item.eventId) {
-              state.installationFirstOpenEventId = null
-              discarded.firstOpen = true
-            }
+            if (forgetOpening(state, identity, item.eventId)) outcome.firstOpenDiscarded = true
             state.lost++
             return false
           }
           const retained = eventSchema.parse(raw).consentRevision === next.revision
-          if (!retained && identity.firstOpenEventId === item.eventId) identity.firstOpenEventId = null
-          if (!retained && state.installationFirstOpenEventId === item.eventId) {
-            state.installationFirstOpenEventId = null
-            discarded.firstOpen = true
-          }
+          if (!retained && forgetOpening(state, identity, item.eventId)) outcome.firstOpenDiscarded = true
           return retained
         }
         catch (_error) { return true } // Invalid pending bytes remain visible and are never sent.
       })
     })
-    if (discarded.firstOpen || next.decision !== 'granted' || !next.enabled) this.openedOwners.delete(owner.identity.owner)
+    // Use the proof for a turn or a login only after the corresponding consent
+    // belongs to the current owner and has been committed.
+    if (!outcome.committed || !(await this.current(owner))) return
+    this.lastReference = reference
+    if (outcome.firstOpenDiscarded || next.decision !== 'granted' || !next.enabled) this.openedOwners.delete(owner.identity.owner)
     this.failure = 'none'
     if (next.decision !== 'granted' || !next.enabled) return
     // Re-read the stored grant after synchronization, but never adopt a new
@@ -515,11 +516,18 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (captured === undefined || captured.generation !== owner.generation ||
       captured.identity.owner !== owner.identity.owner || captured.sessionId !== owner.sessionId ||
       captured.identity.consent?.revision !== next.revision || !allowed(captured.identity)) return
-    if (!this.openedOwners.has(captured.identity.owner)) {
-      this.openedOwners.add(captured.identity.owner)
-      this.background(this.opened(captured, reference).then((opened) => {
-        if (!opened) this.openedOwners.delete(captured.identity.owner)
-      }).catch((error: unknown) => { this.openedOwners.delete(captured.identity.owner); throw error }))
+    const identity = captured.identity.owner
+    if (this.openedOwners.has(identity)) return
+    this.openedOwners.add(identity)
+    this.background(this.recordOpening(captured, reference))
+  }
+
+  private async recordOpening(owner: Owner, reference: OrderReference | undefined): Promise<void> {
+    let opened = false
+    try {
+      opened = await this.opened(owner, reference)
+    } finally {
+      if (!opened) this.openedOwners.delete(owner.identity.owner)
     }
   }
 
@@ -537,7 +545,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const current = await this.owner()
     if (current === undefined || current.generation !== original.generation || current.sessionId !== sessionId ||
       current.identity.owner !== original.identity.owner || !allowed(current.identity) ||
-      current.identity.consent === null || !this.consentPrecedesReference(current.identity, reference) ||
+      !this.consentPrecedesReference(current.identity, reference) ||
       Date.parse(current.identity.consent.decidedAt) >= startedAt ||
       Date.parse(current.identity.consent.expiresAt) <= completedAt) return
     await this.enqueue('product_login_completed', {}, completedAt, responseOperationId(`login:${sessionId}`, 0), startedAt, current, reference.proof)
@@ -588,10 +596,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
       if (previousRefresh) await previousRefresh.catch(() => {}) // Its result is fenced; the new choice still needs a fresh read.
       if (!(await this.current(owner))) return { ok: false, code: 'account_changed' }
       await this.refresh()
-      const selected = await this.store.read()
-      if (selected.contexts.find(item => item.owner === owner.identity.owner)?.pendingDecision !== null) await this.refresh()
       if (!(await this.current(owner))) return { ok: false, code: 'account_changed' }
-      const status = await this.localStatus()
+      const selected = await this.store.read()
+      if (selected.contexts.find(item => item.owner === owner.identity.owner)?.pendingDecision != null) await this.refresh()
+      const status = await this.localStatus(owner)
+      if (!(await this.current(owner))) return { ok: false, code: 'account_changed' }
       if (status.consent?.decision !== decision) return { ok: false, code: 'unavailable' }
       return { ok: true, status }
     } catch (error) {
@@ -600,8 +609,8 @@ export default class VerbooAnalytics extends TypertRemoteService {
     }
   }
 
-  private async localStatus(): Promise<ProductAnalyticsStatus> {
-    const owner = await this.owner()
+  private async localStatus(captured?: Owner): Promise<ProductAnalyticsStatus> {
+    const owner = captured ?? await this.owner()
     const state = await this.store.read()
     const identity = state.contexts.find(item => item.owner === owner?.identity.owner)
     const consent = identity?.pendingDecision === 'denied' && identity.consent !== null
@@ -614,28 +623,27 @@ export default class VerbooAnalytics extends TypertRemoteService {
   }
 
   private async enqueue(
-    name: string, details: Record<string, string | number>, occurrence = Date.now(), eventId: string = randomUUID(),
-    startedAt = occurrence, captured?: Owner, consentProof?: string,
+    name: z.infer<typeof eventSchema>['name'], details: Record<string, string | number>, occurrence: number, eventId: string,
+    startedAt: number, owner: Owner, consentProof: string,
   ): Promise<void> {
-    const owner = captured ?? await this.owner()
-    if (owner === undefined || !allowed(owner.identity)) return
+    if (!allowed(owner.identity)) return
     const consent = owner.identity.consent
-    if (consent === null || startedAt < Date.parse(consent.decidedAt) || consentProof === undefined ||
+    if (startedAt < Date.parse(consent.decidedAt) ||
       !/^v1\.[1-9][0-9]{0,18}\.[a-f0-9]{64}$/.test(consentProof)) return
+    const loginSessionId = name === 'product_login_completed' ? owner.sessionId : undefined
     const json = JSON.stringify({ schemaVersion: 1, eventId, name, consentRevision: consent.revision, consentProof,
       occurredAt: new Date(occurrence).toISOString(), surface: this.config.surface,
       os: platform() === 'darwin' ? 'macos' : platform() === 'win32' ? 'windows' : platform() === 'linux' ? 'linux' : 'other',
       appVersion: this.config.appVersion, ...details })
     eventSchema.parse(JSON.parse(json))
-    if (Buffer.byteLength(json) > 4096) throw new Error('product_analytics_event_capacity')
     await this.store.update((state) => {
       const identity = state.contexts.find(item => item.owner === owner.identity.owner)
-      if (identity === undefined || !allowed(identity) || identity.consent?.revision !== consent.revision ||
+      if (identity === undefined || !allowed(identity) || identity.consent.revision !== consent.revision ||
         owner.generation !== this.generation) return
       // The shared credentials lock makes first-open and login idempotent even
       // when multiple Hosts observe the same installation at the same time.
       if (name === 'product_first_open_observed' && state.installationFirstOpenEventId !== null && state.installationFirstOpenEventId !== undefined) return
-      if (name === 'product_login_completed' && identity.observedLogin === owner.sessionId) return
+      if (loginSessionId !== undefined && identity.observedLogin === loginSessionId) return
       if (state.pending.some(item => item.eventId === eventId)) return
       if (state.pending.length === 1000) { state.lost++; this.failure = 'storage'; return }
       state.pending.push({ eventId, owner: identity.owner, json, attempts: 0, nextAttemptAt: 0 })
@@ -643,28 +651,29 @@ export default class VerbooAnalytics extends TypertRemoteService {
         identity.firstOpenEventId = eventId
         state.installationFirstOpenEventId = eventId
       }
-      if (name === 'product_login_completed') identity.observedLogin = owner.sessionId ?? null
+      if (loginSessionId !== undefined) identity.observedLogin = loginSessionId
     })
   }
 
-  private async currentCaptureOwner(capture: TurnOwner): Promise<Owner | undefined> {
+  private async currentCaptureOwner(capture: Pick<TurnOwner, 'owner' | 'reference'>): Promise<{ owner: Owner; reference: OrderReference } | undefined> {
+    const reference = capture.reference
+    if (reference === undefined) return undefined
     const original = await capture.owner
     const current = await this.owner()
     if (original === undefined || current === undefined || !allowed(original.identity) ||
-      original.identity.owner !== current.identity.owner ||
-      original.sessionId !== current.sessionId || original.identity.consent?.revision !== current.identity.consent?.revision ||
-      !this.consentPrecedesReference(original.identity, capture.reference)) return undefined
-    return current
+      original.generation !== current.generation || original.identity.owner !== current.identity.owner ||
+      original.sessionId !== current.sessionId || original.identity.consent.revision !== current.identity.consent?.revision ||
+      !this.consentPrecedesReference(original.identity, reference)) return undefined
+    return { owner: current, reference }
   }
 
-  private async completed(session: Session, facts: ProductResponseState, at: number, capture: TurnOwner): Promise<void> {
+  private async completed(session: Session, turn: number, facts: ProductResponseState, at: number, capture: TurnOwner): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
-    if (facts.completedTurn === null) return
-    const id = responseOperationId(session.id, facts.completedTurn)
+    const id = responseOperationId(session.id, turn)
     await this.enqueue('product_response_completed', {
       operationId: id, modality: facts.modality, outcome: 'completed', durationMs: facts.durationMs,
-    }, at, id, facts.startedAt, current, capture.reference?.proof)
+    }, at, id, facts.startedAt, current.owner, current.reference.proof)
   }
 
   private async firstText(session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner): Promise<void> {
@@ -672,7 +681,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`first-text:${session.id}`, turn)
     const durationMs = Math.min(604800000, Math.max(0, Math.trunc(at - startedAt)))
-    await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current, capture.reference?.proof)
+    await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
   private async completedTool(
@@ -682,11 +691,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`tool:${session.id}`, seq)
     await this.enqueue('product_feature_used', { feature: 'tool', outcome },
-      at, id, startedAt, current, capture.reference?.proof)
+      at, id, startedAt, current.owner, current.reference.proof)
     if (fromSidebar) {
       const browserId = responseOperationId(`browser-tool:${session.id}`, seq)
       await this.enqueue('product_feature_used', { feature: 'browser', outcome },
-        at, browserId, startedAt, current, capture.reference?.proof)
+        at, browserId, startedAt, current.owner, current.reference.proof)
     }
   }
 
@@ -695,24 +704,27 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`schedule:${session.id}`, seq)
-    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current, capture.reference?.proof)
+    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.reference.proof)
     if (feature === 'schedule_create') {
       const timingId = responseOperationId(`schedule-rrule:${session.id}`, seq)
-      await this.enqueue('product_feature_used', { feature: 'schedule_rrule', outcome }, at, timingId, startedAt, current, capture.reference?.proof)
+      await this.enqueue('product_feature_used', { feature: 'schedule_rrule', outcome }, at, timingId, startedAt, current.owner, current.reference.proof)
     }
   }
 
-  private finishQueueItem(session: Session, messageId: string, feature: QueueOutcome): void {
+  private finishQueueItem(session: Session, messageId: string, disposition: 'claimed' | 'discarded'): void {
     const items = this.queuedItems.get(session)
-    const item = items?.get(messageId)
-    if (item === undefined || items === undefined) return
+    if (items === undefined) return
+    const item = items.get(messageId)
+    if (item === undefined) return
     items.delete(messageId)
+    const feature = disposition === 'discarded' ? 'queue_item_removed'
+      : item.steered ? 'queue_item_sent_now' : 'queue_item_sent_automatically'
     const at = Date.now()
     this.background((async () => {
-      const owner = await item.owner
-      if (owner === undefined || !(await this.current(owner))) return
+      const current = await this.currentCaptureOwner(item)
+      if (current === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome: 'completed' }, at,
-        responseOperationId(`queue-outcome:${session.id}:${messageId}`, 0), item.startedAt, owner, item.reference.proof)
+        responseOperationId(`queue-outcome:${session.id}:${messageId}`, 0), item.startedAt, current.owner, current.reference.proof)
     })())
   }
 
@@ -723,7 +735,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`response-attempt:${session.id}`, turn)
     await this.enqueue('product_feature_used', { feature: 'desktop_response_attempt', outcome: 'started' },
-      at, id, startedAt, current, capture.reference?.proof)
+      at, id, startedAt, current.owner, current.reference.proof)
   }
 
   private async failedResponse(
@@ -735,29 +747,29 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const { errorCategory, errorReason, httpStatus } = failure
     await this.enqueue('product_feature_used', {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
-      ...(capture.reference?.turnErrorReasonSupported && errorReason !== undefined ? { errorReason } : {}),
-      ...(capture.reference?.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
-    }, at, id, startedAt, current, capture.reference?.proof)
+      ...(current.reference.turnErrorReasonSupported && errorReason !== undefined ? { errorReason } : {}),
+      ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
+    }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
-  private consentPrecedesReference(identity: AnalyticsIdentity, reference: OrderReference | undefined): boolean {
+  private consentPrecedesReference(identity: GrantedIdentity, reference: OrderReference): boolean {
     const consent = identity.consent
-    if (consent === null || reference === undefined || !Number.isFinite(reference.serverTime)) return false
     const decisionOrder = positiveOrder(consent.decisionOrder)
     return decisionOrder !== undefined && decisionOrder < reference.order && Date.parse(consent.expiresAt) > reference.serverTime
   }
 
   private async opened(owner: Owner, reference: OrderReference | undefined): Promise<boolean> {
-    if (!(await this.current(owner)) || !allowed(owner.identity) || !this.consentPrecedesReference(owner.identity, reference)) return false
+    if (reference === undefined || !(await this.current(owner)) || !allowed(owner.identity) ||
+      !this.consentPrecedesReference(owner.identity, reference)) return false
     const first = owner.identity.firstOpenEventId === null
     const id = owner.identity.firstOpenEventId ?? randomUUID()
     const now = Date.now()
     if (first) {
-      await this.enqueue('product_first_open_observed', {}, now, id, now, owner, reference?.proof)
+      await this.enqueue('product_first_open_observed', {}, now, id, now, owner, reference.proof)
     }
-    await this.enqueue('product_opened', {}, now, randomUUID(), now, owner, reference?.proof)
+    await this.enqueue('product_opened', {}, now, randomUUID(), now, owner, reference.proof)
     if (this.config.surface === 'desktop' && owner.sessionId !== undefined) {
-      await this.enqueue('product_authenticated_observed', {}, now, randomUUID(), now, owner, reference?.proof)
+      await this.enqueue('product_authenticated_observed', {}, now, randomUUID(), now, owner, reference.proof)
     }
     return await this.current(owner)
   }

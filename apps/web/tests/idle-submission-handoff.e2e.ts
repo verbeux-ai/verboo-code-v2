@@ -9,7 +9,7 @@ import {
   parseRemoteStreamClientMessage, parseRemoteStreamServerMessage,
 } from '@deepseek-ai/dsh-api-gateway/stream-protocol'
 import { launchWebScaffold, seedSession, watchConsole, webSnapshotMode } from './scaffold.ts'
-import { newEnglishPage } from './support.ts'
+import { usePageSocketForObservation, newEnglishPage } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/live-interactions/session.v3.jsonl', import.meta.url))
 const SESSION_ID = 'idle-submission-handoff'
@@ -30,6 +30,7 @@ class HistoryDeliveryGate {
   holding = false
 
   async install(page: Page): Promise<void> {
+    await usePageSocketForObservation(page)
     await page.routeWebSocket('**/api/remote.mux', (socket) => {
       const server = socket.connectToServer()
       socket.onMessage((message) => {

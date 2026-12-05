@@ -95,6 +95,8 @@ it('keeps onboarding closed during a later profile refresh and preserves recover
   expect(screen.getByRole('alert').textContent).toContain('couldn’t verify it')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(props.retryAccount).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: en.signOut }))
+  expect(props.signOut).toHaveBeenCalledOnce()
 
   // A signed-out account must still get the sign-in screen.
   setSnapshot({ view: accountView('revision-2', 'signed-out'), accountFailed: false })
@@ -121,17 +123,19 @@ it('shows a plain brand loading until the first account read answers', () => {
   expect(screen.getByRole('button', { name: 'Continue with Verboo' })).toBeTruthy()
 })
 
-it('keeps the desktop orbit while account and stored profile are being checked', () => {
+it('keeps the desktop loading cover during the initial account and profile checks', () => {
   const { props, setSnapshot } = fixture({ view: null, initialized: false })
   vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', protocolVersion: 1 })
   try {
     const view = render(<Onboarding {...props} />)
-    expect(screen.getByRole('status').textContent).toContain('Checking your account')
-    expect(screen.getByRole('dialog').querySelector('img')).not.toBeNull()
+    const cover = screen.getByRole('dialog')
+    expect(cover.hasAttribute('data-verboo-account-loading')).toBe(true)
+    expect(screen.getByRole('status', { name: 'Checking your account' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue with Verboo' })).toBeNull()
     setSnapshot({ view: accountView('revision-1'), initialized: true })
     view.rerender(<Onboarding {...props} />)
-    expect(screen.getByRole('status').textContent).toContain('Checking your account')
+    expect(screen.getByRole('dialog')).toBe(cover)
+    expect(screen.getByRole('status', { name: 'Checking your account' })).toBeTruthy()
     setSnapshot({ profile: { id: 'user-1' as AccountUserId, name: 'Verboo', contact: null }, profilePreviouslyVerified: true })
     view.rerender(<Onboarding {...props} />)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -177,4 +181,39 @@ it('shows browser recovery, local completion and retry at the appropriate sign-i
     view.rerender(<Onboarding {...props} />)
     expect(screen.getByRole('alert').textContent).toContain('Could not access the secure credential store')
   } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps the first launch available when account loading fails before sign-in', () => {
+  const { props } = fixture({ view: null, initialized: false, accountFailed: true })
+  render(<Onboarding {...props} />)
+  const retry = screen.getByRole('button', { name: en.retry })
+  expect(screen.getByRole('alert').textContent).toContain(en.unavailable)
+  expect(screen.getByRole('button', { name: en.signIn }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(retry)
+  expect(props.retryAccount).toHaveBeenCalledOnce()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+it('offers the browser again while waiting and reports a failed sign-in with a retry', () => {
+  const account = accountView('revision-1', 'signed-out')
+  const id = 'test-attempt' as SignInAttemptId
+  const { props, setSnapshot } = fixture({ view: { ...account, attempt: { id, phase: 'initializing' } } })
+  const view = render(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.checking)
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'waiting-browser' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.waiting)
+  fireEvent.click(screen.getByRole('button', { name: en.reopen }))
+  expect(props.reopen).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+  expect(props.cancel).toHaveBeenCalledOnce()
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'committing' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.authFinishing)
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'failed' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('alert').textContent).toBe(en.authFailed)
+  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  expect(props.start).toHaveBeenCalledOnce()
 })

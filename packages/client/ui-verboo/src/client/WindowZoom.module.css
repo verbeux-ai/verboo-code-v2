@@ -8,7 +8,7 @@
   gap: 2px;
   padding: 3px 5px;
   border: 1px solid var(--verboo-border);
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-md);
   color: var(--verboo-ink);
   background: var(--verboo-surface);
   box-shadow: var(--verboo-shadow);
@@ -21,7 +21,7 @@
   height: 28px;
   padding: 0 5px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--dsw-radius-sm);
   font: inherit;
   font-size: 16px;
   color: inherit;
@@ -29,8 +29,10 @@
   cursor: pointer;
 }
 
-.controls button:hover:not(:disabled) { background: var(--verboo-accent-wash); }
-.controls button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+@media (hover: hover) {
+  .controls button:hover:not(:disabled) { background: var(--verboo-accent-wash); }
+}
+.controls button:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .controls button:disabled { opacity: 0.4; cursor: default; }
 
 .percent {
@@ -55,7 +57,7 @@
   max-inline-size: 180px;
   padding: 6px 8px;
   border: 1px solid var(--verboo-border);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background: var(--verboo-surface);
   font-size: 12px;
 }

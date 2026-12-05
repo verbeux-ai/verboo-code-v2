@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ConnectionId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { ConnectionState } from '@deepseek-ai/dsh-client-connection/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import { PendingApproval } from '@deepseek-ai/dsh-client-ui-approval/src/client/contract/slots.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ComponentProps } from 'react'
 import type { SidebarProps } from '../src/client/contracts.ts'
-import { ProjectGroup } from '../src/client/Sidebar.tsx'
+import { Leading, PanelIcon, ProjectGroup, Sidebar } from '../src/client/Sidebar.tsx'
+import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
 
 const workspace: WorkspaceView = {
@@ -18,10 +26,59 @@ const props = {
   removeProject: vi.fn(),
 } as SidebarProps
 
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function renderProject() {
   return render(<ProjectGroup workspace={workspace} sessions={[]} current={undefined} props={props} query="" close={() => {}} />)
+}
+
+const session = (id: string, options: Partial<SessionSummary> = {}): SessionSummary => ({
+  id: id as SessionId, displayTitle: id, updatedAt: 0, blank: false, running: false, retainedBy: {}, ...options,
+})
+
+function navigation() {
+  const active = session('Planejar revisão', { running: true, retainedBy: { mainView: 1 } })
+  const other = session('Conversa pessoal')
+  const previous = session('Arquivo de compras')
+  const blank = session('Sessão sem título', { blank: true })
+  const rows = [active, other, previous, blank]
+  const sessions: SessionListState = { ids: rows.map(row => row.id), byId: Object.fromEntries(rows.map(row => [row.id, row])),
+    phase: 'ready', projectionsBySession: {} }
+  const project = { ...workspace, sessionIds: [active.id, previous.id, blank.id] }
+  const workspaces: WorkspaceSnapshot = { items: [project], archivedSessionIds: [previous.id], pinnedSessionIds: [],
+    state: 'idle', phase: 'ready', error: null }
+  const product = initialProductSnapshot()
+  const state: {
+    connection: ConnectionState | undefined
+    waiting: boolean
+    selected: MainPanelId | null
+    workspaces: WorkspaceSnapshot
+  } = {
+    connection: 'connected', waiting: false, selected: null, workspaces,
+  }
+  const locale: Readonly<Record<string, string>> = pt
+  const approval = new PendingApproval(active.id, { toolName: 'fixture' })
+  const sidebar: Pick<SidebarProps, 'collapsed' | 'drawer' | 'width' | 't' | 'useProduct' | 'useDesktopUpdate' | 'useNavigation'
+  | 'usePanelInfo' | 'useWorkspaces' | 'useSessions' | 'useSessionStatus' | 'useExecutionConnection' | 'useWorkspaceAccess'
+  | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
+  | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'> = {
+    collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
+    useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
+    useNavigation: select => select([
+      { id: 'schedules' as MainPanelId, label: 'Agenda' }, { id: 'jobs' as MainPanelId, label: 'Trabalhos' },
+      { id: 'fixture-pane' as MainPanelId, label: 'Painel extra' },
+    ]),
+    usePanelInfo: select => select({ activePanelId: state.selected }),
+    useWorkspaces: select => select(state.workspaces), useSessions: select => select(sessions),
+    useSessionStatus: select => select(new Map([[active.id, {
+      running: active.running, completionUnread: false, pendingInteraction: state.waiting ? approval : undefined,
+    }]])),
+    useExecutionConnection: select => select(state.connection), useWorkspaceAccess: () => true,
+    toggleSidebar: vi.fn(), selectPanel: vi.fn(), openSession: vi.fn(), startSession: vi.fn(), openWorkspace: vi.fn(),
+    renameProject: vi.fn(), removeProject: vi.fn(), addProject: vi.fn(), sessionMenu: vi.fn(),
+    installDesktopUpdate: vi.fn(), retryDesktopUpdate: vi.fn(), renderSlot: vi.fn(() => null),
+  }
+  return { sidebar: sidebar as SidebarProps, active, other, previous, project, state, product, sessions }
 }
 
 describe('project conversation disclosure', () => {
@@ -35,14 +92,14 @@ describe('project conversation disclosure', () => {
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(content.getAttribute('aria-hidden')).toBe('true')
-    expect(content.inert).toBe(true)
+    expect(content.hasAttribute('inert')).toBe(true)
     expect(document.activeElement).toBe(toggle)
     expect(screen.queryByRole('button', { name: 'Nova conversa' })).toBeNull()
     fireEvent.click(toggle)
     fireEvent.click(toggle)
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(content.inert).toBe(false)
+    expect(content.hasAttribute('inert')).toBe(false)
     expect(screen.getByRole('button', { name: 'Nova conversa' })).toBeTruthy()
   })
 
@@ -52,5 +109,235 @@ describe('project conversation disclosure', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ações do projeto: Exemplo' }))
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('Renomear projeto')).toBeTruthy()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('keeps a failed rename editable and submits the trimmed value once the user retries', async () => {
+    const save = Promise.withResolvers<undefined>()
+    const renameProject = vi.fn<SidebarProps['renameProject']>().mockReturnValueOnce(save.promise).mockResolvedValue(undefined)
+    render(<ProjectGroup workspace={workspace} sessions={[]} current={undefined}
+      props={{ ...props, renameProject }} query="" close={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: `${pt.projectActions}: ${workspace.title}` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.renameProject }))
+    const dialog = within(screen.getByRole('dialog', { name: pt.renameProject }))
+    const input = dialog.getByLabelText(pt.projectName)
+    expect(input).toBe(document.activeElement)
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(dialog.getByRole('button', { name: pt.save }).hasAttribute('disabled')).toBe(true)
+    fireEvent.change(input, { target: { value: '  Novo título  ' } })
+    fireEvent.click(dialog.getByRole('button', { name: pt.save }))
+    expect(renameProject).toHaveBeenCalledExactlyOnceWith(workspace.workspaceId, 'Novo título')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(dialog.getByRole('button', { name: pt.cancel }).hasAttribute('disabled')).toBe(true)
+    await act(async () => { save.reject(new Error('Fixture request failed')) })
+    expect(dialog.getByRole('alert').textContent).toBe(pt.actionFailed)
+    expect((input as HTMLInputElement).value).toBe('  Novo título  ')
+    fireEvent.click(dialog.getByRole('button', { name: pt.save }))
+    await vi.waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(renameProject).toHaveBeenCalledTimes(2)
+  })
+
+  it('can cancel project removal and addresses only the confirmed project', async () => {
+    const removeProject = vi.fn<SidebarProps['removeProject']>().mockResolvedValue(undefined)
+    render(<ProjectGroup workspace={workspace} sessions={[]} current={undefined}
+      props={{ ...props, removeProject }} query="" close={vi.fn()} />)
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: `${pt.projectActions}: ${workspace.title}` }))
+      fireEvent.click(screen.getByRole('menuitem', { name: pt.removeProject }))
+      return within(screen.getByRole('dialog', { name: pt.removeProject }))
+    }
+    fireEvent.keyDown(document, { key: 'Escape' })
+    let dialog = open()
+    expect(dialog.getByText(workspace.title)).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    dialog = open()
+    fireEvent.click(dialog.getByRole('button', { name: pt.cancel }))
+    expect(removeProject).not.toHaveBeenCalled()
+    dialog = open()
+    fireEvent.click(dialog.getByRole('button', { name: pt.removeProject }))
+    await vi.waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(removeProject).toHaveBeenCalledExactlyOnceWith(workspace.workspaceId)
+  })
+})
+
+describe('compact product sidebar', () => {
+  it('shows only the current running indicator while preserving a separate conversation menu', () => {
+    const { sidebar, active, other, state } = navigation()
+    const view = render(<Sidebar {...sidebar} />)
+    const activeButton = screen.getByRole('button', { name: active.displayTitle })
+    const activeRow = activeButton.closest<HTMLElement>('[data-verboo-session]')!
+    const otherRow = screen.getByRole('button', { name: other.displayTitle }).closest<HTMLElement>('[data-verboo-session]')!
+    expect(activeButton.getAttribute('aria-current')).toBe('page')
+    expect(within(activeRow).getByRole('status', { name: pt.executionWorking })).toBeTruthy()
+    expect(within(otherRow).queryByRole('status')).toBeNull()
+    const more = within(activeRow).getByRole('button', { name: `${pt.conversationActions}: ${active.displayTitle}` })
+    vi.spyOn(more, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 12, 16, 24))
+    fireEvent.click(more)
+    expect(sidebar.sessionMenu).toHaveBeenLastCalledWith(active.id, active.displayTitle, { x: 24, y: 36 })
+    fireEvent.contextMenu(otherRow, { clientX: 100, clientY: 110 })
+    expect(sidebar.sessionMenu).toHaveBeenLastCalledWith(other.id, other.displayTitle, { x: 100, y: 110 })
+    fireEvent.click(activeButton)
+    expect(sidebar.openSession).toHaveBeenLastCalledWith(active.id)
+    expect(sidebar.toggleSidebar).not.toHaveBeenCalled()
+
+    state.waiting = true
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(activeRow.getAttribute('data-state')).toBe('waiting')
+    expect(within(activeRow).queryByRole('status')).toBeNull()
+    state.connection = undefined
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(activeRow.getAttribute('data-state')).toBe('connecting')
+    state.connection = 'disconnected'
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(activeRow.getAttribute('data-state')).toBe('reconnecting')
+    state.connection = 'connected'
+    state.waiting = false
+    active.running = false
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(activeRow.getAttribute('data-state')).toBe('idle')
+    expect(activeRow.textContent).toBe(active.displayTitle)
+  })
+
+  it('filters by conversation and project titles while preserving archive selection', () => {
+    const { sidebar, active, other, previous, project } = navigation()
+    render(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('button', { name: previous.displayTitle })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.searchProjects }))
+    const search = screen.getByRole('textbox', { name: pt.searchProjects })
+    fireEvent.change(search, { target: { value: `  ${active.displayTitle.toLocaleUpperCase()}  ` } })
+    expect(screen.getByRole('button', { name: active.displayTitle })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: other.displayTitle })).toBeNull()
+    expect(screen.getAllByRole('button', { name: pt.newTask })).toHaveLength(1)
+    fireEvent.change(search, { target: { value: project.title } })
+    expect(screen.getByRole('button', { name: project.title })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: active.displayTitle })).toBeNull()
+    fireEvent.change(search, { target: { value: 'Tudo diferente' } })
+    expect(screen.queryByRole('button', { name: project.title })).toBeNull()
+    fireEvent.change(search, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: pt.showArchived }))
+    expect(screen.getByRole('button', { name: previous.displayTitle })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: active.displayTitle })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.showActive }))
+    expect(screen.queryByRole('button', { name: previous.displayTitle })).toBeNull()
+  })
+
+  it('keeps an expanding rail and drawer commands independent of the selected panel', () => {
+    const { sidebar, state, product, active, project } = navigation()
+    state.selected = 'verboo.connections' as MainPanelId
+    product.connections = { available: true, toolkits: [], accounts: [{ id: 'connection' as ConnectionId,
+      toolkit: 'fixture', label: 'Fixture', status: 'connected' }] }
+    const view = render(<Sidebar {...sidebar} collapsed />)
+    expect(view.container.querySelector('[data-verboo-shell]')?.getAttribute('data-wide')).toBe('false')
+    expect(screen.queryByRole('button', { name: active.displayTitle })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.searchProjects }))
+    expect(sidebar.toggleSidebar).toHaveBeenCalledOnce()
+    view.rerender(<Sidebar {...sidebar} drawer />)
+    expect(screen.getByRole('textbox', { name: pt.searchProjects })).toBeTruthy()
+    expect(screen.getByRole('button', { name: pt.connections }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: pt.connections }).querySelector('i')).toBeTruthy()
+    expect(screen.getByRole('button', { name: active.displayTitle }).getAttribute('aria-current')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.workspace }))
+    expect(sidebar.selectPanel).toHaveBeenLastCalledWith(null)
+    fireEvent.click(screen.getByRole('button', { name: pt.connections }))
+    expect(sidebar.selectPanel).toHaveBeenLastCalledWith('verboo.connections')
+    expect(screen.getByText(pt.automations)).toBeTruthy()
+    expect(screen.getByText(pt.tasks)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Painel extra' }))
+    expect(sidebar.selectPanel).toHaveBeenLastCalledWith('fixture-pane')
+    const conversations = screen.getAllByRole('button', { name: pt.newTask })
+    fireEvent.click(conversations[0]!)
+    expect(sidebar.startSession).toHaveBeenCalledOnce()
+    fireEvent.click(conversations[1]!)
+    expect(sidebar.openWorkspace).toHaveBeenCalledExactlyOnceWith(project.workspaceId)
+    expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(6)
+  })
+
+  it('freezes the expanded width until the compact rail settles', async () => {
+    vi.useFakeTimers()
+    const { sidebar } = navigation()
+    const view = render(<Sidebar {...sidebar} />)
+    view.rerender(<Sidebar {...sidebar} collapsed width={64} />)
+    const shell = view.container.querySelector<HTMLElement>('[data-verboo-shell]')!
+    expect(shell.getAttribute('data-sidebar-fading')).toBe('true')
+    expect(shell.style.width).toBe(`${sidebar.width}px`)
+    await act(async () => { await vi.advanceTimersByTimeAsync(150) })
+    expect(shell.getAttribute('data-sidebar-rail')).toBe('true')
+    expect(shell.style.width).toBe('')
+  })
+
+  it('keeps the selected ungrouped conversation and labels a retained blank', () => {
+    const { sidebar, state, active, other, sessions } = navigation()
+    sessions.byId[active.id] = { ...active, retainedBy: {} }
+    sessions.byId[other.id] = { ...other, retainedBy: { mainView: 1 } }
+    const view = render(<Sidebar {...sidebar} />)
+    expect(screen.getByRole('button', { name: other.displayTitle }).getAttribute('aria-current')).toBe('page')
+    state.selected = 'verboo.analytics' as MainPanelId
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(screen.getByRole('button', { name: other.displayTitle }).getAttribute('aria-current')).toBeNull()
+    state.selected = null
+    const draft = Object.values(sessions.byId).find(row => row.blank)!
+    sessions.byId[other.id] = { ...other, retainedBy: {} }
+    sessions.byId[draft.id] = { ...draft, retainedBy: { mainView: 1 } }
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(screen.getAllByRole('button', { name: pt.newTask }).find(button => button.getAttribute('aria-current') === 'page')).toBeTruthy()
+    expect(screen.queryByText(draft.displayTitle)).toBeNull()
+  })
+
+  it('recovers a failed project creation and replaces the loading or empty message correctly', async () => {
+    const { sidebar, sessions, state } = navigation()
+    const created = Promise.withResolvers<undefined>()
+    const addProject = vi.fn<SidebarProps['addProject']>().mockReturnValueOnce(created.promise).mockResolvedValue(undefined)
+    const view = render(<Sidebar {...sidebar} addProject={addProject} />)
+    const add = screen.getByRole('button', { name: pt.addProject })
+    fireEvent.click(add)
+    expect(add.hasAttribute('disabled')).toBe(true)
+    await act(async () => { created.reject(new Error('Fixture permissions failure')) })
+    expect(screen.getByRole('alert').textContent).toBe(pt.actionFailed)
+    await act(async () => { fireEvent.click(add) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(addProject).toHaveBeenCalledTimes(2)
+
+    sessions.ids = []
+    sessions.byId = {}
+    state.workspaces = { ...state.workspaces, state: 'error', phase: 'pending', items: [] }
+    view.rerender(<Sidebar {...sidebar} addProject={addProject} />)
+    expect(screen.getByRole('alert').textContent).toBe(pt.projectsUnavailable)
+    expect(screen.queryByText(pt.projectsEmpty)).toBeNull()
+    state.workspaces = { ...state.workspaces, state: 'idle', phase: 'ready' }
+    view.rerender(<Sidebar {...sidebar} addProject={addProject} />)
+    expect(screen.getByText(pt.projectsEmpty)).toBeTruthy()
+  })
+
+  it('leaves window controls in the native header and routes account actions through the sidebar menu', async () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+    const { sidebar, product } = navigation()
+    product.view = { status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } }
+    const help = vi.fn()
+    const signOut = vi.fn<SidebarProps['signOut']>().mockResolvedValue(true)
+    render(<><Leading {...sidebar} /><Sidebar {...sidebar} help={help} signOut={signOut} /></>)
+    expect(screen.queryByRole('button', { name: pt.expand })).toBeNull()
+    expect(screen.queryByRole('button', { name: pt.collapse })).toBeNull()
+    const account = screen.getByRole('button', { name: pt.account })
+    fireEvent.click(account)
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.help }))
+    expect(help).toHaveBeenCalledOnce()
+    fireEvent.click(account)
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.signOut }))
+    expect(signOut).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.confirmSignOut })) })
+    expect(signOut).toHaveBeenCalledOnce()
+  })
+
+  it('opens from the shell and delegates panel icon rendering through the requested slot', () => {
+    const { sidebar } = navigation()
+    const renderSlot = vi.fn(() => null)
+    const id = 'fixture-pane' as MainPanelId
+    const icon = { id, size: 20, active: true, renderSlot, renderFactorySlot: () => null } as ComponentProps<typeof PanelIcon>
+    render(<><Leading {...sidebar} /><PanelIcon {...icon} /></>)
+    fireEvent.click(screen.getByRole('button', { name: pt.expand }))
+    expect(sidebar.toggleSidebar).toHaveBeenCalledOnce()
+    expect(renderSlot).toHaveBeenCalledWith('sidebar.panellist', { size: 20, active: true }, { only: id })
   })
 })

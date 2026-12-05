@@ -87,6 +87,9 @@ describe('assembled shortcut command owners', () => {
           shortcutModal: 'shortcuts', onClose: reference.actions.close }))
     }
     render(createElement(Dialogs))
+    act(() => { client.ctx.emit('shortcuts/open-reference') })
+    expect(reference.getSnapshot().open).toBe(true)
+    act(() => { reference.actions.close() })
     const press = (code: string, repeat = false): void => {
       act(() => {
         for (const listener of listeners) listener({ kind: 'keyboard', revision: shortcuts.config.getSnapshot().revision,

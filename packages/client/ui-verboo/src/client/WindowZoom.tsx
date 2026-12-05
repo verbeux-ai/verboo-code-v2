@@ -40,17 +40,18 @@ function ZoomControls({ zoom, t }: PropsLocale<'verboo'> & { zoom: Zoom }) {
 
   const adjust = useCallback((delta: Adjustment) => {
     pending.current = pending.current.then(async () => {
-      if (!mounted.current) return
+      const isMounted = () => mounted.current
+      if (!isMounted()) return
       const previous = current.current
       const next = delta === 0 ? DEFAULT : Math.min(MAX, Math.max(MIN, previous + delta * STEP))
       try {
         if (next !== previous) await zoom.set(next)
         current.current = next
-        if (!mounted.current) return
+        if (!isMounted()) return
         setPercent(next)
         setFailed(false)
       } catch {
-        if (!mounted.current) return
+        if (!isMounted()) return
         setFailed(true)
       }
       setVisible(true)

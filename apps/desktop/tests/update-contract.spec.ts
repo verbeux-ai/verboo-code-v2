@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 const DESKTOP = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (path: string) => readFile(join(DESKTOP, path), 'utf8')
 
-const UPDATE_COMMANDS = ['update_snapshot', 'update_restart', 'update_retry'] as const
+const UPDATE_COMMANDS = ['update_snapshot', 'update_restart', 'update_retry', 'update_set_paused', 'update_cancel'] as const
 
 describe('the product update bridge', () => {
   it('registers and grants the update commands used by the owned product window', async () => {
@@ -29,15 +29,20 @@ describe('the product update bridge', () => {
   })
 
   it('delivers native update phases and download progress to the sidebar', async () => {
-    const [bridge, update] = await Promise.all([
+    const [bridge, update, download] = await Promise.all([
       read('tauri/bridge.js'),
       read('src-tauri/src/update.rs'),
+      read('src-tauri/src/update_download.rs'),
     ])
-    for (const phase of ['idle', 'checking', 'downloading', 'ready', 'installing', 'error']) {
+    for (const phase of ['idle', 'checking', 'verifying', 'cancelled', 'ready', 'installing', 'error']) {
       expect(update).toMatch(new RegExp(`(?:phase: |set_snapshot\\([^,]+, )"${phase}"`))
       expect(bridge).toContain(`'${phase}'`)
     }
-    expect(update).toContain('set_snapshot(&progress_app, "downloading", percent)')
+    for (const phase of ['downloading', 'paused']) {
+      expect(download).toContain(`progress("${phase}", percent(received, total))`)
+      expect(bridge).toContain(`'${phase}'`)
+    }
+    expect(update).toContain('set_snapshot(&app, phase, percent)')
     expect(update).toContain('verboo-update-state')
     expect(bridge).toContain("window.addEventListener('verboo-update-state', onState)")
     expect(bridge).toContain('state = updateState(event.detail)')

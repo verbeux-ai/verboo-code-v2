@@ -39,6 +39,7 @@ export function ChangeRequestForm(props: ChangeRequestProps): ReactNode {
     <div className={css.selection}>{props.selection}</div>
     <textarea rows={2} maxLength={4000} value={draft} autoFocus
       onKeyDown={(event) => {
+        // oxlint-disable-next-line typescript/no-deprecated -- Some IMEs report Enter with key code 229 before isComposing updates.
         if (!props.submitOnEnter || event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
         if (event.ctrlKey || event.altKey) {
           event.preventDefault()

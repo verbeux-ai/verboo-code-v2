@@ -243,17 +243,14 @@ export class OpenAiAccountAdapter extends LlmAdapter {
       // The catalog lists every model the wire protocol knows; this account may
       // serve fewer, and a refused one is withheld rather than offered.
       const account = await this.options.accountId?.()
-      const ids = offeredModels(installed.getModels().map(model => model.id), this.options.availability?.(account))
-      const byId = new Map(installed.getModels().map(model => [model.id, model]))
-      return ids.flatMap((id) => {
-        const model = byId.get(id)
-        return model === undefined ? [] : [{
-          provider,
-          id: model.id,
-          name: model.name,
-          inputModalities: [...model.input],
-        }]
-      })
+      const models = installed.getModels()
+      const allowed = new Set(offeredModels(models.map(model => model.id), this.options.availability?.(account)))
+      return models.filter(model => allowed.has(model.id)).map(model => ({
+        provider,
+        id: model.id,
+        name: model.name,
+        inputModalities: [...model.input],
+      }))
     })
   }
 
@@ -298,8 +295,8 @@ export class OpenAiAccountAdapter extends LlmAdapter {
     try {
       for await (const chunk of translatedChunks(chunks)) {
         if (chunk.type === 'finish') {
-          const failure = chunk.reason.kind === 'error' ? chunk.reason.failure.message : undefined
-          verdict = failure === undefined ? 'supported' : isUnsupportedModel(failure) ? 'unsupported' : undefined
+          const failure = chunk.reason.kind === 'error' ? chunk.reason.failure : undefined
+          verdict = failure === undefined ? 'supported' : failure.code === 'UNSUPPORTED_MODEL' ? 'unsupported' : undefined
         }
         yield chunk
       }

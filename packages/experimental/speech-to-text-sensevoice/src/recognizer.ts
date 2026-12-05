@@ -188,19 +188,25 @@ export class SenseVoiceWorker {
   }
 
   private runPreparation(run: (signal: AbortSignal) => Promise<void>, downloadSource?: string): void {
-    if (this.preparing && this.preparing.downloadSource !== downloadSource) throw new Error('Cancel preparation before changing its download source')
-    if (this.preparing || this.worker) return
+    const previous = this.preparing
+    if (previous !== undefined && !previous.completed) {
+      if (previous.downloadSource !== downloadSource) throw new Error('Cancel preparation before changing its download source')
+      return
+    }
+    if (this.worker) return
     this.lifetime.signal.throwIfAborted()
     const abort = new AbortController()
     const task = { abort, settled: Promise.resolve(), completed: false, downloadSource }
     this.preparing = task
-    task.settled = this.enqueue(run, abort.signal)
+    // Terminal readiness is observable before the previous task releases its queue entry.
+    const start = () => this.enqueue(run, abort.signal)
+    task.settled = (previous === undefined ? start() : previous.settled.then(start))
       .catch((error: unknown) => {
         if (this.lifetime.signal.aborted) return
         this.publish(abort.signal.aborted ? { phase: 'cancelled' }
           : { phase: 'failed', message: error instanceof Error ? error.message : String(error),
             ...error instanceof SpeechDownloadError ? { download: error.download } : {} })
-      }).finally(() => { this.preparing = undefined })
+      }).finally(() => { if (this.preparing === task) this.preparing = undefined })
   }
 
   /** Cancel unfinished preparation; completed readiness is retained. @returns after its queued or active work settles. */

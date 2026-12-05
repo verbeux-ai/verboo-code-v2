@@ -2,7 +2,7 @@
 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, platform } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
@@ -35,9 +35,10 @@ interface Peer {
   readonly socket: Socket
   buffer: Buffer
   authenticated: boolean
-  ready: boolean
   instanceId?: string
 }
+
+type ReadyPeer = Peer & { instanceId: string }
 
 interface PendingRequest {
   readonly peer: Peer
@@ -47,7 +48,6 @@ interface PendingRequest {
   readonly reject: (reason: Error) => void
   readonly signal?: AbortSignal
   readonly onAbort?: () => void
-  settled: boolean
 }
 
 interface AttentionWaiter {
@@ -58,7 +58,7 @@ interface AttentionWaiter {
 
 interface ReadyWaiter {
   readonly instanceId?: string
-  readonly resolve: (peer: Peer) => void
+  readonly resolve: (peer: ReadyPeer) => void
   readonly reject: (error: Error) => void
   readonly signal?: AbortSignal
   readonly timer: ReturnType<typeof setTimeout>
@@ -87,7 +87,8 @@ export class BrowserExtensionBridge {
   private server: Server | undefined
   private bootstrapPath: string | undefined
   private token: string | undefined
-  private disposed = false
+  private starting: Promise<void> | undefined
+  private stopping: Promise<void> | undefined
 
   /** Create an instance-owned local bridge.
    * @param ctx - Host context used for non-sensitive startup and lifecycle diagnostics.
@@ -99,12 +100,21 @@ export class BrowserExtensionBridge {
    * @returns completion after the bootstrap file is ready for Chrome.
    */
   async start(): Promise<void> {
-    if (this.disposed) throw new Error('browser extension bridge has already been disposed')
-    if (this.server !== undefined) throw new Error('browser extension bridge is already running')
+    if (this.stopping !== undefined) throw new Error('browser extension bridge has already been disposed')
+    if (this.starting !== undefined || this.server !== undefined) throw new Error('browser extension bridge is already running')
+    this.starting = this.listen()
+    try {
+      await this.starting
+    } finally {
+      this.starting = undefined
+    }
+  }
+
+  private async listen(): Promise<void> {
     const path = bootstrapFilePath()
     const directory = dirname(path)
     await mkdir(directory, { recursive: true, mode: 0o700 })
-    if (process.platform !== 'win32') await chmod(directory, 0o700)
+    if (platform() !== 'win32') await chmod(directory, 0o700)
     const server = createServer((socket) => {
       this.accept(socket)
     })
@@ -125,16 +135,13 @@ export class BrowserExtensionBridge {
       if (address === null || typeof address === 'string') throw new Error('browser extension bridge did not bind a TCP port')
       const port = address.port
       const token = randomBytes(32).toString('hex')
+      this.token = token
       await publishBootstrap(path, { version: PROTOCOL_VERSION, port, token })
       this.bootstrapPath = path
-      this.token = token
     } catch (error) {
       this.server = undefined
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve()
-        })
-      })
+      this.token = undefined
+      await this.closeListener(server).catch(() => {})
       throw error
     }
   }
@@ -148,7 +155,7 @@ export class BrowserExtensionBridge {
   async startTask(taskId: string, args: Record<string, JsonValue>, signal: AbortSignal): Promise<JsonValue> {
     signal.throwIfAborted()
     const peer = await this.waitForReadyPeer(undefined, signal)
-    const instanceId = requiredInstanceId(peer)
+    const { instanceId } = peer
     this.taskInstances.set(taskId, instanceId)
     try {
       return await this.send(instanceId, 'task.start', taskId, args, signal)
@@ -228,7 +235,7 @@ export class BrowserExtensionBridge {
       operation = this.performAttention(taskId, tabRef, reason, signal)
       this.attentionRuns.set(key, operation)
       void operation.finally(() => {
-        if (this.attentionRuns.get(key) === operation) this.attentionRuns.delete(key)
+        this.attentionRuns.delete(key)
       }).catch(() => undefined)
     }
     return waitWithSignal(operation, signal)
@@ -237,21 +244,21 @@ export class BrowserExtensionBridge {
   /** Stop accepting IPC, reject pending calls, close peers, and remove this Host's token file.
    * @returns completion after peers are closed and the bootstrap file is removed.
    */
-  async dispose(): Promise<void> {
-    if (this.disposed) return
-    this.disposed = true
+  dispose(): Promise<void> {
+    this.stopping ??= this.stop()
+    return this.stopping
+  }
+
+  private async stop(): Promise<void> {
+    await this.starting?.catch(() => {})
     const server = this.server
     this.server = undefined
     let failure: Error | undefined
     if (server !== undefined) {
-      for (const peer of this.peers) peer.socket.destroy()
       try {
-        await new Promise<void>(resolve => server.close((error) => {
-          if (error !== undefined) failure = error
-          resolve()
-        }))
+        await this.closeListener(server)
       } catch (error) {
-        failure = error instanceof Error ? error : new Error('local server close failed')
+        failure = toError(error, 'local server close failed')
       }
     }
     this.failAll(new Error('Verboo Host is shutting down'))
@@ -259,14 +266,25 @@ export class BrowserExtensionBridge {
       try {
         await removeBootstrap(this.bootstrapPath, this.token)
       } catch (error) {
-        failure ??= error instanceof Error ? error : new Error('bridge bootstrap cleanup failed')
+        failure ??= toError(error, 'bridge bootstrap cleanup failed')
       }
     }
     if (failure !== undefined) throw failure
   }
 
+  private async closeListener(server: Server): Promise<void> {
+    for (const peer of this.peers) peer.socket.destroy()
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error !== undefined) reject(error)
+        else resolve()
+      })
+    })
+  }
+
   private accept(socket: Socket): void {
-    const peer: Peer = { socket, buffer: Buffer.alloc(0), authenticated: false, ready: false }
+    const peer: Peer = { socket, buffer: Buffer.alloc(0), authenticated: false }
+    this.peers.add(peer)
     socket.setTimeout(10_000)
     socket.on('timeout', () => socket.destroy())
     socket.on('data', (chunk) => {
@@ -282,23 +300,18 @@ export class BrowserExtensionBridge {
 
   private read(peer: Peer, chunk: Buffer): void {
     peer.buffer = Buffer.concat([peer.buffer, chunk])
-    if (peer.buffer.length > MAX_LINE_BYTES && peer.buffer.indexOf(0x0a) < 0) {
-      peer.socket.destroy()
-      return
-    }
     for (;;) {
       const newline = peer.buffer.indexOf(0x0a)
-      if (newline < 0) return
+      if (newline < 0) {
+        if (peer.buffer.length > MAX_LINE_BYTES) peer.socket.destroy()
+        return
+      }
       if (newline > MAX_LINE_BYTES) {
         peer.socket.destroy()
         return
       }
       const line = peer.buffer.subarray(0, newline).toString('utf8')
       peer.buffer = peer.buffer.subarray(newline + 1)
-      if (peer.buffer.length > MAX_LINE_BYTES && peer.buffer.indexOf(0x0a) < 0) {
-        peer.socket.destroy()
-        return
-      }
       let message: unknown
       try {
         message = JSON.parse(line)
@@ -307,11 +320,15 @@ export class BrowserExtensionBridge {
         return
       }
       if (!peer.authenticated) {
-        if (!this.authenticate(peer, message)) peer.socket.destroy()
-        else peer.socket.setTimeout(0)
-        continue
+        if (!this.authenticate(peer, message)) {
+          peer.socket.destroy()
+          return
+        }
+        peer.socket.setTimeout(0)
+      } else {
+        this.receive(peer, message)
       }
-      this.receive(peer, message)
+      if (peer.socket.destroyed) return
     }
   }
 
@@ -328,7 +345,6 @@ export class BrowserExtensionBridge {
     const received = Buffer.from(value.token, 'hex')
     if (expected.length !== received.length || !timingSafeEqual(expected, received)) return false
     peer.authenticated = true
-    this.peers.add(peer)
     return true
   }
 
@@ -355,11 +371,11 @@ export class BrowserExtensionBridge {
       return
     }
     if (pending.peer !== peer) return
-    this.acknowledge(peer, value.requestId)
     this.pending.delete(value.requestId)
     removeAbortListener(pending)
-    if (pending.settled) return
-    pending.settled = true
+    // Once the response arrives, sending the acknowledgement can no longer
+    // change the request's known outcome.
+    this.acknowledge(peer, value.requestId)
     if (value.ok && isJsonValue(value.result)) {
       pending.resolve(value.result)
       return
@@ -383,14 +399,13 @@ export class BrowserExtensionBridge {
   }
 
   private acknowledge(peer: Peer, requestId: string): void {
-    if (peer.socket.destroyed) return
     const message = `${JSON.stringify({ version: PROTOCOL_VERSION, type: 'ack', requestId })}\n`
     try {
       peer.socket.write(message, (error) => {
-        if (error !== null) this.closePeer(peer, error)
+        if (error != null) this.closePeer(peer, error)
       })
     } catch (error) {
-      this.closePeer(peer, error instanceof Error ? error : new Error('request acknowledgement failed'))
+      this.closePeer(peer, toError(error, 'request acknowledgement failed'))
     }
   }
 
@@ -400,13 +415,11 @@ export class BrowserExtensionBridge {
         peer.socket.destroy()
         return
       }
-      if (peer.ready && peer.instanceId !== value.instanceId) {
+      if (peer.instanceId !== undefined && peer.instanceId !== value.instanceId) {
         peer.socket.destroy()
         return
       }
-      peer.instanceId = value.instanceId
-      peer.ready = true
-      this.resolveReadyWaiters(peer)
+      this.resolveReadyWaiters(Object.assign(peer, { instanceId: value.instanceId }))
       return
     }
     if (value.event !== 'attention.resolved'
@@ -456,7 +469,7 @@ export class BrowserExtensionBridge {
     } catch (error) {
       if (this.attentionWaiters.get(key) === waiter) {
         this.attentionWaiters.delete(key)
-        waiter.reject(error instanceof Error ? error : new Error('browser attention failed'))
+        waiter.reject(toError(error, 'browser attention failed'))
       }
       throw error
     } finally {
@@ -520,7 +533,7 @@ export class BrowserExtensionBridge {
     signal?: AbortSignal,
   ): Promise<JsonValue> {
     signal?.throwIfAborted()
-    if (!peer.ready || peer.socket.destroyed) {
+    if (peer.socket.destroyed) {
       throw new BrowserCommandError('Chrome disconnected before the browser command was sent', true, true)
     }
     if (this.pending.size >= MAX_PENDING_REQUESTS) {
@@ -535,14 +548,9 @@ export class BrowserExtensionBridge {
         reject,
         ...(signal === undefined ? {} : { signal }),
         ...(signal === undefined ? {} : { onAbort: () => {
-          const current = this.pending.get(requestId)
-          if (current === undefined || current.settled) return
           this.pending.delete(requestId)
-          current.settled = true
-          removeAbortListener(current)
           reject(new BrowserCommandError('browser command was canceled after dispatch; its outcome may be unknown', true))
         } }),
-        settled: false,
       }
       this.pending.set(requestId, pending)
       if (signal !== undefined && pending.onAbort !== undefined) {
@@ -551,27 +559,28 @@ export class BrowserExtensionBridge {
       onDispatch()
       try {
         peer.socket.write(line, (error) => {
-          if (error !== null) this.closePeer(peer, error)
+          if (error != null) this.closePeer(peer, error)
         })
       } catch (error) {
-        this.closePeer(peer, error instanceof Error ? error : new Error('local socket write failed'))
+        this.closePeer(peer, toError(error, 'local socket write failed'))
       }
     })
   }
 
-  private waitForReadyPeer(instanceId: string | undefined, signal?: AbortSignal): Promise<Peer> {
+  private waitForReadyPeer(instanceId: string | undefined, signal?: AbortSignal): Promise<ReadyPeer> {
     signal?.throwIfAborted()
-    const current = instanceId === undefined ? this.findReadyPeer() : this.findPeer(instanceId)
+    if (this.stopping !== undefined) return Promise.reject(new Error('Verboo Host is shutting down'))
+    const current = [...this.peers].find((peer): peer is ReadyPeer => peer.instanceId !== undefined
+      && (instanceId === undefined || peer.instanceId === instanceId) && !peer.socket.destroyed)
     if (current !== undefined) return Promise.resolve(current)
-    if (this.disposed) return Promise.reject(new Error('Verboo Host is shutting down'))
-    return new Promise<Peer>((resolve, reject) => {
+    return new Promise<ReadyPeer>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.removeReadyWaiter(waiter)
         reject(disconnectedError())
       }, this.config.connectionTimeoutMs)
       const onAbort = signal === undefined ? undefined : (): void => {
         this.removeReadyWaiter(waiter)
-        reject(signal.reason instanceof Error ? signal.reason : new Error('browser connection wait canceled'))
+        reject(toError(signal.reason, 'browser connection wait canceled'))
       }
       const waiter: ReadyWaiter = {
         ...(instanceId === undefined ? {} : { instanceId }),
@@ -586,7 +595,7 @@ export class BrowserExtensionBridge {
     })
   }
 
-  private resolveReadyWaiters(peer: Peer): void {
+  private resolveReadyWaiters(peer: ReadyPeer): void {
     for (const waiter of this.readyWaiters) {
       if (waiter.instanceId !== undefined && waiter.instanceId !== peer.instanceId) continue
       this.removeReadyWaiter(waiter)
@@ -609,18 +618,9 @@ export class BrowserExtensionBridge {
     }
   }
 
-  private findReadyPeer(): Peer | undefined {
-    return [...this.peers].find(candidate => candidate.ready && !candidate.socket.destroyed)
-  }
-
-  private findPeer(instanceId: string): Peer | undefined {
-    return [...this.peers].find(candidate => candidate.ready
-      && candidate.instanceId === instanceId
-      && !candidate.socket.destroyed)
-  }
-
   private closePeer(peer: Peer, cause?: Error): void {
     if (!this.peers.delete(peer)) return
+    peer.socket.destroy()
     const retryingAttentionTasks = new Set([...this.pending.values()]
       .filter(pending => pending.peer === peer && pending.operation === 'attention.raise')
       .map(pending => pending.taskId))
@@ -634,10 +634,7 @@ export class BrowserExtensionBridge {
       if (pending.peer !== peer) continue
       this.pending.delete(requestId)
       removeAbortListener(pending)
-      if (!pending.settled) {
-        pending.settled = true
-        pending.reject(failure)
-      }
+      pending.reject(failure)
     }
     if (peer.instanceId !== undefined) {
       for (const [key, waiter] of this.attentionWaiters) {
@@ -657,10 +654,7 @@ export class BrowserExtensionBridge {
     for (const [requestId, pending] of this.pending) {
       this.pending.delete(requestId)
       removeAbortListener(pending)
-      if (!pending.settled) {
-        pending.settled = true
-        pending.reject(error)
-      }
+      pending.reject(error)
     }
     this.clearAttention(undefined, error)
   }
@@ -697,9 +691,10 @@ export class BrowserCommandError extends Error {
  * @returns the absolute bootstrap file path.
  */
 export function bootstrapFilePath(): string {
-  const configRoot = process.platform === 'win32'
+  const system = platform()
+  const configRoot = system === 'win32'
     ? process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming')
-    : process.platform === 'darwin'
+    : system === 'darwin'
       ? join(homedir(), 'Library', 'Application Support')
       : join(homedir(), '.config')
   return join(configRoot, 'Verboo Code', 'browser-extension', 'bridge.json')
@@ -708,8 +703,13 @@ export function bootstrapFilePath(): string {
 async function publishBootstrap(path: string, data: BootstrapFile): Promise<void> {
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
   await writeFile(temporary, `${JSON.stringify(data)}\n`, { flag: 'wx', mode: 0o600 })
-  if (process.platform !== 'win32') await chmod(temporary, 0o600)
-  await rename(temporary, path)
+  try {
+    if (platform() !== 'win32') await chmod(temporary, 0o600)
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
 }
 
 async function removeBootstrap(path: string, token: string): Promise<void> {
@@ -727,6 +727,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function toError(error: unknown, fallback: string): Error {
+  return error instanceof Error ? error : new Error(fallback)
+}
+
 function isJsonValue(value: unknown): value is JsonValue {
   return isJsonValueAtDepth(value, 0)
 }
@@ -739,11 +743,6 @@ function isJsonValueAtDepth(value: unknown, depth: number): value is JsonValue {
   if (Array.isArray(value)) return value.every(item => isJsonValueAtDepth(item, depth + 1))
   if (!isRecord(value)) return false
   return Object.values(value).every(item => isJsonValueAtDepth(item, depth + 1))
-}
-
-function requiredInstanceId(peer: Peer): string {
-  if (peer.instanceId === undefined) throw disconnectedError()
-  return peer.instanceId
 }
 
 function disconnectedError(): BrowserCommandError {
@@ -773,14 +772,14 @@ function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
   signal.throwIfAborted()
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => {
-      reject(signal.reason instanceof Error ? signal.reason : new Error('browser operation canceled'))
+      reject(toError(signal.reason, 'browser operation canceled'))
     }
     signal.addEventListener('abort', onAbort, { once: true })
     void promise.then(
       (value) => { signal.removeEventListener('abort', onAbort); resolve(value) },
       (error: unknown) => {
         signal.removeEventListener('abort', onAbort)
-        reject(error instanceof Error ? error : new Error('browser operation failed'))
+        reject(toError(error, 'browser operation failed'))
       },
     )
   })

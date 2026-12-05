@@ -150,13 +150,17 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const inspection = useRef<AbortController | null>(null)
   useEffect(() => () => { inspection.current?.abort() }, [])
   useEffect(() => {
+    if (initialDraft !== undefined) setDraft(initialDraft)
+  }, [initialDraft])
+  useEffect(() => {
     let active = true
     void Promise.allSettled([readPluginCatalog(), listPlugins()]).then(([available, saved]) => {
       if (!active) return
       if (available.status === 'fulfilled') setCatalog(available.value)
-      const installations = saved.status === 'fulfilled' && saved.value.ok ? saved.value.value : null
-      if (installations !== null) setInstalled(installations)
-      setLoadError(available.status === 'rejected' || installations === null)
+      if (saved.status === 'fulfilled' && saved.value.ok) {
+        setInstalled(saved.value.value)
+        setLoadError(available.status === 'rejected')
+      } else setLoadError(true)
       setLoading(false)
     })
     return () => { active = false }
@@ -166,8 +170,9 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
     const result = await props.inspectPlugin(source, controller.signal)
     if (controller.signal.aborted) return
     if (!result.ok) { setError(result.code); return }
-    if (preferredProject !== undefined && projects.some(item => item.workspaceId === preferredProject)) setProject(preferredProject)
-    else setProject(projects.length === 1 ? projects[0]?.workspaceId ?? '' : '')
+    const preferred = projects.find(item => item.workspaceId === preferredProject)
+    const defaultProject = projects.length === 1 ? projects[0] : undefined
+    setProject((preferred ?? defaultProject)?.workspaceId ?? '')
     setScope(projects.length === 0 ? 'profile' : 'project')
     setDraft(undefined)
     setPreview(result.value)
@@ -199,12 +204,11 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
       if (!controller.signal.aborted) setInspectionTarget(null)
     }
   }
-  const install = async () => {
-    if (preview === null || (scope === 'project' && !projects.some(item => item.workspaceId === project))) return
+  const install = async (token: string, target: PluginScope) => {
     setMutating(true)
     setError(null)
     try {
-      const result = await props.installPlugin(preview.token, scope === 'project' ? { kind: 'project', workspaceId: project } : { kind: 'profile' })
+      const result = await props.installPlugin(token, target)
       if (!result.ok) {
         setError(result.code)
         if (result.code === 'preview-expired') setPreview(null)
@@ -220,13 +224,12 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
       setMutating(false)
     }
   }
-  const remove = async () => {
-    if (pendingRemoval === null) return
+  const remove = async (id: string) => {
     setMutating(true)
     try {
-      const result = await props.removePlugin(pendingRemoval.id)
+      const result = await props.removePlugin(id)
       if (!result.ok) { setError(result.code); return }
-      setInstalled(rows => rows.filter(row => row.id !== pendingRemoval.id))
+      setInstalled(rows => rows.filter(row => row.id !== id))
       setPendingRemoval(null)
     } catch {
       setError('storage-error')
@@ -238,7 +241,8 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const folderPending = inspectionTarget === 'folder'
   const sourcePending = folderPending ? undefined : inspectionTarget?.kind
   const formPending = sourcePending === 'github' || sourcePending === 'npm'
-  const installReady = scope === 'profile' || projects.some(item => item.workspaceId === project)
+  const installTarget: PluginScope | null = scope === 'profile' ? { kind: 'profile' }
+    : projects.some(item => item.workspaceId === project) ? { kind: 'project', workspaceId: project } : null
   return (
     <main className={`${css.page} ${styles.pluginsPage}`} data-verboo-page="connections" data-verboo-connections-section="plugins">
       <PageHead title={t('connections')} description={t('pluginsDescription')} t={t} />
@@ -348,7 +352,8 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         title={t('pluginsInstall')} closeLabel={t('close')}
         footer={<>
           <button type="button" className={css.secondary} disabled={busy} onClick={() => { setPreview(null); setError(null) }}>{t('cancel')}</button>
-          <button type="button" className={css.primary} disabled={!installReady || busy} onClick={() => void install()}>{t('pluginsInstall')}</button>
+          <button type="button" className={css.primary} disabled={installTarget === null || busy}
+            onClick={installTarget === null ? undefined : () => void install(preview.token, installTarget)}>{t('pluginsInstall')}</button>
         </>}
       >
         <div className={styles.details}>
@@ -381,7 +386,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         title={t('pluginsRemove')} closeLabel={t('close')}
         footer={<>
           <button type="button" className={css.secondary} disabled={busy} onClick={() => { setPendingRemoval(null); setError(null) }}>{t('cancel')}</button>
-          <button type="button" className={css.primary} disabled={busy} onClick={() => void remove()}>{t('pluginsRemove')}</button>
+          <button type="button" className={css.primary} disabled={busy} onClick={() => void remove(pendingRemoval.id)}>{t('pluginsRemove')}</button>
         </>}
       >
         <p>{pendingRemoval.title}</p>

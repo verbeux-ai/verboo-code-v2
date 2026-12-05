@@ -9,7 +9,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ComponentProps } from 'react'
 import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelDirectoryState } from '../src/client/directory.ts'
-import { ModelSelect } from '../src/client/ModelSelect.tsx'
+import { ModelSelect as ModelSelectComponent } from '../src/client/ModelSelect.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 
@@ -27,6 +27,10 @@ const t: ComponentProps<typeof ModelSelect>['t'] = (key, params) => {
 const renderLabel: ComponentProps<typeof ModelSelect>['renderSlot'] = (_name, _owner, options) => options?.fallback ?? null
 
 const resolveText: ComponentProps<typeof ModelSelect>['resolveText'] = text => typeof text === 'string' ? text : text.en
+
+function ModelSelect({ compact = false, ...props }: Omit<ComponentProps<typeof ModelSelectComponent>, 'useModelMenuPresentation'> & { compact?: boolean }) {
+  return <ModelSelectComponent {...props} useModelMenuPresentation={read => read({ compact })} />
+}
 
 const reasoning = {
   efforts: [
@@ -81,6 +85,61 @@ beforeEach(() => {
 })
 
 afterEach(cleanup)
+
+it('keeps the effort caption in sync with the compact slider', () => {
+  const directory = createSnapshotStore(state())
+  const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  render(<ModelSelect renderSlot={renderLabel}
+    compact
+    locked={false}
+    available
+    directory={directory}
+    load={vi.fn()}
+    resolveText={resolveText}
+    select={select}
+    t={t}
+  />)
+  const trigger = screen.getByRole('button', { name: /选择模型，当前 DeepSeek-V4-Flash/ })
+  expect(trigger.textContent).toBe('DeepSeek-V4-Flash')
+  fireEvent.click(trigger)
+  const slider = screen.getByRole('slider')
+  expect(slider.getAttribute('aria-valuetext')).toBe('高')
+  fireEvent.change(slider, { target: { value: '2' } })
+  expect(screen.getByRole('button', { name: /DeepSeek-V4-Flash\s*最高/ })).toBeTruthy()
+  fireEvent.pointerUp(slider)
+  expect(select).toHaveBeenCalledWith({
+    provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'max',
+  }, 'effort_selected')
+  fireEvent.click(screen.getByRole('button', { name: /^DeepSeek-V4-Flash/ }))
+  expect(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' })).toBeTruthy()
+})
+
+it('shows one public name per Verboo model and selects it on the current plan', async () => {
+  const provider = 'deepseek-account'
+  const groups = [{ id: provider, name: 'Verboo Code', models: [
+    { id: 'testes/deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+    { id: 'testes/glm-5.3-flash', name: 'GLM-5.3-Flash' },
+    { id: 'max/deepseek-v4-pro', name: 'DeepSeek V4 Pro', badge: { text: 'New', tone: 'info' as const } },
+    { id: 'max/glm-5.3-flash', name: 'GLM-5.3-Flash' },
+    { id: 'junior/glm-5.3-flash-cheap', name: 'GLM-5.3-Flash' },
+    { id: 'ultra/qwen3.8-27b', name: 'Qwen3.8 27B' },
+  ] }]
+  const directory = createSnapshotStore(state({ groups, current: { provider, model: 'max/glm-5.3-flash' } }))
+  const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  render(<ModelSelect renderSlot={renderLabel} compact locked={false} available
+    directory={directory} load={vi.fn()} resolveText={resolveText} select={select} t={t} />)
+
+  fireEvent.click(screen.getByRole('button', { name: /选择模型，当前 GLM-5.3-Flash/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'GLM-5.3-Flash' }))
+  expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual([
+    'DeepSeek V4 Pro', 'GLM-5.3-Flash', 'Qwen3.8 27B',
+  ])
+  expect(screen.getByRole('menuitemradio', { name: 'GLM-5.3-Flash', checked: true })).toBeTruthy()
+  expect(screen.queryByRole('group')).toBeNull()
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Pro' })) })
+  expect(select).toHaveBeenCalledWith({ provider, model: 'max/deepseek-v4-pro' }, 'model_selected')
+})
 
 describe('ModelSelect label slot', () => {
   it('distinguishes identical model names and ids by provider across all placements and restores labels on unload', async () => {
@@ -452,11 +511,18 @@ describe('ModelSelect reasoning effort', () => {
     expect(trigger.getAttribute('aria-busy')).toBe('false')
   })
 
-  it('keeps the rail on screen while the chosen level settles', () => {
+  it('keeps the latest level on the rail until the Host rejects the choice', async () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())
+    const denied = {
+      ok: false as const,
+      error: new RemoteError('session/writer-held', 'writer held', { sessionId: SessionId('owned') }),
+    }
+    const failure = Promise.withResolvers<typeof denied>()
     const select = vi.fn((selection: ModelSelection) => {
       directory.set(state({ status: 'selecting', pending: selection }))
-      return new Promise<undefined>(() => {})
+      return selection.reasoningEffort === 'off'
+        ? failure.promise
+        : new Promise<undefined>(() => {})
     })
     render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
       resolveText={resolveText} select={select} t={t} />)
@@ -469,9 +535,23 @@ describe('ModelSelect reasoning effort', () => {
     expect(select).toHaveBeenCalledWith({
       provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'max',
     }, 'effort_selected')
-    // A continuous control cannot dismiss itself after every step.
-    expect(screen.getByRole('menu')).toBeTruthy()
-    expect(screen.getByRole('slider', { name: '推理等级' })).toBeTruthy()
+    expect(slider.getAttribute('aria-valuetext')).toBe('最高')
+    expect(screen.getByRole('menu').querySelector('[data-state="ongoing"]')).toBeNull()
+
+    fireEvent.change(slider, { target: { value: '0' } })
+    fireEvent.pointerUp(slider)
+    expect(select).toHaveBeenLastCalledWith({
+      provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'off',
+    }, 'effort_selected')
+    expect(slider.getAttribute('aria-valuetext')).toBe('关闭')
+    expect(screen.getByRole('slider')).toBe(slider)
+
+    await act(async () => {
+      directory.set(state({ status: 'error', error: denied.error.message }))
+      failure.resolve(denied)
+    })
+    expect(slider.getAttribute('aria-valuetext')).toBe('高')
+    expect(screen.getByRole('alert').textContent).toBe(zh['error.sessionInUse'])
   })
 
   it('portals the placed menu card to body and closes only on truly-outside mousedown', () => {

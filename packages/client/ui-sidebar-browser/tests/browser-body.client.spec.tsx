@@ -44,13 +44,15 @@ function mountBrowser(navigation?: { readonly url?: string },
     createPage?: BrowserPageFactory
     refreshShortcut?: ReturnType<BrowserBodyProps['useTabInfo']>['tab']['refreshShortcut']
     captureSelection?: BrowserInjected['captureSelection']
-    projectPreview?: BrowserInjected['projectPreview']
     insertQuote?: BrowserBodyProps['inputActions']['insertQuote']
     setManualControl?: BrowserInjected['setManualControl']
     running?: boolean
     pickChangeTarget?: BrowserInjected['pickChangeTarget']
     pickArea?: BrowserInjected['pickArea']
     submitAreaQuestion?: BrowserInjected['submitAreaQuestion']
+    projectPreview?: BrowserInjected['projectPreview']
+    readDiagnostics?: BrowserInjected['readDiagnostics']
+    revealDownload?: BrowserInjected['revealDownload']
   } = {}) {
   const store = createBrowserStore().create(`browser-body-test-${String(++mountSequence)}`)
   if (options.initial !== undefined) store.actions.replace(TAB, options.initial)
@@ -60,6 +62,7 @@ function mountBrowser(navigation?: { readonly url?: string },
   const injected = createBrowserControllers(store.actions, options.createPage ?? createIframePage, () => true, external)
   controllers.push(injected)
   const { keyedHooks, ...commands } = injected
+  const visibility = createSnapshotStore(true)
   const tabActions = { bindCommands: vi.fn<ReturnType<BrowserBodyProps['useTabInfo']>['tab']['actions']['bindCommands']>(() => vi.fn()), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() }
   const props: Pick<BrowserBodyProps, 'sessionId' | 'useTabInfo' | 'useStore' | 'actions' | 't' | 'useBrowserState'>
     & Omit<BrowserInjected, 'keyedHooks'> = {
@@ -67,7 +70,8 @@ function mountBrowser(navigation?: { readonly url?: string },
       useTabInfo: () => ({
         sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId, isFloating: false },
         tab: {
-          id: TAB, kind: 'browser', title: 'Browser', contentId: 'sidebar://browser/1', visible: true,
+          id: TAB, kind: 'browser', title: 'Browser', contentId: 'sidebar://browser/1',
+          visible: useSyncExternalStore(listener => visibility.subscribe(listener), () => visibility.getSnapshot()),
           navigation: { address: 'sidebar://browser/1', params: navigation, revision: 0 },
           signal: lifetime.signal,
           actions: tabActions, refreshShortcut: options.refreshShortcut,
@@ -86,14 +90,16 @@ function mountBrowser(navigation?: { readonly url?: string },
       },
     }
   const renderBody = () => render(<BrowserBody {...{
-    ...props, captureSelection: options.captureSelection, projectPreview: options.projectPreview,
+    ...props, captureSelection: options.captureSelection,
     pickChangeTarget: options.pickChangeTarget,
     inputActions: { insertQuote: options.insertQuote },
     pickArea: options.pickArea, submitAreaQuestion: options.submitAreaQuestion,
-    setManualControl: options.setManualControl, useSession: () => options.running ?? false,
+    projectPreview: options.projectPreview, readDiagnostics: options.readDiagnostics, revealDownload: options.revealDownload,
+    setManualControl: options.setManualControl,
+    useSession: <T,>(select: (snapshot: { running: boolean }) => T): T => select({ running: options.running ?? false }),
   } as BrowserBodyProps} />)
   return {
-    view: renderBody(), remount: renderBody, store, lifetime, injected, tabActions, external,
+    view: renderBody(), remount: renderBody, store, lifetime, injected, tabActions, external, visibility,
   }
 }
 
@@ -104,6 +110,331 @@ afterEach(async () => {
   lifetimes.clear()
   localStorage.clear()
   vi.restoreAllMocks()
+})
+
+const orderPage = { kind: 'https', url: 'https://fixture.example/orders', title: 'Orders' } as const
+
+function nativeFrame(overrides: Partial<BrowserFrameState> = {}) {
+  const snapshot = createSnapshotStore<BrowserFrameState>({
+    ...emptyBrowserFrame(), address: 'observed', target: orderPage, ...overrides,
+  })
+  const frame = { ...snapshot, loadUrl: vi.fn(), goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), dispose: async () => {} }
+  const createPage: BrowserPageFactory = () => ({ frame, presentation: { mount: () => () => {} } })
+  return { snapshot, frame, createPage }
+}
+
+it('binds the native tab refresh command and reveals the chosen download for that tab', async () => {
+  const page = nativeFrame()
+  const revealDownload = vi.fn<NonNullable<BrowserInjected['revealDownload']>>().mockResolvedValue(true)
+  const f = mountBrowser(undefined, { createPage: page.createPage, revealDownload })
+  const refresh = f.tabActions.bindCommands.mock.lastCall?.[0]?.refresh
+  if (refresh === undefined) throw new Error('Expected the tab refresh command')
+  act(() => { refresh() })
+  expect(page.frame.reload).toHaveBeenCalledOnce()
+  const downloads = f.view.getByRole('button', { name: zh['downloads.title'] })
+  fireEvent.click(downloads)
+  expect(f.view.getByText(zh['downloads.empty'])).toBeTruthy()
+  act(() => {
+    page.snapshot.set({ ...page.snapshot.getSnapshot(), downloads: [{ id: 8, name: 'orders.pdf', status: 'complete' }] })
+  })
+  fireEvent.click(f.view.getByRole('button', { name: zh['downloads.reveal'] }))
+  await waitFor(() => { expect(revealDownload).toHaveBeenCalledExactlyOnceWith(TAB, 8) })
+  fireEvent.click(downloads)
+  expect(f.view.queryByText('orders.pdf')).toBeNull()
+})
+
+it('supports keyboard search, normal blur and submission without reopening the history menu', () => {
+  const page = nativeFrame()
+  const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection: vi.fn() })
+  const address = f.view.getByRole('combobox')
+  fireEvent.keyDown(address, { key: 'ArrowDown' })
+  act(() => {
+    f.store.actions.visit({ url: 'https://history.example/untitled', title: '' }, Date.now() - 100)
+    f.store.actions.visit({ url: 'https://history.example/recent', title: 'Recent orders' }, Date.now())
+  })
+  fireEvent.change(address, { target: { value: 'history.example' } })
+  const options = f.view.getAllByRole('option')
+  expect(options.map(option => option.textContent)).toEqual([
+    'Recent ordershttps://history.example/recent', 'https://history.example/untitled',
+  ])
+  const scrollIntoView = vi.fn()
+  for (const option of options) Object.assign(option, { scrollIntoView })
+  fireEvent.keyDown(address, { key: 'ArrowUp' })
+  expect(options[1]?.getAttribute('aria-selected')).toBe('true')
+  fireEvent.keyDown(address, { key: 'ArrowDown' })
+  expect(options[0]?.getAttribute('aria-selected')).toBe('true')
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+  fireEvent.keyDown(address, { key: 'Escape' })
+  expect(f.view.queryByRole('listbox')).toBeNull()
+  fireEvent.change(address, { target: { value: 'un' } })
+  fireEvent.blur(address)
+  expect(f.view.queryByRole('listbox')).toBeNull()
+  fireEvent.change(address, { target: { value: 'untitled' } })
+  const row = f.view.getByRole('option')
+  Object.assign(row, { scrollIntoView })
+  fireEvent.keyDown(address, { key: 'ArrowDown' })
+  const go = f.view.getByRole('button', { name: zh.go })
+  fireEvent.mouseDown(go)
+  if (go.closest('form') === null) throw new Error('Expected the address form')
+  fireEvent.submit(go.closest('form')!)
+  expect(page.frame.loadUrl).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'https://history.example/untitled' }))
+})
+
+it.each(['navigation', 'hide', 'abort', 'unmount'] as const)('ignores a native selection that completes after %s', async (event) => {
+  const page = nativeFrame()
+  const capture = Promise.withResolvers<Awaited<ReturnType<NonNullable<BrowserInjected['captureSelection']>>>>()
+  const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
+    .mockResolvedValue({ status: 'empty' }).mockReturnValueOnce(capture.promise)
+  const insertQuote = vi.fn<BrowserBodyProps['inputActions']['insertQuote']>().mockReturnValue(true)
+  const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection, insertQuote })
+  await waitFor(() => { expect(captureSelection).toHaveBeenCalledExactlyOnceWith(TAB, expect.any(Number)) })
+  act(() => {
+    if (event === 'navigation') page.snapshot.set({
+      ...page.snapshot.getSnapshot(), target: { ...orderPage, url: 'https://fixture.example/different' },
+    })
+    if (event === 'hide') f.visibility.set(false)
+    if (event === 'abort') f.lifetime.abort()
+  })
+  if (event === 'unmount') f.view.unmount()
+  await act(async () => {
+    capture.resolve({ status: 'selected', text: 'Old selection', url: orderPage.url, title: '', capturedAt: '2026-12-02T10:00:00Z' })
+    await capture.promise
+  })
+  expect(insertQuote).not.toHaveBeenCalled()
+})
+
+it('recovers automatic selection after a draft or native failure', async () => {
+  const page = nativeFrame()
+  const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
+    .mockResolvedValueOnce({ status: 'selected', text: 'Order summary', url: orderPage.url, title: '', capturedAt: '2026-12-02T10:00:00Z' })
+    .mockRejectedValueOnce(new Error('Selection unavailable'))
+    .mockResolvedValueOnce({ status: 'selected', text: 'Updated order', url: orderPage.url, title: '', capturedAt: '2026-12-02T10:00:01Z' })
+    .mockResolvedValue({ status: 'empty' })
+  const insertQuote = vi.fn<BrowserBodyProps['inputActions']['insertQuote']>().mockReturnValueOnce(false).mockReturnValue(true)
+  const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection, insertQuote })
+  expect(await f.view.findByText(zh['selection.draft-unavailable'])).toBeTruthy()
+  expect(insertQuote.mock.lastCall?.[0]).toContain(orderPage.url)
+  await waitFor(() => { expect(insertQuote).toHaveBeenCalledTimes(2) })
+  expect(insertQuote.mock.lastCall?.[0]).toContain('Updated order')
+  expect(f.view.queryByText(zh['selection.draft-unavailable'])).toBeNull()
+})
+
+it('pauses automatic selection while the document is hidden and reports the native capture limits after resuming', async () => {
+  vi.useFakeTimers()
+  try {
+    const page = nativeFrame()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
+      .mockResolvedValueOnce({ status: 'sensitive' })
+      .mockResolvedValueOnce({ status: 'too-large' })
+      .mockResolvedValue({ status: 'empty' })
+    const insertQuote = vi.fn()
+    const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection, insertQuote })
+    hidden.mockReturnValue(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(captureSelection).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    const visibleAt = Date.now()
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(captureSelection).toHaveBeenCalledExactlyOnceWith(TAB, visibleAt)
+    expect(f.view.getByText(zh['selection.sensitive'])).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(f.view.getByText(zh['selection.too-large'])).toBeTruthy()
+    expect(insertQuote).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('does not display a native selection failure after the originating panel is hidden', async () => {
+  const page = nativeFrame()
+  const result = Promise.withResolvers<Awaited<ReturnType<NonNullable<BrowserInjected['captureSelection']>>>>()
+  const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>().mockReturnValue(result.promise)
+  const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection, insertQuote: vi.fn() })
+  await waitFor(() => { expect(captureSelection).toHaveBeenCalledOnce() })
+  act(() => { f.visibility.set(false) })
+  await act(async () => {
+    result.reject(new Error('The guest closed'))
+    await result.promise.catch(() => {})
+  })
+  expect(f.view.queryByText(zh['selection.unavailable'])).toBeNull()
+})
+
+it.each(['changed', 'sensitive', 'unavailable'] as const)('reports an interrupted element picker: %s', async (outcome) => {
+  const page = nativeFrame()
+  const pickChangeTarget = vi.fn<NonNullable<BrowserInjected['pickChangeTarget']>>()
+  if (outcome === 'unavailable') pickChangeTarget.mockRejectedValueOnce(new Error('Browser transport unavailable'))
+  else pickChangeTarget.mockResolvedValueOnce(outcome)
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickChangeTarget })
+  fireEvent.click(f.view.getByRole('button', { name: zh['change.request'] }))
+  expect(await f.view.findByText(outcome === 'sensitive' ? zh['area.sensitive'] : zh[`selection.${outcome}`])).toBeTruthy()
+  expect(f.view.queryByText(zh['change.pick'])).toBeNull()
+})
+
+it('cancels element picking from the toolbar or Escape while the native selection is still pending', async () => {
+  const page = nativeFrame()
+  const pickChangeTarget = vi.fn<NonNullable<BrowserInjected['pickChangeTarget']>>()
+    .mockImplementation(async (_tabId, signal) => {
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+      return 'cancelled'
+    })
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickChangeTarget })
+  const request = f.view.getByRole('button', { name: zh['change.request'] })
+  fireEvent.click(request)
+  expect(f.view.getByText(zh['change.pick'])).toBeTruthy()
+  fireEvent.keyDown(request, { key: 'Escape' })
+  await waitFor(() => { expect(request.getAttribute('aria-pressed')).toBe('false') })
+  fireEvent.click(request)
+  fireEvent.click(request)
+  await waitFor(() => { expect(request.getAttribute('aria-pressed')).toBe('false') })
+  expect(pickChangeTarget.mock.calls.map(([, signal]) => signal.aborted)).toEqual([true, true])
+})
+
+it('coalesces element requests and ignores a late callback after leaving the tab', async () => {
+  const page = nativeFrame()
+  const pickChangeTarget = vi.fn<NonNullable<BrowserInjected['pickChangeTarget']>>()
+  const result = Promise.withResolvers<Awaited<ReturnType<NonNullable<BrowserInjected['pickChangeTarget']>>>>()
+  pickChangeTarget.mockReturnValue(result.promise)
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickChangeTarget })
+  const request = f.view.getByRole('button', { name: zh['change.request'] })
+  act(() => {
+    fireEvent.click(request)
+    fireEvent.click(request)
+  })
+  expect(pickChangeTarget).toHaveBeenCalledOnce()
+  const selection = pickChangeTarget.mock.lastCall
+  if (selection === undefined) throw new Error('Expected the native selection request')
+  act(() => { f.visibility.set(false) })
+  expect(selection[1].aborted).toBe(true)
+  await act(async () => {
+    selection[2]({
+      title: orderPage.title, url: orderPage.url, capturedAt: '2026-12-02T10:00:00Z', target: 'button', text: 'Add order', x: 60,
+    })
+    result.resolve('sensitive')
+    await result.promise
+  })
+  expect(f.view.queryByText('Add order')).toBeNull()
+  expect(f.view.queryByText(zh['area.sensitive'])).toBeNull()
+})
+
+it.each(['sensitive', 'unavailable', 'cancelled', 'hidden'] as const)('settles a native area request that became %s', async (outcome) => {
+  const page = nativeFrame()
+  const pickArea = vi.fn<NonNullable<BrowserInjected['pickArea']>>()
+  const picked = Promise.withResolvers<Awaited<ReturnType<NonNullable<BrowserInjected['pickArea']>>>>()
+  if (outcome === 'unavailable') pickArea.mockRejectedValueOnce(new Error('Native capture unavailable'))
+  else if (outcome === 'hidden') pickArea.mockReturnValueOnce(picked.promise)
+  else pickArea.mockResolvedValueOnce({ status: outcome })
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickArea, submitAreaQuestion: vi.fn() })
+  const ask = f.view.getByRole('button', { name: zh['area.ask'] })
+  fireEvent.click(ask)
+  if (outcome === 'hidden') {
+    expect(f.view.getByText(zh['area.pick'])).toBeTruthy()
+    await act(async () => { f.visibility.set(false) })
+    await waitFor(() => { expect(pickArea.mock.lastCall?.[1].aborted).toBe(true) })
+    await act(async () => { picked.resolve({ status: 'captured', image: 'preview' }); await picked.promise })
+  }
+  await waitFor(() => { expect(f.view.queryByText(zh['area.pick'])).toBeNull() })
+  expect(ask.getAttribute('aria-pressed')).toBe('false')
+  if (outcome === 'sensitive' || outcome === 'unavailable') expect(f.view.getByText(zh[`area.${outcome}`])).toBeTruthy()
+  expect(f.view.queryByRole('form', { name: zh['area.ask'] })).toBeNull()
+})
+
+it('offers an area retry after a failed submission and cancels without altering the conversation', async () => {
+  const page = nativeFrame()
+  const pickArea = vi.fn<NonNullable<BrowserInjected['pickArea']>>().mockResolvedValue({ status: 'captured', image: 'preview' })
+  const submitAreaQuestion = vi.fn<NonNullable<BrowserInjected['submitAreaQuestion']>>().mockRejectedValueOnce(new Error('Request failed'))
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickArea, submitAreaQuestion })
+  fireEvent.click(f.view.getByRole('button', { name: zh['area.ask'] }))
+  fireEvent.change(await f.view.findByRole('textbox', { name: zh['area.placeholder'] }), { target: { value: 'Summarize this' } })
+  fireEvent.click(f.view.getByRole('button', { name: zh['area.send'] }))
+  expect(await f.view.findByText(zh['area.failed'])).toBeTruthy()
+  fireEvent.keyDown(f.view.getByRole('textbox', { name: zh['area.placeholder'] }), { key: 'Escape' })
+  expect(f.view.queryByRole('form', { name: zh['area.ask'] })).toBeNull()
+  expect(submitAreaQuestion.mock.lastCall?.[3].aborted).toBe(true)
+})
+
+it('deduplicates starting an area selection and rejects a submission after cancellation', async () => {
+  const page = nativeFrame()
+  const pickArea = vi.fn<NonNullable<BrowserInjected['pickArea']>>().mockResolvedValue({ status: 'captured', image: 'preview' })
+  const submitAreaQuestion = vi.fn<NonNullable<BrowserInjected['submitAreaQuestion']>>()
+  const f = mountBrowser(undefined, { createPage: page.createPage, pickArea, submitAreaQuestion })
+  const ask = f.view.getByRole('button', { name: zh['area.ask'] })
+  act(() => {
+    fireEvent.click(ask)
+    fireEvent.click(ask)
+  })
+  expect(pickArea).toHaveBeenCalledOnce()
+  const field = await f.view.findByRole('textbox', { name: zh['area.placeholder'] })
+  fireEvent.change(field, { target: { value: 'Summarize these orders' } })
+  const form = f.view.getByRole('form', { name: zh['area.ask'] })
+  await act(async () => {
+    fireEvent.keyDown(field, { key: 'Escape' })
+    fireEvent.submit(form)
+  })
+  expect(f.view.queryByRole('form', { name: zh['area.ask'] })).toBeNull()
+  expect(submitAreaQuestion).not.toHaveBeenCalled()
+})
+
+it('attaches a native diagnostic to the initiating conversation through its own input service', async () => {
+  const page = nativeFrame()
+  const readDiagnostics = vi.fn<NonNullable<BrowserInjected['readDiagnostics']>>().mockResolvedValue({
+    errors: [{ message: 'Order summary unavailable', source: 'orders.js', line: 24 }], resources: [],
+  })
+  const insertQuote = vi.fn<BrowserBodyProps['inputActions']['insertQuote']>().mockReturnValue(true)
+  const f = mountBrowser(undefined, { createPage: page.createPage, readDiagnostics, insertQuote })
+  fireEvent.click(f.view.getByRole('button', { name: zh['diagnostics.title'] }))
+  fireEvent.click(await f.view.findByRole('button', { name: zh['diagnostics.add'] }))
+  expect(readDiagnostics).toHaveBeenCalledExactlyOnceWith(TAB, orderPage.url)
+  expect(insertQuote).toHaveBeenCalledTimes(1)
+  expect(insertQuote.mock.lastCall?.[0]).toContain('Order summary unavailable')
+})
+
+it('opens the verified workspace preview through the owning native tab', async () => {
+  const page = nativeFrame()
+  type Preview = NonNullable<BrowserInjected['projectPreview']>
+  type WorkspaceSnapshot = ReturnType<Preview['workspaceList']['getSnapshot']>
+  type Workspace = WorkspaceSnapshot['items'][number]
+  const workspace = '/work/orders'
+  const timestamp = '2026-12-02T10:00:00Z'
+  const url = 'http://127.0.0.1:4321/'
+  const run = vi.fn<Preview['run']>().mockResolvedValue({
+    status: 'ready', command: 'pnpm dev', url, expectedText: 'Orders', httpStatus: 200,
+  })
+  const projectPreview: Preview = {
+    workspaceList: createSnapshotStore<WorkspaceSnapshot>({
+      items: [{
+        workspaceId: 'orders' as Workspace['workspaceId'], title: 'Orders', path: workspace,
+        sessionIds: [SESSION], createdAt: timestamp, updatedAt: timestamp,
+      }],
+      archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+    }),
+    run, verify: vi.fn(), onTurnComplete: () => () => {},
+  }
+  const f = mountBrowser(undefined, { createPage: page.createPage, projectPreview })
+  fireEvent.click(f.view.getByRole('button', { name: zh['project.controls'] }))
+  fireEvent.click(f.view.getByRole('button', { name: zh['preview.title'] }))
+  fireEvent.click(await f.view.findByRole('button', { name: zh['preview.open'] }))
+  await waitFor(() => { expect(page.frame.loadUrl).toHaveBeenCalledWith(expect.objectContaining({ url })) })
+  expect(run.mock.calls).toEqual([[workspace, { type: 'inspect' }], [workspace, { type: 'check' }]])
+})
+
+it('shows pending handoff status and the last action after the agent releases the native tab', () => {
+  const page = nativeFrame({ agentControl: { mode: 'agent', actionInFlight: false } })
+  const setManualControl = vi.fn<NonNullable<BrowserInjected['setManualControl']>>()
+  const f = mountBrowser(undefined, { createPage: page.createPage, setManualControl })
+  expect(f.view.queryByText(zh['control.agent'])).toBeNull()
+  const current = page.snapshot.getSnapshot()
+  act(() => { page.snapshot.set({ ...current, agentControl: { mode: 'taking', actionInFlight: true } }) })
+  expect(f.view.getByText(zh['control.in-flight'])).toBeTruthy()
+  const resume = f.view.getByRole('button', { name: zh['control.resume'] })
+  expect(resume).toHaveProperty('disabled', true)
+  act(() => { page.snapshot.set({ ...current, agentControl: { mode: 'user', actionInFlight: false } }) })
+  expect(f.view.getByText(zh['control.reobserve'])).toBeTruthy()
+  act(() => { page.snapshot.set({ ...current, agentControl: { mode: 'user', actionInFlight: false, lastAction: 'click' } }) })
+  expect(f.view.getByText(zh['control.last-click'])).toBeTruthy()
+  fireEvent.click(resume)
+  expect(setManualControl).toHaveBeenCalledExactlyOnceWith(TAB, false)
 })
 
 describe('BrowserBody', () => {

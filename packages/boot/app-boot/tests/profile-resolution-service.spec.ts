@@ -7,9 +7,11 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getEnvironmentData } from 'node:worker_threads'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginPackages } from '../src/profile-resolution/service.ts'
 import { createRuntimeResolution, initProfile, loadProfileDirectory, type RuntimeResolution } from '../src/profile.ts'
+
+vi.mock('node:fs', { spy: true })
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -227,6 +229,33 @@ describe('profile package metadata service', () => {
     expect(ctx.pluginPackages.packageOf(
       'metadata-lib', pathToFileURL(join(profileDir, 'entry.mjs')).href,
     )).toBeUndefined()
+  })
+
+  it('treats a file in place of a manifest directory as missing and preserves other read errors', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-package-manifest-read-'))
+    roots.push(root)
+    const profilesDir = join(root, 'profiles')
+    const profileDir = join(profilesDir, 'test')
+    const dependency = join(root, 'dependency')
+    pkg(dependency, '1.0.0')
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(PluginPackages, {
+      resolution: resolution(profilesDir, profileDir, dependency, join(root, 'owner.json'), '1.0.0'),
+    })
+    const parentURL = pathToFileURL(join(profileDir, 'entry.mjs')).href
+    const read = vi.mocked(readFileSync)
+    const notDirectory = Object.assign(new Error('Dependency path became a file'), { code: 'ENOTDIR' })
+    const denied = Object.assign(new Error('Manifest access was denied'), { code: 'EACCES' })
+    try {
+      read.mockImplementationOnce(() => { throw notDirectory })
+      expect(ctx.pluginPackages.packageOf('metadata-lib', parentURL, { fresh: true })).toBeUndefined()
+      read.mockImplementationOnce(() => { throw denied })
+      expect(() => ctx.pluginPackages.packageOf('metadata-lib', parentURL, { fresh: true })).toThrow(denied)
+      expect(ctx.pluginPackages.packageOf('metadata-lib', parentURL, { fresh: true })?.version).toBe('1.0.0')
+    } finally {
+      read.mockReset()
+    }
   })
 
   it('removes and restores linked roots while rejecting changes to their historical targets', async () => {

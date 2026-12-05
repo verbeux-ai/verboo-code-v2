@@ -233,6 +233,20 @@ it('keeps a reader below folding rows on the same content without room or follow
   expect(h.reading.pending).toBe(false)
 })
 
+it('keeps the row at the reading position visible while it shrinks', async () => {
+  const h = fixture({ earlier: 600, later: 500, top: 2_000, following: false })
+  h.viewport.motion.collapse(h.row, () => { h.row.hidden = true; h.grow(1_100) })
+  await Promise.resolve()
+  runFrameCount(6)
+  expect(Number.parseFloat(h.row.style.height)).toBeLessThan(1_800)
+  expect(h.row.style.opacity).toBe('1')
+  expect(h.row.style.translate).toBe('')
+  runFrames()
+  expect(h.row.hidden).toBe(true)
+  expect(h.list.scrollTop).toBe(600)
+  expect(h.reading.followingTail).toBe(false)
+})
+
 it('keeps manual off-bottom ownership and reclaims only space below the reader', async () => {
   const h = fixture(VISIBLE_ROW)
   await h.close()

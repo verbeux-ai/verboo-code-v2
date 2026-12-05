@@ -1,6 +1,6 @@
 # Sandbox CI: the keyless real-kernel confinement proofs, plus the darwin
 # unit-parity job (unit-darwin) that needs the matrix's macOS image. This
-# master-only reference stays outside the pull-request verdict; rationale lives in
+# reference stays outside the pull-request verdict and supports manual validation; rationale lives in
 # .agents/notes/implemented/process/2026-07-21-serial-cross-platform-ci-reference.md.
 # A separate workflow from ci.yml because the axis is different — the e2e jobs
 # fan out over OS×runner (kernel capabilities), not node versions. The Landlock
@@ -11,6 +11,7 @@ name: Sandbox
 on:
   push:
     branches: [master]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,7 +58,7 @@ jobs:
             runner: landlock
           - os: ubuntu-24.04-arm
             runner: landlock
-          - os: macos-latest
+          - os: macos-26
             runner: seatbelt
     name: sandbox e2e (${{ matrix.runner }}, ${{ matrix.os }})
     runs-on: >-
@@ -76,6 +77,9 @@ jobs:
 
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
+
+      - name: Build Host libraries for sandbox tests
+        run: pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries
 
       # The bwrap rung needs bubblewrap on PATH and unprivileged user
       # namespaces. Ubuntu 24.04 gates the latter behind an AppArmor knob;
@@ -109,7 +113,7 @@ jobs:
             packages/sandbox/sandbox-local/tests/${{ matrix.runner }}.e2e.ts \
             packages/shell/bash-sandbox/tests/${{ matrix.runner }}.e2e.ts 2>&1); status=$?
           echo "$out"
-          [ "$status" -eq 0 ]
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Both platform files must have RUN — a self-skip (runner missing on
           # the very platform that exists to prove it) is a failure, not a pass.
           echo "$out" | grep -qE 'Test Files[[:space:]]+2 passed \(2\)'
@@ -130,20 +134,15 @@ jobs:
           out=$(pnpm exec vitest run --config vitest.e2e.config.ts \
             packages/sandbox/sandbox-local/tests/packed-install.e2e.ts 2>&1); status=$?
           echo "$out"
-          [ "$status" -eq 0 ]
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
           echo "$out" | grep -qE 'Test Files[[:space:]]+1 passed \(1\)'
 
-  # The unit suite runs on ubuntu in ci.yml's Linux jobs; macos-latest is this
-  # workflow's only darwin runner, so the platform-dependent unit expectations
-  # (Seatbelt path canonicalization: /tmp IS /private/tmp — sandbox semantics,
-  # hence this workflow rather than ci-master.yml) take their darwin branch only
-  # here. A job of its own so the seatbelt e2e leg keeps the matrix budget. The
-  # budget below is a completion ceiling, not a latency target: the full suite
-  # takes 16 minutes on a fast macos-latest runner and was under half done at
-  # 20 on the slowest observed.
+  # The hosted Apple Silicon pool also exercises Darwin-dependent unit paths,
+  # including Seatbelt's /tmp canonicalization. Keep the full inventory in its
+  # own job so the separate kernel smoke retains its short budget.
   unit-darwin:
-    name: unit tests (darwin parity, macos-latest)
-    runs-on: macos-latest
+    name: unit tests (darwin parity, macos-26)
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
@@ -156,6 +155,9 @@ jobs:
 
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
+
+      - name: Build Host contracts for unit tests
+        run: pnpm exec tsx scripts/compile-referenced-projects.ts host-contracts
 
       # The same key and value the coverage and serial lanes grant: on the
       # shared 3-vCPU runner, cases that inherit Vitest's 5000 ms default timed

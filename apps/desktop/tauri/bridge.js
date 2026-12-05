@@ -5,9 +5,13 @@
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
   const zoomKey = 'dsh.verboo.zoom.v1'
   let zoomPercent = 100
+  const reflectWindowZoom = () => {
+    document.documentElement?.style.setProperty('--verboo-window-zoom', String(zoomPercent / 100))
+  }
   const applyZoom = async percent => {
     await invoke('desktop_set_zoom', { percent })
     zoomPercent = percent
+    reflectWindowZoom()
   }
   // The Host uses a fresh loopback port on each launch. Restore only layout and
   // terminal bookkeeping before client stores enumerate this origin's storage.
@@ -90,7 +94,7 @@
   // Validate both snapshots and event payloads before exposing them to the UI.
   const updateState = value => {
     if (value === null || typeof value !== 'object'
-      || !['idle', 'checking', 'downloading', 'ready', 'installing', 'error'].includes(value.phase)
+      || !['idle', 'checking', 'downloading', 'paused', 'cancelled', 'verifying', 'ready', 'installing', 'error'].includes(value.phase)
       || !(value.percent === null || (Number.isInteger(value.percent) && value.percent >= 0 && value.percent <= 100))) {
       throw new Error('Verboo Code: desktop_update_state_invalid')
     }
@@ -109,6 +113,8 @@
         return () => window.removeEventListener('verboo-update-state', onState)
       },
       install: confirmed => invoke('update_restart', { confirmed }),
+      setPaused: paused => invoke('update_set_paused', { paused }),
+      cancel: () => invoke('update_cancel'),
       retry: () => invoke('update_retry'),
     }),
   })
@@ -135,6 +141,9 @@
   Object.defineProperty(window, '__VERBOO_DESKTOP__', {
     value: Object.freeze({
       framework: 'tauri', protocolVersion: 1,
+      titlebar: typeof overlayTitlebar !== 'undefined' && overlayTitlebar ? 'overlay' : 'native',
+      reloadAfterRebuild: typeof developmentRuntime !== 'undefined' && developmentRuntime
+        ? () => window.location.reload() : undefined,
       sidebarBrowser(id, action) {
         // Browser bounds are CSS pixels. The native guest expects window logical
         // pixels, so compensate for app zoom separately from the display scale.
@@ -188,6 +197,7 @@
   document.addEventListener('DOMContentLoaded', () => {
     void invoke('desktop_info').catch(() => { console.error('Verboo Code: native_bridge_unavailable') })
     document.documentElement.dataset.verbooDesktop = 'tauri'
+    reflectWindowZoom()
     document.title = 'Verboo Code'
     const root = document.getElementById('root')
     if (root === null) return

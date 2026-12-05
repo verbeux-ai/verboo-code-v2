@@ -59,9 +59,9 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
         data = { available: true, quoteId: `host-only-card-${plan.slug}`, expiresAt: new Date(Date.now() + 300000).toISOString(), initialAmountMinor: plan.priceCents, renewalAmountMinor: plan.priceCents, currency: 'usd', paymentMethods: ['card'], pixAvailable: true, billingInterval: 'month' }
       } else if (req.url === `/api/me/groups/${MAX}/checkout`) {
         let raw = ''; for await (const chunk of req) raw += String(chunk)
-        const checkout = JSON.parse(raw)
+        const checkout: unknown = JSON.parse(raw)
         expect(checkout).toMatchObject({ checkoutQuoteId: 'host-only-card-max', subscribeNow: true, paymentMethod: 'stripe' })
-        expect(checkout.quotedPaymentMethod).toBeUndefined()
+        expect(checkout).not.toHaveProperty('quotedPaymentMethod')
         writes++
         data = { mode: 'stripe', attemptId: ATTEMPT, url: 'https://checkout.stripe.com/original-fixture' }
       } else if (req.url === `/api/me/purchase-attempts/${ATTEMPT}`) {
@@ -114,9 +114,11 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     expect(await meter.getAttribute('aria-valuenow')).toBe('20')
     const fill = meter.locator('[data-verboo-trial-fill]')
     expect(await fill.locator('span').count()).toBe(10)
-    await fill.evaluate(el => el.addEventListener('transitionrun', (event) => {
-      if ((event as TransitionEvent).propertyName === 'clip-path') el.setAttribute('data-animated', '')
-    }, { once: true }))
+    await fill.evaluate((el) => {
+      el.addEventListener('transitionrun', (event) => {
+        if ((event as TransitionEvent).propertyName === 'clip-path') el.setAttribute('data-animated', '')
+      }, { once: true })
+    })
     expect(await page.getByRole('dialog').count()).toBe(0)
     await page.screenshot({ path: join(artifacts, 'composer-notice.png'), animations: 'disabled' })
     tokensRemaining = 120

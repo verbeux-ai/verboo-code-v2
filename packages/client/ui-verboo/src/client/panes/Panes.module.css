@@ -82,6 +82,22 @@
   min-width: 0;
   background: var(--dsw-alias-bg-base);
 }
+.loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  visibility: hidden;
+  animation: reveal-loading 0s 2s forwards;
+}
+@keyframes reveal-loading {
+  to { visibility: visible; }
+}
+.conversation:has(.loading) :global([data-chat-history-loading]) {
+  display: none;
+}
 .workspace .conversation :global([data-conversation-content]) {
   --dsh-chat-content-width: min(calc(100% - 32px), var(--verboo-conversation-max-width));
   --dsh-composer-card-max-width: min(calc(100% - 16px), calc(var(--verboo-conversation-max-width) + 32px));
@@ -92,28 +108,12 @@
 .workspace[data-pane-split] .pane {
   padding: 0.75px;
 }
-/* The bar stays open: the resting card already carries its whole control row
-   (attach, modes, model, send), so no draft, focus, or pane state reflows it
-   between a collapsed pill and an expanded card. */
-.workspace .pane :global([data-composer-card]) {
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
-  --dsh-composer-focus-ring: 0 0 0 0 transparent;
-  /* Pane focus and caret focus only repaint the card's stroke and ring. Both
-     are shadows on the same surface, so they interpolate; the accent arrives
-     instead of snapping. */
-  transition: box-shadow 140ms ease;
-}
-.workspace .pane[data-pane-focused] :global([data-composer-card]) {
-  --dsw-elevation-stroke-color: var(--dsw-alias-state-business-primary);
-  --dsw-elevation-stroke: 0 0 0 1px var(--dsw-elevation-stroke-color);
-}
 /* Send fills in as soon as a draft can be sent; fading that edge keeps the
    composer from flickering between empty and ready. */
 .workspace :global([data-composer-primary]) {
   transition: background-color 100ms ease, opacity 140ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace .pane :global([data-composer-card]),
   .workspace :global([data-composer-primary]) {
     transition: none;
   }

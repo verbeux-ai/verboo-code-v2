@@ -15,8 +15,9 @@ interface Props {
 /** Read diagnostics on demand and attach only the individual record the user chooses. */
 export function BrowserDiagnostics({ tabId, visible, url, t, read, add }: Props) {
   const [open, setOpen] = useState(false)
-  const [state, setState] = useState<{ readonly key: string; readonly url: string; readonly result?: PageDiagnostics }>()
-  const [notice, setNotice] = useState<{ readonly url: string; readonly text: string }>()
+  const address = JSON.stringify([tabId, url])
+  const [state, setState] = useState<{ readonly key: string; readonly address: string; readonly result: PageDiagnostics | undefined }>()
+  const [notice, setNotice] = useState<{ readonly address: string; readonly text: string }>()
   const panel = useId()
   useEffect(() => {
     if (!open || !visible) return
@@ -26,15 +27,15 @@ export function BrowserDiagnostics({ tabId, visible, url, t, read, add }: Props)
       const result = await read(tabId, url).catch(() => undefined)
       if (!alive) return
       const key = result === undefined ? '' : JSON.stringify(result)
-      setState(previous => previous?.key === key && previous.url === url ? previous
-        : { key, url, ...(result === undefined ? {} : { result }) })
+      setState(previous => previous?.key === key && previous.address === address ? previous : { key, address, result })
       timer = setTimeout(() => { void refresh() }, 1400)
     }
     void refresh()
     return () => { alive = false; clearTimeout(timer) }
-  }, [open, visible, read, tabId, url])
+  }, [open, visible, read, tabId, url, address])
 
-  const result = state?.url === url ? state.result : undefined
+  const current = state?.address === address ? state : undefined
+  const result = current?.result
   const safeUrl = new URL(url)
   const route = safeUrl.origin + safeUrl.pathname
   const entries = [
@@ -49,14 +50,14 @@ export function BrowserDiagnostics({ tabId, visible, url, t, read, add }: Props)
   ]
   const share = (entry: typeof entries[number]): void => {
     const accepted = add([t('diagnostics.context', { route }), entry.name, entry.summary, entry.source].filter(Boolean).join('\n'))
-    setNotice({ url, text: t(accepted ? 'diagnostics.added' : 'selection.draft-unavailable') })
+    setNotice({ address, text: t(accepted ? 'diagnostics.added' : 'selection.draft-unavailable') })
   }
   return <div className={css.preview}>
     <button type="button" className={`${css.tool} ${css.previewToggle}`} aria-controls={open ? panel : undefined} aria-expanded={open}
       onClick={() => { setOpen(value => !value); setNotice(undefined) }}>{t('diagnostics.title')}</button>
     {open && <div id={panel} className={css.diagnostics}>
       {entries.length === 0 && <p role="status">{t(result === undefined
-        ? state?.url === url ? 'diagnostics.unavailable' : 'diagnostics.loading'
+        ? current === undefined ? 'diagnostics.loading' : 'diagnostics.unavailable'
         : 'diagnostics.empty')}</p>}
       {entries.length !== 0 && <ul className={css.diagnosticList}>
         {entries.map(entry => <li key={JSON.stringify(entry)}>
@@ -69,7 +70,7 @@ export function BrowserDiagnostics({ tabId, visible, url, t, read, add }: Props)
             onClick={() => { share(entry) }}>{t('diagnostics.add')}</button>
         </li>)}
       </ul>}
-      {notice?.url === url && <p className={css.previewStatus} role="status">{notice.text}</p>}
+      {notice?.address === address && <p className={css.previewStatus} role="status">{notice.text}</p>}
     </div>}
   </div>
 }

@@ -571,7 +571,7 @@ function registerAgentTools(ctx: Context, scoped: Context, bridge: BrowserExtens
 /** Produce a readable fallback label if the model omits the short group title. */
 function defaultGroupTitle(objective: string): string {
   const cleaned = objective.trim()
-    .replace(/https?:\/\/\S+/giu, ' ')
+    .replace(/(?:\b(?:em|in|at)\s+)?https?:\/\/\S+/giu, ' ')
     .replace(/^(?:use|utilize)\s+(?:o\s+|the\s+)?(?:navegador|browser)(?:\s+conectado)?(?:\s+para)?[.!,:;]?\s*/iu, '')
     .replace(/^[.!?,\s]+/u, '')
     .replace(/^(?:em uma nova aba desta tarefa|in a new task tab)[,:]?\s*/iu, '')
@@ -581,10 +581,11 @@ function defaultGroupTitle(objective: string): string {
     .replace(/\s+(?:e me informe|me informe|informe|and tell me|report|confirm).*$/iu, '')
     .replace(/\s+/gu, ' ')
     .trim()
-  const title = (cleaned.split(/[.!?]/u)[0] ?? '').trim()
+  const title = cleaned.split(/[.!?]/u, 1).join('').trim()
   if (title.length <= 48) return title || 'Tarefa no navegador'
-  const shortened = title.slice(0, 48).replace(/\s+\S*$/u, '').trim()
-  return shortened || title.slice(0, 48)
+  const prefix = title.slice(0, 48)
+  const boundary = prefix.lastIndexOf(' ')
+  return boundary > 0 ? prefix.slice(0, boundary) : prefix
 }
 
 /** Use a URL only when the user's objective explicitly asks to open or visit it. */

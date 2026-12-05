@@ -2,7 +2,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 /** Desktop updater state contains only presentation-safe values. */
 export interface DesktopUpdateState {
-  readonly phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'installing' | 'error'
+  readonly phase: 'idle' | 'checking' | 'downloading' | 'paused' | 'cancelled' | 'verifying' | 'ready' | 'installing' | 'error'
   readonly percent: number | null
 }
 
@@ -11,6 +11,8 @@ export interface DesktopUpdateBridge {
   getState(): Promise<DesktopUpdateState>
   subscribe(listener: (state: DesktopUpdateState) => void): () => void
   install(confirmed: boolean): Promise<void>
+  setPaused(paused: boolean): Promise<void>
+  cancel(): Promise<void>
   retry(): Promise<void>
 }
 
@@ -26,6 +28,8 @@ export function createUpdateSource(): {
   state: ReturnType<typeof createSnapshotStore<DesktopUpdateState>>
   start(): () => void
   install(confirmed: boolean): Promise<void>
+  setPaused(paused: boolean): Promise<void>
+  cancel(): Promise<void>
   retry(): Promise<void>
 } {
   const state = createSnapshotStore<DesktopUpdateState>({ phase: 'idle', percent: null })
@@ -60,6 +64,16 @@ export function createUpdateSource(): {
       const bridge = globalThis.__VERBOO_UPDATE__
       if (bridge === undefined) throw new Error('desktop update bridge unavailable')
       await bridge.install(confirmed)
+    },
+    async setPaused(paused: boolean): Promise<void> {
+      const bridge = globalThis.__VERBOO_UPDATE__
+      if (bridge === undefined) throw new Error('desktop update bridge unavailable')
+      await bridge.setPaused(paused)
+    },
+    async cancel(): Promise<void> {
+      const bridge = globalThis.__VERBOO_UPDATE__
+      if (bridge === undefined) throw new Error('desktop update bridge unavailable')
+      await bridge.cancel()
     },
     async retry(): Promise<void> {
       const bridge = globalThis.__VERBOO_UPDATE__

@@ -166,17 +166,15 @@ export default class VerbooMcpServers extends TypertRemoteService {
       yield webServer.register({
         kind: 'exact',
         path: OAUTH_CALLBACK_PATH,
-        handler: (req: IncomingMessage, res: ServerResponse) => {
-          void (async () => {
-            const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-            if (req.method !== 'GET') {
-              res.writeHead(405, { 'cache-control': 'no-store' }).end()
-              return
-            }
-            const answer = await answerCallback(this.ctx, url.searchParams)
-            res.writeHead(answer.status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-            res.end(answer.body)
-          })()
+        handler: async (req: IncomingMessage, res: ServerResponse) => {
+          if (req.method !== 'GET') {
+            res.writeHead(405, { 'cache-control': 'no-store' }).end()
+            return
+          }
+          const url = new URL(String(req.url), 'http://127.0.0.1')
+          const answer = await answerCallback(this.ctx, url.searchParams)
+          res.writeHead(answer.status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(answer.body)
         },
       })
     }

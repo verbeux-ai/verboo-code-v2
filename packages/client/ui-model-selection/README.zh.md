@@ -33,7 +33,7 @@ DeepSeek 账号和 API Key 路由显示为独立提供方分组，各自展示�
 
 与 `ui-conversation` 及命令包一起挂载本插件；composer 随即在待处理指示器旁显示模型位，`/model` 则以弹窗打开同一份目录。模型位菜单打开期间，`↑`／`↓` 在根菜单和推理等级行间移动焦点，或在模型列表中移动高亮并让焦点保留在搜索框。Enter 和 Tab 选定高亮模型或聚焦行；Escape 与 `Shift+Tab` 先退出已下钻的面板，否则关闭并回到触发器。下钻时，桌面设备在显示模型搜索框时聚焦搜索框；其他情况聚焦当前模型或推理强度行，没有选中项时聚焦首个可用行。返回时聚焦打开该面板的格子。手机和平板在用户主动点按搜索框或使用键盘导航前，不会聚焦搜索框。所选模型可用时，composer 显示目录中的模型名称。模型或提供方被删除时（包括账号退登），保留已保存的提供方、模型和推理强度，但不展示其 ID。目录条目恢复后重新显示名称和推理强度。
 
-鼠标选择沿用浏览器原生点击及其取消行为；仅按下按钮不会选定。打开根菜单时聚焦触发按钮，再次点击触发按钮会关闭菜单并把焦点还给它。根菜单行和搜索清除按钮的键盘焦点与悬停使用相同底色，不显示原生焦点轮廓。选定模型或推理等级后，焦点返回触发按钮但不显示焦点环；焦点离开按钮或重新打开菜单后恢复正常焦点提示。等待任一入口发起的选择结果时，焦点停在触发按钮，触发按钮以加载图标代替下拉箭头，该选择包含的值所在行以加载图标代替勾选标记；选择被拒绝后菜单保持打开。显示模型搜索框时，Tab 返回搜索框并高亮当前模型，否则返回当前选中行。
+鼠标选择沿用浏览器原生点击及其取消行为。打开根菜单时聚焦触发按钮，再次点击触发按钮会关闭菜单并把焦点还给它。根菜单行和搜索清除按钮的键盘焦点与悬停使用相同底色。更改模型时聚焦触发按钮，保存期间加载图标代替下拉箭头和目标行的勾选标记。更改推理等级后，滑块在保存期间持续显示最新选择。如果 Host 拒绝选择，菜单保持打开并恢复上次保存的值，同时显示失败提示。显示模型搜索框时，Tab 返回搜索框并高亮当前模型，否则返回当前选中行。
 
 ### 模型与推理强度
 
@@ -61,7 +61,7 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 当会话被其他写句柄占用时，模型选择失败提示用户退出其他正在运行的 DSH 后重试。
 
-会话级列表 slot `conversation.input.model.options` 在模型与推理等级选项下方追加控件。Owner props 提供 `locked`、`reportFailure(message)` 和 `dismiss()`，后者关闭菜单并同步聚焦触发按钮，供贡献方随后打开其他浮层；贡献方读取自身投影并提供专用命令。启用的开关按钮参与菜单键盘导航。
+会话级列表 slot `conversation.input.model.options` 为首个面板提供控件。紧凑布局的贡献项可通过 `data-model-menu-leading` 将控件放在模型左侧。Owner props 提供 `compact`、`locked`、`reportFailure(message)` 和 `dismiss()`。关闭菜单会在打开其他浮层前将焦点还给触发按钮。启用的开关参与键盘导航。
 
 -----
 
@@ -75,7 +75,9 @@ composer 菜单中的模型名称和推理等级均使用 400（regular）字重
 
 composer 的 `ModelSelect` 与 `/model` 选项构建器共用[提供方排序](src/client/provider-order.ts)，两个搜索框均在每个提供方内使用 `rankByName`。命令通过 [popupSelect API](../ui-commands/README.zh.md#use-this-package) 提供可选分组与 `searchMode: 'fuzzy-label'`；两个入口均使用 `MenuGroup`，并在渲染分组变化时重建其吸顶观察器。命令弹窗撑满 composer 浮层，按钮则保留紧凑菜单。
 
-两个入口共用一份由 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级目录：`/model` popupSelect 贡献项（经 `ctx.commandUi` 注册）与 composer 的具名 `conversation.input.model` 位都经 `session.models` 加载会话的可用目录、经 `session.selectModel` 通过同一个 `ModelDirectory` 实例提交，因此任一入口所做的切换正是另一个入口接下来显示的。目录加载与选择共享一个代次计数器，旧响应不会覆盖新结果。目录把最近一次提交的选择发布为 `pending`，直到它完成或被连接重置作废；连接重置丢弃所有常驻投影，并在显示前重新拉取 Host 恢复的选择。目录按会话惰性解析，随会话作用域一并 dispose（资源释放）；已寻址 subagent 会话不公开任一入口。每份常驻目录都会直接在转发的 `llm/adapters-updated`、`llm/models-updated`、`settings/document-updated` 与凭据更新事件上重拉。
+`ModelDirectoryResolver`（`ctx.modelDirectories`）在各会话间共享一份 `session.modelCatalog` 响应。十分钟后首次读取时刷新目录。提供方、模型凭据和非界面设置变更也会触发刷新。模型授权记录变更或 Host 重置会丢弃旧目录。`/model` 与 composer 共用各会话的 `ModelDirectory`，并通过 `session.selectModel` 提交选择。每个目录一次发送一次写入，随后只提交队列中最新的选择。会话投影更新前，目录显示 Host 已确认的选择。连接重置会清除待处理的写入。目录随会话作用域释放。已寻址的 subagent 会话不提供这些入口。
+
+产品可通过 `modelDirectories.enableCompactMenu` 启用紧凑选择器。首个面板在同一行显示模型和当前推理等级，滑块位于下方。模型列表以相同宽度打开，在已有选中模型时提供返回按钮。选定模型后回到控制面板，同时保持对话框打开。在控制面板按 Escape 或点击对话框外可关闭。Composer 触发按钮显示模型名称。紧凑选择器和 `/model` 以公开名称列出 Verboo 账号模型。多条路由共用一个名称时，优先使用当前会话的路由，其次使用当前套餐的路由，最后使用首条可用路由。
 
 </details>
 

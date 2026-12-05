@@ -82,7 +82,6 @@ export class AppWebEntry {
       const prefetching = this.prefetchImmediateTier()
       const ctx = new Context()
       this.ctx = ctx
-      this.page.setTotal(this.manifest.plugins.length)
       // Prefetch registers factories without running them. Plugin activation
       // still waits for the restored desktop layout before it reads storage.
       const layoutReady = (globalThis as { __VERBOO_LAYOUT_STORAGE__?: { ready: Promise<void> } }).__VERBOO_LAYOUT_STORAGE__?.ready

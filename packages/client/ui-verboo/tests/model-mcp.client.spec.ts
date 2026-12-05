@@ -89,8 +89,8 @@ function fixture(overrides: Partial<ProductApi> = {}) {
     deleteMcpServer: vi.fn(async () => ({ ok: true as const, data: null })),
     setMcpEnabled: vi.fn(async () => ({ ok: true as const, data: server({ enabled: false }) })),
     signInMcpServer: vi.fn(async () => ({ ok: true as const, data: '' })),
-    setMcpToken: vi.fn(async () => ({ ok: true as const, data: {} as CustomMcpServerView })),
-    signOutMcpServer: vi.fn(async () => ({ ok: true as const, data: {} as CustomMcpServerView })),
+    setMcpToken: vi.fn(async () => ({ ok: true as const, data: server({ auth: 'oauth', oauthSignedIn: true }) })),
+    signOutMcpServer: vi.fn(async () => ({ ok: true as const, data: server({ auth: 'oauth' }) })),
     probeMcpServer: vi.fn(async () => ({ ok: true as const, data: probe() })),
     ...overrides,
   }
@@ -148,6 +148,106 @@ describe('MCP server reads', () => {
     await stale
     // The reconciliation read after the write wins, not the read that predates it.
     expect(model.state.getSnapshot().mcpServers?.[0]?.enabled).toBe(false)
+  })
+})
+
+describe('MCP grants', () => {
+  it('opens a Host-issued authorization URL and reloads grants accepted without a browser handoff', async () => {
+    const authorizeUrl = 'https://fixture.example.test/authorize'
+    const signIn = vi.fn<ProductApi['signInMcpServer']>()
+      .mockResolvedValueOnce({ ok: true, data: authorizeUrl })
+      .mockResolvedValueOnce({ ok: true, data: '' })
+    const { api, model } = fixture({ signInMcpServer: signIn })
+    await expect(model.signInMcpServer('docs')).resolves.toBe(true)
+    await expect(model.signInMcpServer('docs')).resolves.toBe(true)
+    expect(api.open).toHaveBeenCalledExactlyOnceWith(authorizeUrl)
+    expect(api.mcpServers).toHaveBeenCalledTimes(2)
+  })
+
+  it('stores a supplied token and discards a grant for the selected server', async () => {
+    const { api, model } = fixture()
+    await expect(model.setMcpToken('docs', 'fixture-token')).resolves.toBe(true)
+    await expect(model.signOutMcpServer('docs')).resolves.toBe(true)
+    expect(api.setMcpToken).toHaveBeenCalledExactlyOnceWith('docs', 'fixture-token')
+    expect(api.signOutMcpServer).toHaveBeenCalledExactlyOnceWith('docs')
+    expect(api.mcpServers).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a refused grant and a navigation failure without leaving the editor busy', async () => {
+    const signIn = vi.fn<ProductApi['signInMcpServer']>()
+      .mockResolvedValueOnce({ ok: false, code: 'contract_error', message: 'Authorization unavailable' })
+      .mockResolvedValueOnce({ ok: true, data: 'https://fixture.example.test/authorize' })
+    const { model } = fixture({
+      signInMcpServer: signIn,
+      open: vi.fn(async () => { throw new Error('Fixture handoff failed') }),
+    })
+    await expect(model.signInMcpServer('docs')).resolves.toBe(false)
+    expect(model.state.getSnapshot()).toMatchObject({ busy: null, actionFailed: 'mcp-signin', mcpError: 'Authorization unavailable' })
+    await expect(model.signInMcpServer('docs')).resolves.toBe(false)
+    expect(model.state.getSnapshot()).toMatchObject({ busy: null, actionFailed: 'mcp-signin', mcpError: null })
+  })
+
+  it('keeps the next account operation busy when an older authorization finishes reloading', async () => {
+    const reloading = Promise.withResolvers<McpResult<CustomMcpServerView[]>>()
+    const saving = Promise.withResolvers<McpResult<CustomMcpServerView>>()
+    const list = vi.fn<ProductApi['mcpServers']>()
+      .mockReturnValueOnce(reloading.promise)
+      .mockResolvedValue({ ok: true, data: [server()] })
+    const { api, model } = fixture({
+      signInMcpServer: vi.fn(async () => ({ ok: true as const, data: 'https://fixture.example.test/authorize' })),
+      setMcpToken: vi.fn(() => saving.promise),
+      mcpServers: list,
+    })
+    const oldSignIn = model.signInMcpServer('old')
+    await vi.waitFor(() => { expect(list).toHaveBeenCalledOnce() })
+    model.adopt(view('next'))
+    const newSave = model.setMcpToken('next', 'fixture-token')
+    await expect(model.signOutMcpServer('next')).resolves.toBe(false)
+    expect(api.signOutMcpServer).not.toHaveBeenCalled()
+
+    reloading.resolve({ ok: true, data: [server({ name: 'old' })] })
+    await expect(oldSignIn).resolves.toBe(false)
+    expect(api.open).not.toHaveBeenCalled()
+    expect(model.state.getSnapshot().busy).toBe('mcp:next')
+    saving.resolve({ ok: true, data: server({ name: 'next' }) })
+    await expect(newSave).resolves.toBe(true)
+    expect(model.state.getSnapshot().busy).toBeNull()
+  })
+
+  it.each(['resolve', 'reject'] as const)('ignores an old account grant call that ends by %s', async (outcome) => {
+    const grant = Promise.withResolvers<McpResult<string>>()
+    const { api, model } = fixture({ signInMcpServer: vi.fn(() => grant.promise) })
+    const request = model.signInMcpServer('docs')
+    model.adopt(view('next'))
+    if (outcome === 'resolve') grant.resolve({ ok: true, data: 'https://fixture.example.test/authorize' })
+    else grant.reject(new Error('Previous account request failed'))
+    await expect(request).resolves.toBe(false)
+    expect(api.open).not.toHaveBeenCalled()
+    expect(api.mcpServers).not.toHaveBeenCalled()
+    expect(model.state.getSnapshot().actionFailed).toBeNull()
+  })
+
+  it('classifies a transport failure for the current editor', async () => {
+    const { model } = fixture({
+      setMcpToken: vi.fn(async () => { throw new Error('Fixture transport error') }),
+    })
+    await expect(model.setMcpToken('docs', 'fixture-token')).resolves.toBe(false)
+    expect(model.state.getSnapshot()).toMatchObject({ actionFailed: 'mcp-signin', busy: null, mcpError: null })
+  })
+
+  it('leaves the next account clear after an older browser handoff is refused', async () => {
+    const handoff = Promise.withResolvers<undefined>()
+    const open = vi.fn(() => handoff.promise)
+    const { model } = fixture({
+      signInMcpServer: vi.fn(async () => ({ ok: true as const, data: 'https://fixture.example.test/authorize' })),
+      open,
+    })
+    const request = model.signInMcpServer('docs')
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledOnce() })
+    model.adopt(view('next'))
+    handoff.reject(new Error('Previous account handoff refused'))
+    await expect(request).resolves.toBe(false)
+    expect(model.state.getSnapshot().actionFailed).toBeNull()
   })
 })
 

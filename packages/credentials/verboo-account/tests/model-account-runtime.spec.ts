@@ -1,0 +1,303 @@
+import { Context } from '@deepseek-ai/cordis'
+import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { AccountRequestError, VerbooHttp } from '../src/http.ts'
+import * as Models from '../src/models.ts'
+
+const captures = vi.hoisted(() => ({ options: [] as PiAiAdapterOptions[] }))
+vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
+  const original = await importOriginal()
+  class CapturingAdapter extends original.PiAiAdapter {
+    constructor(options: PiAiAdapterOptions) {
+      super(options)
+      captures.options.push(options)
+    }
+  }
+  return { ...original, PiAiAdapter: CapturingAdapter }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  captures.options.length = 0
+})
+
+const provider = 'deepseek-account'
+const model = 'max/fixture'
+const origin = 'https://gateway.example.invalid'
+const modelRequest: GenerateOptions = { provider, model, messages: [] }
+const initial = { origin, token: 'fixture-active', userId: null, sessionId: 'initial' as AccountSessionId }
+const replacement = { ...initial, token: 'fixture-replacement', sessionId: 'replacement' as AccountSessionId }
+const catalog = { data: [{ id: model, context_window: 4096 }] }
+const primaryCredential = credentialKey('verboo-account', 'default')
+const usage: StreamChunk = { type: 'usage', usage: { inputTokens: 3, outputTokens: 1 } }
+const text: StreamChunk = { type: 'text-delta', index: 0, text: 'first token' }
+const authError: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: 'fixture rejected' } } }
+const stop: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }
+
+class ModelAccountFixture extends DeepSeekAccount {
+  override getState = vi.fn<DeepSeekAccount['getState']>()
+  override getProfile = vi.fn<DeepSeekAccount['getProfile']>()
+  override getBalance = vi.fn<DeepSeekAccount['getBalance']>()
+  override getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
+  override ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
+  override startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
+  override cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
+  override signOut = vi.fn<DeepSeekAccount['signOut']>()
+  override watch = vi.fn<DeepSeekAccount['watch']>()
+  override rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
+  override getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
+  override getPlatformSession = vi.fn(async () => this.session())
+  override resolveToken = vi.fn(async () => this.session()?.token)
+  override refreshRejectedToken = vi.fn<DeepSeekAccount['refreshRejectedToken']>()
+
+  constructor(ctx: Context, private readonly session: () => PlatformSession | null) {
+    super(ctx)
+  }
+}
+
+async function fixture() {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  let session: PlatformSession | null = initial
+  const account = new ModelAccountFixture(ctx, () => session)
+  await ctx.plugin(LlmRuntime)
+  const registration = vi.spyOn(ctx.llm, 'registerAdapter')
+  const http = vi.spyOn(VerbooHttp.prototype, 'request').mockResolvedValue(catalog)
+  await ctx.plugin(Models, { apiOrigin: origin, routerBaseURL: origin + '/v1', catalogMaxAgeMs: 20_000 })
+  const adapter = registration.mock.lastCall?.[1]
+  const options = captures.options.at(-1)
+  if (adapter === undefined || options === undefined) throw new Error('Expected a registered model adapter')
+  return { account, adapter, ctx, http, options, setSession: (value: PlatformSession | null) => { session = value } }
+}
+
+async function collect(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
+  const result: StreamChunk[] = []
+  for await (const chunk of chunks) result.push(chunk)
+  return result
+}
+
+it('resolves an exact account model through the registered route and requires a current login', async () => {
+  const f = await fixture()
+  const info = await f.ctx.llm.resolveModelInfo(provider, model)
+  expect(info).toMatchObject({ id: model, context: { contextWindow: 4096 } })
+  f.setSession(null)
+  f.ctx.emit('deepseek-account/signed-out')
+  await expect(f.ctx.llm.resolveModelInfo(provider, model)).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+  await expect(f.ctx.llm.prepareCall({ provider, model })).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+  await expect(collect(f.adapter.stream(modelRequest))).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+})
+
+it('keeps the generic transport bound to the account grant without ambient credentials', async () => {
+  const f = await fixture()
+  const { auth, profiles, resolveApiKey, onMalformedResponse, prepareHeaders } = f.options
+  const profile = profiles().get(provider)
+  if (profile === undefined || onMalformedResponse === undefined || prepareHeaders === undefined)
+    throw new Error('Expected the account transport hooks')
+  const update = vi.fn(async () => undefined)
+  await expect(auth.credentials.list()).resolves.toEqual([])
+  await expect(auth.credentials.read(provider)).resolves.toBeUndefined()
+  await expect(auth.credentials.modify(provider, update)).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+  expect(update).not.toHaveBeenCalled()
+  await expect(auth.credentials.delete(provider)).resolves.toBeUndefined()
+  await expect(auth.authContext.env('VERBOO_ACCESS_TOKEN')).resolves.toBeUndefined()
+  await expect(auth.authContext.fileExists('fixture')).resolves.toBe(false)
+  await expect(resolveApiKey(provider, profile)).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+  expect(f.options.resolveAttachments?.()).toBeUndefined()
+  onMalformedResponse({ provider, model, category: 'incomplete_call' })
+  const headers = prepareHeaders({
+    provider, model, baseURL: origin + '/v1', sessionId: 'opaque-session' as NonNullable<GenerateOptions['sessionId']>,
+  }, new Headers())
+  expect(headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/u)
+})
+
+it.each(['missing-token', 'other-login'] as const)('blocks a prepared call when its credential is stale: %s', async (changed) => {
+  const f = await fixture()
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  if (changed === 'missing-token') f.account.resolveToken.mockResolvedValueOnce(undefined)
+  else f.setSession(replacement)
+  await expect(collect(prepared.stream({ ...prepared.config, messages: [] }))).resolves.toMatchObject([
+    { type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } } },
+  ])
+})
+
+it('does not start model discovery when token resolution crossed into a different login', async () => {
+  const f = await fixture()
+  f.account.resolveToken.mockImplementationOnce(async () => {
+    f.setSession(replacement)
+    return initial.token
+  })
+  await expect(f.ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'ABORTED' })
+  expect(f.http).not.toHaveBeenCalled()
+})
+
+it('does not let late discovery clear an in-flight refresh for the replacement login', async () => {
+  const f = await fixture()
+  const oldStarted = Promise.withResolvers<undefined>()
+  const oldResponse = Promise.withResolvers<unknown>()
+  const newStarted = Promise.withResolvers<undefined>()
+  const newResponse = Promise.withResolvers<unknown>()
+  f.http.mockImplementationOnce(async () => { oldStarted.resolve(undefined); return oldResponse.promise })
+    .mockImplementationOnce(async () => { newStarted.resolve(undefined); return newResponse.promise })
+  const old = expect(f.ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'ABORTED' })
+  await oldStarted.promise
+  f.setSession(replacement)
+  f.ctx.emit('credentials/record-updated', primaryCredential)
+  const fresh = f.ctx.llm.listModels(provider)
+  await newStarted.promise
+  oldResponse.resolve(catalog)
+  await old
+  const observer = f.ctx.llm.listModels(provider)
+  newResponse.resolve({ data: [{ id: 'max/new-login' }] })
+  expect(await fresh).toMatchObject([{ id: 'max/new-login' }])
+  expect(await observer).toMatchObject([{ id: 'max/new-login' }])
+  expect(f.http).toHaveBeenCalledTimes(2)
+})
+
+it.each(['session', 'token'] as const)('drops discovery when the %s changed before its receipt', async (changed) => {
+  const f = await fixture()
+  f.http.mockImplementationOnce(async () => {
+    f.setSession(changed === 'session' ? replacement : { ...initial, token: 'fixture-rotated' })
+    return catalog
+  })
+  await expect(f.ctx.llm.listModels(provider)).resolves.toEqual([])
+})
+
+it('requires a new account catalog if an earlier rejected grant recovers after an account swap', async () => {
+  const f = await fixture()
+  const started = Promise.withResolvers<undefined>()
+  const rotated = Promise.withResolvers<string>()
+  const rejected = new AccountRequestError('authentication_invalid', 401)
+  f.http.mockRejectedValueOnce(rejected)
+  f.account.refreshRejectedToken.mockImplementationOnce(async () => {
+    started.resolve(undefined)
+    return rotated.promise
+  })
+  const old = expect(f.ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'ABORTED' })
+  await started.promise
+  f.ctx.emit('credentials/record-updated', primaryCredential)
+  f.setSession(replacement)
+  await expect(f.ctx.llm.listModels(provider)).resolves.toMatchObject([{ id: model }])
+  rotated.resolve(initial.token)
+  await old
+  expect(f.http).toHaveBeenCalledTimes(2)
+})
+
+it.each([undefined, 'uncommitted-token'])('fails closed when a rejected catalog grant cannot be renewed: %s', async (grant) => {
+  const f = await fixture()
+  f.http.mockRejectedValueOnce(new AccountRequestError('authentication_invalid', 401))
+  f.account.refreshRejectedToken.mockResolvedValueOnce(grant)
+  await expect(f.ctx.llm.listModels(provider)).rejects.toMatchObject({ code: 'MODEL_LISTING_FAILED' })
+  expect(f.http).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  new AccountRequestError('network_error'),
+  new AccountRequestError('request_timeout'),
+  new AccountRequestError('contract_error', 408),
+  new AccountRequestError('contract_error', 429),
+  new AccountRequestError('contract_error', 503),
+])('keeps the current catalog during transient recovery: %s', async (error) => {
+  const f = await fixture()
+  const timestamp = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(timestamp)
+  await expect(f.ctx.llm.listModels(provider)).resolves.toHaveLength(1)
+  clock.mockReturnValue(timestamp + 20_001)
+  f.http.mockRejectedValueOnce(error)
+  await expect(f.ctx.llm.listModels(provider)).resolves.toHaveLength(1)
+  expect(f.http).toHaveBeenCalledTimes(2)
+})
+
+it.each([new Error('bad adapter data'), new LlmError('fixture cancelled', 'ABORTED'), new AccountRequestError('request_cancelled')])(
+  'classifies a catalog interruption without accepting provider details: %s', async (error) => {
+    const f = await fixture()
+    f.http.mockRejectedValueOnce(error)
+    const listed = expect(f.ctx.llm.listModels(provider)).rejects
+    if (error instanceof AccountRequestError || error instanceof LlmError) await listed.toBe(error)
+    else await listed.toMatchObject({ code: 'MODEL_LISTING_FAILED' })
+  },
+)
+
+function streamFixture(...chunks: StreamChunk[]) {
+  return async function* () {
+    for (const chunk of chunks) yield chunk
+  }
+}
+
+it('forwards usage before visible output and never retries after output has started', async () => {
+  const f = await fixture()
+  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(streamFixture(usage, text, authError))
+  await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([usage, text, authError])
+  expect(f.account.refreshRejectedToken).not.toHaveBeenCalled()
+})
+
+it('keeps usage at the end of a stream that ends without a terminal frame', async () => {
+  const f = await fixture()
+  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(streamFixture(usage))
+  await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([usage])
+})
+
+it.each(['cancelled', 'aborted', 'replaced', 'signed-out'] as const)(
+  'handles an inference credential refresh that was %s', async (outcome) => {
+    const f = await fixture()
+    const request = new AbortController()
+    const transport = vi.spyOn(PiAiAdapter.prototype, 'stream')
+      .mockImplementation(streamFixture(usage, authError))
+    f.account.refreshRejectedToken.mockImplementationOnce(async () => {
+      if (outcome === 'cancelled') throw new AccountRequestError('request_cancelled')
+      if (outcome === 'aborted') request.abort()
+      if (outcome === 'signed-out') { f.setSession(null); return undefined }
+      if (outcome === 'replaced') f.setSession(replacement)
+      return initial.token
+    })
+    const streamed = collect(f.adapter.stream({ ...modelRequest, signal: request.signal }))
+    if (outcome === 'replaced') await expect(streamed).resolves.toEqual([usage, authError])
+    else await expect(streamed).rejects.toMatchObject({ code: outcome === 'signed-out' ? 'ACCOUNT_SIGN_IN_REQUIRED' : 'ABORTED' })
+    expect(transport).toHaveBeenCalledTimes(1)
+  },
+)
+
+it.each(['missing-session', 'replaced-session'] as const)('will not refresh inference under a %s', async (changed) => {
+  const f = await fixture()
+  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
+    f.setSession(changed === 'missing-session' ? null : replacement)
+    yield authError
+  })
+  if (changed === 'missing-session') {
+    // The transport capture observes a signed-out account after the catalog has been read.
+    f.account.getPlatformSession.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial).mockResolvedValueOnce(null)
+  }
+  await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([authError])
+  expect(f.account.refreshRejectedToken).not.toHaveBeenCalled()
+})
+
+it('preserves buffered usage and classifies malformed output without a provider id', async () => {
+  const f = await fixture()
+  const failure = new LlmError('fixture private detail', 'MALFORMED_RESPONSE')
+  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
+    yield usage
+    throw failure
+  })
+  const rows = f.adapter.stream(modelRequest)[Symbol.asyncIterator]()
+  await expect(rows.next()).resolves.toMatchObject({ value: usage })
+  await expect(rows.next()).rejects.toMatchObject({
+    code: 'MALFORMED_RESPONSE', message: 'O modelo retornou uma chamada de ferramenta inválida. Tente novamente.',
+  })
+})
+
+it('replays the same inference transport exactly once after a same-account renewal', async () => {
+  const f = await fixture()
+  const request = vi.spyOn(PiAiAdapter.prototype, 'stream')
+    .mockImplementationOnce(streamFixture(usage, authError)).mockImplementationOnce(streamFixture(text, stop))
+  f.account.refreshRejectedToken.mockImplementationOnce(async () => {
+    const token = 'fixture-renewed'
+    f.setSession({ ...initial, token })
+    return token
+  })
+  await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([text, stop])
+  expect(request.mock.calls).toEqual([[modelRequest], [modelRequest]])
+})

@@ -331,6 +331,7 @@ describe('Host Schedule timer', () => {
     test.runtime.requestDrive()
     await vi.advanceTimersByTimeAsync(0)
     const stopped = test.runtime.dispose()
+    expect(test.runtime.exitActivity).toBe('unknown')
     resolved.resolve({ agent: test.agent })
     await stopped
     expect(test.followup).not.toHaveBeenCalled()

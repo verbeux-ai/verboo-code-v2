@@ -33,6 +33,8 @@ Chat hides historical `/team on` and `/team off` receipts with pending or succes
 
 The [Web bundle](../../bundle/web-app/README.md) loads this package by default. The Web Client loader mounts the `/client` export; the root Host export is inert, and the package has no user configuration fields.
 
+The compact selector in Verboo shows the teamwork switch as a people icon to the left of the model. Hover over the icon or focus it to read the teamwork description.
+
 ### Inspect the task board
 
 Ready pending tasks use idle, blocked pending tasks use warning, in-progress tasks use ongoing, and completed tasks use done.

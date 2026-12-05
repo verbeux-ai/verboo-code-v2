@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { PlanId, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
-import { StaminaDebugReading } from '../src/client/StaminaDebug.tsx'
+import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { StaminaDebug, StaminaDebugReading, StaminaDebugToggle } from '../src/client/StaminaDebug.tsx'
+import { initialProductSnapshot } from '../src/client/model.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -28,7 +30,76 @@ function fixture(): ComponentProps<typeof StaminaDebugReading> {
     },
   }
 }
+
+const confirmSetting = (enabled: boolean): ConfigFormSnapshot<{ staminaDebug: boolean }> => ({
+  status: 'ready', value: { staminaDebug: enabled }, base: {}, user: {}, revision: 1, writable: true,
+})
+
 describe('opt-in stamina diagnostics', () => {
+  it('shows readings only when diagnostics are enabled for the composer', () => {
+    const labels = fixture()
+    let setting = confirmSetting(false)
+    const useStaminaDebug: ComponentProps<typeof StaminaDebug>['useStaminaDebug'] = select => select(setting)
+    const inputs: Partial<ComponentProps<typeof StaminaDebug>> = {
+      t: labels.t,
+      refreshStamina: labels.refresh,
+      useProduct: select => select(initialProductSnapshot()),
+      usePreferences: select => select({
+        locale: 'en', theme: 'system', languages: [], conversationWidth: 'standard', canSetConversationWidth: true,
+        fontSizes: { text: 14, code: 11, terminal: 13 },
+      }),
+      useStaminaModel: select => select({ current: null }),
+      useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
+      useStaminaDebug,
+    }
+    const binding = inputs as ComponentProps<typeof StaminaDebug>
+    const view = render(<StaminaDebug {...binding} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    setting = confirmSetting(true)
+    view.rerender(<StaminaDebug {...binding} />)
+    expect(screen.getByRole('status').textContent).toContain(en.staminaDebugEmpty)
+    fireEvent.click(screen.getByRole('button', { name: en.refresh }))
+    expect(labels.refresh).toHaveBeenCalledOnce()
+  })
+
+  it('only accepts a writable Host setting and recovers after a refused save', async () => {
+    const labels = fixture()
+    const firstSave = Promise.withResolvers<boolean>()
+    const setStaminaDebug = vi.fn<(enabled: boolean) => Promise<boolean>>()
+      .mockReturnValueOnce(firstSave.promise)
+      .mockResolvedValueOnce(true)
+    let setting: ConfigFormSnapshot<{ staminaDebug: boolean }> = {
+      ...confirmSetting(false), status: 'loading', value: undefined,
+    }
+    const props: ComponentProps<typeof StaminaDebugToggle> = {
+      t: labels.t,
+      refreshStamina: labels.refresh,
+      setStaminaDebug,
+      useStaminaDebug: select => select(setting),
+    }
+    const view = render(<StaminaDebugToggle {...props} />)
+    const checkbox = screen.getByRole<HTMLInputElement>('checkbox')
+    expect(checkbox.disabled).toBe(true)
+    setting = { ...confirmSetting(false), writable: false }
+    view.rerender(<StaminaDebugToggle {...props} />)
+    expect(checkbox.disabled).toBe(true)
+    setting = confirmSetting(false)
+    view.rerender(<StaminaDebugToggle {...props} />)
+    fireEvent.click(checkbox)
+    expect(checkbox.disabled).toBe(true)
+    expect(setStaminaDebug).toHaveBeenCalledWith(true)
+    await act(async () => { firstSave.resolve(false); await firstSave.promise })
+    expect(checkbox.disabled).toBe(false)
+    expect(checkbox.checked).toBe(false)
+    expect(screen.getByRole('alert').textContent).toBe(en.staminaDebugSaveFailed)
+
+    await act(async () => { fireEvent.click(checkbox); await Promise.resolve() })
+    setting = confirmSetting(true)
+    view.rerender(<StaminaDebugToggle {...props} />)
+    expect(checkbox.checked).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows exact server percentages and server timestamps, without generation rates', () => {
     const props = fixture()
     const view = render(<StaminaDebugReading {...props} />)

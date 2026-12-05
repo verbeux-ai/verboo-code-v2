@@ -178,7 +178,10 @@ export interface ProductApi {
    */
   signOutMcpServer(this: void, name: string): Promise<McpResult<CustomMcpServerView>>
 }
-const initial = (): ProductSnapshot => ({
+/** Create the state of a client before it observes an account.
+ * @returns A fresh disconnected product snapshot.
+ */
+export const initialProductSnapshot = (): ProductSnapshot => ({
   view: null,
   profile: null,
   profilePreviouslyVerified: false,
@@ -215,7 +218,7 @@ export class ProductModel {
   /**
    * Observable current-account state; invalidated on identity replacement.
    */
-  readonly state = createSnapshotStore<ProductSnapshot>(initial())
+  readonly state = createSnapshotStore<ProductSnapshot>(initialProductSnapshot())
   private generation = 0
   private profileRequest: Promise<void> | undefined
   private planRequest: Promise<void> | undefined
@@ -275,7 +278,7 @@ export class ProductModel {
     this.planRequest = undefined
     this.connectionRequest = undefined
     this.mcpRequest = undefined
-    this.state.set(initial())
+    this.state.set(initialProductSnapshot())
   }
   /**
    * Apply a newer account observation without regressing an OAuth attempt.
@@ -358,7 +361,7 @@ export class ProductModel {
     const attempt = view.attempt
     if (
       attempt?.phase !== 'waiting-browser' ||
-      attempt?.authorizeUrl === undefined ||
+      attempt.authorizeUrl === undefined ||
       this.openingLogin === attempt.id ||
       (!again && this.opened === attempt.id)
     )
@@ -694,10 +697,17 @@ export class ProductModel {
    * @returns whether the Host accepted the request; a refreshable grant opens nothing.
    */
   async signInMcpServer(name: string): Promise<boolean> {
+    const generation = this.generation
     const opened = await this.runMcpGrant(name, () => this.api.signInMcpServer(name))
-    // A refreshed grant needs no human step, so an empty page opens nothing.
-    if (opened !== null && opened !== '') await this.api.open(opened)
-    return opened !== null
+    if (opened === null || generation !== this.generation) return false
+    if (opened === '') return true
+    try {
+      await this.api.open(opened)
+      return true
+    } catch {
+      if (generation === this.generation) this.patch({ actionFailed: 'mcp-signin' })
+      return false
+    }
   }
 
   /**
@@ -742,9 +752,12 @@ export class ProductModel {
       }
       this.patch({ mcpError: null })
       await this.reloadMcpServers()
-      return result.data
+      return generation === this.generation ? result.data : null
+    } catch {
+      if (generation === this.generation) this.patch({ actionFailed: 'mcp-signin' })
+      return null
     } finally {
-      this.patch({ busy: null })
+      if (generation === this.generation) this.patch({ busy: null })
     }
   }
 

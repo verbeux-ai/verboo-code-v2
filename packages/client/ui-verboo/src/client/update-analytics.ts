@@ -4,7 +4,7 @@ import type { FeatureConsent } from './feature-consent.ts'
 import type { DesktopUpdateState } from './update-source.ts'
 
 type UpdateFeature = Extract<ProductFeature, 'desktop_update_download' | 'desktop_update_install' | 'desktop_update_error'>
-type UpdateOutcome = 'started' | 'completed' | 'failed'
+type UpdateOutcome = 'started' | 'completed' | 'failed' | 'cancelled'
 
 /**
  * Report observed transitions once per phase change, capturing authorization at the start.
@@ -22,13 +22,16 @@ export function createUpdateAnalytics(
     if (phase === previous) return
     previous = phase
     if (phase === 'downloading' || phase === 'installing') {
+      const feature = phase === 'downloading' ? 'desktop_update_download' : 'desktop_update_install'
+      if (active?.feature === feature) return
       const consent = capture()
-      active = {
-        feature: phase === 'downloading' ? 'desktop_update_download' : 'desktop_update_install', consent,
-      }
+      active = { feature, consent }
       if (consent) report(active.feature, 'started', consent)
     } else if (phase === 'ready') {
       if (active?.feature === 'desktop_update_download' && active.consent) report(active.feature, 'completed', active.consent)
+      active = undefined
+    } else if (phase === 'cancelled') {
+      if (active?.feature === 'desktop_update_download' && active.consent) report(active.feature, 'cancelled', active.consent)
       active = undefined
     } else if (phase === 'error') {
       if (active?.consent) report(active.feature, 'failed', active.consent)
@@ -37,7 +40,7 @@ export function createUpdateAnalytics(
         if (consent) report('desktop_update_error', 'failed', consent)
       }
       active = undefined
-    } else {
+    } else if (phase !== 'paused' && phase !== 'verifying') {
       active = undefined
     }
   }

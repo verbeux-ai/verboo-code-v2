@@ -472,13 +472,13 @@ describe('web e2e: settings modal and General preferences', () => {
         if (boot === undefined || boot === null) throw new Error('loading hint is detached from the boot page')
         return {
           attr: document.body.hasAttribute('data-ds-dark-theme'),
-          background: getComputedStyle(boot).backgroundColor,
+          splashBackground: getComputedStyle(boot).backgroundColor,
           colorScheme: getComputedStyle(document.documentElement).colorScheme,
         }
       })
       expect(state).toEqual({
         attr: true,
-        background: 'rgb(21, 21, 23)',
+        splashBackground: 'rgb(21, 21, 23)',
         colorScheme: 'dark',
       })
     } finally {
@@ -538,8 +538,8 @@ describe('web e2e: settings modal and General preferences', () => {
     // Pin the OS scheme to light so the default `system` preference resolves
     // light and the dark flip below is unambiguously the gesture's doing.
     await page.emulateMedia({ colorScheme: 'light' })
+    await expect.poll(async () => (await readState()).attr, { timeout: 5_000 }).toBe(false)
     const light = await readState()
-    expect(light.attr).toBe(false)
     expect(light.faviconPaths).toEqual(['/favicon.svg'])
     expectThemeColorSynchronized(light)
 

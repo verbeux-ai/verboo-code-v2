@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { connectFreshWorkspace } from './support.ts'
+import { connectFreshWorkspace, openShortcutRecorder } from './support.ts'
 
 const expected = fileURLToPath(new URL('./expected/shortcuts-panels', import.meta.url))
 const mode = webSnapshotMode()
@@ -16,22 +16,29 @@ async function bind(page: Page, primary: string, label: string, previous?: strin
   await page.keyboard.press(`${primary}+/`)
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
   await dialog.waitFor()
+  const editButtonName = (command: string) => `Edit shortcut for ${command}`
+  const rowFor = (command: string) => dialog.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: editButtonName(command), exact: true }),
+  })
+  const expectedKeys = primary === 'Meta' ? ['⇧', '⌘', ','] : ['Ctrl', '+', 'Shift', '+', ',']
+  const bindingOf = (command: string) => rowFor(command).locator('kbd').allTextContents()
   if (label === 'Split' || label === 'Toggle panel fullscreen') {
-    const row = dialog.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit shortcut for ${label}`, exact: true }) })
+    const row = rowFor(label)
     expect(await row.getByText(label, { exact: true }).count()).toBe(1)
     expect(await row.getByText('Focus a right sidebar pane first', { exact: true }).count()).toBe(0)
     expect(await row.getByText('Unavailable', { exact: true }).count()).toBe(0)
   }
   if (previous !== undefined) {
-    await dialog.getByRole('button', { name: `Edit shortcut for ${previous}`, exact: true }).click()
-    await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
-    await dialog.getByRole('group').waitFor({ state: 'hidden' })
+    await expect.poll(() => bindingOf(previous)).toEqual(expectedKeys)
+    const previousRecorder = await openShortcutRecorder(dialog, previous)
+    await previousRecorder.getByRole('button', { name: 'Remove', exact: true }).press('Enter')
+    await previousRecorder.waitFor({ state: 'hidden' })
+    await expect.poll(() => bindingOf(previous)).toEqual([])
   }
-  await dialog.getByRole('button', { name: `Edit shortcut for ${label}`, exact: true }).click()
-  const recorder = dialog.getByRole('group', { name: label, exact: true })
-  await recorder.waitFor()
+  const recorder = await openShortcutRecorder(dialog, label)
   await page.keyboard.press(`${primary}+Shift+,`)
   await recorder.waitFor({ state: 'hidden' })
+  await expect.poll(() => bindingOf(label)).toEqual(expectedKeys)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 }
@@ -142,7 +149,7 @@ describe.skipIf(process.platform === 'win32')('Web sidebar shortcuts', () => {
       expect(await panel.locator('[data-sidebar-terminal]').count()).toBe(0)
       await page.keyboard.press('Escape')
       await page.getByRole('menu').waitFor({ state: 'detached' })
-      expect(await shellMenu.evaluate(element => element === document.activeElement)).toBe(true)
+      await expect.poll(() => shellMenu.evaluate(element => element === document.activeElement)).toBe(true)
 
       await bind(page, primary, 'Browser', 'Toggle right sidebar')
       const browserGuide = panel.locator('[data-sidebar-right-guide-entry="browser"]')

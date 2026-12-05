@@ -40,6 +40,10 @@ function waitForViewport(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, 75) })
 }
 
+type SidebarConnection = Pick<Context['sidebarRight'], 'mounted' | 'active' | 'openTabs' | 'focus' | 'isExpanded' | 'toggleExpanded' | 'openTab'>
+type AgentPage = Pick<TauriPage, 'tabId' | 'handle' | 'getSnapshot' | 'automationReady' | 'agentPaused' | 'controlEpoch'
+  | 'loadUrl' | 'reload' | 'markAgentAttached' | 'beginAgentAction'>
+
 /**
  * Route work to the current tab without borrowing a tab from another conversation.
  * @param sidebar - Sidebar that identifies the focused conversation and tab.
@@ -47,13 +51,13 @@ function waitForViewport(signal: AbortSignal): Promise<void> {
  * @param bridge - Desktop request and reply transport.
  * @returns Cleanup that unsubscribes and cancels pending browser requests.
  */
-export function connectSidebarAgent(sidebar: Context['sidebarRight'], pages: ReadonlyMap<string, ReadonlySet<TauriPage>>,
+export function connectSidebarAgent(sidebar: SidebarConnection, pages: ReadonlyMap<string, ReadonlySet<AgentPage>>,
   bridge: TauriSidebarAgent): () => void {
   const requests = new Map<string, AbortController>()
   async function handle(message: Extract<Message, { type: 'request' }>, signal: AbortSignal): Promise<unknown> {
     const { sessionId, command } = message
     if (sidebar.mounted.getSnapshot() !== sessionId) return { status: 'conversation-hidden', dispatched: false }
-    const sessionPages = (): readonly TauriPage[] => [...(pages.get(sessionId) ?? [])]
+    const sessionPages = (): readonly AgentPage[] => [...(pages.get(sessionId) ?? [])]
     if (command.type === 'listTabs') {
       const active = sidebar.active()?.id
       return { status: 'listed', tabs: sidebar.openTabs.getSnapshot()

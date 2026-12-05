@@ -10,6 +10,7 @@ import { chromium, type Browser } from 'playwright'
 import { expect, it } from 'vitest'
 import type {} from '@deepseek-ai/dsh-host-verboo-analytics'
 import { launchWebScaffold, seedSession, selectedSessionFixture } from './scaffold.ts'
+import { expandVerbooNavigation } from './support.ts'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const ACCOUNT = '00000000-0000-4000-8000-000000000002'
@@ -114,13 +115,15 @@ it('sends anonymous, bounded observations for actual project and split controls'
     })
     const session = await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl'))
     await writeFile(join(scaffold.workspaceCwd, 'private-preview.txt'), 'private preview body')
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const seeded = await seedSession(scaffold, await readFile(session, 'utf8'), 'analytics-history')
+    await workspace.attachSession(seeded)
     const page = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' })
     const pageErrors: string[] = []
     page.on('pageerror', (error) => { pageErrors.push(error.message) })
     await page.addInitScript(() => {
       Object.assign(window, {
-        __VERBOO_DESKTOP__: { framework: 'tauri', protocolVersion: 1, openExternal: async () => {} },
+        __VERBOO_DESKTOP__: { framework: 'tauri', protocolVersion: 1, titlebar: 'overlay', openExternal: async () => {} },
         __DSH_DIRECTORY_PICKER__: { pick: async () => null },
         __VERBOO_UPDATE__: {
           getState: async () => ({ phase: 'idle', percent: null }),
@@ -130,6 +133,9 @@ it('sends anonymous, bounded observations for actual project and split controls'
             return () => { window.removeEventListener('fixture-desktop-update', handle) }
           },
           install: async () => {},
+          setPaused: async () => {},
+          cancel: async () => {},
+          retry: async () => {},
         },
       })
     })
@@ -153,7 +159,8 @@ it('sends anonymous, bounded observations for actual project and split controls'
     await expect.poll(() => defaults.filter(feature => events.some(event => event.feature === feature)),
       { timeout: 10000 }).toEqual(defaults)
     await page.evaluate(() => {
-      for (const state of [{ phase: 'downloading', percent: 1 }, { phase: 'downloading', percent: 50 },
+      for (const state of [{ phase: 'downloading', percent: 1 }, { phase: 'paused', percent: 1 },
+        { phase: 'downloading', percent: 50 }, { phase: 'verifying', percent: null },
         { phase: 'ready', percent: 100 }, { phase: 'installing', percent: null }, { phase: 'error', percent: null }]) {
         window.dispatchEvent(new CustomEvent('fixture-desktop-update', { detail: state }))
       }
@@ -162,13 +169,69 @@ it('sends anonymous, bounded observations for actual project and split controls'
       { timeout: 10000 }).toBe(4)
     expect(events.filter(event => event.feature === 'desktop_update_download').map(event => event.outcome).sort()).toEqual(['completed', 'started'])
     expect(events.filter(event => event.feature === 'desktop_update_install').map(event => event.outcome).sort()).toEqual(['failed', 'started'])
-    await page.getByRole('button', { name: /^(Workspace|Área de trabalho)$/ }).first().click()
+    const workspaceTab = page.getByRole('button', { name: /^(Workspace|Área de trabalho)$/ }).first()
+    await workspaceTab.click()
+    await expect.poll(() => workspaceTab.getAttribute('aria-current')).toBe('page')
+    const selectedColor = () => workspaceTab.evaluate(element => getComputedStyle(element).backgroundColor)
+    const selectedWhileHovered = await selectedColor()
+    await page.mouse.move(0, 0)
+    expect(await selectedColor()).toBe(selectedWhileHovered)
+    expect(await workspaceTab.locator('svg').evaluate(element => getComputedStyle(element).color)).toBe('rgb(173, 52, 254)')
     await page.getByRole('button', { name: /^(Add project|Adicionar projeto)$/ }).click()
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'cancelled'), { timeout: 10000 }).toBe(true)
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'started'), { timeout: 10000 }).toBe(true)
+    await expandVerbooNavigation(page)
     await page.locator('[data-verboo-session="analytics-history"]').getByRole('button').first().click()
     await expect.poll(() => events.some(event => event.feature === 'conversation_open' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
-    await page.getByRole('button', { name: 'Open right sidebar', exact: true }).first().click()
+    const header = page.locator('[data-verboo-window-bar]')
+    const title = header.locator('[data-conversation-selector]')
+    const panes = page.locator('[data-pane-id]')
+    await title.waitFor()
+    expect(await panes.locator('[data-conversation-selector]').count()).toBe(0)
+    const sidebarToggle = header.locator('[data-sidebar-toggle]')
+    const toolbarGeometry = () => header.evaluate((bar) => {
+      const toolbar = bar.getBoundingClientRect()
+      const conversation = bar.querySelector('[data-verboo-window-conversation]')!.getBoundingClientRect()
+      const sidebar = document.querySelector('[data-verboo-shell]')!
+      const sidebarBounds = sidebar.getBoundingClientRect()
+      const actions = Array.from(bar.querySelectorAll(
+        '[data-open-target="directory"], [data-session-header-more], [data-verboo-tour-split] button, [data-sidebar-right-expand]',
+      ), element => element.getBoundingClientRect())
+      return {
+        sidebarGap: conversation.left - sidebarBounds.right,
+        sidebarNavOffset: sidebar.querySelector('nav')!.getBoundingClientRect().top - sidebarBounds.top,
+        heights: actions.map(action => action.height),
+        centers: actions.map(action => action.top + action.height / 2 - toolbar.top),
+        gaps: actions.slice(1).map((action, index) => action.left - actions[index]!.right),
+        rightInset: toolbar.right - actions.at(-1)!.right,
+        background: getComputedStyle(bar).backgroundColor,
+        sidebarBackground: getComputedStyle(sidebar).backgroundColor,
+        bottomBorder: getComputedStyle(bar).borderBottomWidth,
+      }
+    })
+    await expect.poll(async () => (await toolbarGeometry()).sidebarGap).toBe(14)
+    const expanded = await toolbarGeometry()
+    expect(expanded.heights.length).toBeGreaterThanOrEqual(4)
+    expect(expanded.heights.every(height => height === 28)).toBe(true)
+    expect(expanded.centers.every(center => center === 23)).toBe(true)
+    expect(expanded.gaps.every(gap => gap === 6)).toBe(true)
+    expect(expanded.rightInset).toBe(14)
+    expect(expanded.background).toBe(expanded.sidebarBackground)
+    expect(expanded.bottomBorder).toBe('0px')
+    await sidebarToggle.click()
+    await expect.poll(() => sidebarToggle.getAttribute('aria-expanded')).toBe('false')
+    await expect.poll(async () => (await toolbarGeometry()).sidebarGap).toBeGreaterThan(expanded.sidebarGap)
+    const collapsed = await toolbarGeometry()
+    expect(collapsed.sidebarNavOffset).toBe(expanded.sidebarNavOffset)
+    expect(collapsed.background).toBe(expanded.background)
+    expect(collapsed.rightInset).toBe(expanded.rightInset)
+    await sidebarToggle.click()
+    await title.click()
+    const choices = page.locator('[data-conversation-choices]').getByRole('textbox', { name: 'Search conversations' })
+    await choices.waitFor()
+    await page.keyboard.press('Escape')
+    await expect.poll(() => title.evaluate(element => element === document.activeElement)).toBe(true)
+    await header.getByRole('button', { name: 'Open right sidebar', exact: true }).click()
     await page.locator('[data-sidebar-right-guide-entry="files"]').first().click()
     await expect.poll(() => events.some(event => event.feature === 'files_open' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
     await page.locator('[data-files-navigator]:visible').getByRole('button', { name: 'private-preview.txt', exact: true }).click()
@@ -182,16 +245,45 @@ it('sends anonymous, bounded observations for actual project and split controls'
     await expect.poll(() => events.some(event => event.feature === 'model_choice'), { timeout: 10000 }).toBe(true)
     expect(events).toContainEqual(expect.objectContaining({ feature: 'model_choice', modelProvider: 'verboo',
       modelName: 'unlimited/deepseek-v4-flash', modelEffort: 'default' }))
-    await page.getByRole('button', { name: /^Select model/ }).click()
-    await page.getByRole('menuitem', { name: /^Effort/ }).click()
-    const effort = page.getByRole('slider', { name: 'Reasoning level' })
+    const picker = page.locator('[data-model-quick-controls]')
+    await expect.poll(() => picker.getByRole('button', { name: /^Fixture model/ }).isVisible()).toBe(true)
+    const effort = picker.getByRole('slider', { name: 'Reasoning level' })
+    const teamwork = picker.getByRole('switch', { name: 'Enable agent teamwork' })
+    const model = picker.locator('[data-model-menu-current]')
+    const [teamBounds, modelBounds] = await Promise.all([teamwork.boundingBox(), model.boundingBox()])
+    if (teamBounds === null || modelBounds === null) throw new Error('Compact model menu controls are missing')
+    expect(teamBounds.x + teamBounds.width).toBeLessThanOrEqual(modelBounds.x)
+    expect(Math.abs(teamBounds.y - modelBounds.y)).toBeLessThan(3)
+    expect(await picker.textContent()).not.toMatch(/DeepSeek Harness|Enable agent teamwork/)
+    const controlsBounds = await picker.boundingBox()
+    await model.click()
+    const catalog = page.getByRole('dialog', { name: 'Model and reasoning effort' })
+    const back = catalog.getByRole('button', { name: 'Back to model controls' })
+    await back.waitFor()
+    const catalogBounds = await catalog.boundingBox()
+    expect(catalogBounds?.width).toBe(controlsBounds?.width)
+    await back.click()
     const effortBounds = await effort.boundingBox()
     if (effortBounds === null) throw new Error('Reasoning level slider is not visible')
+    const thumb = picker.locator('[data-model-effort-thumb]')
+    expect(await thumb.evaluate(element =>
+      getComputedStyle(element.parentElement!.firstElementChild!).backgroundColor)).toBe('rgb(173, 52, 254)')
+    expect(await thumb.evaluate(element => getComputedStyle(element).transitionDuration)).toBe('0s')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    const startX = await thumb.evaluate((element) => {
+      element.addEventListener('transitionend', (event) => {
+        if (event instanceof TransitionEvent && event.propertyName === 'left') {
+          element.setAttribute('data-test-effort-end-x', String(element.getBoundingClientRect().x))
+        }
+      })
+      return element.getBoundingClientRect().x
+    })
     await effort.click({ position: { x: effortBounds.width - 2, y: effortBounds.height / 2 } })
+    await expect.poll(async () => Number(await thumb.getAttribute('data-test-effort-end-x'))).toBeGreaterThan(startX)
     await expect.poll(() => effort.getAttribute('aria-valuetext')).toBe('High')
     await expect.poll(() => events.some(event => event.feature === 'model_choice' && event.modelEffort === 'high'), { timeout: 10000 }).toBe(true)
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+    await catalog.waitFor({ state: 'hidden' })
     const editor = page.locator('[data-composer-input]').first()
     await editor.fill('Fixture message by button')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -223,10 +315,20 @@ it('sends anonymous, bounded observations for actual project and split controls'
     await page.locator('input[type="file"]').first().setInputFiles({ name: 'private-fixture.txt', mimeType: 'text/plain', buffer: Buffer.from('private fixture bytes') })
     await expect.poll(() => events.some(event => event.feature === 'attachment_file' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
     await expect.poll(() => events.some(event => event.feature === 'attachment_upload_file' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
-    await page.getByRole('button', { name: 'Split to the right' }).first().click()
+    await header.getByRole('button', { name: 'Split to the right' }).click()
     await expect.poll(() => events.some(event => event.feature === 'pane_split_right'), { timeout: 10000 }).toBe(true)
+    await expect.poll(() => panes.count()).toBe(2)
+    await title.waitFor({ state: 'detached' })
+    await panes.locator('[data-conversation-selector]').waitFor()
     await page.getByRole('button', { name: 'Split below' }).last().click()
     await expect.poll(() => events.some(event => event.feature === 'pane_split_down'), { timeout: 10000 }).toBe(true)
+    await expect.poll(() => panes.count()).toBe(3)
+    await page.locator('[data-pane-focused]').getByRole('button', { name: 'Close pane' }).click()
+    await expect.poll(() => panes.count()).toBe(2)
+    const emptyPane = panes.filter({ has: page.locator('[data-verboo-empty-pane-header]') })
+    await emptyPane.locator('[data-verboo-empty-pane-header]').hover()
+    await emptyPane.getByRole('button', { name: 'Close pane' }).click()
+    await title.waitFor()
     await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')) })
     await expect.poll(() => events.some(event => event.feature === 'desktop_connection_recovered' && event.outcome === 'completed'),
       { timeout: 15000 }).toBe(true)

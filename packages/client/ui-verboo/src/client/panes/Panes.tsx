@@ -1,6 +1,7 @@
 /** Product pane composition over the shipped Conversation content and controls. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Menu, MenuItemButton, Tooltip, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   InjectFace,
@@ -18,7 +19,6 @@ import type { PaneSnapshot } from './controller.ts'
 import { leaves, MAX_PANES, minimumSize, rectangles, boxAt } from './layout.ts'
 import type { PaneAxis, PaneLeaf, PaneNode, PaneRect, PaneSplit } from './layout.ts'
 import { Glyph } from '../Glyph.tsx'
-import { Busy } from '../PageParts.tsx'
 import { paneShortcutKeys } from './shortcut-labels.ts'
 import css from './Panes.module.css'
 
@@ -28,6 +28,7 @@ export interface PanesInjected {
     panes: HostObservable<PaneSnapshot>
     paneSaveError: HostObservable<boolean>
     panePreferences: HostObservable<ConfigFormSnapshot<Pick<Config, 'paneLayout' | 'conversationWidth'>>>
+    windowHeaderTarget: HostObservable<HTMLDivElement | null>
   }
   minimumWidth: number
   minimumHeight: number
@@ -66,6 +67,15 @@ export type PaneProps = PropsRuntime<'verboo.pane'> &
   PropsLocale<'verboo'> &
   InjectFace<PanesInjected>
 
+/**
+ * Find the pane by its layout identity, including from a portaled header.
+ * @param id - Identity of a leaf in the pane layout.
+ * @returns The mounted pane when it is visible in this workspace.
+ */
+export function findPaneElement(id: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].find(element => element.dataset.paneId === id)
+}
+
 /** Normalize a rectangle into percentage positioning without remounting leaves during splits.
  * @param box - fractional rectangle.
  * @returns inline geometry. */
@@ -79,6 +89,15 @@ function position(box: PaneRect): CSSProperties {
 }
 function splits(node: PaneNode): PaneSplit[] {
   return node.kind === 'pane' ? [] : [node, ...splits(node.first), ...splits(node.second)]
+}
+
+/** Use the same infinity mark as the startup document in the workspace. */
+function PaneLoading({ label }: { label: string }) {
+  return (
+    <div className={css.loading} role="status" aria-label={label} data-verboo-pane-loading>
+      <span className="verboo-startup-symbol" aria-hidden="true">∞</span>
+    </div>
+  )
 }
 
 /** Resize one subtree with pointer capture and accessible keyboard adjustments. */
@@ -181,10 +200,11 @@ export function Panes(props: PanesProps) {
     restoredFocus.current = true
     props.focusPaneInput(snapshot.layout.focused)
   }, [snapshot.restoring, snapshot.references])
-  const host = useRef<HTMLDivElement>(null)
+  const sizeObserver = useRef<ResizeObserver | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
-  useLayoutEffect(() => {
-    const element = host.current
+  const observeSize = useCallback((element: HTMLDivElement | null) => {
+    sizeObserver.current?.disconnect()
+    sizeObserver.current = null
     if (element === null) return
     const update = () => {
       const { clientWidth: width, clientHeight: height } = element
@@ -194,9 +214,7 @@ export function Panes(props: PanesProps) {
     update()
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    return () => {
-      observer.disconnect()
-    }
+    sizeObserver.current = observer
   }, [])
   const { layout } = snapshot
   const panes = leaves(layout.root)
@@ -216,9 +234,9 @@ export function Panes(props: PanesProps) {
           </button>
         </div>
       )}
-      <div className={css.viewport} ref={host}>
+      <div className={css.viewport} ref={observeSize}>
         <div className={css.canvas} style={split ? { minWidth: bounds.width, minHeight: bounds.height } : undefined}>
-          {snapshot.restoring && <Busy label={t('loading')} />}
+          {snapshot.restoring && <PaneLoading label={t('loading')} />}
           {!snapshot.restoring &&
             panes.map((pane) => {
               const box = boxAt(boxes, pane.id)
@@ -236,9 +254,8 @@ export function Panes(props: PanesProps) {
                   data-pane-focused={pane.id === layout.focused || undefined}
                   onPointerDownCapture={(event) => {
                     const target = event.target
-                    const card = target instanceof Element ? target.closest('[data-composer-card]') : null
-                    const inputClick = target instanceof Element && card !== null
-                      && (target === card || target.closest('[data-input-scroll]') !== null)
+                    const inputClick = target instanceof Element && target.closest('[data-composer-card]') !== null
+                      && (target.matches('[data-composer-card]') || target.closest('[data-input-scroll]') !== null)
                     if (pane.id !== layout.focused && inputClick && event.button === 0 && !event.defaultPrevented) {
                       // The first click selects this input; another click edits it.
                       event.preventDefault()
@@ -298,7 +315,6 @@ export function Choices(props: ChoicesProps) {
   const selectedProject = [project, inherited].find(id => workspaces.items.some(w => w.workspaceId === id))
     ?? workspaces.items[0]?.workspaceId
   const input = useRef<HTMLInputElement>(null)
-  const results = useRef<HTMLDivElement>(null)
   const composition = useRef<ReturnType<typeof observeComposition> | null>(null)
   useEffect(() => {
     input.current?.focus()
@@ -355,8 +371,8 @@ export function Choices(props: ChoicesProps) {
         if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
           || composition.current?.guards(event.nativeEvent)) return
         const target = event.target
-        if (target !== input.current && !(target instanceof Node && results.current?.contains(target))) return
-        const buttons = Array.from(results.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+        if (target !== input.current && !(target instanceof Element && target.closest('[data-pane-recent]') !== null)) return
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-pane-recent] button:not(:disabled)'))
         if (buttons.length === 0) return
         if (event.key === 'Enter' && target === input.current) {
           event.preventDefault()
@@ -403,9 +419,7 @@ export function Choices(props: ChoicesProps) {
           type="button"
           className={css.newButton}
           disabled={busy || selectedProject === undefined}
-          onClick={() => {
-            if (selectedProject !== undefined) void createConversation(pane.id, selectedProject)
-          }}
+          onClick={selectedProject === undefined ? undefined : () => { void createConversation(pane.id, selectedProject) }}
         >
           <Glyph name="plus" size={16} />
           {t('newTask')}
@@ -418,7 +432,7 @@ export function Choices(props: ChoicesProps) {
       )}
       <div className={css.recentGroup}>
         <h3>{t('paneRecent')}</h3>
-        <div ref={results} className={css.recent} role="group" aria-label={t('paneRecent')}>
+        <div className={css.recent} data-pane-recent="" role="group" aria-label={t('paneRecent')}>
           {rows}
         </div>
       </div>
@@ -499,10 +513,9 @@ export function PaneControls(
 ) {
   const pane = props.usePanes(s => leaves(s.layout.root).find(p => p.sessionId === props.sessionId))
   const count = props.usePanes(s => leaves(s.layout.root).length)
-  const element = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
-    const area = element.current?.closest<HTMLElement>('[data-pane-id]')
+    const area = pane && findPaneElement(pane.id)
     if (!area) return
     const update = () => {
       setSize(previous =>
@@ -519,7 +532,7 @@ export function PaneControls(
     }
   }, [pane?.id])
   return (
-    <div ref={element}>
+    <div>
       {pane && (
         <PaneButtons
           id={pane.id}
@@ -558,6 +571,7 @@ export function Pane(props: PaneProps) {
   const summary = useSessions(s => (sessionId === undefined ? undefined : s.byId[sessionId]))
   const selecting = usePanes(s => s.choosing === pane.id)
   const count = usePanes(s => leaves(s.layout.root).length)
+  const headerTarget = props.useWindowHeaderTarget(target => count === 1 ? target : null)
   const focusRequest = usePanes(s => (s.focusRequest?.pane === pane.id ? s.focusRequest.sequence : 0))
   const appliedFocus = useRef(0)
   const root = useRef<HTMLDivElement>(null)
@@ -576,28 +590,27 @@ export function Pane(props: PaneProps) {
     sessionId !== undefined && phase === 'blank' && session?.openState === 'loading' && summary?.blank !== true
   const hero =
     sessionId === undefined || (phase === 'blank' && (session?.openState === 'open' || summary?.blank === true))
+  const loading = session === undefined || session.sessionId !== pane.sessionId
+    || (session.openState !== 'open' && session.openState !== 'error')
+  const header = pane.sessionId === null ? (
+    <header className={css.header} data-verboo-empty-pane-header>
+      <span className={css.title}>{t('paneChoose')}</span>
+      <PaneButtons
+        id={pane.id}
+        count={count}
+        canSplitX={canSplitX}
+        canSplitY={canSplitY}
+        splitPane={splitPane}
+        closePane={closePane}
+        t={t}
+      />
+    </header>
+  ) : renderFactorySlot('conversation.header.content', {
+    onChooseConversation: () => { choosePane(selecting ? null : pane.id) },
+  })
   return (
     <div className={css.conversation} ref={root}>
-      {pane.sessionId === null ? (
-        <header className={css.header}>
-          <span className={css.title}>{t('paneChoose')}</span>
-          <PaneButtons
-            id={pane.id}
-            count={count}
-            canSplitX={canSplitX}
-            canSplitY={canSplitY}
-            splitPane={splitPane}
-            closePane={closePane}
-            t={t}
-          />
-        </header>
-      ) : (
-        renderFactorySlot('conversation.header.content', {
-          onChooseConversation: () => {
-            choosePane(selecting ? null : pane.id)
-          },
-        })
-      )}
+      {headerTarget === null ? header : createPortal(header, headerTarget)}
       <Menu
         autoFocus={false}
         nativeTab
@@ -608,7 +621,7 @@ export function Pane(props: PaneProps) {
         portal
         minWidthFromAnchor
         getAnchorRect={() =>
-          root.current?.querySelector('[data-conversation-selector]')?.getBoundingClientRect() ?? null
+          (headerTarget ?? root.current)?.querySelector('[data-conversation-selector]')?.getBoundingClientRect() ?? null
         }
         returnFocus={() => props.paneFocusTarget(pane.id)}
         listClassName={css.choiceMenu}
@@ -627,6 +640,7 @@ export function Pane(props: PaneProps) {
           hero,
         })
       )}
+      {pane.sessionId !== null && loading && <PaneLoading key={pane.sessionId} label={t('loading')} />}
     </div>
   )
 }

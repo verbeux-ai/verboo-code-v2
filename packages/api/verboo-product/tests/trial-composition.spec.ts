@@ -50,6 +50,7 @@ it('composes native trial pricing and explicit Pix authorization, with one accou
         let raw='';for await(const chunk of req)raw+=String(chunk)
         writes.push(JSON.parse(raw))
         expect(req.headers['x-verboo-operation-id']).toBe(attempt)
+        expect(req.headers['x-request-id']).toBe(attempt)
         data={ mode:'stripe',attemptId:attempt,url:'https://checkout.stripe.com/original' }
       }else{res.writeHead(404).end('{}');return}
       res.writeHead(200,{ 'content-type':'application/json' }).end(JSON.stringify({ data }))
@@ -76,6 +77,18 @@ it('composes native trial pricing and explicit Pix authorization, with one accou
   await ctx.verbooProduct.confirmTrialOffer(offered.data.id,'pix',attempt)
   expect(writes).toHaveLength(1)
   expect(writes[0]).toMatchObject({ quotedPaymentMethod:'pix',requestId:attempt,subscribeNow:true })
+  const replacement = await ctx.verbooProduct.trialOffer(('tokens:' + group) as TrialId, group, 'pix')
+  if (!replacement.ok) throw new Error('Expected a second offer')
+  const account = ctx.deepseekAccount
+  if (!(account instanceof FixtureAccount)) throw new Error('Expected the test account service')
+  const session = await account.getPlatformSession()
+  if (session === null) throw new Error('Expected an active test session')
+  account.getPlatformSession.mockResolvedValueOnce(session).mockResolvedValueOnce({
+    ...session, sessionId: 'replacement' as AccountSessionId,
+  })
+  const changed = await ctx.verbooProduct.confirmTrialOffer(replacement.data.id, 'pix', attempt)
+  expect(changed).toMatchObject({ ok: false, code: 'account_changed' })
+  expect(writes).toHaveLength(1)
   await ctx.fiber.dispose()
   expect(ctx.get('verbooProduct')).toBeUndefined()
 })
@@ -118,7 +131,11 @@ it('reopens the Host and reconciles a lost card response to the original canonic
         let raw = ''
         for await (const chunk of req) raw += String(chunk)
         checkoutBodies.push(raw)
-        const request = JSON.parse(raw)
+        const request: unknown = JSON.parse(raw)
+        if (typeof request !== 'object' || request === null || !('requestId' in request)
+          || typeof request.requestId !== 'string' || !('checkoutQuoteId' in request) || !('quotedPaymentMethod' in request)) {
+          throw new Error('Expected a card checkout request with its original identity')
+        }
         requestId = request.requestId
         expect(req.headers['x-request-id']).toBe(requestId)
         expect(request.checkoutQuoteId).toBe('private-card-quote')
@@ -174,7 +191,7 @@ it('reopens the Host and reconciles a lost card response to the original canonic
   cleanup.push(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => { resolve() })) })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('fixture listener missing')
-  const origin = 'http://127.0.0.1:' + address.port
+  const origin = 'http://127.0.0.1:' + String(address.port)
   const home = await mkdtemp(join(tmpdir(), 'verboo-card-composition-'))
   cleanup.push(() => rm(home, { recursive: true, force: true }))
   const path = join(home, 'cordis.yml')

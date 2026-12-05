@@ -80,15 +80,25 @@ it.each(Object.entries({ zh, en, ja, es, fr, de, ru, pt }).flatMap(([locale, dic
   expect(input.selectTeamMode).not.toHaveBeenCalled()
 })
 
-it('requests confirmation before disabling after a recorded model request', () => {
+it.each([false, true])('requests confirmation before disabling after a recorded model request (compact: %s)', (compact) => {
   const input = props(true, undefined, undefined, true)
-  render(<TeamModeToggle {...input} />)
+  render(<TeamModeToggle {...input} compact={compact} />)
   fireEvent.click(screen.getByRole('switch'))
   expect(input.dismiss).toHaveBeenCalledOnce()
   expect(input.dismiss).toHaveBeenCalledBefore(vi.mocked(input.requestDisableConfirmation))
   expect(input.requestDisableConfirmation).toHaveBeenCalledOnce()
   expect(input.selectTeamMode).not.toHaveBeenCalled()
   expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true')
+})
+
+it('uses a single leading icon for teamwork in the compact selector', async () => {
+  const input = props(false)
+  render(<TeamModeToggle {...input} compact />)
+  const toggle = screen.getByRole('switch', { name: '启用智能体团队协作' })
+  expect(toggle.hasAttribute('data-model-menu-leading')).toBe(true)
+  expect(screen.queryByText('启用智能体团队协作')).toBeNull()
+  await act(async () => { fireEvent.click(toggle) })
+  expect(input.selectTeamMode).toHaveBeenCalledWith(true)
 })
 
 it.each([false, true])('enables directly regardless of model history (requested: %s)', async (requested) => {

@@ -11,6 +11,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -76,7 +77,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   // Whether the Host advertises available models for the current route.
   let routable = true
   let catalogFailure = false
-  let groups = GROUPS
+  let groups: readonly ModelProviderGroup[] = GROUPS
   let selectionFailure: RemoteError<'session/writer-held'> | undefined
   const sessionRemote = {
     modelCatalog: () => {
@@ -196,7 +197,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     setHostCurrent: (selection: ModelSelection) => { defaultSelection = selection },
     setProjected: (id: SessionId, value: ModelSelectionProjection) => { projections.get(id)?.set(value) },
     address: (id: SessionId) => { addressed.add(id) },
-    setGroups: (next: typeof GROUPS) => { groups = next },
+    setGroups: (next: readonly ModelProviderGroup[]) => { groups = next },
     setCatalogFailure: (next: boolean) => { catalogFailure = next },
     setRoutable: (next: boolean) => { routable = next },
     blockOf: (key: string) => blocks.get(sid(key)),
@@ -269,6 +270,32 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
+  it('uses the compact account model names and preferred routes in the command popup', async () => {
+    const b = await bench('en')
+    const provider = 'deepseek-account'
+    try {
+      b.ctx.effect(() => b.ctx.modelDirectories.enableCompactMenu())
+      b.setGroups([{ id: provider, name: 'Verboo Code', models: [
+        { id: 'testes/flash', name: 'Flash' },
+        { id: 'testes/pro', name: 'Pro' },
+        { id: 'max/pro', name: 'Pro' },
+        { id: 'max/flash', name: 'Flash' },
+        { id: 'unlimited/only', name: 'Other' },
+      ] }])
+      b.setHostCurrent({ provider, model: 'max/flash' })
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('s1')
+      const options = await b.popup().options(projection('s1'), new AbortController().signal)
+      expect(options).toEqual([
+        { id: 'deepseek-account/max/flash', label: 'Flash', active: true },
+        { id: 'deepseek-account/max/pro', label: 'Pro' },
+        { id: 'deepseek-account/unlimited/only', label: 'Other' },
+      ])
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('a seat selection is the current the popup marks active next — one shared state', async () => {
     const b = await bench()
     b.mint('s1')
@@ -330,7 +357,8 @@ describe('ui-model-selection dual entry', () => {
       const before = await b.popup().options(projection('s1'), new AbortController().signal)
       expect(before.some(option => option.group?.label === 'Verboo Code')).toBe(true)
       b.setGroups(GROUPS)
-      b.remote.emit('credentials/record-updated', ['deepseek-account-platform'])
+      b.remote.emit('credentials/record-updated', ['verboo-account/default'])
+      expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().groups).toEqual([])
       await vi.waitFor(() => {
         expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().groups).toEqual(GROUPS)
       })
@@ -358,6 +386,11 @@ describe('ui-model-selection dual entry', () => {
       b.popup().options(projection('b'), new AbortController().signal),
     ])
     expect(b.calls.models).toBe(1)
+    b.remote.emit('settings/document-updated', ['ui-verboo', 1])
+    b.remote.emit('credentials/record-updated', ['verboo-product-analytics/state'])
+    b.remote.emit('credentials/record-updated', ['verboo-account/observations'])
+    await b.ctx.modelDirectories.directoryFor(sid('b')).load()
+    expect(b.calls.models).toBe(1)
   })
 
   it('drops a pending selection on connection reset and ignores its late settlement', async () => {
@@ -367,10 +400,54 @@ describe('ui-model-selection dual entry', () => {
     await b.ctx.modelDirectories.directoryFor(sid('s1')).load()
     const late = face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
     expect(face.directory.getSnapshot().pending).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+    await Promise.resolve()
     b.ctx.emit('connection/reset')
     expect(face.directory.getSnapshot()).toMatchObject({ status: 'loading', pending: null })
     await late
     expect(face.directory.getSnapshot().pending).toBeNull()
+  })
+
+  it('sends the last queued effort and keeps the Host-confirmed value while the projection catches up', async () => {
+    const b = await bench()
+    const sessionId = sid('effort')
+    const scope = b.mint('effort')
+    try {
+      const face = b.seat().inject!(sessionId)
+      const directory = b.ctx.modelDirectories.directoryFor(sessionId)
+      await directory.load()
+      const { provider, model } = directory.store.getSnapshot().current!
+      const initial: ModelSelection = { provider, model }
+      const max = { ...initial, reasoningEffort: ReasoningEffortId('max') }
+      const first = Promise.withResolvers<{ ok: true; value: { selected: ModelSelection } }>()
+      const select = vi.spyOn(b.remote.session, 'selectModel')
+        .mockImplementationOnce(() => first.promise)
+        .mockResolvedValueOnce({ ok: true, value: { selected: initial } })
+      const choosingMax = face.select(max, 'effort_selected')
+      await vi.waitFor(() => { expect(select).toHaveBeenCalledOnce() })
+      const choosingOff = face.select({ ...initial, reasoningEffort: 'off' }, 'effort_selected')
+      const choosingInitial = face.select(initial, 'effort_selected')
+      expect(face.directory.getSnapshot().pending).toEqual(initial)
+      expect(select).toHaveBeenCalledOnce()
+
+      b.setProjected(sessionId, { lastUsed: null, next: max })
+      expect(face.directory.getSnapshot()).toMatchObject({ current: max, pending: initial })
+      first.resolve({ ok: true, value: { selected: max } })
+      expect(await choosingMax).toBeUndefined()
+      expect(await choosingOff).toBeUndefined()
+      expect(await choosingInitial).toEqual({ ok: true, value: undefined })
+      expect(select.mock.calls.map(([request]) => request.reasoningEffort)).toEqual(['max', undefined])
+      expect(face.directory.getSnapshot()).toMatchObject({ current: initial, pending: null })
+
+      await directory.load()
+      expect(face.directory.getSnapshot().current).toEqual(initial)
+      b.setProjected(sessionId, { lastUsed: null, next: initial })
+      expect(face.directory.getSnapshot().current).toEqual(initial)
+      b.setProjected(sessionId, { lastUsed: null, next: max })
+      expect(face.directory.getSnapshot().current).toEqual(max)
+    } finally {
+      await scope.fiber.dispose()
+      await b.ctx.fiber.dispose()
+    }
   })
 
   it('hides the effective selection until the reconnected catalog validates it', async () => {
@@ -447,7 +524,7 @@ describe('ui-model-selection dual entry', () => {
       const face = b.seat().inject!(sid('s1'))
       await b.ctx.modelDirectories.directoryFor(sid('s1')).load()
       b.setCatalogFailure(true)
-      b.remote.emit('credentials/record-updated', ['DEEPSEEK_API_KEY'])
+      b.remote.emit('credentials/reference-updated', ['DEEPSEEK_API_KEY'])
       await vi.waitFor(() => {
         expect(face.directory.getSnapshot()).toMatchObject({
           current: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },

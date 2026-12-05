@@ -36,9 +36,11 @@ function record(value: unknown): value is Record<string, unknown> {
  */
 export async function readPageDiagnostics(page: TauriPage | undefined, bridge: TauriSidebarAgent,
   expectedUrl: string): Promise<PageDiagnostics | undefined> {
-  if (page?.automationReady !== true || page.getSnapshot().target?.url !== expectedUrl) return undefined
+  const matches = (candidate: TauriPage | undefined): candidate is TauriPage =>
+    candidate?.automationReady === true && candidate.getSnapshot().target?.url === expectedUrl
+  if (!matches(page)) return undefined
   const reply = await bridge.command(page.handle, { type: 'diagnostics', expectedUrl })
-  if (!record(reply) || reply.status !== 'diagnostics') return undefined
+  if (!matches(page) || !record(reply) || reply.status !== 'diagnostics') return undefined
   const errors: unknown[] = Array.isArray(reply.errors) ? reply.errors : []
   const resources: unknown[] = Array.isArray(reply.resources) ? reply.resources : []
   return {

@@ -33,7 +33,7 @@ export const Config = Schema.object({
   allowLoopbackHttp: Schema.boolean().default(false),
   requestTimeoutMs: Schema.number().min(1).max(10_000).default(10_000),
   attemptTimeoutMs: Schema.number().min(1).max(600_000).default(600_000),
-  catalogMaxAgeMs: Schema.number().min(1).max(300_000).default(300_000),
+  catalogMaxAgeMs: Schema.number().min(1).max(600_000).default(600_000),
   fallbackContextWindow: Schema.number()
     .min(4096)
     .max(2_000_000)

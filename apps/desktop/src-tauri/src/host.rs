@@ -300,65 +300,57 @@ impl Drop for HostProcess {
 mod tests {
     use super::*;
 
-    fn quit_probe(mode: &str) -> (HostProcess, Receiver<HostEvent>, PathBuf) {
+    fn quit_probe(mode: &str) -> (tempfile::TempDir, HostProcess, Receiver<HostEvent>) {
         let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
             .canonicalize()
             .unwrap();
-        let home = std::env::temp_dir().join(format!(
-            "verboo-quit-probe-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let home = tempfile::Builder::new().prefix("verboo-quit-probe-").tempdir().unwrap();
         let config = RuntimeConfig {
             node: std::env::var_os("VERBOO_TEST_NODE").map(PathBuf::from).unwrap_or_else(|| "node".into()),
             host: repository.join("apps/desktop/tauri/tests/fixtures/quit-host-probe.mjs"),
             cli_manifest: mode.into(), working_directory: repository, home: None,
         };
-        let (host, events) = HostProcess::start(&config, &home, "0.0.0-test").unwrap();
+        let (host, events) = HostProcess::start(&config, home.path(), "0.0.0-test").unwrap();
         assert!(matches!(events.recv_timeout(Duration::from_secs(5)), Ok(HostEvent::Ready { .. })));
-        (host, events, home)
+        (home, host, events)
     }
 
     #[test]
     fn idle_quit_demultiplexes_replies_without_losing_lifecycle_events() {
-        let (mut host, events, home) = quit_probe("idle");
+        let (_home, mut host, events) = quit_probe("idle");
         let QuitReservation::Reserved(lease) = host.reserve_idle().unwrap() else { panic!("idle reservation expected") };
         assert!(host.finalize_idle(lease).unwrap());
         host.stop().unwrap();
         assert!(matches!(events.recv_timeout(Duration::from_secs(2)), Ok(HostEvent::Stopped)));
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn busy_and_invalidated_reservations_preserve_a_running_host() {
         for mode in ["busy", "rejected"] {
-            let (mut host, events, home) = quit_probe(mode);
+            let (_home, mut host, events) = quit_probe(mode);
             assert!(matches!(host.reserve_idle().unwrap(), QuitReservation::Confirm));
             assert!(host.child.try_wait().unwrap().is_none());
             host.stop().unwrap();
             assert!(matches!(events.recv_timeout(Duration::from_secs(2)), Ok(HostEvent::Stopped)));
-            fs::remove_dir_all(home).unwrap();
         }
     }
 
     #[test]
     fn late_reservation_is_cancelled_before_a_confirmation_is_allowed() {
-        let (mut host, _events, home) = quit_probe("lost-reserve");
+        let (_home, mut host, _events) = quit_probe("lost-reserve");
         assert!(matches!(host.reserve_idle().unwrap(), QuitReservation::Confirm));
         assert!(host.child.try_wait().unwrap().is_none());
         host.stop().unwrap();
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn unknown_finalize_does_not_force_the_host_to_stop() {
-        let (mut host, _events, home) = quit_probe("lost-finalize");
+        let (_home, mut host, _events) = quit_probe("lost-finalize");
         let QuitReservation::Reserved(lease) = host.reserve_idle().unwrap() else { panic!("idle reservation expected") };
         assert_eq!(host.finalize_idle(lease).unwrap_err(), "quit_result_unknown");
         assert!(host.child.try_wait().unwrap().is_none());
         host.stop().unwrap();
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

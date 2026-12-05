@@ -1,9 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
-import { AssistantMark, BrandMark } from '../src/client/Brand.tsx'
+import { cleanup, render, screen } from '@testing-library/react'
+import { AssistantMark, Brand, BrandMark } from '../src/client/Brand.tsx'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
+
+it('keeps one accessible brand label at either size', () => {
+  const messages: Readonly<Record<string, string>> = en
+  const t = (key: string) => messages[key] ?? key
+  const view = render(<Brand t={t} />)
+  const mark = screen.getByRole('img', { name: en.product })
+  const mascot = mark.querySelector('img')
+  expect(mascot?.getAttribute('width')).toBe('26')
+  expect(mascot?.getAttribute('alt')).toBe('')
+  view.rerender(<Brand large t={t} />)
+  expect(mark.hasAttribute('data-large')).toBe(true)
+  expect(mascot?.getAttribute('width')).toBe('32')
+  expect(mascot?.getAttribute('height')).toBe('32')
+})
 
 describe('assistant mark', () => {
   it('draws the mascot on the reply that closes the Turn', () => {

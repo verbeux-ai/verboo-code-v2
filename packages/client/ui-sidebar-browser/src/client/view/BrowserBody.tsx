@@ -77,6 +77,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const [addressSearching, setAddressSearching] = useState(false)
   const [historyIndex, setHistoryIndex] = useState(-1)
   const [mountEpoch, setMountEpoch] = useState(0)
+  const captureGeneration = useRef(0)
   const [selectionNotice, setSelectionNotice] = useState<{ revision: number; text: string }>()
   const state = useBrowserState(tab.id)
   const picker = useRef<AbortController>()
@@ -88,7 +89,12 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const revision = state?.addressRevision ?? 0
   const currentChange = tab.visible && picker.current && change?.revision === revision ? change : undefined
   const currentArea = tab.visible && picker.current && area?.revision === revision ? area : undefined
-  useEffect(() => () => { picker.current?.abort(); picker.current = undefined }, [tab.id, tab.visible, revision])
+  const pickedElement = currentChange?.element
+  useLayoutEffect(() => () => {
+    captureGeneration.current++
+    picker.current?.abort()
+    picker.current = undefined
+  }, [tab.id, tab.visible, revision])
   const running = props.useSession(session => session.running)
   const frame = state?.frame ?? EMPTY_FRAME
   const control = frame.agentControl
@@ -140,19 +146,21 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   }
   const captureSelection = props.captureSelection
   const revealDownload = props.revealDownload
+  const pickChangeTarget = props.pickChangeTarget
+  const pickArea = props.pickArea
   const cancelChange = (): void => {
     picker.current?.abort()
   }
-  const startChange = (): void => {
-    if (!props.pickChangeTarget || picker.current || !canQueueChange) return
+  const startChange = (pick: NonNullable<BrowserInjected['pickChangeTarget']>): void => {
+    if (picker.current || !canQueueChange) return
     const controller = new AbortController()
     picker.current = controller
     setSelectionNotice(undefined)
     setArea(undefined)
     setChange({ revision })
-    void props.pickChangeTarget(tab.id, AbortSignal.any([controller.signal, tab.signal]), (element) => {
+    void pick(tab.id, AbortSignal.any([controller.signal, tab.signal]), (element) => {
       if (picker.current === controller) setChange({ revision, element })
-    }).then((status) => {
+    }).catch(() => 'unavailable' as const).then((status) => {
       if (picker.current !== controller) return
       picker.current = undefined
       setChange(undefined)
@@ -164,8 +172,8 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     picker.current = undefined
     setArea(undefined)
   }
-  const startArea = async (): Promise<void> => {
-    if (!props.pickArea || picker.current) return
+  const startArea = async (pick: NonNullable<BrowserInjected['pickArea']>): Promise<void> => {
+    if (picker.current) return
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, tab.signal])
     const id = randomUUID()
@@ -173,7 +181,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     setChange(undefined)
     setArea({ revision, id })
     setSelectionNotice(undefined)
-    const result = await props.pickArea(tab.id, signal).catch(() => ({ status: 'unavailable' } as const))
+    const result = await pick(tab.id, signal).catch(() => ({ status: 'unavailable' } as const))
     if (picker.current !== controller || signal.aborted) return
     if (result.status === 'captured') {
       setArea({ revision, id, image: result.image })
@@ -198,24 +206,27 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     cancelChange()
     return true
   }
-  const insertQuote = props.inputActions.insertQuote
+  const inputActions = props.inputActions
   const selectingText = tab.visible && frame.address === 'observed' && !frame.loading
     && currentChange === undefined && currentArea === undefined
   useEffect(() => {
     if (!selectingText || captureSelection === undefined) return
     const active = new AbortController()
+    const generation = captureGeneration.current
+    const canRead = () => !active.signal.aborted && !tab.signal.aborted && !document.hidden
+      && generation === captureGeneration.current
     let since = Date.now()
     let timer: number
     let pending = false
     const read = async (): Promise<void> => {
-      if (document.hidden || tab.signal.aborted) return
+      if (!canRead()) return
       const after = since
       try {
         const result = await captureSelection(tab.id, after)
-        if (active.signal.aborted || tab.signal.aborted || document.hidden || since !== after) return
+        if (!canRead() || since !== after) return
         if (result.status === 'selected') {
           const source = t('selection.source', { title: result.title || result.url, url: result.url, time: result.capturedAt })
-          setSelectionNotice(insertQuote(`${source}\n\n${result.text}`, { focus: false })
+          setSelectionNotice(inputActions.insertQuote(`${source}\n\n${result.text}`, { focus: false })
             ? undefined : { revision, text: t('selection.draft-unavailable') })
         } else if (result.status === 'sensitive' || result.status === 'too-large') {
           setSelectionNotice({ revision, text: t(`selection.${result.status}`) })
@@ -224,7 +235,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     }
     const schedule = (): void => {
       window.clearTimeout(timer)
-      if (active.signal.aborted || tab.signal.aborted || document.hidden || pending) return
+      if (!canRead() || pending) return
       timer = window.setTimeout(() => {
         pending = true
         void read().finally(() => { pending = false; schedule() })
@@ -241,7 +252,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [captureSelection, insertQuote, revision, selectingText, tab.id, tab.signal, t])
+  }, [captureSelection, inputActions, revision, selectingText, tab.id, tab.signal, t])
 
   return (
     <div className={css.root} onKeyDown={(event) => {
@@ -296,17 +307,17 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         <button type="button" className={css.tool} aria-label={t('external')} title={t('external')} disabled={externalUrl === undefined}
           onClick={externalUrl === undefined ? undefined : () => { openExternal(externalUrl) }}
         ><IconRightUpOutlineRegular size={14} /></button>
-        {props.pickChangeTarget !== undefined && frame.address === 'observed' && <button type="button"
+        {pickChangeTarget !== undefined && frame.address === 'observed' && <button type="button"
           className={`${css.tool} ${css.selection} ${css.changeButton}`} title={t('change.request')} aria-pressed={currentChange !== undefined}
           disabled={currentArea !== undefined || (currentChange === undefined && !canQueueChange)}
-          onClick={currentChange === undefined ? startChange : cancelChange}>
+          onClick={currentChange === undefined ? () => { startChange(pickChangeTarget) } : cancelChange}>
           {t('change.request')}
         </button>}
-        {props.pickArea !== undefined && props.submitAreaQuestion !== undefined && frame.address === 'observed' &&
+        {pickArea !== undefined && props.submitAreaQuestion !== undefined && frame.address === 'observed' &&
           <Tooltip label={t('area.ask')} side="bottom" delayMs={400}>
             <button type="button" className={`${css.tool} ${css.changeButton}`} aria-label={t('area.ask')}
               aria-pressed={currentArea !== undefined} disabled={currentChange !== undefined || frame.loading}
-              onClick={currentArea === undefined ? () => { void startArea() } : cancelArea}>
+              onClick={currentArea === undefined ? () => { void startArea(pickArea) } : cancelArea}>
               <IconQuestionOutlineRegular size={16} />
             </button>
           </Tooltip>}
@@ -350,13 +361,13 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       {props.readDiagnostics !== undefined && frame.address === 'observed' && frame.target !== undefined && <BrowserDiagnostics
         tabId={tab.id} visible={tab.visible} url={frame.target.url} t={t} read={props.readDiagnostics}
         add={quote => props.inputActions.insertQuote(quote)} />}
-      {currentChange !== undefined && (currentChange.element === undefined
+      {currentChange !== undefined && (pickedElement === undefined
         ? <div className={css.handoff}><span role="status">{t('change.pick')}</span>
           <Button size="sm" onClick={cancelChange}>{t('change.cancel')}</Button></div>
-        : <div className={css.changeTray} style={{ '--verboo-pick-anchor': `${currentChange.element.x}%` } as React.CSSProperties}>
-          <BrowserChangeRequest key={currentChange.element.capturedAt} element={currentChange.element} t={t}
+        : <div className={css.changeTray} style={{ '--verboo-pick-anchor': `${pickedElement.x}%` } as React.CSSProperties}>
+          <BrowserChangeRequest key={pickedElement.capturedAt} element={pickedElement} t={t}
             onCancel={cancelChange}
-            onAdd={instruction => currentChange.element !== undefined && addChange(currentChange.element, instruction)} />
+            onAdd={instruction => addChange(pickedElement, instruction)} />
         </div>)}
       {currentArea && (currentArea.image === undefined
         ? <div className={css.handoff}><span role="status">{t('area.pick')}</span>

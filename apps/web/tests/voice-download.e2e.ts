@@ -46,6 +46,11 @@ it('shows the failed asset, actual download source and recovery advice, then ret
   await page.goto(scaffold.authenticatedUrl)
   await page.getByRole('button', { name: 'Plugins', exact: true }).click()
   await page.locator('[data-plugin-package="@deepseek-ai/dsh-experimental-voice-input-bundle"]').getByRole('button').click()
+  await expect.poll(() => {
+    const preparation = scaffold.ctx.speechToText.snapshot().providers
+      .find(provider => provider.downloadSources?.includes(origin))?.preparation
+    return { phase: preparation?.phase, cacheCheck: preparation?.steps?.find(step => step.kind === 'check')?.status }
+  }, { timeout: 10_000 }).toEqual({ phase: 'unprepared', cacheCheck: 'complete' })
   await page.getByRole('button', { name: 'Download and prepare', exact: true }).click()
   const alert = page.getByRole('alert').filter({ hasText: 'Download source' })
   await alert.waitFor()
