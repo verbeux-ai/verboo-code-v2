@@ -190,12 +190,15 @@ jobs:
       - name: Run complete unsharded primary Node CI serially
         env:
           DSH_ARCHIVE_BASE_REF: ${{ github.event.before }}
-          DSH_COVERAGE_MAX_WORKERS: '1'
+          # The dedicated Blacksmith runner has eight vCPUs. The shared standby uses one worker per suite.
+          DSH_COVERAGE_MAX_WORKERS: ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && '4' || '1' }}
+          DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
           DSH_E2E_MAX_WORKERS: '1'
           DSH_GATE_CONCURRENCY: '1'
           DSH_OXLINT_THREADS: '1'
           DSH_PUBLINT_CONCURRENCY: '1'
           DSH_SNAPSHOT_MAX_CONCURRENCY: '1'
+          DSH_WEB_SNAPSHOT_WORKERS: ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && '4' || '1' }}
         run: pnpm run check:ci:linux-primary
 
   # TODO(hosted-serial-ci): Re-enable the one remaining disabled hosted serial

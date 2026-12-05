@@ -24,7 +24,8 @@ async function fakeGh(): Promise<string> {
     '  echo) printf "%s|" "$@"; printf "\\nprompt=%s token=%s pager=[%s]\\n" "$GH_PROMPT_DISABLED" "${GH_TOKEN:-unset}" "$GH_PAGER" ;;',
     '  input) cat ;;',
     '  fail) echo oops >&2; exit 3 ;;',
-    '  sleep) sleep 5 ;;',
+    // Replace the fixture process so killing it also closes its output pipes.
+    '  sleep) exec sleep 5 ;;',
     '  big) head -c 5000 /dev/zero | tr "\\0" x ;;',
     'esac',
     '',

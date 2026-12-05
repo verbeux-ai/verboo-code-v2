@@ -1048,8 +1048,9 @@ describe('web e2e: New Session after an outdated blank cache', () => {
       // The declined Session's projections are reloaded, so its stale blank row reappears.
       await page.getByRole('treeitem', { name: /^Use the read tool twice/ }).click()
       await page.getByRole('tab', { name: 'Chat', exact: true }).waitFor()
-      await expect.poll(() => selected.innerText()).not.toBe('New Session')
-      const previous = (await selected.innerText()).split('\n')[0]!
+      await page.mouse.move(0, 0)
+      const previous = page.getByRole('treeitem', { name: 'Use the read tool twice now', exact: true })
+      await previous.and(selected).waitFor()
       const before = await captureStableAria(page, '[role="tree"]', scaffold.workspaceCwd)
 
       const creation = page.waitForResponse('**/api/session/create')
@@ -1062,7 +1063,8 @@ describe('web e2e: New Session after an outdated blank cache', () => {
       await page.getByRole('tab', { name: 'Chat', exact: true }).waitFor({ state: 'hidden' })
       expect(workspace.sessionIds).toHaveLength(2)
       expect(workspace.sessionIds).toContain(id)
-      await page.getByRole('treeitem').filter({ hasText: previous }).waitFor()
+      await page.mouse.move(0, 0)
+      await previous.waitFor()
       const after = await captureStableAria(page, '[role="tree"]', scaffold.workspaceCwd)
       await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'new-session.expected.md'),
         `Before New Session\n${before}\nAfter New Session\n${after}`, MODE)
