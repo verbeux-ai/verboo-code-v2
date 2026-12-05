@@ -5,11 +5,11 @@ import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
 
 const fontPresets = [
-  { text: 10, code: 10, terminal: 10 },
-  { text: 12, code: 10, terminal: 11 },
-  { text: 14, code: 11, terminal: 13 },
-  { text: 18, code: 13, terminal: 16 },
-  { text: 22, code: 16, terminal: 20 },
+  { text: 10, code: 10, terminal: 10, localeKey: 'settingsFontVerySmall' },
+  { text: 12, code: 10, terminal: 11, localeKey: 'settingsFontSmall' },
+  { text: 14, code: 11, terminal: 13, localeKey: 'settingsFontMedium' },
+  { text: 18, code: 13, terminal: 16, localeKey: 'settingsFontLarge' },
+  { text: 22, code: 16, terminal: 20, localeKey: 'settingsFontVeryLarge' },
 ] as const
 const widthOptions = [
   ['narrow', 'settingsWidthNarrow'],
@@ -17,27 +17,26 @@ const widthOptions = [
   ['wide', 'settingsWidthWide'],
 ] as const
 
-function closestFontPreset(sizes: PreferenceSnapshot['fontSizes']): number {
+function closestFontPreset(sizes: PreferenceSnapshot['fontSizes']) {
   const distance = (preset: PreferenceSnapshot['fontSizes']) => (preset.text - sizes.text) ** 2
     + (preset.code - sizes.code) ** 2 + (preset.terminal - sizes.terminal) ** 2
-  return fontPresets.reduce(
-    (best, preset, index) => distance(preset) < distance(fontPresets[best] ?? fontPresets[0]) ? index : best,
-    0,
+  return fontPresets.reduce<{ index: number; preset: typeof fontPresets[number] }>(
+    (best, preset, index) => distance(preset) < distance(best.preset) ? { index, preset } : best,
+    { index: 0, preset: fontPresets[0] },
   )
 }
 
 /** Appearance preferences and an inline sample of the selected theme, size and width. */
-export function AppearanceSettings({ props, preference }: { props: PageProps; preference: PreferenceSnapshot }) {
+export function AppearanceSettings({ props, preference }: {
+  props: Pick<PageProps, 't' | 'setFontSize' | 'setTheme' | 'setConversationWidth'>
+  preference: PreferenceSnapshot
+}) {
   const { t, setFontSize, setTheme, setConversationWidth } = props
   const [pendingWidth, setPendingWidth] = useState<ConversationWidth | null>(null)
   const [widthFailed, setWidthFailed] = useState(false)
   const width = pendingWidth ?? preference.conversationWidth
-  const fontLevel = closestFontPreset(preference.fontSizes)
-  const fontLabels = [
-    t('settingsFontVerySmall'), t('settingsFontSmall'), t('settingsFontMedium'),
-    t('settingsFontLarge'), t('settingsFontVeryLarge'),
-  ] as const
-  const fontLabel = fontLabels[fontLevel] ?? fontLabels[2]
+  const { index: fontLevel, preset } = closestFontPreset(preference.fontSizes)
+  const fontLabel = t(preset.localeKey)
   const applyFontPreset = (preset: PreferenceSnapshot['fontSizes']) => {
     setFontSize('text', preset.text)
     setFontSize('code', preset.code)

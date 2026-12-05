@@ -238,6 +238,11 @@ describe('ui-plan browser apply', () => {
       expect(begin).toHaveBeenCalledExactlyOnceWith('plan', SID)
       expect(finish).toHaveBeenCalledExactlyOnceWith('failed')
       begin.mockClear(); finish.mockClear()
+      const disconnected = new Error('Disconnected before changing plan mode')
+      b.execute.mockRejectedValueOnce(disconnected)
+      await expect(injected.exitPlanMode()).rejects.toBe(disconnected)
+      expect(begin).toHaveBeenCalledExactlyOnceWith('plan', SID)
+      expect(finish).toHaveBeenCalledExactlyOnceWith('failed')
     } finally { await fiber.dispose() }
   })
 

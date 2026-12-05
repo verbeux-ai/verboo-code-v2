@@ -923,6 +923,74 @@ it('initializes the account model without reasoning metadata and rejects an empt
   })
 })
 
+describe('desktop startup model resolution', () => {
+  const provider = 'deepseek-account'
+  const configured = { provider, model: 'previous-account-model' }
+  const basic = { provider, id: 'basic', name: 'Basic' }
+  const legacy = { provider, id: 'legacy/deepseek-v4-flash', name: 'Flash' }
+  const latest = { provider, id: 'current/deepseek-v4.1-flash', name: 'Flash 4.1' }
+
+  async function desktop() {
+    const { configurationFixture } = await import('../../../settings/settings/tests/configuration-fixture.ts')
+    const fixture = await configurationFixture({ hmr: false })
+    const { ctx } = await harness(undefined, fixture.ctx)
+    const selection = vi.spyOn(ctx.agentDefaultModel, 'configuredSelection').mockReturnValue(configured)
+    const save = vi.spyOn(ctx.agentDefaultModel, 'saveSelection')
+    const controller = await createSessionTestController(ctx, {
+      defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
+      cwd: '/tmp',
+      resolveDesktopAccountModel: true,
+    })
+    return { ctx, controller, selection, save }
+  }
+
+  it.each([
+    [[basic, legacy, latest], latest.id, REASONING],
+    [[basic, legacy], legacy.id, REASONING],
+    [[basic], basic.id, undefined],
+  ] as const)('uses an available account model at startup without changing the saved selection', async (models, model, reasoning) => {
+    const h = await desktop()
+    h.ctx.llm.registerAdapter([provider], new CatalogAdapter('Account', models, reasoning))
+    await h.controller.initializeDefaultModel()
+    const resolved = { provider, model }
+    const catalog = await h.controller.modelCatalog()
+    expect(catalog.default).toEqual(resolved)
+    const selected = catalog.groups.find(group => group.id === provider)?.models.find(entry => entry.id === model)
+    expect(selected?.reasoning?.defaultEffort).toBe(reasoning?.defaultEffort)
+    expect(h.ctx.agentDefaultModel.currentSelection()).toEqual(resolved)
+    expect(h.ctx.agentDefaultModel.configuredSelection()).toEqual(configured)
+    expect(h.save).not.toHaveBeenCalled()
+  })
+
+  it('keeps a published configured default and refuses an unavailable account catalog', async () => {
+    const h = await desktop()
+    const remove = h.ctx.llm.registerAdapter([provider], new CatalogAdapter('Account', [{ ...basic, id: configured.model }]))
+    await h.controller.initializeDefaultModel()
+    expect((await h.controller.modelCatalog()).default).toEqual(configured)
+    remove()
+    await expect(h.controller.initializeDefaultModel()).rejects.toMatchObject({
+      code: 'session/provider-models-unavailable', details: { provider },
+    })
+    h.selection.mockReturnValue({ provider: 'deepseek-official', model: 'deepseek-chat' })
+    await h.controller.initializeDefaultModel()
+    expect((await h.controller.modelCatalog()).default).toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
+    expect(h.save).not.toHaveBeenCalled()
+  })
+
+  it('leaves the current fallback intact when an older catalog finishes later', async () => {
+    const h = await desktop()
+    const pending = Promise.withResolvers<readonly LlmModelInfo[]>()
+    const account = new CatalogAdapter('Account', [latest], REASONING)
+    vi.spyOn(account, 'listModels').mockReturnValueOnce(pending.promise)
+    h.ctx.llm.registerAdapter([provider], account)
+    const earlier = h.controller.modelCatalog()
+    expect((await h.controller.modelCatalog()).default.model).toBe(latest.id)
+    pending.resolve([legacy])
+    expect((await earlier).default.model).toBe(legacy.id)
+    expect(h.ctx.agentDefaultModel.currentSelection().model).toBe(latest.id)
+  })
+})
+
 it.each([new Error('catalog disconnected'), 'catalog disconnected'])('reports catalog rejection as an unavailable selection: %s', async (failure) => {
   const { ctx } = await harness()
   const { modelAvailable } = await import('../src/catalog.ts')

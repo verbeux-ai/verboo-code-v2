@@ -55,4 +55,11 @@ describe('SessionPersistence.remove', () => {
     await expect(persistence.remove(SessionId('nowhere'), { signal: controller.signal }))
       .rejects.toThrow('caller cancelled')
   })
+
+  it('normalizes a cancellation reason supplied as text', async () => {
+    const persistence = await mount()
+    const signal = AbortSignal.abort('caller cancelled with text')
+    await expect(persistence.remove(SessionId('nowhere'), { signal }))
+      .rejects.toThrow('caller cancelled with text')
+  })
 })

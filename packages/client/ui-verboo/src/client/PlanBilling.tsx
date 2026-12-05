@@ -77,7 +77,7 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
   if (state.selectedPlan === null && purchase === null) return null
   const plan = purchase
     ? props.catalog.find(row => row.id === purchase.planId && row.interval === purchase.interval) ??
-      (state.selectedPlan?.id === purchase.planId ? state.selectedPlan : null)
+      (state.selectedPlan?.id === purchase.planId && state.selectedPlan.interval === purchase.interval ? state.selectedPlan : null)
     : state.selectedPlan
   const paymentTone = purchase?.status === 'succeeded' || purchase?.status === 'reactivated' ? 'positive' :
     purchase?.declined || purchase?.status === 'failed' || purchase?.status === 'review' ? 'attention' : 'neutral'
@@ -342,7 +342,7 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
   const cardConfirmed = cardStarted && state.cardUpdate?.status === 'confirmed' && !state.busy && !state.notice
   const isLifecycle = action === 'cancel' || action === 'reactivate'
   return <Modal headless backdropBlur={false} open={props.open} title={title} onClose={props.close}
-    motion={{ durationMs: billingMotionMs, closing: !props.open }} className={styles.managementModal ?? ''}>
+    motion={{ durationMs: billingMotionMs, closing: !props.open }} className={styles.managementModal as string}>
     <header className={styles.modalHeader}>
       <span className={styles.planIcon}><Glyph name={actionIcons[action]} size={20} /></span>
       <div>
@@ -453,7 +453,6 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
   const canUpdateCard = allowed?.cardUpdate && !lifecyclePending && !pendingCancellation
   const showsActions = canOpenChange || canCancel || canReactivate || canUpdateCard || allowed?.invoices
   const openAction = (next: ManagementAction) => {
-    if (state.busy) return
     if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
     setAction(next)
     props.reviewSubscriptionAction(next === 'cancel' || next === 'reactivate' ? next : null)

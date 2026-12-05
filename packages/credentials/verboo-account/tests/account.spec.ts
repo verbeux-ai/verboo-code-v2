@@ -1,7 +1,7 @@
 /** Real Loader composition of Verboo login, encrypted credentials and the shared model transport. */
 import { createHash, randomUUID } from 'node:crypto'
-import { createServer } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createServer, IncomingMessage, ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,10 +15,11 @@ import WebServer from '@deepseek-ai/dsh-host-webserver'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import type { AccountBonusOrderId, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { VerbooAccount } from '../src/account.ts'
-import type {} from '../src/index.ts'
+import * as AccountProduct from '../src/index.ts'
 import { GrantVault } from '../src/vault.ts'
 import { Config, deploymentOf } from '../src/config.ts'
 import * as Models from '../src/models.ts'
@@ -30,12 +31,37 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!()
 })
 
+it('mounts the account and the compatible inference provider from the shipped entry', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'verboo-account-entry-'))
+  cleanups.push(() => rm(home, { recursive: true, force: true }))
+  const ctx = new Context()
+  cleanups.push(() => ctx.fiber.dispose())
+  await ctx.plugin(LocalCredentialProvider, { path: join(home, 'credentials.yml'), watch: false })
+  await ctx.plugin(Authorization)
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(AccountProduct, {
+    apiOrigin: 'http://127.0.0.1:1', routerBaseURL: 'http://127.0.0.1:1/router/v1', allowLoopbackHttp: true,
+  })
+  expect(ctx.deepseekAccount).toBeInstanceOf(VerbooAccount)
+  expect(ctx.llm.listConfigurableProviders()).toContainEqual(expect.objectContaining({
+    provider: 'deepseek-account', displayName: 'Verboo Code',
+  }))
+  await ctx.deepseekAccount.startSignIn(metadata, 'http://127.0.0.1:1234', 'desktop')
+  await until(async () => (await ctx.deepseekAccount.getState()).attempt?.phase === 'failed')
+  expect((await ctx.deepseekAccount.getState()).attempt).toMatchObject({ errorCode: 'protocol' })
+})
+
 async function until(check: () => Promise<boolean>): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (await check()) return
     await delay(10)
   }
   throw new Error('Fixture state did not settle')
+}
+
+function requestUrl(input: Parameters<typeof fetch>[0]): string {
+  if (typeof input === 'string') return input
+  return input instanceof URL ? input.href : input.url
 }
 
 async function fixture(
@@ -66,7 +92,11 @@ async function fixture(
     inferenceStatuses: [] as number[],
     inferenceRetryVeto: false,
     profileStatus: 200,
+    profileAvatar: undefined as string | undefined,
     profileGate: null as Promise<void> | null,
+    tokenGate: null as Promise<undefined> | null,
+    tokenResponse: undefined as object | undefined,
+    revokeStatus: 200,
     rejectRefresh: false,
     collectionDown: false,
     catalogFailures: 0,
@@ -93,6 +123,7 @@ async function fixture(
       const refresh = form.get('grant_type') === 'refresh_token'
       if (refresh) state.refreshes++
       else state.exchanges++
+      if (!refresh && state.tokenGate !== null) await state.tokenGate
       if (refresh && options.refreshDelayMs !== undefined)
         await delay(options.refreshDelayMs)
       if (refresh && state.rejectRefresh) {
@@ -100,7 +131,7 @@ async function fixture(
         return
       }
       res.end(
-        JSON.stringify({
+        JSON.stringify(state.tokenResponse ?? {
           access_token: `fixture-access-${state.exchanges}-${state.refreshes}`,
           refresh_token: `fixture-refresh-${state.exchanges}-${state.refreshes}`,
           token_type: 'Bearer',
@@ -119,6 +150,7 @@ async function fixture(
             id: '9cc3776a-84bf-4ea8-ac35-0916d7ed57f1',
             name: 'Fixture account',
             email: 'fixture@example.invalid',
+            avatarUrl: state.profileAvatar,
           },
         }),
       )
@@ -208,7 +240,7 @@ async function fixture(
           },
         }),
       )
-    } else if (req.url === '/oauth/revoke') res.writeHead(200).end()
+    } else if (req.url === '/oauth/revoke') res.writeHead(state.revokeStatus).end()
     else res.writeHead(404).end('{}')
   }
   const server = createServer((req, res) => {
@@ -288,8 +320,8 @@ async function fixture(
   })
   await ctx.loader.await()
   const callbackOrigin = `http://127.0.0.1:${ctx.webServer.port}`
-  async function begin() {
-    await ctx.deepseekAccount.startSignIn(metadata, callbackOrigin, 'desktop')
+  async function begin(client = metadata) {
+    await ctx.deepseekAccount.startSignIn(client, callbackOrigin, 'desktop')
     await until(
       async () =>
         (await ctx.deepseekAccount.getState()).attempt?.phase ===
@@ -300,8 +332,8 @@ async function fixture(
       throw new Error('Fixture authorization URL missing')
     return { view, authorize: new URL(view.attempt.authorizeUrl) }
   }
-  async function login() {
-    const attempt = await begin()
+  async function login(client = metadata) {
+    const attempt = await begin(client)
     const callback = new URL('/callback', callbackOrigin)
     callback.searchParams.set(
       'state',
@@ -448,6 +480,372 @@ it('reports a malformed account response without exposing tool arguments', async
   } } })
   expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
   expect(app.state.inferences).toBe(1)
+})
+
+it('reports installation and profile identities without exposing bonus or wallet state', async () => {
+  const app = await fixture()
+  const account = app.ctx.deepseekAccount
+  const signedOut = await account.getDeviceIdentity()
+  expect(Object.keys(signedOut)).toEqual(['osVersion'])
+  expect(signedOut.osVersion).toBeTruthy()
+  expect(await account.getProfile(metadata)).toBeNull()
+  expect(await account.getUnnotifiedBonuses(metadata)).toBeNull()
+  expect(await account.ackBonusNotified('fixture-user' as AccountUserId, 'fixture-order' as AccountBonusOrderId, metadata))
+    .toBe(false)
+  await app.login({ ...metadata, locale: 'en' })
+  app.state.profileAvatar = 'https://images.example.invalid/avatar'
+  expect(await account.getProfile(metadata)).toMatchObject({ status: 'ready', value: { avatarUrl: app.state.profileAvatar } })
+  const signedIn = await account.getDeviceIdentity()
+  expect(signedIn.deviceId).toMatch(/^[0-9a-f-]{36}$/u)
+  expect(signedIn.userId).toBe('9cc3776a-84bf-4ea8-ac35-0916d7ed57f1')
+  expect(signedIn.osVersion).toBe(signedOut.osVersion)
+})
+
+it('watches account transitions and delivers profile-only changes only to subscribers that ask for them', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  const ordinary = new AbortController()
+  const identity = new AbortController()
+  const snapshots = account.watch(ordinary.signal)[Symbol.asyncIterator]()
+  const identities = account.watch(identity.signal, true)[Symbol.asyncIterator]()
+  try {
+    expect(await snapshots.next()).toMatchObject({ value: { status: 'credential-stored' } })
+    expect(await identities.next()).toMatchObject({ value: { status: 'credential-stored' } })
+    let normalNotified = false
+    const normalUpdate = snapshots.next().then((result) => { normalNotified = true; return result })
+    const identityUpdate = identities.next()
+    expect(await account.getProfile(metadata)).toMatchObject({ status: 'ready' })
+    expect(await identityUpdate).toMatchObject({ value: { status: 'credential-stored' } })
+    expect(normalNotified).toBe(false)
+    const nextIdentity = identities.next()
+    await account.signOut(metadata)
+    expect(await normalUpdate).toMatchObject({ value: { status: 'signed-out' } })
+    expect(await nextIdentity).toMatchObject({ value: { status: 'signed-out' } })
+    const waiting = snapshots.next()
+    ordinary.abort()
+    expect(await waiting).toMatchObject({ done: true })
+    const closing = identities.next()
+    await app.ctx.fiber.dispose()
+    expect(await closing).toMatchObject({ done: true })
+  } finally {
+    ordinary.abort()
+    identity.abort()
+    await Promise.all([snapshots.return?.(), identities.return?.()])
+  }
+})
+
+it('does not publish a watch snapshot whose read finishes after cancellation', async () => {
+  const app = await fixture()
+  const account = app.ctx.deepseekAccount
+  const controller = new AbortController()
+  const snapshot = await account.getState()
+  const blocked = Promise.withResolvers<AccountView>()
+  const reading = Promise.withResolvers<undefined>()
+  vi.spyOn(account, 'getState').mockImplementationOnce(async () => {
+    reading.resolve(undefined)
+    return blocked.promise
+  })
+  const result = account.watch(controller.signal)[Symbol.asyncIterator]().next()
+  await reading.promise
+  controller.abort()
+  blocked.resolve(snapshot)
+  expect(await result).toMatchObject({ done: true })
+})
+
+it('coalesces retries after a completed sign-in and keeps the callback owned by the new attempt', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  const previous = await account.getState()
+  const observed: string[] = []
+  app.ctx.on('verboo-account/login-started', (id) => { observed.push(id) })
+  const [first, second] = await Promise.all([
+    account.startSignIn(metadata, app.callbackOrigin, 'desktop'),
+    account.startSignIn(metadata, app.callbackOrigin, 'desktop'),
+  ])
+  expect(first.attempt?.id).toBeDefined()
+  expect(first.attempt?.id).not.toBe(previous.attempt?.id)
+  expect(second.attempt?.id).toBe(first.attempt?.id)
+  expect(observed).toEqual([first.attempt?.id])
+  const current = await account.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  expect(current.attempt?.id).toBe(first.attempt?.id)
+  const unrelated = await account.cancelSignIn(randomUUID() as SignInAttemptId)
+  expect(unrelated.attempt?.id).toBe(first.attempt?.id)
+  await app.ctx.fiber.dispose()
+  await expect(account.startSignIn(metadata, app.callbackOrigin, 'desktop')).rejects.toMatchObject({ code: 'request_cancelled' })
+})
+
+it('waits for a sign-out already in progress before starting new authorization', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  const signingOut = account.signOut(metadata)
+  const signingIn = account.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  expect((await signingOut).status).toBe('signed-out')
+  expect((await signingIn).attempt?.id).toBeDefined()
+})
+
+it('returns the sign-out result when sign-out starts while the previous attempt is being released', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  const retry = account.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  const signingOut = account.signOut(metadata)
+  expect(await retry).toMatchObject({ status: 'signed-out', attempt: null })
+  expect(await signingOut).toMatchObject({ status: 'signed-out' })
+})
+
+it('does not allocate a fresh OAuth callback after the Host starts disposing', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  const pending = expect(account.startSignIn(metadata, app.callbackOrigin, 'desktop'))
+    .rejects.toMatchObject({ code: 'request_cancelled' })
+  await Promise.all([pending, app.ctx.fiber.dispose()])
+})
+
+it('allows the accepted OAuth grant to finish committing even if the dialog closes', async () => {
+  const app = await fixture()
+  const { authorize, view } = await app.begin()
+  const account = app.ctx.deepseekAccount
+  const attemptId = view.attempt?.id
+  if (attemptId === undefined) throw new Error('Expected an active OAuth attempt')
+  const committed = Promise.withResolvers<undefined>()
+  const writing = Promise.withResolvers<undefined>()
+  const credentials = app.ctx.credentials
+  const write = credentials.modifyRecord.bind(credentials)
+  vi.spyOn(credentials, 'modifyRecord').mockImplementation(async (key, update) => {
+    if (key === credentialKey('verboo-account', 'default')) {
+      writing.resolve(undefined)
+      await committed.promise
+    }
+    return write(key, update)
+  })
+  const callback = new URL('/callback', app.callbackOrigin)
+  callback.searchParams.set('state', authorize.searchParams.get('state') ?? '')
+  callback.searchParams.set('code', 'fixture-code')
+  const response = fetch(callback)
+  try {
+    await writing.promise
+    expect((await account.getState()).attempt?.phase).toBe('committing')
+    const cancelled = account.cancelSignIn(attemptId)
+    committed.resolve(undefined)
+    expect(await cancelled).toMatchObject({ status: 'credential-stored', attempt: { phase: 'succeeded' } })
+    expect((await response).status).toBe(200)
+  } finally {
+    committed.resolve(undefined)
+  }
+})
+
+it('answers a callback without request metadata without exchanging a grant', async () => {
+  const app = await fixture()
+  const registration = vi.spyOn(app.ctx.webServer, 'register')
+  await app.begin()
+  const route = registration.mock.calls.find(([options]) => options.path === '/callback')?.[0]
+  if (route === undefined || !('handler' in route)) throw new Error('Expected a registered local callback')
+  const socket = new Socket()
+  try {
+    const request = new IncomingMessage(socket)
+    request.method = 'GET'
+    delete request.url
+    const response = new ServerResponse(request)
+    await route.handler(request, response)
+    expect(response.statusCode).toBe(400)
+    expect(app.state.exchanges).toBe(0)
+  } finally {
+    socket.destroy()
+  }
+})
+
+it('treats a repeated submission during token exchange as the same browser attempt', async () => {
+  const app = await fixture()
+  const account = app.ctx.deepseekAccount
+  const { authorize } = await app.begin()
+  const callback = new URL('/callback', app.callbackOrigin)
+  callback.searchParams.set('state', authorize.searchParams.get('state') ?? '')
+  callback.searchParams.set('code', 'fixture-code')
+  const exchange = Promise.withResolvers<undefined>()
+  app.state.tokenGate = exchange.promise
+  const result = fetch(callback)
+  try {
+    await until(async () => (await account.getState()).attempt?.phase === 'exchanging')
+    const duplicate = await fetch(callback)
+    expect(duplicate.status).toBe(410)
+  } finally {
+    exchange.resolve(undefined)
+  }
+  expect((await result).status).toBe(200)
+  expect(app.state.exchanges).toBe(1)
+})
+
+it('renders a localized browser failure for a provider that could not authorize the login', async () => {
+  const app = await fixture()
+  const account = app.ctx.deepseekAccount
+  await account.startSignIn({ ...metadata, locale: 'en' }, app.callbackOrigin, 'desktop')
+  const { authorize } = await app.begin()
+  const callback = new URL('/callback', app.callbackOrigin)
+  callback.searchParams.set('state', authorize.searchParams.get('state') ?? '')
+  callback.searchParams.set('error', 'temporarily_unavailable')
+  const response = await fetch(callback)
+  expect(response.status).toBe(400)
+  expect(await response.text()).toContain('Sign-in could not finish.')
+  expect((await account.getState()).attempt).toMatchObject({ phase: 'failed', errorCode: 'protocol' })
+  expect(app.state.exchanges).toBe(0)
+})
+
+it.each(['invalid-response', 'network'] as const)('retains a typed login failure for %s', async (outcome) => {
+  const app = await fixture()
+  const { authorize } = await app.begin()
+  const callback = new URL('/callback', app.callbackOrigin)
+  callback.searchParams.set('state', authorize.searchParams.get('state') ?? '')
+  callback.searchParams.set('code', 'fixture-code')
+  if (outcome === 'invalid-response') app.state.tokenResponse = {}
+  else {
+    const original = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (requestUrl(url).endsWith('/oauth/token')) return Promise.reject(new Error('Fixture network failure'))
+      return original(url, init)
+    })
+  }
+  const response = await fetch(callback)
+  expect(response.status).toBe(400)
+  expect((await app.ctx.deepseekAccount.getState()).attempt).toMatchObject({
+    phase: 'failed', errorCode: outcome === 'network' ? 'network' : 'protocol',
+  })
+})
+
+it('rejects a redirect configuration that would not point at the local app', async () => {
+  const app = await fixture()
+  await expect(app.ctx.deepseekAccount.startSignIn(metadata, 'https://sign-in.example.invalid', 'desktop'))
+    .rejects.toMatchObject({ code: 'contract_error' })
+  expect((await app.ctx.deepseekAccount.getState()).attempt).toBeNull()
+})
+
+it('does not open an interactive credential prompt from the PKCE service', async () => {
+  const app = await fixture()
+  vi.spyOn(app.ctx.authorization, 'begin').mockImplementationOnce(async ({ interaction }) => {
+    interaction.notify({ message: 'Fixture notice' })
+    await expect(interaction.prompt({ kind: 'text', message: 'Fixture prompt' })).rejects.toMatchObject({ code: 'contract_error' })
+    throw new Error('Fixture interaction unavailable')
+  })
+  await app.ctx.deepseekAccount.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  await until(async () => (await app.ctx.deepseekAccount.getState()).attempt?.phase === 'failed')
+  expect((await app.ctx.deepseekAccount.getState()).attempt).toMatchObject({ errorCode: 'protocol' })
+})
+
+it('requires a current login attempt before the shared credential flow can start', async () => {
+  const app = await fixture()
+  await expect(app.ctx.authorization.begin({
+    key: credentialKey('verboo-account', 'default'),
+    interaction: {
+      notify() {},
+      prompt: async () => { throw new Error('Unexpected test prompt') },
+    },
+  })).rejects.toMatchObject({ code: 'contract_error' })
+  expect(app.state.exchanges).toBe(0)
+})
+
+it.each(['account', 'installation'] as const)('rejects an inconsistent %s credential record', async (record) => {
+  const app = await fixture()
+  const key = credentialKey('verboo-account', record === 'account' ? 'default' : 'installation')
+  await app.ctx.credentials.modifyRecord(key, async () => ({ kind: 'api-key' }))
+  const account = app.ctx.deepseekAccount
+  if (record === 'account') await expect(account.getState()).rejects.toMatchObject({ code: 'contract_error' })
+  else {
+    await account.startSignIn(metadata, app.callbackOrigin, 'desktop')
+    await until(async () => (await account.getState()).attempt?.phase === 'failed')
+    expect((await account.getState()).attempt).toMatchObject({ errorCode: 'protocol' })
+  }
+})
+
+it('does not begin OAuth when the installation credential cannot be persisted', async () => {
+  const app = await fixture()
+  const original = app.ctx.credentials.modifyRecord.bind(app.ctx.credentials)
+  vi.spyOn(app.ctx.credentials, 'modifyRecord').mockImplementation(async (key, mutate) =>
+    key === credentialKey('verboo-account', 'installation') ? undefined : original(key, mutate))
+  await app.ctx.deepseekAccount.startSignIn(metadata, app.callbackOrigin, 'desktop')
+  await until(async () => (await app.ctx.deepseekAccount.getState()).attempt?.phase === 'failed')
+  expect(app.state.exchanges).toBe(0)
+})
+
+it('does not fetch or write credentials for an absent or unrelated refresh', async () => {
+  const app = await fixture()
+  const account = app.ctx.deepseekAccount
+  const key = credentialKey('verboo-account', 'default')
+  await expect(account.refreshRejectedToken('https://models.example.invalid/v1', 'fixture-missing')).resolves.toBeUndefined()
+  await expect(account.refreshRejectedToken(app.origin + '/router/v1', 'fixture-missing')).resolves.toBeUndefined()
+  await account.rejectToken('fixture-missing')
+  expect(await app.ctx.credentials.readRecord(key)).toBeUndefined()
+  expect(app.state.refreshes).toBe(0)
+})
+
+it.each([401, 403])('maps profile HTTP %s without leaking backend details', async (status) => {
+  const app = await fixture()
+  await app.login()
+  app.state.profileStatus = status
+  const account = app.ctx.deepseekAccount
+  const session = await account.getPlatformSession()
+  if (status === 401) {
+    expect(await account.getProfile(metadata)).toBeNull()
+    expect(await account.getState()).toMatchObject({ status: 'signed-out' })
+  } else {
+    expect(await account.getProfile(metadata)).toEqual({ status: 'failed' })
+    expect(await account.getPlatformSession()).toEqual(session)
+  }
+})
+
+it('keeps local sign-out committed when the provider cannot confirm revocation', async () => {
+  const app = await fixture()
+  expect(await app.ctx.deepseekAccount.signOut(metadata)).toMatchObject({ status: 'signed-out' })
+  expect(app.requests.some(req => req.path === '/oauth/revoke')).toBe(false)
+  await app.login()
+  app.state.revokeStatus = 503
+  const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  expect(await app.ctx.deepseekAccount.signOut(metadata)).toMatchObject({ status: 'signed-out' })
+  await until(async () => log.mock.calls.some(args => args[0] === '[verboo-account] revocation_unconfirmed'))
+  expect(app.requests.filter(req => req.path === '/oauth/revoke')).toHaveLength(1)
+})
+
+it('preserves a different login committed while an earlier sign-out was queued', async () => {
+  const app = await fixture()
+  await app.login()
+  const credentials = app.ctx.credentials
+  const write = credentials.modifyRecord.bind(credentials)
+  const sessionId = randomUUID()
+  const replacement = await app.vault.seal({
+    accessToken: 'fixture-replacement', refreshToken: 'fixture-renewal', expiresAt: Date.now() + 120_000,
+    installationId: randomUUID(), sessionId,
+  })
+  vi.spyOn(credentials, 'modifyRecord').mockImplementationOnce(async (key, update) => {
+    await write(key, async () => ({ kind: 'grant', payload: replacement }))
+    return write(key, update)
+  })
+  expect((await app.ctx.deepseekAccount.signOut(metadata)).status).toBe('credential-stored')
+  expect(await app.ctx.deepseekAccount.getPlatformSession()).toMatchObject({ sessionId })
+  expect(app.requests.some(req => req.path === '/oauth/revoke')).toBe(false)
+})
+
+it('does not send a profile request when credential resolution crosses a login transition', async () => {
+  const app = await fixture()
+  await app.login()
+  const account = app.ctx.deepseekAccount
+  vi.spyOn(account, 'resolveToken').mockResolvedValueOnce('fixture-old')
+  expect(await account.getProfile(metadata)).toBeNull()
+  expect(app.requests.some(req => req.path === '/api/me')).toBe(false)
+})
+
+it('drops a successful profile reply received after the credential record changed', async () => {
+  const app = await fixture()
+  await app.login()
+  const request = globalThis.fetch
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (!requestUrl(input).endsWith('/api/me')) return request(input, init)
+    app.ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
+    return Response.json({ data: { id: randomUUID(), name: 'Late profile', email: 'late@example.invalid' } })
+  })
+  expect(await app.ctx.deepseekAccount.getProfile(metadata)).toBeNull()
+  expect((await app.ctx.deepseekAccount.getPlatformSession())?.userId).toBeNull()
 })
 
 it('rejects forged callbacks and removes only the cancelled attempt route', async () => {

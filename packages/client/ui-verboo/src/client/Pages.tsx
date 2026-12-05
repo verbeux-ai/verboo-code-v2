@@ -9,16 +9,27 @@ import { PageHead } from './PageParts.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { paneShortcutKeys } from './panes/shortcut-labels.ts'
 import css from './Product.module.css'
+
+const notificationsKey = 'dsh.verboo.notifications.v1'
+function notificationsEnabled(): boolean {
+  try { return localStorage.getItem(notificationsKey) === 'on' }
+  catch { return false }
+}
+
 /** Preferences are an ordinary page. Destructive session changes use one accessible confirmation. */
-export function PreferencesPage(props: PageProps) {
+export function PreferencesPage(props: Pick<PageProps,
+  'useProduct' | 'usePreferences' | 't' | 'selectPanel' | 'setLocale' | 'openShortcuts' | 'help' | 'viewTour' |
+  'signOut' | 'signOutAll' | 'getProfileSettings' | 'updateProfileSettings' | 'updateAccountPassword' |
+  'setFontSize' | 'setTheme' | 'setConversationWidth'>) {
   const state = props.useProduct(s => s)
   const preference = props.usePreferences(s => s)
   const [signOut, setSignOut] = useState(false)
   const [signOutAll, setSignOutAll] = useState(false)
   const [signOutAllBusy, setSignOutAllBusy] = useState(false)
   const [signOutAllFailed, setSignOutAllFailed] = useState(false)
-  const [notifications, setNotifications] = useState(() => localStorage.getItem('dsh.verboo.notifications.v1') === 'on')
+  const [notifications, setNotifications] = useState(notificationsEnabled)
   const [notificationsFailed, setNotificationsFailed] = useState(false)
+  const [notificationsBusy, setNotificationsBusy] = useState(false)
   const [tab, setTab] = useState<'account' | 'general' | 'appearance'>('account')
   const shortcuts = paneShortcutKeys()
   return (
@@ -95,24 +106,29 @@ export function PreferencesPage(props: PageProps) {
           <Switch
             className={css.settingsSwitchControl}
             label={props.t('settingsNotifications')}
-            disabled={!globalThis.__VERBOO_DESKTOP__?.notificationPermission}
+            disabled={notificationsBusy || !globalThis.__VERBOO_DESKTOP__?.notificationPermission}
             checked={notifications}
             onChange={(enabled) => {
               if (!enabled) {
-                localStorage.removeItem('dsh.verboo.notifications.v1')
-                setNotifications(false)
-                setNotificationsFailed(false)
+                try {
+                  localStorage.removeItem(notificationsKey)
+                  setNotifications(false)
+                  setNotificationsFailed(false)
+                } catch {
+                  setNotificationsFailed(true)
+                }
                 return
               }
-              void globalThis.__VERBOO_DESKTOP__?.notificationPermission?.().then((granted) => {
+              setNotificationsBusy(true)
+              void Promise.resolve().then(() => globalThis.__VERBOO_DESKTOP__?.notificationPermission?.()).then((granted) => {
                 if (!granted) {
                   setNotificationsFailed(true)
                   return
                 }
-                localStorage.setItem('dsh.verboo.notifications.v1', 'on')
+                localStorage.setItem(notificationsKey, 'on')
                 setNotifications(true)
                 setNotificationsFailed(false)
-              }).catch(() => { setNotificationsFailed(true) })
+              }).catch(() => { setNotificationsFailed(true) }).finally(() => { setNotificationsBusy(false) })
             }}
           />
         </label>
@@ -147,7 +163,7 @@ export function PreferencesPage(props: PageProps) {
       </section></>}
       <Modal open={signOutAll} onClose={() => { if (!signOutAllBusy) setSignOutAll(false) }}
         title={props.t('settingsSignOutAllTitle')} description={props.t('settingsSignOutAllDescription')}
-        closeLabel={props.t('close')} className={css.confirmDialog ?? ''} footer={<>
+        closeLabel={props.t('close')} className={css.confirmDialog as string} footer={<>
           <button className={css.secondary} disabled={signOutAllBusy} onClick={() => { setSignOutAll(false) }}>{props.t('cancel')}</button>
           <button className={css.primary} disabled={signOutAllBusy} onClick={() => {
             const owner = state.profile?.id
@@ -165,8 +181,10 @@ export function PreferencesPage(props: PageProps) {
     </main>
   )
 }
-export function Feedback(props: ProductProps) {
+export function Feedback(props: Pick<ProductProps, 'useProduct' | 't' | 'retryModel' | 'dismiss'>) {
   const state = props.useProduct(s => s)
+  const globalFailure = state.actionFailed === 'global'
+  const feedbackKey = globalFailure ? 'actionFailed' : state.feedback
   return (
     <>
       {state.modelFailed && (
@@ -176,6 +194,7 @@ export function Feedback(props: ProductProps) {
           <button
             className={css.textButton}
             disabled={state.initializingModel}
+            aria-label={props.t('retry')}
             onClick={props.retryModel}
           >
             {state.initializingModel ? (
@@ -203,14 +222,12 @@ export function Feedback(props: ProductProps) {
           </button>
         </div>
       )}
-      {(state.actionFailed === 'global' || state.feedback) && (
+      {feedbackKey !== null && (
         <Toast
-          {...(state.actionFailed === 'global'
+          {...(globalFailure
             ? { icon: <Glyph name="triangle-alert" size={18} /> }
             : { tone: 'success' as const })}
-          text={props.t(
-            state.actionFailed === 'global' ? 'actionFailed' : state.feedback ?? 'actionFailed',
-          )}
+          text={props.t(feedbackKey)}
           onDone={props.dismiss}
         />
       )}

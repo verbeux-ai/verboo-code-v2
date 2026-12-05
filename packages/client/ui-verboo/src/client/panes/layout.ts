@@ -40,7 +40,7 @@ export interface PaneRect {
 /** Leaves in stable layout traversal order.
  * @param node - layout subtree.
  * @returns its panes. */
-export function leaves(node: PaneNode): PaneLeaf[] {
+export function leaves(node: PaneNode): [PaneLeaf, ...PaneLeaf[]] {
   return node.kind === 'pane' ? [node] : [...leaves(node.first), ...leaves(node.second)]
 }
 /** Replace a node without changing any other pane identity.

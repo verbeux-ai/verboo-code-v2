@@ -132,8 +132,8 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
 }) {
   const offer = state.offer?.paymentMethod === 'card' ? state.offer : null
   const locale = props.usePreferences(s => s.locale)
-  const pending = state.payment !== null && state.payment.status !== 'completed'
-  const recovery = pending || state.paying || state.error === 'unconfirmed' || state.error === 'navigation'
+  const pending = state.payment?.status === 'completed' ? null : state.payment
+  const recovery = pending !== null || state.paying || state.error === 'unconfirmed' || state.error === 'navigation'
   const [choosing, setChoosing] = useState(() => recovery || !exhaustedTokens(state.notices[0]))
   const [requestedPlanId, setRequestedPlanId] = useState<PlanId | null>(null)
   const intro = !choosing && !recovery && exhaustedTokens(state.notices[0])
@@ -256,7 +256,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
             className={css.plan}
             data-featured={plan.id === recommended?.id || undefined}
             data-selected={plan.id === selectedPlanId || undefined}
-            disabled={state.paying || pending || state.stale}
+            disabled={state.paying || pending !== null || state.stale}
             onClick={() => {
               setRequestedPlanId(plan.id)
               props.quoteTrial(plan.id)
@@ -276,7 +276,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
               {money(plan.priceCents, plan.currency)}
               <small>
                 {' '}
-                {props.t(plan.interval === 'year' ? 'yearly' : 'monthly')}
+                {props.t('monthly')}
               </small>
             </div>
             {plan.description && <p>{plan.description}</p>}
@@ -346,18 +346,18 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
             </div>
           </>
         )}
-        {pending && (
+        {pending !== null && (
           <div className={css.pending} role="status">
             <Glyph name="clock-3" size={20} />
             <p>
               {props.t(
-                state.payment?.status === 'setup_required'
+                pending.status === 'setup_required'
                   ? 'trialSetupPending'
                   : 'trialPaymentPending',
               )}
             </p>
             <div className={css.actions}>
-              {(state.payment?.url || state.payment?.attemptId) && (
+              {(pending.url || pending.attemptId) && (
                 <Button
                   variant="outline"
                   className={css.secondary}

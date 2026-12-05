@@ -4,7 +4,7 @@ import { addAbortListener } from 'node:events'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { z } from 'zod'
-import { LlmError, resolveImageAttachmentAccess, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {
   LlmModelInfo,
   LlmResolvedModelInfo,
@@ -50,7 +50,7 @@ const listing = z.object({
           // Accepted as the router spells it and read defensively below: a
           // capability hint must never fail the whole listing, which would leave
           // the account with no models at all.
-          reasoning: z.union([z.boolean(), z.object({}).loose()]).optional(),
+          reasoning: z.union([z.boolean(), z.object({}).loose()]).optional().catch(undefined),
         })
         .loose(),
     )
@@ -80,11 +80,10 @@ type DispatchLevel = typeof DISPATCH_LEVELS[number]
  * @returns the offered levels keyed by name, or `undefined` when the router named none.
  */
 function reasoningEffortsOf(
-  reasoning: unknown,
+  reasoning: boolean | Record<string, unknown> | undefined,
 ): Partial<Record<DispatchLevel, string | null>> | undefined {
-  if (reasoning === null || typeof reasoning !== 'object' || Array.isArray(reasoning)) return undefined
-  const record = reasoning as Record<string, unknown>
-  const named = [record['effort_levels'], record['effortLevels']].find(Array.isArray)
+  if (typeof reasoning !== 'object') return undefined
+  const named = [reasoning['effort_levels'], reasoning['effortLevels']].find(Array.isArray)
   if (named === undefined) return undefined
   const offered = named
     // Anything that is not a string names no level this adapter can spell.
@@ -183,7 +182,6 @@ class VerbooAdapter extends PiAiAdapter {
     private readonly deployment: Deployment,
   ) {
     const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
-    if (normalRetry.mode !== 'normal') throw new Error('Verboo account requires a bounded retry policy')
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
     const state = { profiles: new Map<string, ResolvedPiAiProviderProfile>() }
     super({
@@ -221,8 +219,6 @@ class VerbooAdapter extends PiAiAdapter {
         },
       },
       resolveAttachments: () => ctx.get('attachments'),
-      resolveImageAccess: (attachments, ref) =>
-        resolveImageAttachmentAccess(attachments, () => undefined, ref),
       onMalformedResponse: ({ provider, model, category, responseId }) => {
         ctx.logger.warn('Verboo model response rejected: %o', {
           provider, model, category, ...responseId === undefined ? {} : { responseId },

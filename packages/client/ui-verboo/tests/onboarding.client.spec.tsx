@@ -95,6 +95,8 @@ it('keeps onboarding closed during a later profile refresh and preserves recover
   expect(screen.getByRole('alert').textContent).toContain('couldn’t verify it')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(props.retryAccount).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: en.signOut }))
+  expect(props.signOut).toHaveBeenCalledOnce()
 
   // A signed-out account must still get the sign-in screen.
   setSnapshot({ view: accountView('revision-2', 'signed-out'), accountFailed: false })
@@ -179,4 +181,39 @@ it('shows browser recovery, local completion and retry at the appropriate sign-i
     view.rerender(<Onboarding {...props} />)
     expect(screen.getByRole('alert').textContent).toContain('Could not access the secure credential store')
   } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps the first launch available when account loading fails before sign-in', () => {
+  const { props } = fixture({ view: null, initialized: false, accountFailed: true })
+  render(<Onboarding {...props} />)
+  const retry = screen.getByRole('button', { name: en.retry })
+  expect(screen.getByRole('alert').textContent).toContain(en.unavailable)
+  expect(screen.getByRole('button', { name: en.signIn }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(retry)
+  expect(props.retryAccount).toHaveBeenCalledOnce()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+it('offers the browser again while waiting and reports a failed sign-in with a retry', () => {
+  const account = accountView('revision-1', 'signed-out')
+  const id = 'test-attempt' as SignInAttemptId
+  const { props, setSnapshot } = fixture({ view: { ...account, attempt: { id, phase: 'initializing' } } })
+  const view = render(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.checking)
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'waiting-browser' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.waiting)
+  fireEvent.click(screen.getByRole('button', { name: en.reopen }))
+  expect(props.reopen).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: en.cancel }))
+  expect(props.cancel).toHaveBeenCalledOnce()
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'committing' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('status').textContent).toBe(en.authFinishing)
+  setSnapshot({ view: { ...account, attempt: { id, phase: 'failed' } } })
+  view.rerender(<Onboarding {...props} />)
+  expect(screen.getByRole('alert').textContent).toBe(en.authFailed)
+  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  expect(props.start).toHaveBeenCalledOnce()
 })

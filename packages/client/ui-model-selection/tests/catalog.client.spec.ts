@@ -1,7 +1,7 @@
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { describe, expect, it, vi } from 'vitest'
-import { ModelCatalogDirectory } from '../src/client/catalog.ts'
+import { compactMenuModels, modelRouteHint, ModelCatalogDirectory } from '../src/client/catalog.ts'
 
 const catalog = (model: string): ModelCatalog => ({
   default: { provider: 'fixture', model },
@@ -48,6 +48,26 @@ describe('ModelCatalogDirectory', () => {
     await subject.load()
     await expect(subject.load(true)).resolves.toEqual(catalog('updated'))
     expect(models).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains the last advertised effort while a model is missing and clears it on a Host reset', async () => {
+    const reasoning = { efforts: [{ id: 'low', name: 'Low' }], defaultEffort: 'low' }
+    const initial = catalog('initial')
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: {
+        ...initial,
+        groups: [{ id: 'fixture', name: 'Fixture', models: [{ id: 'initial', name: 'Initial', reasoning }] }],
+      } })
+      .mockResolvedValue({ ok: true, value: catalog('replacement') })
+    const subject = directory(models)
+    const selection = { provider: 'fixture', model: 'initial' }
+    await subject.load()
+    expect(subject.reasoningFor(selection)).toEqual(reasoning)
+    await subject.load(true)
+    expect(subject.reasoningFor(selection)).toEqual(reasoning)
+    subject.resetGeneration()
+    expect(subject.reasoningFor(selection)).toBeUndefined()
+    await subject.load()
   })
 
   it('shares one failing request, exposes the RPC error, and permits a retry', async () => {
@@ -125,5 +145,30 @@ describe('ModelCatalogDirectory', () => {
         value: null, status: 'error', error: 'reset failed',
       })
     })
+  })
+})
+
+describe('catalog model labels', () => {
+  const basic = { id: 'basic/flash', name: 'Flash' }
+  const pro = { id: 'pro/flash', name: 'Flash' }
+  const withoutPlan = { id: 'other-flash', name: 'Flash' }
+  const proPreferred = { id: 'pro/flash-preview', name: 'Flash' }
+  const unnamed = { id: 'pro/unknown', name: 'Verboo' }
+  const account = { id: 'deepseek-account', name: 'Verboo', models: [basic, pro, withoutPlan, proPreferred, unnamed] }
+
+  it('uses a route hint only when the full directory has duplicate display names', () => {
+    expect(modelRouteHint(account, pro)).toBe('pro')
+    expect(modelRouteHint(account, withoutPlan)).toBeUndefined()
+    expect(modelRouteHint(account, unnamed)).toBeUndefined()
+    expect(modelRouteHint({ ...account, id: 'other-provider' }, pro)).toBe(pro.id)
+  })
+
+  it('keeps model names unique while preserving the current route or its plan for the Verboo menu', () => {
+    expect(compactMenuModels(account, null)).toEqual([basic, unnamed])
+    expect(compactMenuModels(account, { provider: account.id, model: withoutPlan.id })).toEqual([withoutPlan, unnamed])
+    expect(compactMenuModels(account, { provider: account.id, model: proPreferred.id })).toEqual([proPreferred, unnamed])
+    expect(compactMenuModels(account, { provider: account.id, model: 'pro/retired' })).toEqual([pro, unnamed])
+    const external = { ...account, id: 'other-provider' }
+    expect(compactMenuModels(external, null)).toBe(external.models)
   })
 })

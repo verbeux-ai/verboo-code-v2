@@ -10,6 +10,7 @@ import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession,
   selectedSessionFixture, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
+import { expandVerbooNavigation } from './support.ts'
 
 const ACCOUNT_A = '00000000-0000-4000-8000-000000000002'
 const ACCOUNT_B = '00000000-0000-4000-8000-000000000003'
@@ -135,13 +136,10 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   }
   async function openConversation(id = 'stamina-history') {
     await navigate(/^(Workspace|Área de trabalho)$/)
-    const navigation = page.locator('[data-verboo-shell]:visible').first()
-    await navigation.waitFor()
-    if (await navigation.getAttribute('data-wide') === 'false') {
-      await page.locator('[data-sidebar-opener]:visible, [data-sidebar-toggle]:visible').first().click()
-    }
-    await navigation.locator(`[data-verboo-session="${id}"]`).getByRole('button').first().click()
-    await page.locator('[data-composer-input]').first().waitFor()
+    await expandVerbooNavigation(page)
+    const row = page.locator(`[data-verboo-session="${id}"]`)
+    await row.getByRole('button').first().click()
+    await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
   }
   async function chooseModel(name: string) {
     await page.getByRole('button', { name: /^Select model/ }).click()
@@ -197,8 +195,11 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       extraOverlayPath: [join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), overlay],
     })
     const session = await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl'))
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'stamina-history')
-    await seedSession(scaffold, await readFile(session, 'utf8'), 'switch-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    const recording = await readFile(session, 'utf8')
+    for (const id of ['stamina-history', 'switch-history']) {
+      await workspace.attachSession(await seedSession(scaffold, recording, id))
+    }
     browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {})
     page = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', deviceScaleFactor: 2 })
     page.setDefaultTimeout(10000)
@@ -295,8 +296,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       })
       await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
-      const open = desktop.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ })
-      if (await open.isVisible()) await open.click()
+      await expandVerbooNavigation(desktop)
       const start = desktop.locator('[data-verboo-session="stamina-history"]')
       const target = desktop.locator('[data-verboo-session="switch-history"]')
       const afterPaneSave = () => desktop.waitForResponse(response => new URL(response.url()).pathname === '/api/settings/mutate')

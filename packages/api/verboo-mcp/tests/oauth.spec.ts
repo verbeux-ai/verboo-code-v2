@@ -227,6 +227,11 @@ describe('browser sign-in', () => {
 })
 
 describe('loopback callback', () => {
+  it('does not discard any grant when the named definition does not exist', async () => {
+    const { service } = await mount()
+    expect(await service.signOutFromClient('missing')).toMatchObject({ ok: false, code: 'not_found' })
+  })
+
   it('reports a declined authorization', async () => {
     const { ctx } = await mount()
     const answer = await answerCallback(ctx, new URLSearchParams({ error: 'access_denied', state: 'x' }))

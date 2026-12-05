@@ -1,7 +1,7 @@
 /** Product composition uses the Harness's public services and typed slots. */
 // The Desktop bridge's global declaration is owned by the link service that routes through it.
 import type {} from '@deepseek-ai/dsh-client-external-links/client'
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
 import { focusedBinding } from './panes/focused-binding.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -130,10 +130,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       navigationEntries.set(
         ctx.slots
           .entriesOfSlot('sidebar.panellist')
-          .map(({ options }) => ({
-            id: options.id as MainPanelId,
-            label: resolveSlotLabel(options.label) ?? options.id ?? '',
-          })),
+          .map(({ options }) => {
+            const id = options.id as MainPanelId
+            return { id, label: resolveSlotLabel(options.label) ?? id }
+          }),
       ) }
     sync()
     const off = ctx.slots.subscribe('sidebar.panellist', sync)
@@ -178,42 +178,50 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   ctx.effect(() => () =>{  navigation.release() }, 'Verboo: browser reservations')
   // Fixed categories only: never send a provider label, server name, or URL.
   const captureProductConsent = (): FeatureConsent | undefined => captureFeatureConsent(analyticsStatus.getSnapshot())
+  const captureOwnedConsent = () => {
+    const owner = model.state.getSnapshot().profile?.id
+    const consent = captureProductConsent()
+    if (!owner || !consent) return
+    const revision = analyticsRevision
+    return {
+      consent,
+      current: () => analyticsStateMatches(revision) && owner === model.state.getSnapshot().profile?.id,
+    }
+  }
   const observeFeature = (feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', consent: FeatureConsent | undefined, model?: ProductModelDetails): void => {
     if (!consent) return
-    try {
-      const request = ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model)
-      void request.catch(() => {})
-    } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
+    void (async () => {
+      try {
+        await ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model)
+      } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
+    })()
   }
   const trackFeatureOperation = async <T>(
     feature: 'mcp' | 'checkout', request: () => Promise<T>, completed: (value: T) => boolean, enabled = true,
   ): Promise<T> => {
     if (!enabled) return request()
-    const owner = model.state.getSnapshot().profile?.id
-    const consent = captureProductConsent()
-    const revision = analyticsRevision
-    if (!owner || !consent) return request()
-    const sameOwner = () => owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision
+    const observation = captureOwnedConsent()
+    if (!observation) return request()
+    let outcome: 'completed' | 'failed' = 'failed'
     try {
       const value = await request()
-      if (sameOwner()) observeFeature(feature, completed(value) ? 'completed' : 'failed', consent)
+      if (completed(value)) outcome = 'completed'
       return value
-    } catch (error) {
-      if (sameOwner()) observeFeature(feature, 'failed', consent)
-      throw error
+    } finally {
+      if (observation.current()) observeFeature(feature, outcome, observation.consent)
     }
   }
   const trackProductOperation = async <T>(
     action: ProductAction, request: () => Promise<T>, completed: (value: T) => boolean,
   ): Promise<T> => {
     const observe = ctx.uiConversation.beginProductAction(action)
+    let outcome: 'completed' | 'failed' = 'failed'
     try {
       const value = await request()
-      observe(completed(value) ? 'completed' : 'failed')
+      if (completed(value)) outcome = 'completed'
       return value
-    } catch (error) {
-      observe('failed')
-      throw error
+    } finally {
+      observe(outcome)
     }
   }
   const model = new ProductModel(
@@ -328,7 +336,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     open, refreshPlans: () => { void model.loadPlans() },
   }, model.state, trialStorage)
   ctx.effect(() => {
-    let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = () => {
       trial.adopt()
@@ -336,7 +343,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       void trial.refresh()
     }
     const tick = () => {
-      if (stopped) return
       refresh()
       timer = setTimeout(tick, config.refreshIntervalMs)
     }
@@ -347,7 +353,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     window.addEventListener('focus', refresh)
     tick()
     return () => {
-      stopped = true; clearTimeout(timer); stop(); trial.dispose()
+      clearTimeout(timer); stop(); trial.dispose()
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('online', refresh); window.removeEventListener('offline', refresh); window.removeEventListener('focus', refresh)
     }
@@ -491,12 +497,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       // Which models this account serves is the provider's answer, not the
       // catalog's. The sweep spends one small request per model, so it runs in
       // the background and never holds the dialog open.
-      void ctx.remote.llmOpenaiAccount.discoverModels().then(() => {
-        // A finished sweep changes the menu, so the model directory re-reads it.
-        void ctx.remote.session.initializeDefaultModel()
-      }).catch(() => {
-        // Discovery is an enhancement; a failed sweep leaves the catalog intact.
-      })
+      void (async () => {
+        try {
+          const discovered = await ctx.remote.llmOpenaiAccount.discoverModels()
+          if (discovered.ok) await ctx.remote.session.initializeDefaultModel()
+        } catch (_error) { /* Discovery failures leave the existing catalog available. */ }
+      })()
       return true
     } catch (_error) { return false } // The dialog reports an unsuccessful exchange inline.
   }
@@ -507,12 +513,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     } catch (_error) { return { signedIn: false } } // An unreadable status reports no session.
   }
   const signOutOpenAi = async (): Promise<void> => {
-    try { await ctx.remote.openaiAccountLogin.signOut() } catch (_error) {
-      // A refused sign-out leaves the stored session in place; the dialog
-      // re-reads the status, so the reader sees the session that remains.
-      return
-    }
-    subscriptionUsage.refresh()
+    try {
+      const result = await ctx.remote.openaiAccountLogin.signOut()
+      if (result.ok) subscriptionUsage.refresh()
+    } catch (_error) { /* The dialog re-reads the stored session after a refused sign-out. */ }
   }
   const externalStatus = createSnapshotStore<OpenAiStatus>({ signedIn: false })
   const analyticsStatus = createSnapshotStore<ProductAnalyticsStatus | null>(null)
@@ -537,57 +541,41 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }, 'Verboo: connection recovery analytics')
   let analyticsReading = false
   let analyticsDisposed = false
-  const featureObserver = (feature: 'model_switch' | 'plan' | 'goal' | 'mcp' | 'checkout') => {
-    const owner = model.state.getSnapshot().profile?.id
-    const consent = captureProductConsent()
-    const revision = analyticsRevision
-    if (!owner || !consent) return undefined
+  const featureObserver = (feature: 'model_switch' | 'plan' | 'goal') => {
+    const observation = captureOwnedConsent()
+    if (!observation) return undefined
     return (outcome: 'completed' | 'failed') => {
-      if (!analyticsDisposed && owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision) {
-        observeFeature(feature, outcome, consent)
-      }
+      if (observation.current()) observeFeature(feature, outcome, observation.consent)
     }
   }
   ctx.effect(() => ctx.modelDirectories.observeModelSwitch(() => featureObserver('model_switch')), 'Verboo: model switch analytics')
   ctx.effect(() => ctx.modelDirectories.observeModelChoices((selected) => {
-    const owner = model.state.getSnapshot().profile?.id
-    const consent = captureProductConsent()
-    const revision = analyticsRevision
+    const observation = captureOwnedConsent()
     const dimensions = modelDimensions(selected)
-    if (!owner || !consent || !dimensions) return undefined
+    if (!observation) return undefined
     return () => {
-      if (!analyticsDisposed && owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision) {
-        observeFeature('model_choice', 'completed', consent, dimensions)
-      }
+      if (observation.current()) observeFeature('model_choice', 'completed', observation.consent, dimensions)
     }
   }), 'Verboo: model choice analytics')
   ctx.effect(() => ctx.commandUi.observeFeatureCommands(featureObserver), 'Verboo: command feature analytics')
   ctx.effect(() => ctx.uiConversation.observeProductActions((action) => {
     if (!globalThis.__VERBOO_DESKTOP__) return undefined
-    const owner = model.state.getSnapshot().profile?.id
-    const consent = captureProductConsent()
-    const revision = analyticsRevision
-    if (!owner || !consent) return undefined
-    observeFeature(action, 'started', consent)
+    const observation = captureOwnedConsent()
+    if (!observation) return undefined
+    observeFeature(action, 'started', observation.consent)
     return (outcome) => {
-      if (!analyticsDisposed && owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision) {
-        observeFeature(action, outcome, consent)
-      }
+      if (observation.current()) observeFeature(action, outcome, observation.consent)
     }
   }), 'Verboo: product action analytics')
   ctx.effect(() => ctx.uiConversation.observeControlClicks((control) => {
     observeFeature(control, 'started', captureProductConsent())
   }), 'Verboo: conversation control analytics')
   ctx.effect(() => ctx.uiConversation.observeMessageSubmissions((feature, selected, sessionId) => {
-    const owner = model.state.getSnapshot().profile?.id
-    const consent = captureProductConsent()
-    const revision = analyticsRevision
-    if (!owner || !consent) return undefined
+    const observation = captureOwnedConsent()
+    if (!observation) return undefined
     const dimensions = modelDimensions(ctx.modelDirectories.directoryFor(sessionId).productMessageModel() ?? selected)
     return () => {
-      if (!analyticsDisposed && owner === model.state.getSnapshot().profile?.id && revision === analyticsRevision) {
-        observeFeature(feature, 'started', consent, dimensions)
-      }
+      if (observation.current()) observeFeature(feature, 'started', observation.consent, dimensions)
     }
   }), 'Verboo: message submission analytics')
   const analyticsStateMatches = (revision: number): boolean => revision === analyticsRevision && !analyticsDisposed
@@ -603,12 +591,15 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     if (owner === undefined || analyticsReading || analyticsDisposed) return
     const revision = analyticsRevision
     analyticsReading = true
+    let status: ProductAnalyticsStatus | null = null
     try {
       const result = await ctx.remote.verbooAnalytics.status()
-      if (analyticsStateMatches(revision)) analyticsStatus.set(result.ok ? result.value : null)
-    } catch (_error) {
-      if (analyticsStateMatches(revision)) analyticsStatus.set(null)
-    } finally { analyticsReading = false }
+      if (result.ok) status = result.value
+    } catch (_error) { /* A failed read leaves analytics unavailable. */ }
+    finally {
+      if (analyticsStateMatches(revision)) analyticsStatus.set(status)
+      analyticsReading = false
+    }
   }
   ctx.effect(() => {
     const unsubscribe = model.state.subscribe(() => { void refreshAnalytics() })
@@ -718,7 +709,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       }
       const preference = preferences.getSnapshot()
       emit('theme', themes[preference.theme])
-      emit('language', languages[preference.locale.toLowerCase().split('-')[0] ?? ''] ?? 'preference_language_other')
+      const language = preference.locale.toLowerCase().replace(/-.*/u, '')
+      emit('language', languages[language] ?? 'preference_language_other')
     }
     const unsubscribeBusy = busyForm.subscribe(report)
     const unsubscribeAppearance = appearanceForm.subscribe(report)
@@ -1203,11 +1195,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       inject: sessionId => ({
         hooks: { product: model.state, sessionList: ctx.sessions.list },
         fillFirstMessage: (text: string) => {
+          if (ctx.fiber.state !== FiberState.ACTIVE) return
           const binding = ctx.sessions.binding(sessionId)
           const scope = ctx.sessions.scope(sessionId)
           if (!binding || !scope || !binding.session.getSnapshot().blank) return
-          const input = ctx.get('conversation')?.input
-          if (!input) return
+          const input = ctx.conversation.input
           if (input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' }) === 'applied') {
             input.for(scope).focus()
           }
@@ -1386,10 +1378,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   )
   // One read in flight per resource; background/hidden/offline windows do not poll.
   ctx.effect(() => {
-    let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = () => {
-      if (stopped) return
       const state = model.state.getSnapshot()
       if (
         document.visibilityState === 'visible' &&
@@ -1428,7 +1418,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     document.addEventListener('visibilitychange', resume)
     tick()
     return () => {
-      stopped = true
       clearTimeout(timer)
       window.removeEventListener('focus', resume)
       window.removeEventListener('online', resume)

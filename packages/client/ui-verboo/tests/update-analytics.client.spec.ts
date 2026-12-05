@@ -73,3 +73,18 @@ it('does not report an unconsented feed check failure', () => {
   observe({ phase: 'error', percent: null })
   expect(report).not.toHaveBeenCalled()
 })
+
+it('drops authorization for interrupted updates and never backfills a completed download', () => {
+  let allowed = false
+  const report = vi.fn()
+  const observe = createUpdateAnalytics(() => allowed ? consent : undefined, report)
+  observe({ phase: 'error', percent: null })
+  observe({ phase: 'downloading', percent: 0 })
+  allowed = true
+  observe({ phase: 'ready', percent: 100 })
+  expect(report).not.toHaveBeenCalled()
+  observe({ phase: 'downloading', percent: 0 })
+  observe({ phase: 'idle', percent: null })
+  observe({ phase: 'ready', percent: 100 })
+  expect(report).toHaveBeenCalledExactlyOnceWith('desktop_update_download', 'started', consent)
+})

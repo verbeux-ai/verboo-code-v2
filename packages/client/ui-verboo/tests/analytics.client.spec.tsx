@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { PlanId, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { PlanId, SpeedFrame, Subscription, UsageSummary } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { AnalyticsPage, type AnalyticsActions } from '../src/client/Analytics.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
@@ -47,7 +47,7 @@ function fixture() {
   } satisfies Partial<Props>
   return { props: props as Props, summaryRead, activity }
 }
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 it('shows an account speed measurement and marks the last reading', async () => {
   const f = fixture()
@@ -197,4 +197,133 @@ it('offers sign-in when the usage API reports a disconnected account', async () 
   render(<AnalyticsPage {...f.props} start={start} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Entrar novamente' }))
   expect(start).toHaveBeenCalledOnce()
+})
+
+it('reads each active plan once and keeps usage from a second plan when the first read throws', async () => {
+  const f = fixture()
+  const first = subscriptions[0]!
+  const group = '00000000-0000-4000-8000-000000000002' as PlanId
+  const rows = [
+    first, { ...first, id: 'duplicate', name: 'Duplicate plan' },
+    { ...first, id: 'expired', name: 'Expired plan', renewsAt: '2025-11-01T00:00:00Z' },
+    { ...first, id: 'canceled', name: 'Ended plan', status: 'canceled' },
+    { ...first, id: 'addon', planId: group, name: 'Add-on', status: 'trialing', renewsAt: '2030-11-01T00:00:00Z' },
+  ]
+  const read = vi.fn<AnalyticsActions['subscriptions']>().mockResolvedValue({ ok: true, data: rows })
+  f.summaryRead.mockImplementation(async (_period, plan) => {
+    if (plan === planId) throw new Error('Plan usage read failed')
+    return { ok: true, data: summary }
+  })
+  render(<AnalyticsPage {...f.props} subscriptions={read} />)
+  expect(await screen.findByText(pt.analyticsPlanFailure)).toBeTruthy()
+  expect(screen.getByText('Add-on')).toBeTruthy()
+  expect(screen.queryByText(/Duplicate plan|Expired plan|Ended plan/)).toBeNull()
+  expect(f.summaryRead.mock.calls.filter(([, plan]) => plan === planId)).toHaveLength(1)
+  expect(f.summaryRead).toHaveBeenCalledWith('30d', group, expect.any(AbortSignal))
+  expect(screen.getByText('1.000')).toBeTruthy()
+})
+
+it('preserves the new period after an older group read completes', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<Awaited<ReturnType<AnalyticsActions['summary']>>>()
+  f.summaryRead.mockImplementation(async (period, plan) => {
+    if (period === '30d' && plan !== null) return pending.promise
+    return { ok: true, data: { ...summary, tokensInTotal: 7_500 } }
+  })
+  render(<AnalyticsPage {...f.props} />)
+  await waitFor(() => { expect(f.summaryRead).toHaveBeenCalledWith('30d', planId, expect.any(AbortSignal)) })
+  fireEvent.change(screen.getByRole('combobox', { name: pt.analyticsPeriod }), { target: { value: '7d' } })
+  await screen.findByText(/7\.500.*300/)
+  await act(async () => { pending.resolve({ ok: true, data: summary }); await pending.promise })
+  expect(screen.queryByText(/1\.000.*300/)).toBeNull()
+})
+
+it('retries subscription, activity and usage readers after a transport failure', async () => {
+  const f = fixture()
+  const error = new Error('Fixture transport disconnected')
+  const subscriptionsRead = vi.fn<AnalyticsActions['subscriptions']>()
+    .mockRejectedValueOnce(error).mockResolvedValue({ ok: true, data: subscriptions })
+  f.summaryRead.mockRejectedValueOnce(error)
+  f.activity.mockRejectedValueOnce(error)
+  render(<AnalyticsPage {...f.props} subscriptions={subscriptionsRead} />)
+  await screen.findByText(pt.analyticsActivityFailure)
+  expect(screen.getByText(pt.planUnavailable)).toBeTruthy()
+  const usage = within(screen.getByRole('region', { name: pt.analyticsUsage }))
+  fireEvent.click(usage.getByRole('button', { name: pt.retry }))
+  expect(f.props.refreshStamina).toHaveBeenCalledOnce()
+  await screen.findByText('1.000')
+  expect(screen.getByRole('img', { name: pt.analyticsActivityLabel })).toBeTruthy()
+  expect(subscriptionsRead).toHaveBeenCalledTimes(2)
+})
+
+it('can refresh the account when its previous profile has no valid owner', () => {
+  const f = fixture()
+  const broken = { ...product, profile: { ...profile, id: null } }
+  render(<AnalyticsPage {...f.props} useProduct={select => select(broken)} />)
+  fireEvent.click(screen.getByRole('button', { name: pt.retry }))
+  expect(f.props.retryAccount).toHaveBeenCalledOnce()
+  expect(f.summaryRead).not.toHaveBeenCalled()
+})
+
+it('shows an empty chart, then handles hourly and unknown bucket formats for the same account', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 5, 12))
+  const f = fixture()
+  const conflicting: UsageSummary = {
+    ...summary, timezone: 'Invalid/Timezone', bucket: 'hour',
+    buckets: [...summary.buckets, { bucket: 'unknown-bucket', reqCount: 0, tokensIn: 0, tokensOut: 0, cachedTokens: 0 }],
+  }
+  f.summaryRead.mockImplementation(async period => ({
+    ok: true, data: period === '30d' ? { ...summary, buckets: [] } : conflicting,
+  }))
+  render(<AnalyticsPage {...f.props} />)
+  await screen.findByText(pt.analyticsNoData)
+  expect(screen.getByRole('img', { name: pt.analyticsActivityLabel }).querySelectorAll('[data-level]')).toHaveLength(365)
+  fireEvent.change(screen.getByRole('combobox', { name: pt.analyticsPeriod }), { target: { value: '24h' } })
+  const chart = await screen.findByRole('img', { name: pt.analyticsChartLabel })
+  expect(chart.querySelector('[title^="unknown-bucket"]')).toBeTruthy()
+  expect(screen.getByText('unknown-bucket')).toBeTruthy()
+})
+
+it('reconnects an interrupted speed read and renders only confirmed fresh frames', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  const at = '2026-11-26T12:00:00Z'
+  const measured = { value: 14.2, quality: 'measured' as const, partial: false, at, previous: false }
+  const frames: SpeedFrame[] = [
+    { at, stale: false, measurement: null },
+    { at, stale: false, measurement: measured },
+    { at, stale: false, measurement: { ...measured, partial: true } },
+    { at, stale: true, measurement: measured },
+  ]
+  const gates = frames.map(() => Promise.withResolvers<undefined>())
+  const speed = vi.fn<AnalyticsActions['speed']>()
+    .mockImplementationOnce(async function* () { throw new Error('Fixture stream dropped') })
+    .mockImplementation(async function* (signal) {
+      for (const [index, frame] of frames.entries()) {
+        await gates[index]!.promise
+        yield frame
+      }
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    })
+  render(<AnalyticsPage {...f.props} speed={speed} />)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+  expect(speed).toHaveBeenCalledTimes(2)
+  const states = [pt.analyticsSpeedWaiting, pt.analyticsSpeedLive, pt.analyticsSpeedPartial, pt.analyticsSpeedOffline]
+  for (const [index, label] of states.entries()) {
+    await act(async () => { gates[index]!.resolve(undefined); await gates[index]!.promise })
+    expect(screen.getByText(label)).toBeTruthy()
+  }
+  expect(screen.queryByText('14,2')).toBeNull()
+})
+
+it('ignores a late speed frame after the page releases its reader', async () => {
+  const f = fixture()
+  const pending = Promise.withResolvers<SpeedFrame>()
+  const speed = vi.fn<AnalyticsActions['speed']>().mockImplementation(async function* () { yield await pending.promise })
+  const view = render(<AnalyticsPage {...f.props} speed={speed} />)
+  view.unmount()
+  expect(speed.mock.calls[0]?.[0].aborted).toBe(true)
+  await act(async () => { pending.resolve({ at: '2026-11-26T12:00:00Z', stale: true, measurement: null }); await pending.promise })
+  expect(speed).toHaveBeenCalledOnce()
 })

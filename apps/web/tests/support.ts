@@ -12,6 +12,50 @@ export const DIST_INDEX = fileURLToPath(new URL('../dist/index.html', import.met
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
+/** Open the English shortcut editor through keyboard input and wait for its recorder.
+ * @param dialog - open shortcut reference.
+ * @param command - accessible name of the command to edit.
+ * @returns the ready inline editor for the selected command.
+ */
+export async function openShortcutRecorder(dialog: Locator, command: string): Promise<Locator> {
+  const edit = dialog.getByRole('button', { name: `Edit shortcut for ${command}`, exact: true })
+  await expect.poll(() => edit.isEnabled(), { timeout: 10_000 }).toBe(true)
+  await edit.press('Enter')
+  const editor = dialog.getByRole('group', { name: command, exact: true })
+  const recorder = editor.getByRole('button', { name: 'Press a shortcut', exact: true })
+  await expect.poll(() => recorder.evaluate(button => document.activeElement === button), { timeout: 10_000 }).toBe(true)
+  return editor
+}
+
+/** Exercise the native WebSocket fallback when Playwright needs to intercept or observe Remote frames.
+ * @param page - browser page instrumented before navigation.
+ * @returns after the page's initialization script is installed.
+ */
+export async function usePageSocketForObservation(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const BrowserWorker = globalThis.Worker
+    globalThis.Worker = class extends BrowserWorker {
+      constructor(source: string | URL, options?: WorkerOptions) {
+        if (options?.name === 'dsh-connection') throw new DOMException('Remote worker blocked by test policy', 'SecurityError')
+        super(source, options)
+      }
+    }
+  })
+}
+
+/** Open the product navigation before using controls that disappear in its rail view.
+ * @param page - booted Verboo page.
+ * @returns after the expanded navigation is visible.
+ */
+export async function expandVerbooNavigation(page: Page): Promise<void> {
+  const navigation = page.locator('[data-verboo-shell]:visible').first()
+  await navigation.waitFor()
+  if (await navigation.getAttribute('data-wide') === 'false') {
+    await page.locator('[data-sidebar-opener]:visible, [data-sidebar-toggle]:visible').first().click()
+  }
+  await page.locator('[data-verboo-shell][data-wide="true"]:visible').first().waitFor()
+}
+
 /**
  * Read the `meta.description` an experimental bundle's plugin page shows for one locale.
  * @param bundle - Package directory under `packages/experimental`.

@@ -85,6 +85,9 @@ describe('conversation execution state', () => {
     view.rerender(<ExecutionStatus {...props} />)
     expect(screen.getByRole('status').textContent).toBe('Requer atenção')
     expect(view.container.textContent).not.toContain('not exposed')
+    reading.session = { ...reading.session, openState: 'error', lastAgentError: null }
+    view.rerender(<ExecutionStatus {...props} />)
+    expect(screen.getByRole('status').textContent).toBe('Requer atenção')
   })
   it.each(['pt', 'en', 'zh'])('announces changes accessibly in %s', (locale) => {
     const { props, reading } = fixture(locale)

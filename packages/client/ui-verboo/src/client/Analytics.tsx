@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlanId, Result, Subscription, UsageActivityDay, UsagePeriod, UsageSummary, SpeedFrame, SpeedMeasurement } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
 import { Notice, PageHead, ReadFailure } from './PageParts.tsx'
@@ -15,7 +15,7 @@ export interface AnalyticsActions {
   activity(signal: AbortSignal): Promise<Result<UsageActivityDay[]>>
   speed(signal: AbortSignal): AsyncIterable<SpeedFrame>
 }
-type Props = PageProps & AnalyticsActions
+type Props = Pick<PageProps, 't' | 'useProduct' | 'usePreferences' | 'useResource' | 'refreshStamina' | 'retryAccount' | 'start'> & AnalyticsActions
 const periods: readonly { id: UsagePeriod; key: Key }[] = [
   { id: '24h', key: 'analytics24h' }, { id: '7d', key: 'analytics7d' },
   { id: '30d', key: 'analytics30d' }, { id: 'current_month', key: 'analyticsCurrentMonth' },
@@ -75,12 +75,10 @@ export function AnalyticsPage(props: Props) {
     const controller = new AbortController()
     const stopped = () => controller.signal.aborted
     const ids = JSON.parse(planKey) as PlanId[]
+    const remaining = ids.values()
     const run = async () => {
-      let next = 0
       const worker = async () => {
-        while (!stopped() && next < ids.length) {
-          const id = ids.at(next++)
-          if (id === undefined) return
+        for (const id of remaining) {
           const value = await actions.current.summary(period, id, controller.signal).catch((): Result<UsageSummary> => ({ ok: false, code: 'request_failed' }))
           if (stopped()) return
           setGroupUsage(previous => ({ owner, period, groups: {
@@ -215,8 +213,10 @@ function ActivityGrid({ rows, locale, t }: { rows: UsageActivityDay[]; locale: s
     if (column.length) columns.push([...column, ...Array<null>(7 - column.length).fill(null)])
     return { weeks: columns, months: labels, max: maximum }
   }, [rows, locale, today.getFullYear(), today.getMonth(), today.getDate()])
-  const scroll = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (scroll.current) scroll.current.scrollLeft = scroll.current.scrollWidth }, [weeks])
+  // Reattach after the calendar changes so the latest week is visible.
+  const scroll = useCallback((container: HTMLDivElement | null) => {
+    if (container !== null) container.scrollLeft = container.scrollWidth
+  }, [weeks])
   const fmt = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
   return <><div className={css.activityScroll} ref={scroll}><div className={css.calendar} role="img" aria-label={t('analyticsActivityLabel')}>
     <div className={css.months}>{months.map(month => <span key={`${month.column}-${month.label}`} style={{ left: `${30 + month.column * 14}px` }}>{month.label}</span>)}</div>
@@ -242,6 +242,9 @@ function UsageChart({ summary, locale, t }: { summary: UsageSummary; locale: str
       {summary.buckets.map((bucket, index) => <div className={css.column} key={`${bucket.bucket}-${index}`} title={`${label(bucket.bucket)} · ${t('analyticsInput')}: ${formatter.format(bucket.tokensIn)} · ${t('analyticsOutput')}: ${formatter.format(bucket.tokensOut)} · ${t('analyticsRequests')}: ${formatter.format(bucket.reqCount)}`}>
         <div className={css.bar} style={{ height: `${Math.max(1, (bucket.tokensIn + bucket.tokensOut) / max * 100)}%` }} />
       </div>)}
-    </div><div className={css.axis}><span>{label(summary.buckets[0]?.bucket ?? '')}</span><span>{label(summary.buckets.at(-1)?.bucket ?? '')}</span></div></div>}
+    </div><div className={css.axis}>
+      {[...summary.buckets.slice(0, 1), ...summary.buckets.slice(-1)].map((bucket, index) =>
+        <span key={index}>{label(bucket.bucket)}</span>)}
+    </div></div>}
   </section>
 }

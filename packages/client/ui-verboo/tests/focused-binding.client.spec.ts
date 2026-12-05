@@ -14,6 +14,8 @@ it('waits for a restored pane reference, scope and binding before using the mode
   const scope = vi.fn<ISessions['scope']>().mockReturnValue(undefined)
   const binding = vi.fn<ISessions['binding']>().mockReturnValue(undefined)
   const sessions = { scope, binding }
+  const missing = { ...snapshot, layout: { ...snapshot.layout, focused: 'missing' } }
+  expect(focusedBinding(missing, sessions)).toEqual({ session: null, binding: undefined })
   expect(focusedBinding(snapshot, sessions).binding).toBeUndefined()
   expect(scope).not.toHaveBeenCalled()
   const handle = createScope(new Context(), id)

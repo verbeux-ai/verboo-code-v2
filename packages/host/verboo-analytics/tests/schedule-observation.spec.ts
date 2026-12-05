@@ -9,6 +9,8 @@ it('classifies Schedule tool actions without retaining arguments', () => {
   expect(scheduleObservation('schedule_edit', '{"action":"delete"}')).toBe('schedule_delete')
   expect(scheduleObservation('schedule_edit', '{"action":"update"}')).toBe('schedule_edit')
   expect(scheduleObservation('schedule_edit', 'invalid JSON')).toBe('schedule_edit')
+  expect(scheduleObservation('schedule_edit', '{"action":"drop"}')).toBe('schedule_edit')
+  expect(scheduleObservation('schedule_edit', '{"action":"delete","prompt":"' + 'a'.repeat(65_536) + '"}')).toBe('schedule_edit')
   expect(scheduleObservation('unrelated', '{"prompt":"SECRET"}')).toBeUndefined()
 })
 
@@ -20,4 +22,9 @@ it('reports only recognizable Schedule results and keeps unknown outcomes unknow
   expect(scheduleOutcome(result('{"code":"schedule_conflict","message":"SECRET"}'))).toBe('failed')
   expect(scheduleOutcome(result('malformed'))).toBeUndefined()
   expect(scheduleOutcome(result('unavailable', true))).toBe('failed')
+  expect(scheduleOutcome(result('{}'))).toBeUndefined()
+  expect(scheduleOutcome(result('{"deleted":false}'))).toBeUndefined()
+  expect(scheduleOutcome(result('{"deleted":"true"}'))).toBeUndefined()
+  expect(scheduleOutcome(result('{"deleted":true,"prompt":"' + 'a'.repeat(65_536) + '"}'))).toBeUndefined()
+  expect(scheduleOutcome(createToolResultMessage({ callId: 'call' as never, content: [], isError: false }))).toBeUndefined()
 })

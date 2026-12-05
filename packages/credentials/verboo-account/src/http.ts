@@ -1,5 +1,6 @@
 /** Bounded Verboo requests with fixed diagnostics and immutable operation identity. */
 import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import type { Deployment } from './config.ts'
 
 /** Sanitized HTTP or OAuth failure; server response text is never retained. */
@@ -103,17 +104,19 @@ export class VerbooHttp {
   ): Promise<unknown> {
     const safe =
       init.method === undefined || ['GET', 'HEAD'].includes(init.method)
-    const budget = AbortSignal.timeout(deadlineMs ?? 35_000)
+    const totalDeadlineMs = deadlineMs ?? 35_000
+    const budget = AbortSignal.timeout(totalDeadlineMs)
+    const retrySignal = init.signal ? AbortSignal.any([budget, init.signal]) : budget
+    const stopped = () => new AccountRequestError(
+      init.signal?.aborted ? 'request_cancelled' : 'request_timeout',
+    )
     const headers = new Headers(init.headers)
     headers.set('X-Verboo-Journey-Id', context.journeyId)
     headers.set('X-Verboo-Operation-Id', context.operationId)
     headers.set('X-Request-Id', context.requestId)
     for (let attempt = 0; ; attempt++) {
       const signal = AbortSignal.any([
-        ...(init.signal === undefined || init.signal === null
-          ? []
-          : [init.signal]),
-        budget,
+        retrySignal,
         AbortSignal.timeout(deadlineMs ?? this.deployment.requestTimeoutMs),
       ])
       let response: Response
@@ -149,26 +152,15 @@ export class VerbooHttp {
               ? Number(retry) * 1000
               : Math.max(0, Date.parse(retry) - Date.now())
         await response.body?.cancel()
-        if (delay > 0)
-          await new Promise<void>((resolve, reject) => {
-            const waitSignal = AbortSignal.any([
-              budget,
-              ...(init.signal ? [init.signal] : []),
-            ])
-            const timer = setTimeout(done, delay)
-            const aborted = () => {
-              clearTimeout(timer)
-              waitSignal.removeEventListener('abort', aborted)
-              reject(new AccountRequestError(init.signal?.aborted ? 'request_cancelled' : 'request_timeout'))
-            }
-            function done() {
-              waitSignal.removeEventListener('abort', aborted)
-              resolve()
-            }
-            if (waitSignal.aborted) aborted()
-            else waitSignal.addEventListener('abort', aborted, { once: true })
-          })
-        if (budget.aborted) throw new AccountRequestError('request_timeout')
+        if (delay > 0) {
+          try {
+            // Keep large Retry-After values within Node's timer range and our read budget.
+            await wait(Math.min(delay, totalDeadlineMs), undefined, { signal: retrySignal })
+          } catch {
+            throw stopped()
+          }
+        }
+        if (retrySignal.aborted) throw stopped()
         continue
       }
       if (!response.ok) {

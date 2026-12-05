@@ -10,8 +10,7 @@
 import { Fragment, useState } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ProductProps } from './contracts.ts'
-import type { SubscriptionUsage as Reading, SubscriptionUsageState } from './subscription-usage-resource.ts'
-import { CODEX_PROVIDER, subscriptionUsageAddress, subscriptionUsageVisible } from './subscription-usage-resource.ts'
+import { CODEX_PROVIDER, subscriptionUsageAddress, subscriptionUsageState, subscriptionUsageVisible } from './subscription-usage-resource.ts'
 import type { StaminaModelProps } from './stamina-selection.ts'
 import css from './SubscriptionUsage.module.css'
 
@@ -51,15 +50,16 @@ export function SubscriptionUsage(props: PropsRuntime<'conversation.composer.doc
   const address = props.useSubscriptionUsageAddress(subscriptionUsageAddress)
   const model = props.useStaminaModel(state => state.current)
   const resource = props.useResource<'verboo-subscription-usage'>(address)
-  const usage: Reading | undefined = resource.value
+  const locale = props.usePreferences(state => state.locale)
+  const usage = resource.value
   // Only the external subscription's own route carries this reading; a Verboo
   // model leaves the dock untouched rather than showing a borrowed number.
   if (model?.provider !== CODEX_PROVIDER || usage === undefined) return null
   const stale = resource.status === 'failed'
-  const state = stateOf(usage)
+  const state = subscriptionUsageState(usage)
   if (!subscriptionUsageVisible(state)) return null
   const plan = usage.planType == null ? props.t('subscription.plan') : props.t('subscription.planNamed', { plan: usage.planType })
-  const reset = resetText(usage.resetAfterSeconds, props.usePreferences(state => state.locale))
+  const reset = resetText(usage.resetAfterSeconds, locale)
   const label = state === 'unlimited'
     ? props.t('subscription.unlimited', { plan })
     : state === 'exhausted'
@@ -96,7 +96,7 @@ export function SubscriptionUsage(props: PropsRuntime<'conversation.composer.doc
                 </Fragment>
               )}
               <dt>{props.t('subscription.asOf')}</dt>
-              <dd>{new Date(usage.asOf).toLocaleTimeString()}</dd>
+              <dd>{new Date(usage.asOf).toLocaleTimeString(locale)}</dd>
             </dl>
             {stale && <p className={css.stale}>{props.t('subscription.stale')}</p>}
           </div>
@@ -104,15 +104,4 @@ export function SubscriptionUsage(props: PropsRuntime<'conversation.composer.doc
       )}
     </span>
   )
-}
-
-/**
- * Classify one reading for the control's own presentation.
- * @param usage - a confirmed reading.
- * @returns the state the pill paints.
- */
-function stateOf(usage: Reading): SubscriptionUsageState {
-  if (usage.unlimited) return 'unlimited'
-  if (usage.reachedType != null || usage.usedPercent >= 100) return 'exhausted'
-  return usage.usedPercent >= 80 ? 'warn' : 'normal'
 }

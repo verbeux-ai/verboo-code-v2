@@ -5,7 +5,7 @@
  * itself is simulated — the callback travels through the same handler the
  * Host's web server mounts.
  */
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -17,14 +17,15 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
-import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { CredentialProvider, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type {
   CredentialInfo, CredentialKey, CredentialRecord, CredentialRecordEntry, CredentialRecordInfo,
   CredentialRef, ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
 import McpServerManager from '@deepseek-ai/dsh-mcp-manager'
 import VerbooMcpServers from '../src/index.ts'
-import { answerCallback, OAUTH_CALLBACK_PATH } from '../src/oauth.ts'
+import { answerCallback, authorizationHeader, OAUTH_CALLBACK_PATH } from '../src/oauth.ts'
+import { mcpOAuthSlotRef } from '../src/store.ts'
 import type { McpServerInput } from '../src/types.ts'
 
 const roots: string[] = []
@@ -76,8 +77,11 @@ class MemoryCredentials extends CredentialProvider {
 }
 
 /** What the fake authorization server issued and what it was asked for. */
+type Callback = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void
+
 interface Authority {
   origin: string
+  callback: Callback | undefined
   /** The PKCE challenge the authorization request carried. */
   challenge: string
   /** The `state` the authorization request carried. */
@@ -88,6 +92,7 @@ interface Authority {
   token: string
   /** PKCE verifier the token exchange submitted. */
   verifier: string
+  rejectExchange: boolean
   /** How many times each well-known document was fetched. */
   reads: { resource: number; server: number }
 }
@@ -100,7 +105,8 @@ interface Authority {
  */
 async function authority(): Promise<Authority> {
   const issued: Authority = {
-    origin: '', challenge: '', state: '', redirectUri: '', token: 'tok-abc-123', verifier: '',
+    origin: '', callback: undefined, challenge: '', state: '', redirectUri: '', token: 'tok-abc-123', verifier: '',
+    rejectExchange: false,
     reads: { resource: 0, server: 0 },
   }
   let clientId = ''
@@ -116,6 +122,12 @@ async function authority(): Promise<Authority> {
   }
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', issued.origin)
+    if (url.pathname === OAUTH_CALLBACK_PATH && issued.callback !== undefined) {
+      void Promise.resolve(issued.callback(request, response)).catch((error: unknown) => {
+        response.destroy(error instanceof Error ? error : new Error('Fixture callback failed'))
+      })
+      return
+    }
     switch (`${request.method ?? ''} ${url.pathname}`) {
       case 'GET /.well-known/oauth-protected-resource':
         issued.reads.resource += 1
@@ -166,6 +178,11 @@ async function authority(): Promise<Authority> {
         return
       case 'POST /token':
         void body(request).then((params) => {
+          if (issued.rejectExchange) {
+            response.writeHead(400, { 'content-type': 'application/json' })
+            response.end(JSON.stringify({ error: 'invalid_grant', error_description: 'synthetic private provider response' }))
+            return
+          }
           issued.verifier = params.get('code_verifier') ?? ''
           json(response, {
             access_token: issued.token,
@@ -202,7 +219,7 @@ async function authority(): Promise<Authority> {
 }
 
 /** Mount the service against a fake Host web server sharing the authority origin. */
-async function mount(origin: string) {
+async function mount(issued: Authority) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-verboo-mcp-flow-'))
   roots.push(root)
   const ctx = new Context()
@@ -214,7 +231,13 @@ async function mount(origin: string) {
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await (await ctx.plugin(McpServerManager, {})).await()
-  ctx.provide('webServer', { getOrigin: () => origin, register: () => () => {} })
+  ctx.provide('webServer', {
+    getOrigin: () => issued.origin,
+    register: ({ handler }: { handler: Callback }) => {
+      issued.callback = handler
+      return () => { issued.callback = undefined }
+    },
+  })
   await (await ctx.plugin(VerbooMcpServers, {})).await()
   onTestFinished(() => undefined)
   return { ctx, service: ctx.verbooMcp, credentials: ctx.get('credentials') as MemoryCredentials }
@@ -235,7 +258,7 @@ const oauthInput = (origin: string): McpServerInput => ({
 describe('browser sign-in against a real authorization server', () => {
   it('discovers, registers, authorizes, exchanges the code and stores the header', async () => {
     const issued = await authority()
-    const { ctx, service, credentials } = await mount(issued.origin)
+    const { ctx, service, credentials } = await mount(issued)
     await service.saveFromClient(oauthInput(issued.origin))
 
     const started = await service.signInFromClient('remote')
@@ -252,9 +275,12 @@ describe('browser sign-in against a real authorization server', () => {
     const callback = new URL(authorized.headers.get('location') ?? '')
     expect(callback.pathname).toBe(OAUTH_CALLBACK_PATH)
 
-    const answered = await answerCallback(ctx, callback.searchParams)
+    const wrongMethod = await fetch(callback, { method: 'POST' })
+    expect(wrongMethod.status).toBe(405)
+    const answered = await fetch(callback)
     expect(answered.status).toBe(200)
-    expect(answered.body).toContain('remote')
+    expect(answered.headers.get('cache-control')).toBe('no-store')
+    expect(await answered.text()).toContain('remote')
 
     // The definition now presents the issued bearer, and the token itself never
     // reached the stored record.
@@ -273,11 +299,14 @@ describe('browser sign-in against a real authorization server', () => {
     const expected = btoa(String.fromCharCode(...new Uint8Array(digest)))
       .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
     expect(issued.challenge).toBe(expected)
+
+    expect(await service.signInFromClient('remote')).toEqual({ ok: true, data: '' })
+    expect(await authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).toBe(`Bearer ${issued.token}`)
   })
 
   it('reuses the persisted discovery state instead of probing the well-known documents again', async () => {
     const issued = await authority()
-    const { service } = await mount(issued.origin)
+    const { service } = await mount(issued)
     await service.saveFromClient(oauthInput(issued.origin))
     const first = await service.signInFromClient('remote')
     expect(first.ok).toBe(true)
@@ -291,7 +320,7 @@ describe('browser sign-in against a real authorization server', () => {
 
   it('refuses a second response for the same state, so a replay cannot re-authorize', async () => {
     const issued = await authority()
-    const { ctx, service } = await mount(issued.origin)
+    const { ctx, service } = await mount(issued)
     await service.saveFromClient(oauthInput(issued.origin))
     const started = await service.signInFromClient('remote')
     if (!started.ok) throw new Error(started.message)
@@ -301,5 +330,60 @@ describe('browser sign-in against a real authorization server', () => {
     const replay = await answerCallback(ctx, callback.searchParams)
     expect(replay.status).toBe(400)
     expect(replay.body).toContain('no sign-in is waiting')
+  })
+
+  it('cancels only the signed-out server’s pending authorization', async () => {
+    const issued = await authority()
+    const { ctx, service } = await mount(issued)
+    await service.saveFromClient(oauthInput(issued.origin))
+    await service.saveFromClient({ ...oauthInput(issued.origin), name: 'second' })
+    await expect(authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).rejects.toThrow('no stored OAuth grant')
+    const first = await service.signInFromClient('remote')
+    const second = await service.signInFromClient('second')
+    if (!first.ok || !second.ok) throw new Error('fixture authorization did not start')
+    const firstCallback = await fetch(first.data, { redirect: 'manual' })
+    const secondCallback = await fetch(second.data, { redirect: 'manual' })
+    expect((await service.signOutFromClient('remote')).ok).toBe(true)
+    const cancelled = await answerCallback(ctx, new URL(firstCallback.headers.get('location') ?? '').searchParams)
+    expect(cancelled).toMatchObject({ status: 400 })
+    expect(cancelled.body).toContain('no sign-in is waiting')
+    const active = await answerCallback(ctx, new URL(secondCallback.headers.get('location') ?? '').searchParams)
+    expect(active).toEqual({ status: 200, body: 'Connected "second". You can close this window.' })
+  })
+
+  it('returns a fixed callback error after a rejected provider exchange', async () => {
+    const issued = await authority()
+    const { service } = await mount(issued)
+    await service.saveFromClient(oauthInput(issued.origin))
+    const started = await service.signInFromClient('remote')
+    if (!started.ok) throw new Error(started.message)
+    const authorized = await fetch(started.data, { redirect: 'manual' })
+    issued.rejectExchange = true
+    const responded = await fetch(authorized.headers.get('location') ?? '')
+    expect(responded.status).toBe(400)
+    expect(responded.headers.get('cache-control')).toBe('no-store')
+    expect(await responded.text()).toBe('The sign-in could not be completed. Start the sign-in again.')
+    const listed = await service.listFromClient()
+    expect(listed.ok && listed.data[0]?.oauthSignedIn).toBe(false)
+  })
+
+  it('keeps the default Bearer scheme for an older stored grant and stops if the grant is cleared', async () => {
+    const issued = await authority()
+    const { ctx, credentials } = await mount(issued)
+    const slot = credentialRef(mcpOAuthSlotRef('remote', 'tokens'))
+    await credentials.set(slot, JSON.stringify({ access_token: issued.token, token_type: '' }))
+    await expect(authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).resolves.toBe(`Bearer ${issued.token}`)
+
+    const resolve = credentials.resolve.bind(credentials)
+    let reads = 0
+    const spy = vi.spyOn(credentials, 'resolve').mockImplementation(async (ref) => {
+      if (ref === slot && ++reads === 2) await credentials.unset(slot)
+      return resolve(ref)
+    })
+    try {
+      await expect(authorizationHeader(ctx, 'remote', `${issued.origin}/mcp`)).rejects.toThrow('no stored OAuth grant')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

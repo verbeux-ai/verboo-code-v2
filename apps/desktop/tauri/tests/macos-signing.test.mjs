@@ -150,6 +150,32 @@ test('requires runtime signatures, a stapled app ticket and Gatekeeper approval'
   assert.ok(!unsigned.calls.some(call => call.args.includes('stapler')))
 })
 
+test('recovers a transient Gatekeeper error and fails after three unconfirmed assessments', async t => {
+  const root = await fixture(t)
+  const application = join(root, 'Verboo Code.app')
+  await native(join(application, 'Contents/Resources/runtime/node'))
+  await native(join(application, 'Contents/Resources/native-host/verboo-browser-native-host'))
+  for (const terminal of [false, true]) {
+    const f = appleFixture()
+    let attempts = 0
+    const verify = verifyApplication(application, credentials, async (command, args, options) => {
+      if (command.endsWith('spctl') && (++attempts === 1 || terminal)) {
+        throw Object.assign(new Error('Gatekeeper assessment temporarily unavailable'), { retryable: true })
+      }
+      return f.run(command, args, options)
+    })
+    if (terminal) {
+      await assert.rejects(verify, /assessment temporarily unavailable/)
+      assert.equal(attempts, 3)
+      assert.ok(f.calls.some(call => call.command.endsWith('syspolicy_check')))
+    } else {
+      await verify
+      assert.equal(attempts, 2)
+      assert.ok(f.calls.some(call => call.command.endsWith('spctl') && call.args.at(-1) === application))
+    }
+  }
+})
+
 test('accepts a DMG only after notarization, stapling and its primary-signature assessment', async () => {
   const f = appleFixture()
   await notarizeDiskImage('/private/fixture.dmg', credentials, f.run)

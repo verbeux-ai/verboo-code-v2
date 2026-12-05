@@ -34,20 +34,18 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
   expanded: boolean
   panelId: string
 }) {
-  const needsAttention = ['past_due', 'unpaid', 'incomplete', 'incomplete_expired'].includes(subscription.status)
+  const needsAttention = subscription.status === 'incomplete_expired'
   const canManage = canManageSubscription(subscription)
   const cancellation = subscription.cancellation
   const accessUntil = cancellation?.collectionStatus === 'stopped' && cancellation.localStatus === 'complete'
     ? cancellation.accessUntil : null
   const endsAt = accessUntil ?? subscription.renewsAt
-  const period = subscription.cancelAtEnd || historical(subscription) || accessUntil
-    ? 'ends' : subscription.billing === null ? 'billingPeriodEnd' : 'renews'
   return <article className={plansCss.subscription} data-subscription-status={subscription.status}>
     <div className={plansCss.subscriptionIdentity}>
       <span className={plansCss.planIcon}><Glyph name={subscription.billing ? 'credit-card' : 'layers'} size={20} /></span>
       <div>
         <h3>{subscription.name}</h3>
-        <span className={plansCss.status} data-tone={needsAttention ? 'attention' : subscription.status === 'active' ? 'positive' : 'neutral'}>
+        <span className={plansCss.status} data-tone={needsAttention ? 'attention' : 'neutral'}>
           <span aria-hidden="true" />{t(subscriptionKey(subscription.status))}
         </span>
       </div>
@@ -60,7 +58,7 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
         </dd>
       </div>}
       {endsAt && <div>
-        <dt>{t(period)}</dt>
+        <dt>{t('ends')}</dt>
         <dd><time dateTime={endsAt}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(endsAt))}</time></dd>
       </div>}
     </dl>}
@@ -181,7 +179,7 @@ export function PlanPage(props: PlanPageProps) {
   const checkoutOpen = billing.selectedPlan !== null || billing.purchase !== null
   const checkout = useBillingPresence(checkoutOpen ? billing : null)
   const intervals = [...new Set(plans?.catalog.map(plan => plan.interval))]
-  const interval = intervals.includes(selectedInterval) ? selectedInterval : intervals[0]
+  const interval = intervals.includes(selectedInterval) ? selectedInterval : intervals[0] ?? 'month'
   const catalog = plans?.catalog.filter(plan => plan.interval === interval) ?? []
   const currencyOrder = [...new Set(catalog.map(plan => plan.currency?.toUpperCase()))]
   const priced = catalog.filter((plan): plan is PricedPlan =>
@@ -206,7 +204,7 @@ export function PlanPage(props: PlanPageProps) {
   const panel = { ...props, closePurchase, state: billing, locale }
   const renderSubscription = (subscription: Subscription) =>
     <SubscriptionEntry key={subscription.id} {...panel} subscription={subscription} catalog={activeCatalog} />
-  const current = (plan: Plan) => owned.some(s => s.planId === plan.id &&
+  const currentSubscription = (plan: Plan) => owned.find(s => s.planId === plan.id &&
     (s.billing === null || s.billing.interval === plan.interval) && currentStatuses.includes(s.status))
 
   return <main className={`${css.page} ${plansCss.page}`} data-verboo-page="plan"
@@ -252,7 +250,7 @@ export function PlanPage(props: PlanPageProps) {
       <section className={plansCss.catalog} aria-labelledby="verboo-plans-heading">
         <div className={plansCss.catalogHead}>
           <h2 id="verboo-plans-heading">{props.t('availablePlans')}</h2>
-          {intervals.length > 1 && <SegmentedControl id="verboo-billing" value={interval ?? 'month'}
+          {intervals.length > 1 && <SegmentedControl id="verboo-billing" value={interval}
             label={props.t('billingInterval')} className={plansCss.interval}
             options={intervals.map(value => ({ value, label: props.t(value === 'year' ? 'annualBilling' : 'monthlyBilling') }))}
             onChange={setSelectedInterval} />}
@@ -260,40 +258,42 @@ export function PlanPage(props: PlanPageProps) {
         <div className={plansCss.panelMotion} data-open={checkoutOpen}
           {...{ inert: checkoutOpen ? undefined : '' }} aria-hidden={!checkoutOpen || undefined}>
           <div>
-            {checkout !== null && <CheckoutPanel key={checkout.purchase?.id ?? checkout.selectedPlan?.id ?? 'checkout'}
+            {checkout !== null && <CheckoutPanel key={checkout.purchase?.id ?? checkout.selectedPlan?.id}
               {...panel} state={checkout} expanded={checkoutOpen} subscriptions={plans.subscriptions} catalog={activeCatalog} />}
           </div>
         </div>
         <div id={`verboo-billing-${interval}-panel`} role={intervals.length > 1 ? 'tabpanel' : undefined}
           aria-labelledby={intervals.length > 1 ? `verboo-billing-${interval}` : undefined}>
           {priced.length > 0 && <div className={plansCss.grid}>
-            {priced.map(plan => <PlanCard key={plan.id} plan={plan} current={current(plan)}
+            {priced.map(plan => <PlanCard key={plan.id} plan={plan} current={currentSubscription(plan) !== undefined}
               locale={locale} t={props.t} busy={billing.busy || billing.purchase !== null}
               hasSubscription={owned.length > 0} choose={choose} />)}
           </div>}
           {unpriced.length > 0 && <div className={plansCss.otherPlans}>
-            {unpriced.map(plan => <article key={plan.id} className={plansCss.otherPlan} data-plan-id={plan.id}>
-              <div>
-                <div className={plansCss.cardName}>
-                  <h3>{plan.name}</h3>
-                  <LimitedPlanBadge plan={plan} t={props.t} />
+            {unpriced.map((plan) => {
+              const subscription = currentSubscription(plan)
+              return <article key={plan.id} className={plansCss.otherPlan} data-plan-id={plan.id}>
+                <div>
+                  <div className={plansCss.cardName}>
+                    <h3>{plan.name}</h3>
+                    <LimitedPlanBadge plan={plan} t={props.t} />
+                  </div>
                 </div>
-              </div>
-              {plan.unavailable && !current(plan) ? <span>{props.t('planPriceUnavailable')}</span>
-                : <Button variant="outline" className={plansCss.action} disabled={billing.busy || billing.purchase !== null}
-                  onClick={(event) => {
-                    const subscription = owned.find(row => row.planId === plan.id)
-                    if (current(plan) && subscription) {
-                      setSubscriptionId(subscription.id)
-                      props.manageSubscription(subscription)
-                    } else {
-                      choose(plan, event.currentTarget)
-                    }
-                  }}
-                  aria-label={props.t(current(plan) ? 'managePlan' : 'viewPlanNamed', { name: plan.name })}>
-                  {props.t(current(plan) ? 'manage' : 'viewPlanNamed', { name: plan.name })}
-                </Button>}
-            </article>)}
+                {plan.unavailable && subscription === undefined ? <span>{props.t('planPriceUnavailable')}</span>
+                  : <Button variant="outline" className={plansCss.action} disabled={billing.busy || billing.purchase !== null}
+                    onClick={(event) => {
+                      if (subscription !== undefined) {
+                        setSubscriptionId(subscription.id)
+                        props.manageSubscription(subscription)
+                      } else {
+                        choose(plan, event.currentTarget)
+                      }
+                    }}
+                    aria-label={props.t(subscription !== undefined ? 'managePlan' : 'viewPlanNamed', { name: plan.name })}>
+                    {props.t(subscription !== undefined ? 'manage' : 'viewPlanNamed', { name: plan.name })}
+                  </Button>}
+              </article>
+            })}
           </div>}
           {catalog.length === 0 && <div className={plansCss.empty}>
             <p>{props.t('plansEmpty')}</p>

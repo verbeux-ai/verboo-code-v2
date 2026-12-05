@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { PlanId, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
-import { StaminaDisplay } from '../src/client/Stamina.tsx'
+import { StaminaDisplay, StaminaDock, StaminaPanel } from '../src/client/Stamina.tsx'
+import { initialProductSnapshot } from '../src/client/model.ts'
 import { en, pt, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -70,5 +71,30 @@ describe('public stamina presentation', () => {
     render(<StaminaDisplay {...props()} rows={[{ ...reading, recovering: true, fullAt }]} />)
     const time = new Intl.DateTimeFormat('pt', { timeStyle: 'medium' }).format(new Date(fullAt))
     expect(screen.getByText(`Recarga completa prevista às ${time}`)).toBeTruthy()
+  })
+  it('shows the full reserve in analytics and a compact reading at the composer', () => {
+    const labels = props()
+    const useResource = vi.fn(() => ({
+      status: 'live', value: [{ ...reading, remainingPercent: 100 }], failure: undefined,
+    }))
+    const input: Partial<ComponentProps<typeof StaminaDock>> = {
+      t: labels.t,
+      refreshStamina: labels.refreshStamina,
+      useProduct: select => select(initialProductSnapshot()),
+      usePreferences: select => select({
+        locale: 'pt', theme: 'system', languages: [], conversationWidth: 'standard', canSetConversationWidth: true,
+        fontSizes: { text: 14, code: 11, terminal: 13 },
+      }),
+      useResource: useResource as ComponentProps<typeof StaminaDock>['useResource'],
+    }
+    const binding = input as ComponentProps<typeof StaminaDock>
+    const view = render(<StaminaPanel {...binding} analytics />)
+    expect(screen.getByRole('heading', { name: pt.staminaTitle })).toBeTruthy()
+    expect(screen.getByText(pt.staminaFull)).toBeTruthy()
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('100')
+    view.rerender(<StaminaDock {...binding} />)
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.queryByText(pt.staminaFull)).toBeNull()
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('100')
   })
 })

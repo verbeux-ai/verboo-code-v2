@@ -117,6 +117,7 @@ function ConversationRow({
     >
       <button
         className={css.sessionRow}
+        aria-label={title}
         aria-current={active ? 'page' : undefined}
         title={title}
         onClick={() => {
@@ -175,7 +176,6 @@ export function ProjectGroup({
     const next = !expandedRef.current
     expandedRef.current = next
     if (!next && listRef.current?.contains(document.activeElement)) toggleRef.current?.focus()
-    if (listRef.current) listRef.current.inert = !next
     setExpanded(next)
   }
   const [action, setAction] = useState<'rename' | 'remove' | null>(null)
@@ -248,7 +248,8 @@ export function ProjectGroup({
         />
       </div>
       <div className={css.projectDisclosure} data-expanded={expanded}>
-        <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}>
+        <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}
+          {...{ inert: expanded ? undefined : '' }}>
           <div className={css.sessionList}>
             {query === '' && (
               <button
@@ -286,7 +287,7 @@ export function ProjectGroup({
             : 'removeProjectDescription',
         )}
         closeLabel={props.t('close')}
-        className={css.confirmDialog ?? ''}
+        className={css.confirmDialog as string}
         footer={
           <>
             <button

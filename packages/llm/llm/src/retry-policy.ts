@@ -150,6 +150,14 @@ function resolveBackoff(config: BackoffConfig | undefined, path: string): Resolv
  * @param path - diagnostic path naming the provider config that owns the value.
  * @returns an immutable policy safe to capture in provider registration state.
  */
+export function resolveRetryPolicy(config: undefined, path: string): ResolvedNormalRetryPolicy
+/**
+ * Resolve either configured retry mode or the normal defaults.
+ * @param config - provider-owned retry configuration.
+ * @param path - diagnostic path naming the setting.
+ * @returns the policy captured by registered model calls.
+ */
+export function resolveRetryPolicy(config: RetryPolicyConfig | undefined, path: string): ResolvedRetryPolicy
 export function resolveRetryPolicy(
   config: RetryPolicyConfig | undefined,
   path: string,

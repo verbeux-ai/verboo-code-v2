@@ -107,7 +107,8 @@ function PreviewControls({ services, tabId, visible, currentUrl, navigate, t, wo
   const statusKey = state.failed ? 'preview.unavailable' : opening ? 'preview.starting' : checking ? 'preview.checking'
     : state.verification === undefined ? status === undefined ? undefined : `preview.${status}` as const
       : `preview.${state.verification}` as const
-  const canStart = snapshot?.command != null && !hasServer
+  const command = snapshot?.command
+  const canStart = command != null && !hasServer
   const busy = state.pending !== undefined
   return <section className={css.preview} aria-label={t('preview.title')}>
     <button type="button" className={`${css.tool} ${css.previewToggle}`} aria-expanded={expanded}
@@ -118,9 +119,8 @@ function PreviewControls({ services, tabId, visible, currentUrl, navigate, t, wo
         {t(statusKey, { code: String(snapshot?.httpStatus ?? '') })}
       </span>}
       {(canStart || hasServer) && <div className={css.previewActions}>
-        {canStart && <Button size="sm" variant="primary" disabled={busy} onClick={() => {
-          if (snapshot.command !== null) void run({ type: 'start', command: snapshot.command }, true)
-        }}>{t('preview.start')}</Button>}
+        {canStart && <Button size="sm" variant="primary" disabled={busy}
+          onClick={() => { void run({ type: 'start', command }, true) }}>{t('preview.start')}</Button>}
         {hasServer && <>
           {(!opening || state.pending === undefined) && <Button size="sm" variant="outline" disabled={busy}
             onClick={() => { void run({ type: 'check' }, currentUrl !== snapshot.url) }}>

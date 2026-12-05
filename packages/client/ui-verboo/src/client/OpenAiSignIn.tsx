@@ -1,11 +1,8 @@
 /**
  * Sign-in for the [OI] subscription the composer's limit reading belongs to.
  *
- * The flow asks for one thing at a time: a button that opens the provider's own
- * page, then the code the page leaves in the address bar. A callback listener
- * would be the alternative, and it would need a port this build does not serve,
- * so the code is pasted instead — the same shape every other device-code login
- * uses and the one that keeps working when the browser is on another machine.
+ * The dialog opens the provider's authorization page and uses the callback
+ * handle to finish the exchange. Closing the dialog discards that handle.
  */
 import { useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
@@ -27,17 +24,21 @@ export interface OpenAiSignInActions {
   readonly close: () => void
 }
 
+interface SignInViewProps {
+  status: OpenAiStatus
+  actions: OpenAiSignInActions
+  t: (key: Key) => string
+}
+
 /**
  * @param props - the stored status, the actions, and the locale seat.
  * @returns the sign-in dialog, or null while it is closed.
  */
-export function OpenAiSignIn({ status, actions, open, t }: {
-  status: OpenAiStatus
-  actions: OpenAiSignInActions
-  open: boolean
-  t: (key: Key) => string
-}) {
-  if (!open) return null
+export function OpenAiSignIn({ open, ...props }: SignInViewProps & { open: boolean }) {
+  return open ? <SignInView {...props} /> : null
+}
+
+function SignInView({ status, actions, t }: SignInViewProps) {
   const [handle, setHandle] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)

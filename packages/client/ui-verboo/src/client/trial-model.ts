@@ -96,15 +96,16 @@ export class TrialModel {
   private patch(value: Partial<TrialSnapshot>): void {
     this.state.set({ ...this.state.getSnapshot(), ...value })
   }
-  private key(): string {
-    return 'verboo-trial-purchase:' + (this.owner ?? 'signed-out')
+  private key(owner: string): string {
+    return 'verboo-trial-purchase:' + owner
   }
   private save(): boolean {
-    if (!this.storage) return false
+    const owner = this.owner
+    if (!this.storage || owner === null) return false
     try {
       if (this.recovery)
-        this.storage.setItem(this.key(), JSON.stringify(this.recovery))
-      else this.storage.removeItem(this.key())
+        this.storage.setItem(this.key(owner), JSON.stringify(this.recovery))
+      else this.storage.removeItem(this.key(owner))
       return true
     } catch {
       return false
@@ -135,7 +136,7 @@ export class TrialModel {
     if (!owner) return
     try {
       const saved: unknown = JSON.parse(
-        this.storage?.getItem(this.key()) ?? 'null',
+        this.storage?.getItem(this.key(owner)) ?? 'null',
       )
       if (
         saved &&
@@ -390,6 +391,7 @@ export class TrialModel {
       this.patch({ error: 'unconfirmed' })
       return
     }
+    if (state.payment?.status === 'setup_required') return
     this.recovery ??= {
       requestId: randomUUID() as TrialAttemptId,
       planId: state.offer.planId,
@@ -408,7 +410,7 @@ export class TrialModel {
         method,
         recovery.requestId,
       )
-      if (generation !== this.generation) return
+      if (generation !== this.generation || this.recovery !== recovery) return
       if (!result.ok) {
         if (result.code === 'quote_changed') {
           this.recovery = null
@@ -417,7 +419,6 @@ export class TrialModel {
         } else this.patch({ error: 'unconfirmed' })
         return
       }
-      if (this.recovery !== recovery) return
       if (result.data.status === 'reconfirm') {
         this.recovery = null
         this.save()

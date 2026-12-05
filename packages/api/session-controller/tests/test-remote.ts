@@ -97,6 +97,7 @@ export interface TestSessionRemote {
 
 /** Dependencies and policy supplied by a Session Controller unit harness. */
 export interface TestSessionRemoteDefaults {
+  readonly resolveDesktopAccountModel?: boolean
   readonly defaultModelSelection: () => AgentModelSelection
   readonly cwd: string
   readonly nativeOpen?: boolean
@@ -309,6 +310,7 @@ async function installControllers(
       {
         ...defaults.nativeOpen === undefined ? {} : { nativeOpen: defaults.nativeOpen },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
+        ...defaults.resolveDesktopAccountModel === undefined ? {} : { resolveDesktopAccountModel: defaults.resolveDesktopAccountModel },
       },
       {
         ...defaults.openPath === undefined ? {} : { openPath: defaults.openPath },
