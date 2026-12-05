@@ -131,6 +131,33 @@ it('keeps absent caches unprepared and reports unreadable caches as retryable fa
   expect(prepareRuntime).toHaveBeenCalledOnce()
 })
 
+it('accepts a selected source immediately after a completed cache inspection', async () => {
+  const source = 'https://speech-mirror.example'
+  const { worker } = await fixture({ modelOrigin: source, maxPending: 1 })
+  const accepted = Promise.withResolvers<undefined>()
+  vi.mocked(inspectRuntime).mockResolvedValueOnce(undefined)
+  const unsubscribe = worker.subscribe(() => {
+    if (worker.snapshot().phase !== 'unprepared') return
+    unsubscribe()
+    try {
+      worker.prepare({ downloadSource: source })
+      accepted.resolve(undefined)
+    } catch (error) {
+      accepted.reject(error)
+    }
+  })
+  try {
+    worker.inspect()
+    await accepted.promise
+    await vi.waitFor(() => { expect(worker.snapshot().phase).toBe('ready') })
+    expect(prepareRuntime).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), expect.objectContaining({ modelOrigin: source }), expect.any(AbortSignal), expect.any(Function),
+    )
+  } finally {
+    unsubscribe()
+  }
+})
+
 it('cancels cache inspection and joins it without late notifications when the provider unloads', async () => {
   const { worker } = await fixture(), entered = Promise.withResolvers<undefined>(), released = Promise.withResolvers<undefined>()
   vi.mocked(inspectRuntime).mockImplementationOnce(async (_config, signal) => {
