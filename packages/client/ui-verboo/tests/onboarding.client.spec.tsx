@@ -121,17 +121,19 @@ it('shows a plain brand loading until the first account read answers', () => {
   expect(screen.getByRole('button', { name: 'Continue with Verboo' })).toBeTruthy()
 })
 
-it('keeps the desktop orbit while account and stored profile are being checked', () => {
+it('keeps the desktop loading cover during the initial account and profile checks', () => {
   const { props, setSnapshot } = fixture({ view: null, initialized: false })
   vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri', protocolVersion: 1 })
   try {
     const view = render(<Onboarding {...props} />)
-    expect(screen.getByRole('status').textContent).toContain('Checking your account')
-    expect(screen.getByRole('dialog').querySelector('img')).not.toBeNull()
+    const cover = screen.getByRole('dialog')
+    expect(cover.hasAttribute('data-verboo-account-loading')).toBe(true)
+    expect(screen.getByRole('status', { name: 'Checking your account' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Continue with Verboo' })).toBeNull()
     setSnapshot({ view: accountView('revision-1'), initialized: true })
     view.rerender(<Onboarding {...props} />)
-    expect(screen.getByRole('status').textContent).toContain('Checking your account')
+    expect(screen.getByRole('dialog')).toBe(cover)
+    expect(screen.getByRole('status', { name: 'Checking your account' })).toBeTruthy()
     setSnapshot({ profile: { id: 'user-1' as AccountUserId, name: 'Verboo', contact: null }, profilePreviouslyVerified: true })
     view.rerender(<Onboarding {...props} />)
     expect(screen.queryByRole('dialog')).toBeNull()

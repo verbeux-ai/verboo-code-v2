@@ -30,6 +30,29 @@ function clientDocumentTitle(): Plugin {
   }
 }
 
+/** Use the bundled Tauri startup document for the Host handoff and the client loading cover. */
+function desktopStartupPage(): Plugin {
+  const file = src('../desktop/tauri/ui/index.html')
+  let page = ''
+  let style = ''
+  return {
+    name: 'dsh-desktop-startup-page',
+    async buildStart() {
+      this.addWatchFile(file)
+      page = await readFile(file, 'utf8')
+      const css = page.match(/<style id="verboo-startup-style">([\s\S]*?)<\/style>/)?.[1]
+      if (css === undefined) throw new Error('vite: missing styling in the desktop startup page')
+      style = css
+    },
+    transformIndexHtml() {
+      return [{ tag: 'style', attrs: { id: 'verboo-startup-style' }, children: style, injectTo: 'head-prepend' }]
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'desktop-startup.html', source: page })
+    },
+  }
+}
+
 /** Keep the redistribution license beside the bundled brand font. */
 function brandFontLicense(): Plugin {
   return {
@@ -171,7 +194,7 @@ export default defineConfig({
   // directory, and the served index resolves identically from the site root.
   base: './',
   plugins: [
-    rejectStandaloneServe(), clientDocumentTitle(), brandFontLicense(), katexWoff2Fonts(), react(), emitPreviewPage(),
+    rejectStandaloneServe(), clientDocumentTitle(), desktopStartupPage(), brandFontLicense(), katexWoff2Fonts(), react(), emitPreviewPage(),
     productWebBundleIsolation(src('../..'), src('.')),
   ],
   build: {

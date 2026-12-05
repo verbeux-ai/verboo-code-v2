@@ -2,7 +2,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelCatalogModel, ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from './directory.ts'
 
 /** Catalog data for a model name inside the composer's existing controls. */
@@ -19,11 +19,13 @@ export interface ModelLabelOwner {
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
-    /** Session options appended after model and reasoning controls in the root menu. */
+    /** Session options in the root model and reasoning menu. */
     'conversation.input.model.options': {
       kind: 'list'
       scope: 'session'
       owner: {
+        /** Compact menus place options marked data-model-menu-leading beside the model. */
+        compact?: boolean
         /** Whether the composer currently refuses selection changes. */
         locked: boolean
         /** Close the menu and focus its trigger synchronously before opening another overlay. */
@@ -58,12 +60,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Injected business face of the composer model seat. */
 export interface ModelSelectInjected {
+  hooks: {
+    /** Presentation of the model and reasoning controls. */
+    modelMenuPresentation: ObservableSnapshot<{ compact: boolean }>
+  }
   /** Whether this session supports Agent-bound model inspection and selection. */
   available: boolean
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>
-  /** Ensure the shared advisory catalog is loaded (errors land on the store). */
-  load: () => void
+  /** Load the shared catalog, bypassing the cache for an explicit retry. */
+  load: (retry?: boolean) => void
   /**
    * Choose a catalog badge's provider-authored text for the active locale.
    * @param text - the badge's literal text or translations.
@@ -73,7 +79,8 @@ export interface ModelSelectInjected {
   /**
    * Select a complete provider/model/reasoning selection.
    * @param selection - model selection and optional adapter-owned effort.
-   * @returns the Host outcome, or undefined when this Session cannot select a model.
+   * @param intent - the control used to make the selection.
+   * @returns the Host outcome, or undefined when selection is superseded or unavailable.
    */
   select: (selection: ModelSelection, intent?: 'model_selected' | 'effort_selected') => Promise<RemoteResult<void> | undefined>
 }

@@ -2,6 +2,7 @@ import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller
 import { useId, useRef, useState } from 'react'
 import {
   Menu,
+  MenuItemButton,
   Modal,
   Tooltip,
   useCollapseSettled,
@@ -16,6 +17,7 @@ import type { SidebarProps, ProductProps } from './contracts.ts'
 import { Brand, BrandMark } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import { sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
 import css from './Product.module.css'
 const panels = {
@@ -30,34 +32,59 @@ const panels = {
  * @param options - profile identity, sidebar layout and navigation actions.
  * @returns the account control and its navigation menu.
  */
-export function AccountMenu({ name, wide, selected, go, t }: {
+export function AccountMenu({ name, wide, selected, go, help, signOut, busy = false, signOutFailed = false, t }: {
   name: string | null | undefined
   wide: boolean
   selected: MainPanelId | null
   go: (id: MainPanelId) => void
+  help?: (() => void) | undefined
+  signOut?: (() => Promise<boolean>) | undefined
+  busy?: boolean
+  signOutFailed?: boolean
   t: SidebarProps['t']
 }) {
   const [open, setOpen] = useState(false)
-  const selectedItem = selected === panels.preferences ? 'preferences' : selected === panels.analytics ? 'analytics' :
-    selected === panels.plan ? 'plan' : undefined
-  return <Menu
-    open={open} onClose={() => { setOpen(false) }} side="top" portal align="start" autoFocus
-    className={css.profileMenu} listClassName={css.profileMenuList}
-    selectedId={selectedItem}
-    anchor={<Tooltip portal label={t('account')} disabled={wide}>
-      <button className={css.profileShortcut} data-active={selectedItem !== undefined}
-        aria-label={t('account')} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
-        <span className={css.avatar}>{name?.slice(0, 1).toLocaleUpperCase() ?? <Glyph name="circle-user-round" size={18} />}</span>
-        {wide && <><span className={css.profileName}>{name ?? t('account')}</span><Glyph name="settings-2" size={17} /></>}
-      </button>
-    </Tooltip>}
-    items={[
-      { id: 'preferences', label: t('preferences'), icon: <Glyph name="settings-2" size={16} /> },
-      { id: 'analytics', label: t('analytics'), icon: <Glyph name="chart-no-axes-combined" size={16} /> },
-      { id: 'plan', label: t('plan'), icon: <Glyph name="credit-card" size={16} /> },
-    ]}
-    onSelect={(id) => { setOpen(false); if (id === 'preferences' || id === 'analytics' || id === 'plan') go(panels[id]) }}
-  />
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const displayName = name?.trim() || t('account')
+  const words = name?.trim().split(/\s+/u) ?? []
+  const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
+    .map(word => Array.from(word ?? '')[0] ?? '').join('').toLocaleUpperCase()
+  const avatar = <span className={css.avatar} aria-hidden="true">{initials || <Glyph name="circle-user-round" size={18} />}</span>
+  const entries = [
+    { id: 'preferences', icon: 'settings-2' },
+    { id: 'analytics', icon: 'chart-no-axes-combined' },
+    { id: 'plan', icon: 'credit-card' },
+  ] as const
+  const active = entries.some(({ id }) => panels[id] === selected)
+  return <>
+    <Menu open={open} onClose={() => { setOpen(false) }} side={wide ? 'top' : 'right'}
+      portal align={wide ? 'start' : 'end'} autoFocus
+      className={css.profileMenu} listClassName={css.profileMenuList}
+      anchor={<Tooltip portal label={t('account')} disabled={wide}>
+        <button type="button" className={css.profileShortcut} data-active={active}
+          aria-label={t('account')} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
+          {avatar}
+          {wide && <><span className={css.profileName}>{displayName}</span><Glyph name="chevron-down" size={16} /></>}
+        </button>
+      </Tooltip>}>
+      <div className={css.profileMenuIdentity} role="presentation">
+        {avatar}
+        <span>{displayName}</span>
+      </div>
+      {entries.map(({ id, icon }) => <MenuItemButton key={id} icon={<Glyph name={icon} size={16} />}
+        current={selected === panels[id]} onSelect={() => { setOpen(false); go(panels[id]) }}>
+        {t(id)}
+      </MenuItemButton>)}
+      {help !== undefined && <MenuItemButton icon={<Glyph name="circle-help" size={16} />}
+        separatorBefore onSelect={() => { setOpen(false); help() }}>{t('help')}</MenuItemButton>}
+      {signOut !== undefined && <MenuItemButton icon={<Glyph name="log-out" size={16} />}
+        separatorBefore={help === undefined} onSelect={() => { setOpen(false); setConfirmSignOut(true) }}>
+        {t('signOut')}
+      </MenuItemButton>}
+    </Menu>
+    {signOut !== undefined && <SignOutDialog open={confirmSignOut} busy={busy} failed={signOutFailed}
+      onClose={() => { setConfirmSignOut(false) }} signOut={signOut} t={t} />}
+  </>
 }
 
 function ConversationRow({
@@ -311,6 +338,7 @@ export function ProjectGroup({
 /** Product navigation reads the canonical Workspace and Session controllers. */
 export function Sidebar(props: SidebarProps) {
   const { t, collapsed, drawer, toggleSidebar, usePanelInfo } = props
+  const windowHeader = globalThis.__VERBOO_DESKTOP__?.titlebar !== undefined
   const state = props.useProduct(s => s)
   const desktopUpdate = props.useDesktopUpdate(s => s)
   const extras = props.useNavigation(s => s)
@@ -372,7 +400,7 @@ export function Sidebar(props: SidebarProps) {
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : props.width } : undefined}>
       <div className={css.sidebarHead}>
         {wide ? <Brand t={t} /> : <BrandMark />}
-        <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
+        {!windowHeader && <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
           <button
             className={css.iconButton}
             aria-label={t(collapsed ? 'expand' : 'collapse')}
@@ -384,9 +412,9 @@ export function Sidebar(props: SidebarProps) {
               size={17}
             />
           </button>
-        </Tooltip>
+        </Tooltip>}
       </div>
-      <Tooltip portal label={t('newTask')} disabled={wide}>
+      {!windowHeader && <Tooltip portal label={t('newTask')} disabled={wide}>
         <button
           className={css.newTask}
           onClick={() => {
@@ -398,7 +426,7 @@ export function Sidebar(props: SidebarProps) {
           <span className={css.newTaskIcon}><Glyph name="plus" size={14} /></span>
           {wide && <span>{t('newTask')}</span>}
         </button>
-      </Tooltip>
+      </Tooltip>}
       <nav className={css.navigation} aria-label={t('navigation')}>
         <Tooltip portal label={t('searchProjects')} disabled={wide}>
           <button className={css.navRow} aria-label={t('searchProjects')} aria-pressed={searching}
@@ -562,16 +590,20 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
       </div>
-      <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate} retry={props.retryDesktopUpdate} />
+      <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
+        setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
       <footer className={css.sidebarFoot}>
         {props.renderSlot('sidebar.footer.row', { wide })}
-        <AccountMenu name={state.profile?.name} wide={wide} selected={selected} go={go} t={t} />
+        <AccountMenu name={state.profile?.name} wide={wide} selected={selected} go={go} t={t}
+          help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
+          busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
       </footer>
     </div>
   )
   return content
 }
 export function Leading(props: ProductProps) {
+  if (globalThis.__VERBOO_DESKTOP__?.titlebar !== undefined) return null
   return (
     <Tooltip portal label={props.t('expand')}>
       <button

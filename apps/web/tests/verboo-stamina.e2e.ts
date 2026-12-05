@@ -135,12 +135,22 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   }
   async function openConversation() {
     await navigate(/^(Workspace|Área de trabalho)$/)
+    const open = page.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ })
+    if (await open.isVisible()) await open.click()
     await page.locator('[data-verboo-session="stamina-history"]').getByRole('button').first().click()
   }
   async function chooseModel(name: string) {
     await page.getByRole('button', { name: /^Select model/ }).click()
-    await page.getByRole('menuitem', { name: /^Model/ }).click()
-    await page.getByRole('menuitemradio', { name, exact: true }).click()
+    const picker = page.locator('[data-model-quick-controls]')
+    await picker.getByRole('switch', { name: 'Enable agent teamwork' }).waitFor()
+    await picker.locator('[data-model-menu-current]').click()
+    const modelList = page.getByRole('menu', { name: 'Model', exact: true })
+    await modelList.getByRole('menuitemradio', { name, exact: true }).waitFor()
+    expect(await modelList.getByText('Verboo Code', { exact: true }).count()).toBe(0)
+    await modelList.getByRole('menuitemradio', { name, exact: true }).click()
+    await expect.poll(() => picker.locator('[data-model-menu-current]').textContent()).toContain(name)
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'hidden' })
   }
   beforeAll(async () => {
     platform = await platformFixture()
@@ -199,6 +209,76 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       })
     }
   }, 120000)
+  it('shows the centered infinity only when opening a conversation takes two seconds', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' })
+    desktop.setDefaultTimeout(8000)
+    const fastHistory = Promise.withResolvers<undefined>()
+    const slowHistory = Promise.withResolvers<undefined>()
+    const pending = new Map([['stamina-history', fastHistory], ['switch-history', slowHistory]])
+    const opening = new Set<string>()
+    try {
+      // Use the page socket fallback so Playwright can hold the history streams.
+      await desktop.addInitScript(() => {
+        Object.defineProperty(window, 'Worker', { value: undefined })
+      })
+      await desktop.routeWebSocket('**/api/remote.mux', (socket) => {
+        const host = socket.connectToServer()
+        socket.onMessage((message) => {
+          const frame = JSON.parse(String(message)) as {
+            type: string
+            endpoint?: string
+            payload: { args: { request: { address: { sessionId?: string } } } }
+          }
+          const id = frame.type === 'open' && frame.endpoint === 'session/follow'
+            ? frame.payload.args.request.address.sessionId ?? '' : ''
+          const gate = pending.get(id)
+          if (gate === undefined) host.send(message)
+          else {
+            opening.add(id)
+            void gate.promise.then(() => { host.send(message) })
+          }
+        })
+      })
+      await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
+      const open = desktop.getByRole('button', { name: 'Open navigation' })
+      if (await open.isVisible()) await open.click()
+      const loading = desktop.locator('[data-verboo-pane-loading]')
+      await desktop.locator('[data-verboo-session="stamina-history"]').getByRole('button').first().click()
+      await expect.poll(() => opening.has('stamina-history')).toBe(true)
+      await loading.waitFor({ state: 'attached' })
+      expect(await loading.isVisible()).toBe(false)
+      fastHistory.resolve(undefined)
+      await loading.waitFor({ state: 'detached' })
+
+      await desktop.locator('[data-verboo-session="switch-history"]').getByRole('button').first().click()
+      await expect.poll(() => opening.has('switch-history')).toBe(true)
+      await loading.waitFor({ state: 'attached' })
+      expect(await loading.isVisible()).toBe(false)
+      await expect.poll(() => loading.evaluate(node => getComputedStyle(node).animationDelay)).toBe('2s')
+      await loading.waitFor({ state: 'visible' })
+      expect(await loading.innerText()).toBe('∞')
+      expect(await desktop.locator('[data-composer-dock] [data-verboo-execution]').count()).toBe(0)
+      expect(await desktop.locator('[data-chat-history-loading]:visible').count()).toBe(0)
+      const centered = await loading.evaluate((node) => {
+        const pane = node.closest('[data-pane-id]')
+        const symbol = node.firstElementChild
+        if (pane === null || symbol === null) return false
+        const area = pane.getBoundingClientRect()
+        const mark = symbol.getBoundingClientRect()
+        return Math.abs(mark.x + mark.width / 2 - area.x - area.width / 2) < 1
+          && Math.abs(mark.y + mark.height / 2 - area.y - area.height / 2) < 9
+      })
+      expect(centered).toBe(true)
+      slowHistory.resolve(undefined)
+      await loading.waitFor({ state: 'detached' })
+    } finally {
+      fastHistory.resolve(undefined)
+      slowHistory.resolve(undefined)
+      await desktop.close()
+    }
+  })
+
   it('previews recent conversations on desktop and commits only after Control is released', async () => {
     const desktop = await browser.newPage({ viewport: { width: 1280, height: 960 }, locale: 'en-US' })
     desktop.setDefaultTimeout(12000)
@@ -215,8 +295,16 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       if (await open.isVisible()) await open.click()
       const start = desktop.locator('[data-verboo-session="stamina-history"]')
       const target = desktop.locator('[data-verboo-session="switch-history"]')
+      const afterPaneSave = () => desktop.waitForResponse(response => new URL(response.url()).pathname === '/api/settings/mutate')
+      const initialSave = afterPaneSave()
       await start.getByRole('button').first().click()
+      expect((await initialSave).ok()).toBe(true)
       await expect.poll(() => start.getAttribute('data-active')).toBe('true')
+      await desktop.locator('[data-model-selection-trigger]').waitFor()
+      let catalogReads = 0
+      desktop.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/session/modelCatalog') catalogReads++
+      })
       const editor = desktop.locator('[data-composer-input]').first()
       await editor.focus()
       const overlay = desktop.getByRole('region', { name: /^(Switch conversation|Alternar conversa)$/ })
@@ -224,9 +312,14 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await desktop.keyboard.press('Tab')
       await overlay.waitFor()
       expect(await start.getAttribute('data-active')).toBe('true')
+      const switched = afterPaneSave()
+      const settingsObserved = desktop.waitForResponse(response => new URL(response.url()).pathname === '/api/settings/describe')
       await desktop.keyboard.up('Control')
+      expect((await switched).ok()).toBe(true)
+      await settingsObserved
       await overlay.waitFor({ state: 'hidden' })
       await expect.poll(() => target.getAttribute('data-active')).toBe('true')
+      expect(catalogReads).toBe(0)
       await desktop.keyboard.down('Control')
       await desktop.keyboard.press('Shift+Tab')
       await overlay.waitFor()
@@ -299,16 +392,24 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     }
   })
   it('surrounds Send with a purple ring while retaining the water inside', async () => {
+    await page.emulateMedia({ colorScheme: 'dark' })
     await navigate(/^(Preferences|Preferências)$/, true)
+    await page.getByRole('button', { name: /^(General|Geral)$/ }).click()
     await page.getByLabel(/^(Language|Idioma)$/).selectOption('en')
     await openConversation()
     await chooseModel('Fixture model')
     const primary = page.locator('[data-composer-primary]')
     const liquid = primary.locator('[data-verboo-stamina-liquid]')
     const ring = primary.locator('[data-stamina-ring]')
-    const model = page.locator('[data-slot="conversation.input.model"] button[aria-haspopup="menu"]').first()
+    const model = page.locator('[data-model-selection-trigger]').first()
     const editor = page.locator('[data-composer-card]').getByRole('textbox')
     await liquid.waitFor()
+    await editor.focus()
+    expect(await editor.evaluate(node => getComputedStyle(node).caretColor)).toBe('rgb(192, 120, 255)')
+    expect(await page.locator('[data-composer-card]').evaluate((node) => {
+      const style = getComputedStyle(node)
+      return style.getPropertyValue('--dsw-elevation-stroke-color') === style.getPropertyValue('--dsw-alias-border-l2')
+    })).toBe(true)
     expect(await primary.getAttribute('aria-label')).toBe('Send message')
     expect(await primary.isDisabled()).toBe(true)
     expect(await page.locator('[data-slot="conversation.input.right"] [data-verboo-stamina]').count()).toBe(0)
@@ -332,19 +433,27 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         const selector = await model.boundingBox()
         return button !== null && water !== null && outline !== null && selector !== null
           && button.width === 42 && button.height === 42
-          && water.width === 34 && water.height === 34
+          && water.width === 36 && water.height === 36
           && outline.width === 42 && outline.height === 42
           && selector.x + selector.width <= button.x
           && button.x + button.width <= width && button.y + button.height <= 960
       }).toBe(true)
+      expect(await ring.evaluate((node) => {
+        const card = node.closest('[data-composer-card]')
+        if (card === null) throw new Error('The Send ring must belong to a composer card')
+        const bounds = card.getBoundingClientRect()
+        const outline = node.getBoundingClientRect()
+        return { right: bounds.right - outline.right, bottom: bounds.bottom - outline.bottom }
+      })).toEqual({ right: 4, bottom: 4 })
       expect(await ring.evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth))).toBeGreaterThanOrEqual(1)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      expect(await liquid.locator('[data-stamina-water]').evaluate(node => (node as HTMLElement).style.height)).toBe('50%')
+      await editor.fill('Unsent ring fixture draft')
+      expect(await primary.isEnabled()).toBe(true)
       expect(await primary.evaluate((node) => {
         const box = node.getBoundingClientRect()
         return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
       })).toBe(true)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      expect(await liquid.locator('[data-stamina-water]').evaluate(node => (node as HTMLElement).style.height)).toBe('50%')
-      await editor.fill('Unsent ring fixture draft')
       await page.keyboard.press('Tab')
       await primary.focus()
       expect(await primary.evaluate(node => node.matches(':focus-visible'))).toBe(true)

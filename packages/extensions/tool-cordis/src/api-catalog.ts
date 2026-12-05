@@ -1103,6 +1103,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'desktopStartupHttp',
+    summary: 'The desktop Host\'s loopback listener while the startup document is visible.',
+    description: 'The desktop Host\'s loopback listener while the startup document is visible.',
+    methods: [
+      {
+        signature: 'take(): { server: Server; serveSplash(req: IncomingMessage, res: ServerResponse): boolean } | undefined',
+        description: 'Transfer the startup listener to the running profile.',
+        parameters: [],
+        returns: 'The listener and splash handler, or undefined after adoption or cancellation.',
+      },
+    ],
+  },
+  {
     key: 'directoryPicker',
     summary: 'Abstract directory-picking service.',
     description: 'Abstract directory-picking service. Subclass, implement `capability()`, and load the subclass as a plugin — it registers as `ctx.directoryPicker` (one implementation per context; loading a second throws, cordis\' standard duplicate-service behavior). The capability object must be stable for the service lifetime: consumers may capture it across calls.',

@@ -81,6 +81,8 @@ declare global {
   var __VERBOO_DESKTOP__: {
     readonly framework: 'tauri'
     readonly protocolVersion: number
+    /** Placement of the native controls relative to the application toolbar. */
+    readonly titlebar?: 'overlay' | 'native'
     /** Host-reported runtime identity shown in the account sheet. */
     deviceInfo?(): Promise<string>
     /** Main window zoom in percent, independent of system display scaling. */

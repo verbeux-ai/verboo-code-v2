@@ -9,42 +9,69 @@ import type { ProductProps } from '../src/client/contracts.ts'
 const t = ((key: keyof typeof pt) => pt[key]) as ProductProps['t']
 afterEach(() => { cleanup(); vi.restoreAllMocks(); globalThis.__VERBOO_UPDATE__ = undefined })
 
+function actions() {
+  return {
+    setPaused: vi.fn().mockResolvedValue(undefined),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    retry: vi.fn().mockResolvedValue(undefined),
+    install: vi.fn().mockResolvedValue(undefined),
+  }
+}
+
 describe('desktop update indicator', () => {
-  it('announces a completed download when the sidebar mounts after it finished', () => {
-    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={vi.fn()} />)
-    expect(screen.getByRole('status').textContent).toBe('Atualização baixada com sucesso')
-    expect(screen.getByRole('button', { name: 'Atualização baixada com sucesso' })).toBeTruthy()
-    expect(screen.getByText('Download completo')).toBeTruthy()
+  it('pauses and resumes with the current progress and lets the user cancel', async () => {
+    const update = actions()
+    const view = render(<DesktopUpdate state={{ phase: 'downloading', percent: 42 }} t={t} {...update} />)
+    const progress = screen.getByRole('progressbar', { name: pt.updateDownloading })
+    expect(progress.getAttribute('aria-valuenow')).toBe('42')
+    expect(progress.querySelector('circle[stroke-dashoffset="58"]')).not.toBeNull()
+    const pause = screen.getByRole('button', { name: pt.updatePause })
+    fireEvent.click(pause)
+    expect(update.setPaused).toHaveBeenLastCalledWith(true)
+    await waitFor(() => { expect(pause.hasAttribute('disabled')).toBe(false) })
+    view.rerender(<DesktopUpdate state={{ phase: 'paused', percent: 42 }} t={t} {...update} />)
+    expect(screen.getByRole('progressbar', { name: pt.updatePaused }).getAttribute('aria-valuenow')).toBe('42')
+    const resume = screen.getByRole('button', { name: pt.updateResume })
+    fireEvent.click(resume)
+    expect(update.setPaused).toHaveBeenLastCalledWith(false)
+    await waitFor(() => { expect(resume.hasAttribute('disabled')).toBe(false) })
+    view.rerender(<DesktopUpdate state={{ phase: 'downloading', percent: 42 }} t={t} {...update} />)
+    const cancel = screen.getByRole('button', { name: pt.updateCancel })
+    fireEvent.click(cancel)
+    expect(update.cancel).toHaveBeenCalledOnce()
+    await waitFor(() => { expect(cancel.hasAttribute('disabled')).toBe(false) })
+    view.rerender(<DesktopUpdate state={{ phase: 'cancelled', percent: null }} t={t} {...update} />)
+    expect(view.container.textContent).toBe('')
   })
 
-  it('opens an error bubble with Boo and retries without restarting the app', async () => {
-    const retry = vi.fn().mockResolvedValue(undefined)
-    render(<DesktopUpdate state={{ phase: 'error', percent: null }} t={t} retry={retry} install={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Não foi possível concluir a atualização.' }))
-    const bubble = screen.getByRole('dialog', { name: 'Não foi possível concluir a atualização.' })
-    expect(bubble.querySelector('img')).not.toBeNull()
-    fireEvent.click(within(bubble).getByRole('button', { name: 'Tentar novamente' }))
-    await waitFor(() => { expect(retry).toHaveBeenCalledOnce() })
+  it('shows a transfer error and retries inline', async () => {
+    const update = actions()
+    render(<DesktopUpdate state={{ phase: 'error', percent: null }} t={t} {...update} />)
+    expect(screen.getByRole('status').textContent).toBe(pt.updateError)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const retry = screen.getByRole('button', { name: pt.retry })
+    fireEvent.click(retry)
+    expect(update.retry).toHaveBeenCalledOnce()
+    await waitFor(() => { expect(retry.hasAttribute('disabled')).toBe(false) })
   })
 
-  it('installs immediately when no work is running', async () => {
-    const install = vi.fn().mockResolvedValue(undefined)
-    const view = render(<DesktopUpdate state={{ phase: 'downloading', percent: 42 }} t={t} retry={vi.fn()} install={install} />)
-    const button = screen.getByRole('button', { name: 'Baixando atualização' })
-    expect(button.getAttribute('aria-disabled')).toBe('true')
-    expect(button.querySelector('circle[stroke-dashoffset="58"]')).not.toBeNull()
-    view.rerender(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
-    expect(screen.queryByRole('button', { name: 'Mais tarde' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
-    expect(install).toHaveBeenCalledWith(false)
-    expect(screen.queryByRole('dialog', { name: 'Reiniciar agora?' })).toBeNull()
+  it('offers a direct restart after verification', async () => {
+    const update = actions()
+    const view = render(<DesktopUpdate state={{ phase: 'verifying', percent: null }} t={t} {...update} />)
+    expect(screen.getByRole('status').textContent).toBe(pt.updateVerifying)
+    expect(screen.queryByRole('button')).toBeNull()
+    view.rerender(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...update} />)
+    const restart = screen.getByRole('button', { name: pt.updateRestart })
+    fireEvent.click(restart)
+    expect(update.install).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    await waitFor(() => { expect(restart.hasAttribute('disabled')).toBe(false) })
   })
 
   it('asks before interrupting work and only proceeds after confirmation', async () => {
     const install = vi.fn().mockRejectedValueOnce('update_confirmation_required').mockResolvedValueOnce(undefined)
-    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
+    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     const confirmation = await screen.findByRole('dialog', { name: 'Reiniciar agora?' })
     expect(confirmation.textContent).toContain('Conversas ou tarefas em andamento serão interrompidas')
@@ -55,8 +82,7 @@ describe('desktop update indicator', () => {
 
   it('does not restart if the interruption confirmation is cancelled', async () => {
     const install = vi.fn().mockRejectedValue('update_confirmation_required')
-    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
+    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     const confirmation = await screen.findByRole('dialog', { name: 'Reiniciar agora?' })
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancelar' }))
@@ -66,8 +92,7 @@ describe('desktop update indicator', () => {
 
   it('keeps the failure visible if the restart request is rejected', async () => {
     const install = vi.fn().mockRejectedValue(new Error('unavailable'))
-    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
+    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Não foi possível concluir a atualização.') })
     expect(screen.getByRole('button', { name: 'Reiniciar agora' }).hasAttribute('disabled')).toBe(false)
@@ -75,8 +100,7 @@ describe('desktop update indicator', () => {
 
   it('explains that another instance must close and permits a retry', async () => {
     const install = vi.fn().mockRejectedValueOnce(new Error('update_other_instance_active')).mockResolvedValueOnce(undefined)
-    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
+    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Feche a outra janela do Verboo Code e tente novamente.') })
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
@@ -84,14 +108,9 @@ describe('desktop update indicator', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('closes the speech bubble on Escape and does not render without an update', () => {
-    const install = vi.fn()
-    const view = render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} retry={vi.fn()} install={install} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Atualização baixada com sucesso' }))
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    view.rerender(<DesktopUpdate state={{ phase: 'idle', percent: null }} t={t} retry={vi.fn()} install={install} />)
-    expect(screen.queryByRole('button')).toBeNull()
+  it('renders nothing while the updater is idle', () => {
+    const view = render(<DesktopUpdate state={{ phase: 'idle', percent: null }} t={t} {...actions()} />)
+    expect(view.container.textContent).toBe('')
   })
 })
 
@@ -104,8 +123,7 @@ describe('desktop update source', () => {
     globalThis.__VERBOO_UPDATE__ = {
       getState: () => pending,
       subscribe: (callback) => { listener = callback; return unsubscribe },
-      install: async () => {},
-      retry: async () => {},
+      ...actions(),
     }
     const source = createUpdateSource()
     const stop = source.start()
@@ -123,8 +141,7 @@ describe('desktop update source', () => {
     globalThis.__VERBOO_UPDATE__ = {
       getState: () => new Promise((resolve) => { snapshots.push(resolve) }),
       subscribe: (listener) => { const stop = vi.fn(); subscriptions.push({ listener, stop }); return stop },
-      install: async () => {},
-      retry: async () => {},
+      ...actions(),
     }
     const source = createUpdateSource()
     const stopFirst = source.start()

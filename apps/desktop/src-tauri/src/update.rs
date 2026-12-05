@@ -7,12 +7,18 @@
 use crate::locale;
 use crate::update_logic as logic;
 use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Error as UpdateError, Update, Updater, UpdaterExt};
+use tokio::sync::watch;
+
+#[path = "update_download.rs"]
+mod download;
+use download::DownloadControl;
 
 use logic::{APPLIED_FILE, DECLINED_FILE, UPDATED_WINDOW, UPDATE_WINDOW};
 
@@ -73,6 +79,7 @@ struct PendingInstall {
 
 struct BackgroundInner {
     snapshot: UpdateSnapshot,
+    transfer: Option<watch::Sender<DownloadControl>>,
     downloaded: Option<Downloaded>,
     cache_lock: Option<File>,
     lifetime_lock: Option<File>,
@@ -88,6 +95,7 @@ impl Default for Background {
                 phase: "idle",
                 percent: None,
             },
+            transfer: None,
             downloaded: None,
             cache_lock: None,
             lifetime_lock: None,
@@ -856,24 +864,11 @@ fn install_pending_inner(app: &tauri::AppHandle) -> bool {
 
 async fn download_in_background(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<Background>();
-    if state
-        .0
-        .lock()
-        .map_err(|_| "update_state_unavailable")?
-        .cache_lock
-        .is_none()
     {
-        return Ok(());
-    }
-    if state
-        .0
-        .lock()
-        .map_err(|_| "update_state_unavailable")?
-        .snapshot
-        .phase
-        == "error"
-    {
-        return Ok(());
+        let inner = state.0.lock().map_err(|_| "update_state_unavailable")?;
+        if inner.cache_lock.is_none() || inner.snapshot.phase == "error" {
+            return Ok(());
+        }
     }
     let Some(update) = app
         .updater()
@@ -886,38 +881,103 @@ async fn download_in_background(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     };
     let root = cache_root(&app)?;
-    // Keep observers from allocating a second package while download and staging
-    // hold the updater's package buffer in this process.
-    let verification = lock_verification_gate(&coordination_root(&app)?)?;
-    set_snapshot(&app, "downloading", None);
-    let mut downloaded = 0usize;
+    let (sender, mut control) = watch::channel(DownloadControl::Running);
+    state.0.lock().map_err(|_| "update_state_unavailable")?.transfer = Some(sender);
     let mut last = None;
-    let progress_app = app.clone();
-    let bytes = update
-        .download(
-            |chunk, total| {
-                downloaded = downloaded.saturating_add(chunk);
-                let percent =
-                    logic::ratio_of(downloaded, total).map(|ratio| logic::percent_of(ratio) as u8);
-                if percent != last {
-                    last = percent;
-                    set_snapshot(&progress_app, "downloading", percent);
+    let result: Result<bool, &'static str> = async {
+        fs::create_dir_all(&root).map_err(|_| "update_cache_unavailable")?;
+        let mut file = tempfile::tempfile_in(&root).map_err(|_| "update_cache_unavailable")?;
+        if !download::transfer(&update, &mut file, CACHE_LIMIT, &mut control, |phase, percent| {
+            let current = (phase, percent);
+            if last != Some(current) {
+                last = Some(current);
+                set_snapshot(&app, phase, percent);
+            }
+        }).await? {
+            return Ok(false);
+        }
+        // Retire the control sender at the verification boundary. A pause or
+        // cancellation accepted before this point still takes effect.
+        loop {
+            let mode = {
+                let mut inner = state.0.lock().map_err(|_| "update_state_unavailable")?;
+                let mode = *control.borrow();
+                if mode != DownloadControl::Paused {
+                    inner.transfer = None;
                 }
-            },
-            || {},
-        )
-        .await
-        .map_err(|error| update_failure_code(&error).to_string())?;
-    write_cache(&root, &update.raw_json, &bytes)?;
-    drop(bytes);
-    drop(verification);
-    state
-        .0
-        .lock()
-        .map_err(|_| "update_state_unavailable")?
-        .downloaded = Some(Downloaded { update });
+                mode
+            };
+            match mode {
+                DownloadControl::Running => break,
+                DownloadControl::Cancelled => return Ok(false),
+                DownloadControl::Paused => {
+                    set_snapshot(&app, "paused", Some(100));
+                    if control.wait_for(|mode| *mode != DownloadControl::Paused).await.is_err() {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        set_snapshot(&app, "verifying", None);
+        // Partial transfers stay on disk. Hold the shared verification lock
+        // only while this process owns the full package buffer.
+        let _verification = lock_verification_gate(&coordination_root(&app)?)?;
+        file.seek(SeekFrom::Start(0)).map_err(|_| "update_cache_unavailable")?;
+        let mut bytes = Vec::new();
+        file.take(CACHE_LIMIT + 1).read_to_end(&mut bytes).map_err(|_| "update_cache_unavailable")?;
+        if bytes.len() as u64 > CACHE_LIMIT {
+            return Err("update_cache_too_large");
+        }
+        update.verify(&bytes).map_err(|error| update_failure_code(&error))?;
+        write_cache(&root, &update.raw_json, &bytes)?;
+        Ok(true)
+    }.await;
+    {
+        let mut inner = state.0.lock().map_err(|_| "update_state_unavailable")?;
+        inner.transfer = None;
+        if *control.borrow() == DownloadControl::Cancelled || matches!(result, Ok(false)) {
+            inner.cache_lock = None;
+            drop(inner);
+            set_snapshot(&app, "cancelled", None);
+            return Ok(());
+        }
+        result?;
+        inner.downloaded = Some(Downloaded { update });
+    }
     set_snapshot(&app, "ready", Some(100));
     Ok(())
+}
+
+fn control_transfer(state: &Background, mode: DownloadControl) -> Result<(), String> {
+    let inner = state.0.lock().map_err(|_| "update_state_unavailable")?;
+    let transfer = inner.transfer.as_ref().ok_or("update_transfer_unavailable")?;
+    if *transfer.borrow() == DownloadControl::Cancelled {
+        return Err("update_transfer_unavailable".into());
+    }
+    transfer.send(mode).map_err(|_| "update_transfer_unavailable".into())
+}
+
+/// Pause or resume the HTTP transfer in the owned window.
+#[tauri::command]
+pub fn update_set_paused(
+    window: WebviewWindow,
+    host: State<'_, Arc<crate::HostState>>,
+    state: State<'_, Background>,
+    paused: bool,
+) -> Result<(), String> {
+    crate::owned_window(&window, &host)?;
+    control_transfer(&state, if paused { DownloadControl::Paused } else { DownloadControl::Running })
+}
+
+/// Discard the partial download for this launch.
+#[tauri::command]
+pub fn update_cancel(
+    window: WebviewWindow,
+    host: State<'_, Arc<crate::HostState>>,
+    state: State<'_, Background>,
+) -> Result<(), String> {
+    crate::owned_window(&window, &host)?;
+    control_transfer(&state, DownloadControl::Cancelled)
 }
 
 enum CacheAdoption {

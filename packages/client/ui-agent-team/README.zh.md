@@ -33,6 +33,8 @@ Chat 隐藏历史 `/team on` 和 `/team off` 记录中尚未完成或执行成�
 
 [Web bundle](../../bundle/web-app/README.zh.md) 默认加载本包。Web Client loader 挂载 `/client` export；root Host export 不执行行为，本包也没有用户配置字段。
 
+Verboo 的紧凑选择器在模型左侧使用双人图标作为团队协作开关。悬停或聚焦图标时可查看团队协作说明。
+
 ### 查看任务板
 
 可开始的 pending 任务使用 idle 灰点，被依赖阻塞的 pending 任务使用 warning 橙点，in-progress 任务使用 ongoing loading，completed 任务使用 done 绿点。

@@ -35,6 +35,8 @@ Run `pnpm run dev:web`, which starts the host and the rebuild watchers together 
 
 Each successful reload re-executes the plugin bundle and remounts the plugin with fresh state. Plugins that depend on the reloaded one reload with it automatically. Failures appear in the plugin list, where they can be retried without waiting for another rebuild.
 
+A Tauri window launched from source reloads its document when a client bundle rebuilds. The same Host continues serving its profile.
+
 ### Configuration
 
 | Field | Default | Meaning |

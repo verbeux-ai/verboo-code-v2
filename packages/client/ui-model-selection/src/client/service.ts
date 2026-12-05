@@ -17,6 +17,7 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { WeakMapWithValues } from '@deepseek-ai/dsh-util-values'
 import { ModelCatalogDirectory } from './catalog.ts'
 import { ModelDirectory, type BeginModelChoiceObservation, type BeginModelSwitchObservation } from './directory.ts'
@@ -37,10 +38,25 @@ interface LiveState {
 export class ModelDirectoryResolver extends Service {
   static inject = ['sessions', 'remote', 'remote.session']
 
+  /** Menu presentation selected by the active product composition. */
+  readonly menuPresentation: SnapshotStore<{ compact: boolean }> = createSnapshotStore({ compact: false })
+
   private readonly live: LiveState = { directories: new WeakMapWithValues() }
   private readonly catalog: ModelCatalogDirectory
   private switchObserver: { token: symbol; begin: BeginModelSwitchObservation } | undefined
   private choiceObserver: { token: symbol; begin: BeginModelChoiceObservation } | undefined
+
+  /**
+   * Place the model and reasoning controls together in the first panel.
+   * @returns cleanup for this registration.
+   */
+  enableCompactMenu(): () => void {
+    const presentation = { compact: true }
+    this.menuPresentation.set(presentation)
+    return () => {
+      if (this.menuPresentation.getSnapshot() === presentation) this.menuPresentation.set({ compact: false })
+    }
+  }
 
   /**
    * Observe accepted model and effort choices without receiving Session data.
@@ -77,8 +93,14 @@ export class ModelDirectoryResolver extends Service {
     })
     ctx.remote.$on('llm/adapters-updated', () => { this.catalog.refresh() })
     ctx.remote.$on('llm/models-updated', () => { this.catalog.refresh() })
-    ctx.remote.$on('settings/document-updated', () => { this.catalog.refresh() })
-    ctx.remote.$on('credentials/record-updated', () => { this.catalog.refresh() })
+    ctx.remote.$on('settings/document-updated', (namespace) => {
+      if (!namespace.startsWith('ui-')) this.catalog.refresh()
+    })
+    ctx.remote.$on('credentials/record-updated', (key) => {
+      if (key === 'verboo-account/default' || key === 'deepseek-account-platform/default' || key.startsWith('llm-')) {
+        this.catalog.resetGeneration()
+      }
+    })
     ctx.remote.$on('credentials/reference-updated', () => { this.catalog.refresh() })
   }
 

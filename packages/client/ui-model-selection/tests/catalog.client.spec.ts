@@ -16,6 +16,40 @@ function directory(models: () => Promise<unknown>): ModelCatalogDirectory {
 }
 
 describe('ModelCatalogDirectory', () => {
+  it('reuses a successful read for ten minutes and shares the first refresh after expiry', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      const updated = Promise.withResolvers<unknown>()
+      const models = vi.fn()
+        .mockResolvedValueOnce({ ok: true, value: catalog('cached') })
+        .mockReturnValueOnce(updated.promise)
+      const subject = directory(models)
+      await subject.load()
+      now.mockReturnValue(600_999)
+      await expect(subject.load()).resolves.toEqual(catalog('cached'))
+      expect(models).toHaveBeenCalledTimes(1)
+
+      now.mockReturnValue(601_000)
+      const refreshed = subject.load()
+      expect(subject.load()).toBe(refreshed)
+      updated.resolve({ ok: true, value: catalog('updated') })
+      await expect(refreshed).resolves.toEqual(catalog('updated'))
+      expect(models).toHaveBeenCalledTimes(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('allows an explicit retry before the cache expires', async () => {
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: catalog('cached') })
+      .mockResolvedValueOnce({ ok: true, value: catalog('updated') })
+    const subject = directory(models)
+    await subject.load()
+    await expect(subject.load(true)).resolves.toEqual(catalog('updated'))
+    expect(models).toHaveBeenCalledTimes(2)
+  })
+
   it('shares one failing request, exposes the RPC error, and permits a retry', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({

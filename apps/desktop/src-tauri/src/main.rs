@@ -465,6 +465,8 @@ fn main() {
             update::update_install,
             update::update_close,
             update::update_snapshot,
+            update::update_set_paused,
+            update::update_cancel,
             update::update_restart,
             update::update_retry,
             startup_retry,
@@ -477,6 +479,16 @@ fn main() {
                 eprintln!("Verboo Code: {code}");
             }
             setup_state.startup_install_phase.store(1, Ordering::SeqCst);
+            #[cfg(target_os = "macos")]
+            let main_view = WebviewWindowBuilder::from_config(app, &tauri::utils::config::WindowConfig {
+                label: "main".into(),
+                url: WebviewUrl::App("index.html".into()),
+                title_bar_style: tauri::TitleBarStyle::Overlay,
+                hidden_title: true,
+                traffic_light_position: Some(tauri::utils::config::LogicalPosition { x: 14.0, y: 25.0 }),
+                ..Default::default()
+            })?;
+            #[cfg(not(target_os = "macos"))]
             let main_view = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
             // The main view connects to a new loopback origin each time. Linux
             // WebKit must not reuse its old disk state for this private view.
@@ -502,8 +514,10 @@ fn main() {
                         tauri::utils::config::BackgroundThrottlingPolicy::Disabled,
                     )
                     .initialization_script(format!(
-                        "(() => {{ const sidebarProfileAvailable = {}; \n{}\n}})();",
+                        "(() => {{ const sidebarProfileAvailable = {}; const developmentRuntime = {}; const overlayTitlebar = {}; \n{}\n}})();",
                         browser_profile::supported(),
+                        std::env::var_os("VERBOO_TAURI_RUNTIME_CONFIG").is_some(),
+                        cfg!(target_os = "macos"),
                         include_str!("../../tauri/bridge.js")
                     ))
                     .disable_drag_drop_handler()
@@ -681,6 +695,8 @@ fn main() {
                     .webview("main")
                     .remote(format!("{}/*", url.origin().ascii_serialization()))
                     .permission("desktop-native")
+                    .permission("core:window:allow-start-dragging")
+                    .permission("core:window:allow-internal-toggle-maximize")
                     .permission("opener:allow-open-url")
                     .permission("opener:allow-default-urls");
                 if app.add_capability(capability).is_err() {

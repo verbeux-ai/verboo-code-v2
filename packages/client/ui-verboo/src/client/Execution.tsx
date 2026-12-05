@@ -11,15 +11,15 @@ export function ExecutionStatus(props: Pick<ExecutionProps, 'useExecutionConnect
   const connection = props.useExecutionConnection(state => state)
   const session = props.useSession(state => state)
   const waiting = props.useSessionStatus(state => state.get(props.sessionId)?.pendingInteraction !== undefined)
+  if (session.openState === 'cold' || session.openState === 'loading') return null
   const state = connection === undefined ? 'connecting' : connection !== 'connected' ? 'reconnecting'
     : session.openState === 'error' ? 'error'
-      : session.openState !== 'open' ? 'loading'
-        : waiting ? 'waiting'
-          : session.awaitingFirstTurn ? 'starting'
-            : session.running ? 'working'
-              : session.lastAgentError !== null || session.promptError !== null ? 'error' : 'idle'
+      : waiting ? 'waiting'
+        : session.awaitingFirstTurn ? 'starting'
+          : session.running ? 'working'
+            : session.lastAgentError !== null || session.promptError !== null ? 'error' : 'idle'
   if (state === 'idle' || state === 'working') return null
-  const labels = { connecting: 'executionConnecting', reconnecting: 'executionReconnecting', error: 'executionError', loading: 'loading', waiting: 'executionWaiting', starting: 'executionStarting', working: 'executionWorking' } as const
+  const labels = { connecting: 'executionConnecting', reconnecting: 'executionReconnecting', error: 'executionError', waiting: 'executionWaiting', starting: 'executionStarting' } as const
   return (
     <div className={css.executionStatus} data-verboo-execution={state} role="status" aria-live="polite" aria-atomic="true">
       <span className={css.executionDot} aria-hidden="true" />

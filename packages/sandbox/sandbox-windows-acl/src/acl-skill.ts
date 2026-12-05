@@ -35,7 +35,10 @@ function parseSkill(raw: string, path: string): { description: string; content: 
   return { description, content: raw.slice(frontmatter[0].length).trim() }
 }
 
-/** Register the diagnostic catalog independently of its executable resources. */
+/**
+ * Register the diagnostic catalog independently of its executable resources.
+ * @param ctx - Context that owns the registration.
+ */
 export function registerAclDiagnosisSkill(ctx: Context): void {
   const packaged = fileURLToPath(new URL(`../assets/${ACL_DIAGNOSIS_SKILL}/`, import.meta.url))
   const locator = join(packaged, 'SKILL.md')

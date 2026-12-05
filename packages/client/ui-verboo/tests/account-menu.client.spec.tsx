@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AccountMenu } from '../src/client/Sidebar.tsx'
 import { pt } from '../src/client/locales.ts'
 
@@ -38,4 +38,24 @@ it('dismisses the account menu with Escape', () => {
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   expect(go).not.toHaveBeenCalled()
+})
+
+it('shows the account name and only signs out after confirmation', async () => {
+  const signOut = vi.fn().mockResolvedValue(true)
+  render(<AccountMenu name="Pedro Caliope" wide={false} selected={null} go={vi.fn()} signOut={signOut} t={t} />)
+  const trigger = screen.getByRole('button', { name: pt.account })
+  fireEvent.click(trigger)
+  const menu = screen.getByRole('menu')
+  expect(within(menu).getByText('Pedro Caliope')).toBeTruthy()
+  expect(within(menu).getByText('PC')).toBeTruthy()
+  fireEvent.click(within(menu).getByRole('menuitem', { name: pt.signOut }))
+  const dialog = screen.getByRole('dialog', { name: pt.signOutTitle })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(within(dialog).getByRole('button', { name: pt.cancel }))
+  expect(signOut).not.toHaveBeenCalled()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.signOut }))
+  fireEvent.click(screen.getByRole('button', { name: pt.confirmSignOut }))
+  expect(signOut).toHaveBeenCalledOnce()
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
 })

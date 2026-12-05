@@ -6,6 +6,7 @@ import { Glyph } from './Glyph.tsx'
 import { AccountSettings } from './AccountSettings.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { PageHead } from './PageParts.tsx'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import { paneShortcutKeys } from './panes/shortcut-labels.ts'
 import css from './Product.module.css'
 /** Preferences are an ordinary page. Destructive session changes use one accessible confirmation. */
@@ -158,38 +159,9 @@ export function PreferencesPage(props: PageProps) {
         </>}>
         {signOutAllFailed && <p className={css.error} role="alert">{props.t('actionFailed')}</p>}
       </Modal>
-      <Modal
-        open={signOut && state.view?.status === 'credential-stored'}
-        onClose={() =>{  setSignOut(false) }}
-        title={props.t('signOutTitle')}
-        description={props.t('signOutDescription')}
-        closeLabel={props.t('close')}
-        className={css.confirmDialog ?? ''}
-        footer={
-          <>
-            <button className={css.secondary} onClick={() =>{  setSignOut(false) }}>
-              {props.t('cancel')}
-            </button>
-            <button
-              className={css.primary}
-              disabled={state.busy !== null}
-              onClick={() => {
-                void props.signOut().then((success) => {
-                  if (success) setSignOut(false)
-                })
-              }}
-            >
-              {props.t('confirmSignOut')}
-            </button>
-          </>
-        }
-      >
-        {state.actionFailed === 'sign-out' && (
-          <p className={css.error} role="alert">
-            {props.t('actionFailed')}
-          </p>
-        )}
-      </Modal>
+      <SignOutDialog open={signOut && state.view?.status === 'credential-stored'}
+        busy={state.busy !== null} failed={state.actionFailed === 'sign-out'}
+        onClose={() => { setSignOut(false) }} signOut={() => props.signOut()} t={props.t} />
     </main>
   )
 }

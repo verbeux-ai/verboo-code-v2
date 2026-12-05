@@ -29,6 +29,7 @@ import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
 import { orderModelProviders } from './provider-order.ts'
+import { compactMenuModels, modelRouteHint } from './catalog.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { BeginModelSwitchObservation, ModelDirectoryState } from './directory.ts'
@@ -49,15 +50,17 @@ function rowId(providerId: string, modelId: string): string {
 }
 
 /** Flatten the directory into popup rows; failure rows are listed for visibility but never selectable. */
-function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): SelectOption[] {
+function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>, compact: boolean): SelectOption[] {
   const rows: SelectOption[] = []
   for (const group of orderModelProviders(directory.groups)) {
     const name = group.id === 'deepseek-account' ? t('provider.account') : group.name
-    for (const model of group.models) {
+    const entries = compact ? compactMenuModels(group, directory.current) : group.models
+    for (const model of entries) {
+      const route = compact ? undefined : modelRouteHint(group, model)
       rows.push({
         id: rowId(group.id, model.id),
-        label: model.name,
-        group: { name: group.id, label: name },
+        label: route === undefined ? model.name : `${model.name} · ${route}`,
+        ...(compact && group.id === 'deepseek-account' ? {} : { group: { name: group.id, label: name } }),
         ...(directory.current !== null
           && directory.current.provider === group.id
           && directory.current.model === model.id
@@ -144,7 +147,8 @@ export function apply(ctx: ClientContext): void {
           if (sessions.subagentAddress(session.sessionId) !== undefined) {
             throw new Error('model selection is unavailable for addressed subagent sessions')
           }
-          return optionsOf(await models.directoryFor(session.sessionId).load(), t)
+          const directory = await models.directoryFor(session.sessionId).load()
+          return optionsOf(directory, t, models.menuPresentation.getSnapshot().compact)
         },
         onSelect: async (option, session) => {
           if (sessions.subagentAddress(session.sessionId) !== undefined) {
@@ -156,7 +160,7 @@ export function apply(ctx: ClientContext): void {
             throw new Error('this provider\'s catalog failed to load — pick a model from a loaded group')
           }
           const result = await directory.select(selection)
-          if (!result.ok) {
+          if (result !== undefined && !result.ok) {
             if (result.error.code === 'session/writer-held') throw new Error(t('error.sessionInUse'))
             throw result.error
           }
@@ -181,9 +185,10 @@ export function apply(ctx: ClientContext): void {
         const available = sessions.subagentAddress(sessionId) === undefined
         return {
           available,
+          hooks: { modelMenuPresentation: models.menuPresentation },
           directory: directory.store,
-          load: () => {
-            if (available) directory.load().catch(() => { /* surfaced on the store */ })
+          load: (retry) => {
+            if (available) directory.load(retry).catch(() => { /* surfaced on the store */ })
           },
           resolveText: text => ctx.locale.resolveText(text),
           select: (selection, intent) => available

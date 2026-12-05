@@ -86,9 +86,9 @@ function splice(html: string, at: number, markup: string): string {
 const READY_MARKUP = '<script>(globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()</script>'
 
 /**
- * Render rows into an index.html body: head rows immediately after the
- * opening head tag, body rows immediately after the opening body tag, each
- * group in table order, and the boot-readiness tail after the last body row.
+ * Render head rows after the head marker when present, or after the opening
+ * head tag. Body rows follow the opening body tag. Each group uses table
+ * order, with the boot-readiness tail after the last body row.
  * @param html - the raw index.html body.
  * @param rows - the collected injection table.
  * @returns the html with every row rendered.
@@ -107,7 +107,13 @@ export function renderIndexInjections(html: string, rows: readonly IndexInjectio
     const open = /<head(?:\s[^>]*)?>/i.exec(out)
     // Headless fixture pages may lack <head>; prepending keeps the rows ahead
     // of every document script.
-    out = open === null ? `${head}${out}` : splice(out, open.index + open[0].length, head)
+    if (open === null) out = `${head}${out}`
+    else {
+      const start = open.index + open[0].length
+      const marker = /<!-- dsh:index-head -->|<\/head\s*>/i.exec(out.slice(start))
+      const offset = marker?.[0] === '<!-- dsh:index-head -->' ? marker.index + marker[0].length : 0
+      out = splice(out, start + offset, head)
+    }
   }
   if (body !== '') {
     const open = /<body(?:\s[^>]*)?>/i.exec(out)

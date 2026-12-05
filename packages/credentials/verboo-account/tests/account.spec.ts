@@ -73,6 +73,8 @@ async function fixture(
     catalogStatuses: [] as number[],
     catalogGate: null as Promise<void> | null,
     catalogEmpty: false,
+    catalogRoute: 'max/qwen3.6-27b',
+    catalogName: 'Qwen fixture',
   }
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let body = ''
@@ -135,8 +137,8 @@ async function fixture(
         JSON.stringify({
           data: state.catalogEmpty ? [] : [
             {
-              id: 'max/qwen3.6-27b',
-              display_name: 'Qwen fixture',
+              id: state.catalogRoute,
+              display_name: state.catalogName,
               context_length: 65536,
               max_output_tokens: 4096,
             },
@@ -263,7 +265,7 @@ async function fixture(
       `    routerBaseURL: ${origin}/router/v1`,
       '    allowLoopbackHttp: true',
       `    requestTimeoutMs: ${options.requestTimeoutMs ?? 1000}`,
-      `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 300_000}`,
+      ...(options.catalogMaxAgeMs === undefined ? [] : [`    catalogMaxAgeMs: ${options.catalogMaxAgeMs}`]),
       '',
     ].join('\n'),
   )
@@ -678,6 +680,30 @@ it('retains operation identity across safe catalog retries and never retries cod
   expect(new Set(catalog.map(value => value.journey)).size).toBe(1)
   expect(new Set(catalog.map(value => value.operation)).size).toBe(1)
   expect(app.state.exchanges).toBe(1)
+})
+
+it('caches public model labels for ten minutes without changing route IDs', async () => {
+  const app = await fixture()
+  await app.login()
+  const provider = 'deepseek-account'
+  app.state.catalogRoute = 'junior/glm-5.3-flash-cheap'
+  app.state.catalogName = 'Junior (glm-5.3-flash-cheap)'
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+
+  expect(await app.ctx.llm.listModels(provider)).toMatchObject([
+    { id: app.state.catalogRoute, name: 'GLM-5.3-Flash' },
+  ])
+  app.state.catalogName = 'GLM-5.3-Flash'
+  clock.mockReturnValue(now + 599_999)
+  expect(await app.ctx.llm.listModels(provider)).toHaveLength(1)
+  expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(1)
+
+  clock.mockReturnValue(now + 600_000)
+  expect(await app.ctx.llm.listModels(provider)).toMatchObject([
+    { id: app.state.catalogRoute, name: 'GLM-5.3-Flash' },
+  ])
+  expect(app.requests.filter(req => req.path === '/router/v1/models')).toHaveLength(2)
 })
 
 it('keeps a brief last-known catalog for chat after a gateway outage and then adopts an empty listing', async () => {

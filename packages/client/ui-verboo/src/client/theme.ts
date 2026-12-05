@@ -7,6 +7,8 @@ const systemFont = "'Verboo Nunito', -apple-system, BlinkMacSystemFont, 'Segoe U
 /** Product colors preserve readable neutral surfaces in both user-selected themes. */
 export const tokens: ThemeTokenOverrides = {
   '--dsh-composer-primary-size': pair('42px'),
+  '--dsh-composer-toolbar-action-inset': pair('4px'),
+  '--dsh-composer-caret-color': pair('var(--verboo-accent)'),
   '--verboo-accent': pair('#8E22D3', '#C078FF'),
   '--verboo-accent-solid': pair('hsl(275.9406 99.0196% 58%)'),
   '--verboo-on-accent': pair('#FFFFFF'),
@@ -21,6 +23,7 @@ export const tokens: ThemeTokenOverrides = {
   '--dsw-alias-label-primary-foreground': pair('#FFFFFF'),
   '--verboo-border': pair('#E4E4E7', '#282828'),
   '--verboo-ink': pair('#18181B', '#FAFAFA'),
+  '--dsh-frame-sidebar-divider': pair('color-mix(in srgb, var(--verboo-ink) 8%, transparent)'),
   '--verboo-muted': pair('#71717A', '#A1A1A1'),
   '--verboo-faint': pair('#929292', '#828282'),
   '--verboo-success': pair('#347453', '#81BB96'),
@@ -58,8 +61,6 @@ export const tokens: ThemeTokenOverrides = {
   '--dsw-specific-input-major': pair('#FAFAFB', '#141414'),
   '--dsw-specific-bubble': pair('#F8F8FA', '#262626'),
   '--dsw-specific-bubble-foreground': pair('#18181B', '#FAFAFA'),
-  '--dsh-composer-focus-stroke-color': pair('hsl(275.9406 99.0196% 60% / .45)'),
-  '--dsh-composer-focus-ring-width': pair('2px'),
   '--dsh-composer-dock-min-height': pair('0px'),
   '--dsw-radius-panel': pair('22px'),
   '--dsw-mask-blur': pair('blur(2px)'),

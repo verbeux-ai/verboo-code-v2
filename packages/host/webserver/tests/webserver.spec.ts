@@ -24,7 +24,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import HttpServer, {
-  bindUrlHost, isLoopbackHost, normalizeBindAddress, renderIndexInjections, type TlsConfig, type WebResource, type WebRoute,
+  bindUrlHost, isLoopbackHost, normalizeBindAddress, renderIndexInjections,
+  type DesktopStartupHttp, type TlsConfig, type WebResource, type WebRoute,
 } from '../src/index.ts'
 import { materializeTlsFixture, type TlsFixture } from './tls-fixture.ts'
 
@@ -164,7 +165,7 @@ it('adopts the desktop splash listener at the same origin and closes it with the
           },
         }
       },
-    })
+    } satisfies DesktopStartupHttp)
     await context.plugin(HttpServer, { host: '127.0.0.1', port: 0 })
     expect(context.webServer.getOrigin()).toBe(origin)
     context.webServer.registerFallback((_request, response) => { response.end('application') })
@@ -894,6 +895,10 @@ describe('real Loader composition', () => {
     ].map(part => html.indexOf(part))
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(order.every(at => at !== -1)).toBe(true)
+
+    const early = '<head><style>html{background:#151517}</style><!-- dsh:index-head --></head>'
+    expect(renderIndexInjections(early, [{ kind: 'script-src', placement: 'head', src: '/bootstrap.js' }]))
+      .toContain('<style>html{background:#151517}</style><!-- dsh:index-head --><script src="/bootstrap.js">')
 
     // Fresh collection per render: the listener reads live state at emit time.
     flag = 'light'

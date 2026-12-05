@@ -4,10 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ShortcutBinding, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { Config } from '../../config.ts'
 import { PaneController } from './controller.ts'
-import { Pane, PaneControls, Panes } from './Panes.tsx'
+import { findPaneElement, Pane, PaneControls, Panes } from './Panes.tsx'
 import type { PanesInjected } from './Panes.tsx'
 import type { PaneAxis } from './layout.ts'
 import { ConversationSwitcher, type ConversationSwitch, sidebarConversationOrder, stepConversation } from './ConversationSwitcher.tsx'
+import { WindowHeader, type WindowHeaderInjected } from '../WindowHeader.tsx'
 
 /** Install one product-owned layout controller and its view registrations.
  * @param ctx - product Client context.
@@ -17,6 +18,20 @@ import { ConversationSwitcher, type ConversationSwitch, sidebarConversationOrder
 export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: PaneAxis) => void): PaneController['state'] {
   const form = ctx.configForms.get<Pick<Config, 'paneLayout' | 'conversationWidth'>>('ui-verboo')
   const saveError = createSnapshotStore(false)
+  const windowHeaderTarget = createSnapshotStore<HTMLDivElement | null>(null)
+  const titlebar = globalThis.__VERBOO_DESKTOP__?.titlebar
+  if (titlebar !== undefined) {
+    const header: WindowHeaderInjected = {
+      titlebar,
+      setConversationHeader: (element) => { windowHeaderTarget.set(element) },
+      toggleSidebar: () => { ctx.layout.toggleSidebar() },
+      startSession: () => { ctx.uiWorkspace.startSession() },
+    }
+    ctx.slots.inject('shell.header', () => ctx.slots.register(
+      { name: 'shell.header', locale: 'verboo', inject: () => header },
+      WindowHeader,
+    ))
+  }
   let pending: string | null = null
   let saving: Promise<void> | undefined
   const flush = (): Promise<void> => {
@@ -79,7 +94,7 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     }
   }, 'Verboo: pane references')
   const split = (id: string, axis: PaneAxis) => {
-    const element = [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].find(el => el.dataset.paneId === id)
+    const element = findPaneElement(id)
     if (element === undefined) return
     if (
       axis === 'x'
@@ -98,7 +113,7 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     return () => { window.removeEventListener('verboo-close-pane', closePane) }
   }, 'Verboo: native close-pane command')
   const face = (): PanesInjected => ({
-    hooks: { panes: controller.state, paneSaveError: saveError, panePreferences: form },
+    hooks: { panes: controller.state, paneSaveError: saveError, panePreferences: form, windowHeaderTarget },
     minimumWidth: config.minimumPaneWidth,
     minimumHeight: config.minimumPaneHeight,
     focusPane: (id) => {
@@ -113,13 +128,13 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     },
     paneFocusTarget: (ownerId) => {
       const focused = controller.focused().id
-      const element = [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].find(
-        el => el.dataset.paneId === focused,
-      )
+      const element = findPaneElement(focused)
       if (element === undefined) return null
       return (
         (focused === ownerId ? undefined : element.querySelector<HTMLElement>('[contenteditable=true], input')) ??
-        element.querySelector<HTMLElement>('[data-conversation-selector]')
+        element.querySelector<HTMLElement>('[data-conversation-selector]') ??
+        windowHeaderTarget.getSnapshot()?.querySelector<HTMLElement>('[data-conversation-selector]') ??
+        null
       )
     },
     splitPane: (id, axis) => {

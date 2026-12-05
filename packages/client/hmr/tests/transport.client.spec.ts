@@ -46,6 +46,36 @@ it('forwards full graphs and rebuilt frames, contains wire errors and closes its
   expect(close).toHaveBeenCalledOnce()
 })
 
+it('reloads the development shell once for a bundle rebuild', async () => {
+  const ctx = new Context()
+  const sync = vi.fn(async () => {})
+  const reload = vi.fn(async () => {})
+  const reloadPage = vi.fn()
+  provideModules(ctx, sync, reload)
+  vi.stubGlobal('__VERBOO_DESKTOP__', { reloadAfterRebuild: reloadPage })
+  let receive!: (event: { data: string }) => void
+  vi.stubGlobal('EventSource', class {
+    close() {}
+    addEventListener(_name: string, listener: typeof receive) { receive = listener }
+  })
+  const fiber = ctx.plugin({ apply, inject })
+  try {
+    await fiber.await()
+    const graph = { rev: 'r', entries: [], batches: [] }
+    receive({ data: JSON.stringify({ type: 'graph', graph }) })
+    await vi.waitFor(() => { expect(sync).toHaveBeenCalledWith(graph) })
+    receive({ data: JSON.stringify({ type: 'rebuilt', id: 'a', rev: 'r1' }) })
+    receive({ data: JSON.stringify({ type: 'rebuilt', id: 'b', rev: 'r2' }) })
+    receive({ data: JSON.stringify({ type: 'graph', graph: { ...graph, rev: 'r2' } }) })
+    expect(reloadPage).toHaveBeenCalledOnce()
+    expect(reload).not.toHaveBeenCalled()
+    expect(sync).toHaveBeenCalledOnce()
+  } finally {
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  }
+})
+
 it('reads the event stream through the page transport when the shell provides one', async () => {
   const ctx = new Context()
   const sync = vi.fn(async () => {})

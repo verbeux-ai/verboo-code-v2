@@ -117,6 +117,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     () => ctx.theme.overrideIcons('verboo-code', icons),
     'Verboo: icon family',
   )
+  ctx.effect(() => ctx.modelDirectories.enableCompactMenu(), 'Verboo: compact model menu')
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
@@ -1113,7 +1114,14 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         children: { 'sidebar.footer.row': { kind: 'single', scope: 'root' } },
         inject: () => {
           const product = face()
-          return { ...product, installDesktopUpdate: (confirmed: boolean) => desktopUpdate.install(confirmed), retryDesktopUpdate: () => desktopUpdate.retry(), hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, executionConnection: (ctx.get('connection') as ConnectionHandle).state } }
+          return {
+            ...product,
+            installDesktopUpdate: (confirmed: boolean) => desktopUpdate.install(confirmed),
+            pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
+            cancelDesktopUpdate: () => desktopUpdate.cancel(),
+            retryDesktopUpdate: () => desktopUpdate.retry(),
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+          }
         } },
       Sidebar,
     ),

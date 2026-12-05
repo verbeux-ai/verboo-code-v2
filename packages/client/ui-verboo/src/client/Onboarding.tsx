@@ -5,7 +5,6 @@ import type { ProductProps } from './contracts.ts'
 import { Brand } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'
 import mascot from './assets/verboo-mascot.png'
-import { startupMascot } from './startup-mascot.ts'
 import css from './Product.module.css'
 /** One entry screen replaces the former multi-step credit onboarding. */
 export function Onboarding(props: ProductProps) {
@@ -36,13 +35,11 @@ export function Onboarding(props: ProductProps) {
     phase === 'failed' ||
     phase === 'expired'
   const stored = state.view?.status === 'credential-stored'
-  // Keep the desktop startup animation continuous while the initial account
-  // observation is pending. Never present sign-in before a signed-out result.
-  if (globalThis.__VERBOO_DESKTOP__ && !state.accountFailed && (booting || stored)) {
+  // Keep the document's loading cover visible during the initial account check.
+  if (desktop && !state.accountFailed && (booting || stored)) {
     return createPortal(<div ref={ref} tabIndex={-1} role="dialog" aria-modal="true"
-      aria-label={props.t('product')} className={css.desktopStartup} data-verboo-onboarding>
-      <div className={css.startupOrbit}><img src={startupMascot} alt="" /></div>
-      <p className={css.startupMessage} role="status">{props.t('checking')}…</p>
+      aria-label={props.t('product')} className={css.desktopStartup} data-verboo-onboarding data-verboo-account-loading>
+      <div role="status" aria-label={props.t('checking')} />
     </div>, document.body)
   }
   return createPortal(

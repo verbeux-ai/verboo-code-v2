@@ -182,6 +182,22 @@ Types: [Principal](typert.md)
 
 Source: [`packages/client/connection/src/rpc.ts`](../../packages/client/connection/src/rpc.ts)
 
+<a id="ctxdesktopstartuphttp--desktopstartuphttp"></a>
+
+### `ctx.desktopStartupHttp` — `DesktopStartupHttp`
+
+The desktop Host's loopback listener while the startup document is visible.
+
+```ts cordis-catalog
+/**
+ * Transfer the startup listener to the running profile.
+ * @returns The listener and splash handler, or undefined after adoption or cancellation.
+ */
+take(): { server: Server; serveSplash(req: IncomingMessage, res: ServerResponse): boolean } | undefined
+```
+
+Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)
+
 <a id="ctxwebapp--webapp"></a>
 
 ### `ctx.webApp` — `WebApp`

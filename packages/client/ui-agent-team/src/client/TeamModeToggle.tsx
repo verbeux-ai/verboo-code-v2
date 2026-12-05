@@ -1,7 +1,7 @@
 /** Session-owned Agent Teams selection in the model and reasoning menu. */
 
 import { useState } from 'react'
-import { Button, IconInfoOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconInfoOutlineRegular, IconUsersOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-agent-team/client'
@@ -35,7 +35,7 @@ export function TeamModeToggle(props: TeamModeToggleProps) {
 
 /** Read and change the selection only for root Sessions. */
 function RootTeamModeToggle({
-  useProjection, locked, dismiss, reportFailure, selectTeamMode, requestDisableConfirmation, t,
+  useProjection, compact, locked, dismiss, reportFailure, selectTeamMode, requestDisableConfirmation, t,
 }: TeamModeToggleProps) {
   const mode = useProjection('agentTeam')
   const modelSelection = useProjection('modelSelection')
@@ -54,6 +54,25 @@ function RootTeamModeToggle({
       reportFailure(t('mode.failed', { message: error instanceof Error ? error.message : String(error) }))
     }).finally(() => { setPending(false) })
   }
+  const disabled = locked || pending || modelSelection === undefined
+  if (compact) {
+    return (
+      <Tooltip label={t('mode.description')} side="top" delayMs={300} maxWidth={300} portal>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={mode.enabled}
+          aria-label={t('mode.label')}
+          disabled={disabled}
+          data-model-menu-leading
+          className={css.iconToggle}
+          onClick={() => { select(!mode.enabled) }}
+        >
+          <IconUsersOutlineRegular size={15} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    )
+  }
   return (
     <div className={css.row}>
       <span className={css.label}>
@@ -64,7 +83,7 @@ function RootTeamModeToggle({
           </Button>
         </Tooltip>
       </span>
-      <Switch className={css.toggle} checked={mode.enabled} disabled={locked || pending || modelSelection === undefined} label={t('mode.label')} onChange={select} />
+      <Switch className={css.toggle} checked={mode.enabled} disabled={disabled} label={t('mode.label')} onChange={select} />
     </div>
   )
 }

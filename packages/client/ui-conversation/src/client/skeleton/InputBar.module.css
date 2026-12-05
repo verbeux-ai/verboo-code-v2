@@ -210,8 +210,7 @@
   overflow-wrap: anywhere;
   outline: none;
   color: var(--dsw-alias-label-primary);
-  /* Business blue, not brand-primary: that token resolves to ink in this sheet. */
-  caret-color: var(--dsw-alias-state-business-primary);
+  caret-color: var(--dsh-composer-caret-color, var(--dsw-alias-state-business-primary));
 }
 
 /* Lexical paragraphs are <p> blocks: strip the UA margins so the surface
@@ -289,11 +288,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  /* Symmetric 4px above and below centres the 34px primary circle in the row.
-     The 14px inline pads match .input's own left pad, so the leading + control
-     and the trailing send circle sit on the same optical column as the draft
-     text instead of hugging the card's 22px corner arc. */
-  padding: 4px 14px;
+  /* A product can give Send the same clearance below and at the inline end.
+     The leading control stays aligned with the draft text. */
+  padding-block: var(--dsh-composer-toolbar-action-inset, 4px);
+  padding-inline: 14px var(--dsh-composer-toolbar-action-inset, 14px);
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous

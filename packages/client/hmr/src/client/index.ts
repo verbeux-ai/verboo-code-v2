@@ -15,9 +15,10 @@ export const inject = ['modules']
 /** Request carrier a shell installs when it owns the page transport, such as the worker preview's tunnel. */
 type PageTransportFetch = (input: string, init: RequestInit) => Promise<Response>
 
-/** Page global carrying the shell transport; absent in the served web app. */
+/** Optional capabilities installed by the page's shell. */
 interface PageTransportGlobal {
   __DSH_TRANSPORT__?: { fetch?: PageTransportFetch }
+  __VERBOO_DESKTOP__?: { reloadAfterRebuild?: () => void }
 }
 
 /**
@@ -42,13 +43,22 @@ async function readPageTransportEvents(fetch: PageTransportFetch, signal: AbortS
 }
 
 /**
- * Forward graph snapshots and rebuilds to the page's shared serial controller. The event stream arrives through the
- * shell transport when the page has one, otherwise through the browser `EventSource`.
+ * Forward graph snapshots and rebuilds to the page's shared serial controller.
+ * A development shell can reload its whole document when a bundle rebuilds.
+ * Events arrive through the shell transport or the browser `EventSource`.
  * @param ctx - Plugin context with the client module system.
  */
 export function apply(ctx: Context): void {
   const entries = ctx.modules.entries
+  const reloadPage = (globalThis as PageTransportGlobal).__VERBOO_DESKTOP__?.reloadAfterRebuild
+  let reloading = false
   const handle = (frame: Extract<PluginsEventParseResult, { kind: 'frame' }>['frame']): void => {
+    if (reloading) return
+    if (frame.type === 'rebuilt' && reloadPage !== undefined) {
+      reloading = true
+      reloadPage()
+      return
+    }
     const run = frame.type === 'graph'
       ? Promise.resolve().then(() => entries.sync(frame.graph))
       : entries.reload(frame.id, frame.rev)

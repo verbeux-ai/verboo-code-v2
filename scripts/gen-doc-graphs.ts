@@ -942,6 +942,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Plain node:http carrier: named-route registry, index transform taps, and the static dist fallback; web-transport plugins register their own routes.',
   },
   {
+    key: 'desktopStartupHttp',
+    pkg: 'host-webserver',
+    title: 'Desktop startup listener',
+    mode: 'service',
+    consumers: ['host-webserver'],
+    note: 'The desktop Host hands its loopback listener to the web server so the startup document and the authenticated session share one origin.',
+  },
+  {
     key: 'webApp',
     pkg: 'web-app',
     title: 'Served Web GUI',

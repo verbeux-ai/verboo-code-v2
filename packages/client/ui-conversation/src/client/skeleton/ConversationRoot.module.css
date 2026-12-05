@@ -38,7 +38,7 @@
 }
 
 .headerBlank .headerCorner {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* macOS hiddenInset titlebar: the header block owns the window drag over its
@@ -87,7 +87,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-  --title-cluster-fade: 20px;
+  --title-cluster-fade: var(--dsh-conversation-utility-gap, 20px);
   margin: -4px calc(-1 * var(--title-cluster-fade)) -4px -4px;
   padding: 4px var(--title-cluster-fade) 4px 4px;
   overflow: clip;
@@ -96,7 +96,7 @@
 
 /* Without utilities the corner's 8px margin is the gap the fade spans. */
 .titleCluster:has(+ .headerUtilities:empty) {
-  --title-cluster-fade: 8px;
+  --title-cluster-fade: var(--dsh-conversation-utility-gap, 8px);
 }
 
 /* The auto grid column collapses with an empty or CSS-hidden occupant.
@@ -178,8 +178,8 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  margin-left: 20px;
+  gap: var(--dsh-conversation-utility-gap, 8px);
+  margin-inline-start: var(--dsh-conversation-utility-gap, 20px);
 }
 
 .headerUtilities:empty {
@@ -194,8 +194,8 @@
   display: flex;
   flex: none;
   align-items: center;
-  margin-left: 8px;
-  margin-right: -16px;
+  margin-inline-start: var(--dsh-conversation-utility-gap, 8px);
+  margin-inline-end: var(--dsh-conversation-corner-outset, -16px);
 }
 
 .headerCorner:empty {

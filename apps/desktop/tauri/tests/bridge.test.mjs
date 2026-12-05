@@ -6,7 +6,7 @@ import { JSDOM } from 'jsdom'
 
 const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8')
 
-function page(t, content, path = '/') {
+function page(t, content, { path = '/', development = false } = {}) {
   const dom = new JSDOM(`<div id="root">${content}</div>`, { url: `http://127.0.0.1:43128${path}`, runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const ready = Promise.withResolvers()
@@ -21,7 +21,7 @@ function page(t, content, path = '/') {
       return Promise.resolve('Verboo Code / Tauri 2')
     },
   }
-  dom.window.eval(source)
+  dom.window.eval(`const developmentRuntime = ${development};\n${source}`)
   dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded'))
   return { dom, calls, requests, ready: ready.promise }
 }
@@ -32,7 +32,15 @@ test('reports a client already mounted before DOMContentLoaded', { timeout: 5000
   assert.equal(calls.filter(command => command === 'client_ready').length, 1)
   assert.equal(dom.window.document.documentElement.dataset.platform, undefined)
   assert.equal(dom.window.document.documentElement.dataset.verbooDesktop, 'tauri')
+  assert.equal(dom.window.__VERBOO_DESKTOP__.reloadAfterRebuild, undefined)
+  assert.equal(dom.window.__VERBOO_DESKTOP__.titlebar, 'native')
   assert.equal('dshDesktop' in dom.window, false)
+})
+
+test('offers a document reload to a development client', async (t) => {
+  const { dom, ready } = page(t, '<main data-verboo-shell>workspace</main>', { development: true })
+  await ready
+  assert.equal(typeof dom.window.__VERBOO_DESKTOP__.reloadAfterRebuild, 'function')
 })
 
 test('waits for the boot page to be replaced by the mounted client', { timeout: 5000 }, async (t) => {
@@ -44,7 +52,7 @@ test('waits for the boot page to be replaced by the mounted client', { timeout: 
 })
 
 test('keeps the loopback preview unprivileged while the Host finishes startup', (t) => {
-  const { dom, calls } = page(t, '<main>Preparing the application…</main>', '/desktop-startup.html')
+  const { dom, calls } = page(t, '<main>Preparing the application…</main>', { path: '/desktop-startup.html' })
   assert.deepEqual(calls, [])
   assert.equal(dom.window.__VERBOO_DESKTOP__, undefined)
 })
@@ -114,12 +122,25 @@ test('exposes validated update snapshots, subscribes to changes and unregisters'
   const seen = []
   const unsubscribe = updates.subscribe(state => seen.push(JSON.parse(JSON.stringify(state))))
   dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'checking', percent: null } }))
+  dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'paused', percent: 25 } }))
+  dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'cancelled', percent: null } }))
+  dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'verifying', percent: null } }))
   dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'ready', percent: 100 } }))
   dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'ready', percent: 101 } }))
   dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'unknown', percent: null } }))
   unsubscribe()
   dom.window.dispatchEvent(new dom.window.CustomEvent('verboo-update-state', { detail: { phase: 'idle', percent: null } }))
-  assert.deepEqual(seen, [{ phase: 'checking', percent: null }, { phase: 'ready', percent: 100 }])
+  assert.deepEqual(seen, [
+    { phase: 'checking', percent: null }, { phase: 'paused', percent: 25 },
+    { phase: 'cancelled', percent: null }, { phase: 'verifying', percent: null }, { phase: 'ready', percent: 100 },
+  ])
+  await updates.setPaused(true)
+  assert.equal(requests.at(-1).command, 'update_set_paused')
+  assert.equal(requests.at(-1).args.paused, true)
+  await updates.setPaused(false)
+  assert.equal(requests.at(-1).args.paused, false)
+  await updates.cancel()
+  assert.equal(requests.at(-1).command, 'update_cancel')
   await updates.install(false)
   assert.equal(requests.at(-1).command, 'update_restart')
   assert.equal(requests.at(-1).args.confirmed, false)
@@ -130,6 +151,8 @@ test('exposes validated update snapshots, subscribes to changes and unregisters'
   const permissions = await readFile(new URL('../../src-tauri/permissions/desktop.toml', import.meta.url), 'utf8')
   const allowed = JSON.parse(permissions.match(/^commands\.allow = (.+)$/m)[1])
   assert.ok(allowed.includes('update_snapshot'))
+  assert.ok(allowed.includes('update_set_paused'))
+  assert.ok(allowed.includes('update_cancel'))
   assert.ok(allowed.includes('update_restart'))
   assert.ok(allowed.includes('update_retry'))
   assert.ok(allowed.includes('desktop_layout_read'))
@@ -210,15 +233,18 @@ test('restores app zoom and maps browser guest bounds to window pixels', async (
     requests.push({ command, args: JSON.parse(JSON.stringify(args ?? null)) })
     return null
   } }
-  dom.window.eval(source)
+  dom.window.eval(`const overlayTitlebar = true;\n${source}`)
   const bridge = dom.window.__VERBOO_DESKTOP__
+  assert.equal(bridge.titlebar, 'overlay')
   assert.equal(await bridge.zoom.read(), 150)
+  assert.equal(dom.window.document.documentElement.style.getPropertyValue('--verboo-window-zoom'), '1.5')
   assert.deepEqual(requests.find(request => request.command === 'desktop_set_zoom')?.args, { percent: 150 })
   const action = { type: 'bounds', bounds: { x: 20, y: 40, width: 300, height: 200 } }
   await bridge.sidebarBrowser('page', action)
   assert.deepEqual(requests.at(-1)?.args.action.bounds, { x: 30, y: 60, width: 450, height: 300 })
   assert.equal(action.bounds.width, 300)
   await bridge.zoom.set(100)
+  assert.equal(dom.window.document.documentElement.style.getPropertyValue('--verboo-window-zoom'), '1')
   await bridge.sidebarBrowser('page', action)
   assert.deepEqual(requests.at(-1)?.args.action, action)
   assert.deepEqual(requests.find(request => request.command === 'desktop_layout_write')?.args,

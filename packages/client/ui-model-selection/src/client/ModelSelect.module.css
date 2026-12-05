@@ -30,6 +30,18 @@
   cursor: pointer;
 }
 
+.compactTrigger {
+  gap: 5px;
+  padding-inline: 12px 9px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+}
+
+.compactTrigger[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 @media (hover: hover) {
   .trigger:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
@@ -119,6 +131,151 @@
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
+.menu[data-model-compact] {
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  width: min(256px, calc(100vw - 24px), var(--dsh-anchored-max-width, 100vw));
+  min-width: 0;
+  padding: 6px;
+  border-radius: var(--dsw-radius-lg);
+}
+
+.menu[data-model-quick-controls] {
+  padding: 7px 11px 9px;
+}
+
+.compactControls {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 4px;
+}
+
+.compactControls > :global([data-slot]) > * {
+  grid-column: 1 / -1;
+}
+
+.compactControls > :global([data-slot]) > :global([data-model-menu-leading]) {
+  grid-area: 1 / 1;
+}
+
+.compactControls > .cell {
+  grid-area: 1 / 2;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.compactControls .cellValue {
+  flex: 0 1 auto;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.compactControls .cellChevron {
+  width: 11px;
+  height: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.quickEffort {
+  flex: none;
+  max-width: 38%;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactControls > .effortSlider {
+  --effort-thumb-size: 27px;
+  --effort-track-height: 22px;
+  --effort-track-tail: calc(var(--effort-track-height) / 2);
+  --effort-travel: 185ms cubic-bezier(0.22, 0.75, 0.3, 1);
+  grid-area: 2 / 1 / 3 / -1;
+  height: 34px;
+}
+
+@media (pointer: coarse) {
+  .compactControls > .effortSlider {
+    height: 36px;
+  }
+}
+
+.compactControls .effortRail {
+  height: var(--effort-track-height);
+  background: transparent;
+  pointer-events: none;
+}
+
+.compactControls .effortRail::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--effort-track-tail));
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+}
+
+.compactControls .effortFill {
+  z-index: 1;
+  left: calc(-1 * var(--effort-track-tail));
+  width: calc(var(--effort-progress) + var(--effort-track-tail));
+  transition: width var(--effort-travel);
+}
+
+.compactControls .effortStop {
+  width: 4px;
+  height: 4px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 34%, transparent);
+}
+
+.effortThumb {
+  --effort-thumb-color: var(--dsw-alias-label-primary);
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: var(--effort-progress);
+  box-sizing: border-box;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border: 1px solid color-mix(in srgb, var(--effort-thumb-color), var(--dsw-alias-bg-layer-1) 14%);
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--effort-thumb-color);
+  transform: translate(-50%, -50%);
+  transition: left var(--effort-travel);
+}
+
+/* The native range retains input and focus. Its drawn thumb travels with the fill. */
+.compactControls .effortInput::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+.compactControls .effortInput::-moz-range-thumb {
+  opacity: 0;
+}
+
+.effortSlider:has(.effortInput:focus-visible) .effortThumb {
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compactControls > .effortSlider {
+    --effort-travel: 0ms;
+  }
+}
+
+.routeHint {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+
 .status,
 .empty {
   padding: 8px;
@@ -162,6 +319,50 @@
   position: relative;
   flex-shrink: 0;
   margin: 2px 0 3px;
+}
+
+.modelListHeader,
+.modelSearchHeader {
+  flex-shrink: 0;
+}
+
+.modelListHeader {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-block-end: 4px;
+  padding-block-end: 4px;
+  border-block-end: 1px solid var(--dsw-alias-border-l1);
+}
+
+.modelListHeader .searchRow {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.modelBack {
+  display: grid;
+  flex: 0 0 30px;
+  place-items: center;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.modelBack:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .modelBack:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .searchRow .search {
@@ -259,6 +460,16 @@
 
 .modelOption {
   max-width: 100%;
+}
+
+.menu[data-model-compact] .modelOption {
+  min-height: 32px;
+  padding-inline: 9px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.menu[data-model-compact] .selected .check {
+  color: var(--dsw-alias-state-business-primary);
 }
 
 @media (hover: hover) {
@@ -409,10 +620,7 @@
 }
 
 .effortValue {
-  display: inline-flex;
   flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
   color: var(--dsw-alias-state-business-primary);
   font-size: 12px;
   line-height: 16px;
@@ -422,6 +630,8 @@
 /* The thumb is the widest part of the control, so the rail is inset by half of
  * it; the native thumb then travels exactly between the first and last stop. */
 .effortSlider {
+  --effort-thumb-size: 14px;
+  --effort-thumb-radius: calc(var(--effort-thumb-size) / 2);
   position: relative;
   height: 36px;
 }
@@ -429,8 +639,7 @@
 .effortRail {
   position: absolute;
   top: 50%;
-  right: 7px;
-  left: 7px;
+  inset-inline: var(--effort-thumb-radius);
   height: 4px;
   border-radius: 999px;
   corner-shape: round;
@@ -443,6 +652,7 @@
   top: 0;
   bottom: 0;
   left: 0;
+  width: var(--effort-progress);
   border-radius: inherit;
   background: var(--dsw-alias-state-business-primary);
 }
@@ -479,8 +689,8 @@
 
 .effortInput::-webkit-slider-thumb {
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
   border: 2px solid var(--dsw-alias-bg-layer-1);
   border-radius: 50%;
   corner-shape: round;
@@ -491,8 +701,8 @@
 
 .effortInput::-moz-range-thumb {
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
   border: 2px solid var(--dsw-alias-bg-layer-1);
   border-radius: 50%;
   corner-shape: round;

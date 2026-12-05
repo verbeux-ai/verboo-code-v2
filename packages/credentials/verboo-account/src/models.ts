@@ -22,6 +22,7 @@ import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
+import { publicModelName } from './model-names.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -120,7 +121,7 @@ export function parseModels(
       deployment.fallbackContextWindow
     return {
       id: row.id,
-      name: row.displayName ?? row.display_name ?? row.name ?? row.id,
+      name: publicModelName(row.id, row.display_name ?? row.displayName ?? row.name),
       contextWindow,
       maxTokens: Math.min(
         row.maxOutputTokens ??
