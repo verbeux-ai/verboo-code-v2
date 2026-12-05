@@ -395,7 +395,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
               className={css.textButton}
               onClick={
                 (state.error === 'quote' || state.error === 'payment') && planToQuote
-                  ? () => props.quoteTrial(planToQuote)
+                  ? () => { props.quoteTrial(planToQuote) }
                   : props.refreshTrial
               }
             >

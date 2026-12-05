@@ -198,24 +198,25 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     cancelChange()
     return true
   }
-  const insertQuote = props.inputActions.insertQuote
+  const inputActions = props.inputActions
   const selectingText = tab.visible && frame.address === 'observed' && !frame.loading
     && currentChange === undefined && currentArea === undefined
   useEffect(() => {
     if (!selectingText || captureSelection === undefined) return
     const active = new AbortController()
+    const canRead = () => !active.signal.aborted && !tab.signal.aborted && !document.hidden
     let since = Date.now()
     let timer: number
     let pending = false
     const read = async (): Promise<void> => {
-      if (document.hidden || tab.signal.aborted) return
+      if (!canRead()) return
       const after = since
       try {
         const result = await captureSelection(tab.id, after)
-        if (active.signal.aborted || tab.signal.aborted || document.hidden || since !== after) return
+        if (!canRead() || since !== after) return
         if (result.status === 'selected') {
           const source = t('selection.source', { title: result.title || result.url, url: result.url, time: result.capturedAt })
-          setSelectionNotice(insertQuote(`${source}\n\n${result.text}`, { focus: false })
+          setSelectionNotice(inputActions.insertQuote(`${source}\n\n${result.text}`, { focus: false })
             ? undefined : { revision, text: t('selection.draft-unavailable') })
         } else if (result.status === 'sensitive' || result.status === 'too-large') {
           setSelectionNotice({ revision, text: t(`selection.${result.status}`) })
@@ -224,7 +225,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     }
     const schedule = (): void => {
       window.clearTimeout(timer)
-      if (active.signal.aborted || tab.signal.aborted || document.hidden || pending) return
+      if (!canRead() || pending) return
       timer = window.setTimeout(() => {
         pending = true
         void read().finally(() => { pending = false; schedule() })
@@ -241,7 +242,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [captureSelection, insertQuote, revision, selectingText, tab.id, tab.signal, t])
+  }, [captureSelection, inputActions, revision, selectingText, tab.id, tab.signal, t])
 
   return (
     <div className={css.root} onKeyDown={(event) => {

@@ -122,6 +122,18 @@ function dictionariesIn(file: string): Dictionary[] {
     }
   }
 
+  const record = (name: string, literal: ts.ObjectLiteralExpression): void => {
+    const properties = dictionaryProperties(literal)
+    found.push({
+      file: rel,
+      name,
+      keys: [...properties.keys()].sort(),
+      templates: Object.fromEntries([...properties].flatMap(([key, value]) => (
+        ts.isStringLiteralLike(value) ? [[key, value.text]] : []
+      ))),
+    })
+  }
+
   for (const statement of source.statements) {
     if (!ts.isVariableStatement(statement)) continue
     if (statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) !== true) continue
@@ -130,7 +142,7 @@ function dictionariesIn(file: string): Dictionary[] {
       const literal = unwrap(decl.initializer)
       if (literal === undefined || !ts.isObjectLiteralExpression(literal)) continue
       if (localeOf(decl.name.text) === undefined) continue
-      found.push({ file: rel, name: decl.name.text, keys: keysOf(literal), templates: templatesOf(literal) })
+      record(decl.name.text, literal)
     }
   }
 
@@ -176,7 +188,7 @@ function dictionariesIn(file: string): Dictionary[] {
         // The namespace expression's source text identifies the pair, so the
         // zh and en calls for one namespace meet and calls for different
         // namespaces stay apart.
-        found.push({ file: rel, name: `${tag.text}@register:${ns.getText(source)}`, keys: keysOf(dictionary), templates: templatesOf(dictionary) })
+        record(`${tag.text}@register:${ns.getText(source)}`, dictionary)
       }
     }
     if (ts.isArrayLiteralExpression(node) && node.elements.length >= 2) {
@@ -188,7 +200,7 @@ function dictionariesIn(file: string): Dictionary[] {
         if (tag === undefined || !ts.isStringLiteral(tag)) continue
         if (literal === undefined || !ts.isObjectLiteralExpression(literal)) continue
         if (!SHIPPED_LOCALE_IDS.some(id => id === tag.text)) continue
-        found.push({ file: rel, name: `${tag.text}@inline:${site}`, keys: keysOf(literal), templates: templatesOf(literal) })
+        record(`${tag.text}@inline:${site}`, literal)
       }
     }
     ts.forEachChild(node, visit)
@@ -197,26 +209,59 @@ function dictionariesIn(file: string): Dictionary[] {
   return found
 }
 
-/** Literal templates; shared spread dictionaries are checked at their own declaration. */
-function templatesOf(literal: ts.ObjectLiteralExpression): Readonly<Record<string, string>> {
-  const templates: Record<string, string> = {}
-  for (const property of literal.properties) {
-    if (!ts.isPropertyAssignment(property) || !ts.isStringLiteralLike(property.initializer)) continue
-    if (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) {
-      templates[property.name.text] = property.initializer.text
+/** Resolve a dictionary binding declared in this module or imported from a sibling. */
+function dictionaryBinding(identifier: ts.Identifier): ts.Expression | undefined {
+  const initializer = (source: ts.SourceFile, name: string): ts.Expression | undefined => {
+    for (const statement of source.statements) {
+      if (!ts.isVariableStatement(statement)) continue
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return unwrap(declaration.initializer)
+      }
     }
+    return undefined
   }
-  return templates
+  const source = identifier.getSourceFile()
+  const local = initializer(source, identifier.text)
+  if (local !== undefined) return local
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
+    const specifier = statement.moduleSpecifier.text
+    const imports = statement.importClause?.namedBindings
+    if (!specifier.startsWith('.') || imports === undefined || !ts.isNamedImports(imports)) continue
+    const binding = imports.elements.find(element => element.name.text === identifier.text)
+    if (binding === undefined) continue
+    const file = resolve(dirname(source.fileName), specifier)
+    const imported = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext, true)
+    return initializer(imported, binding.propertyName?.text ?? binding.name.text)
+  }
+  return undefined
 }
 
-/** Declared property names of an object literal, sorted. */
-function keysOf(literal: ts.ObjectLiteralExpression): string[] {
-  const keys: string[] = []
-  for (const prop of literal.properties) {
-    if (!ts.isPropertyAssignment(prop)) continue
-    if (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) keys.push(prop.name.text)
+/** Resolve dictionary spreads without executing package code. */
+function dictionaryProperties(
+  literal: ts.ObjectLiteralExpression,
+  ancestors: ReadonlySet<string> = new Set(),
+): Map<string, ts.Expression> {
+  const file = literal.getSourceFile().fileName
+  const location = `${file}:${literal.getStart()}`
+  if (ancestors.has(location)) throw new Error(`circular locale dictionary spread in ${file}`)
+  const visited = new Set([...ancestors, location])
+  const properties = new Map<string, ts.Expression>()
+  for (const property of literal.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      const expression = unwrap(property.expression)
+      const target = expression !== undefined && ts.isIdentifier(expression)
+        ? dictionaryBinding(expression)
+        : expression
+      if (target === undefined || !ts.isObjectLiteralExpression(target)) {
+        throw new Error(`cannot verify locale dictionary spread ${property.getText()} in ${file}`)
+      }
+      for (const [key, value] of dictionaryProperties(target, visited)) properties.set(key, value)
+    } else if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+      properties.set(property.name.text, property.initializer)
+    }
   }
-  return keys.sort()
+  return properties
 }
 
 /** Look through `satisfies`/`as`/parenthesized wrappers to the literal. */

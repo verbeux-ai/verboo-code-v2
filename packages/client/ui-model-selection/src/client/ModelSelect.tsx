@@ -393,7 +393,7 @@ export function ModelSelect(
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
     // WebKit can report no focus destination when a panel replaces its rows.
     // Outside clicks are handled independently of focus.
-    if (compact && event.relatedTarget === null) return
+    if (event.relatedTarget === null && (compact || event.target === effortInputRef.current)) return
     if (event.relatedTarget instanceof Node && (
       rootRef.current?.contains(event.relatedTarget) === true
       || menuRef.current?.contains(event.relatedTarget) === true
@@ -510,7 +510,7 @@ export function ModelSelect(
   })
 
   const effortRail = (
-    <div className={css.effortSlider} data-model-effort>
+    <div className={css.effortSlider} data-model-effort={compact ? '' : undefined}>
       <div className={css.effortRail} aria-hidden="true"
         style={{ '--effort-progress': `${effortPercent(shownEffort)}%` } as CSSProperties}>
         <span className={css.effortFill} />
@@ -765,7 +765,7 @@ export function ModelSelect(
               {effortChoices.length === 0
                 ? <div className={clsx(css.groups, 'scrollable')}><div className={css.empty}>{t('empty.efforts')}</div></div>
                 : (
-                  <div className={css.effort}>
+                  <div className={css.effort} data-model-effort>
                     <div className={css.effortHead}>
                       <span className={css.effortHeading}>{t('effort.levelLabel')}</span>
                       <span className={css.effortValue}>{shownEffortLabel}</span>

@@ -7,9 +7,9 @@ import css from './WindowHeader.module.css'
 /** Window commands and the destination for the current conversation header. */
 export interface WindowHeaderInjected {
   titlebar: 'overlay' | 'native'
-  setConversationHeader(element: HTMLDivElement | null): void
-  toggleSidebar(): void
-  startSession(): void
+  setConversationHeader(this: void, element: HTMLDivElement | null): void
+  toggleSidebar(this: void): void
+  startSession(this: void): void
 }
 
 /**

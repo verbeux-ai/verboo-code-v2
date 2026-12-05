@@ -33,7 +33,8 @@ it('lets CSS resize the canvas while measurements update split controls independ
     SessionProvider: ({ children }) => children,
     renderSlot: (key, owner) => {
       expect(key).toBe('verboo.pane')
-      const { pane, canSplitX } = owner as unknown as OwnerOf<'verboo.pane'>
+      const { pane, canSplitX } = owner as Partial<OwnerOf<'verboo.pane'>>
+      if (pane === undefined || canSplitX === undefined) throw new Error('Missing pane slot owner')
       return <button type="button" disabled={!canSplitX}>{pane.id}</button>
     },
     focusPaneInput: vi.fn(), focusPane: vi.fn(), resizePane: vi.fn(), savePanes: vi.fn(), t: key => key,

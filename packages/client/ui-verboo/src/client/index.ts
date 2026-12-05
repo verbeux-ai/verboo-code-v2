@@ -385,7 +385,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const presentCardSetup = desktopPayments?.openCardSetup
   const openCardSetup: BillingApi['openCardSetup'] = presentCardSetup && (async (operation, setup, labels, signal) => {
     if (signal.aborted) return false
-    const close = () => { void desktopPayments?.closeCardSetup?.(operation).catch(() => {}) }
+    const close = () => { void desktopPayments.closeCardSetup?.(operation).catch(() => {}) }
     signal.addEventListener('abort', close, { once: true })
     try {
       return await presentCardSetup({
@@ -1346,7 +1346,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     )
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.plan', locale: 'verboo',
-        inject: () => ({ ...billingFace(), refreshUsageWindows: allowance.refresh }) },
+        inject: () => ({ ...billingFace(), refreshUsageWindows: () => { allowance.refresh() } }) },
       PlanPage,
     )
     yield ctx.slots.register(

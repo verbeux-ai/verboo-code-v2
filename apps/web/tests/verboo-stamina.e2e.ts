@@ -1,7 +1,7 @@
 /** Built Verboo composition with a borrowed recorded Session and a loopback-only product API. */
 import { createServer, type ServerResponse } from 'node:http'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Locator, type Page } from 'playwright'
@@ -133,11 +133,15 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     const close = page.getByRole('button', { name: /^(Collapse sidebar|Recolher barra lateral)$/ }).first()
     if (await close.isVisible()) await close.click()
   }
-  async function openConversation() {
+  async function openConversation(id = 'stamina-history') {
     await navigate(/^(Workspace|Área de trabalho)$/)
-    const open = page.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ })
-    if (await open.isVisible()) await open.click()
-    await page.locator('[data-verboo-session="stamina-history"]').getByRole('button').first().click()
+    const navigation = page.locator('[data-verboo-shell]:visible').first()
+    await navigation.waitFor()
+    if (await navigation.getAttribute('data-wide') === 'false') {
+      await page.locator('[data-sidebar-opener]:visible, [data-sidebar-toggle]:visible').first().click()
+    }
+    await navigation.locator(`[data-verboo-session="${id}"]`).getByRole('button').first().click()
+    await page.locator('[data-composer-input]').first().waitFor()
   }
   async function chooseModel(name: string) {
     await page.getByRole('button', { name: /^Select model/ }).click()
@@ -464,7 +468,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('shows empty and full liquid without preventing an otherwise valid send', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     const primary = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/ })
     const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
     const editor = page.locator('[data-composer-input]')
@@ -488,21 +492,26 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await navigate(/^(My plan|Meu plano)$/, true)
   })
   it('preserves confirmed liquid during failure, automatically recovers, and hides an unselected account', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
-    platform.state.down = true
-    await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
-    expect(await liquidFraction(liquid)).toBeCloseTo(0.5, 2)
-    platform.state.down = false
-    await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBeNull()
-    platform.state.enrolled = false
-    await liquid.waitFor({ state: 'hidden' })
-    platform.state.enrolled = true
-    await liquid.waitFor()
     await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    try {
+      platform.state.down = true
+      await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
+      expect(await liquidFraction(liquid)).toBeCloseTo(0.5, 2)
+      platform.state.down = false
+      await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBeNull()
+      platform.state.enrolled = false
+      await liquid.waitFor({ state: 'hidden' })
+      platform.state.enrolled = true
+      await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    } finally {
+      platform.state.down = false
+      platform.state.enrolled = true
+    }
   })
   it('discards the old account response while switching to another selected account', async () => {
-    await navigate(/^(Workspace|Área de trabalho)$/)
+    await openConversation()
     platform.state.holdNext = true
     await expect.poll(() => platform.state.held !== undefined, { timeout: 10000 }).toBe(true)
     const account = scaffold.ctx.deepseekAccount
@@ -515,13 +524,12 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
   })
   it('keeps answered questions readable on neutral message bubbles in both themes', async () => {
     const fixture = await selectedSessionFixture(join(ROOT, 'snapshots/web/question-composer/session.v3.jsonl'))
-    await seedSession(scaffold, await readFile(fixture, 'utf8'), 'question-contrast-history')
+    const question = await seedSession(scaffold, await readFile(fixture, 'utf8'), 'question-contrast-history')
+    const workspace = await scaffold.ctx.workspaceRegistry.resolveByPath(scaffold.workspaceCwd)
+      ?? await scaffold.ctx.workspaceRegistry.create(scaffold.workspaceCwd)
+    await workspace.attachSession(question)
     await page.reload({ waitUntil: 'load' })
-    await navigate(/^(Workspace|Área de trabalho)$/)
-    const project = page.getByRole('button', { name: basename(scaffold.workspaceCwd), exact: true })
-    const row = page.locator('[data-verboo-session="question-contrast-history"]')
-    if (!(await row.isVisible())) await project.click()
-    await row.getByRole('button').first().click()
+    await openConversation(question)
     const reply = page.locator('[data-question-reply]').first()
     await reply.waitFor()
     expect(await reply.locator('dt').textContent()).toContain('Which color do you prefer?')

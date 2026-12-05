@@ -7,7 +7,8 @@ import { pt } from '../src/client/locales.ts'
 import type { ProductProps } from '../src/client/contracts.ts'
 
 const t = ((key: keyof typeof pt) => pt[key]) as ProductProps['t']
-afterEach(() => { cleanup(); vi.restoreAllMocks(); globalThis.__VERBOO_UPDATE__ = undefined })
+const originalBridge = globalThis.__VERBOO_UPDATE__
+afterEach(() => { cleanup(); vi.restoreAllMocks(); globalThis.__VERBOO_UPDATE__ = originalBridge })
 
 function actions() {
   return {
@@ -19,6 +20,21 @@ function actions() {
 }
 
 describe('desktop update indicator', () => {
+  it.each([
+    ['checking', pt.updateChecking],
+    ['installing', pt.updateInstalling],
+  ] as const)('shows %s without an available action', (phase, label) => {
+    render(<DesktopUpdate state={{ phase, percent: null }} t={t} {...actions()} />)
+    expect(screen.getByRole('status', { name: label })).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('offers transfer controls when the total download size is unknown', () => {
+    render(<DesktopUpdate state={{ phase: 'downloading', percent: null }} t={t} {...actions()} />)
+    expect(screen.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false)
+    expect(screen.getByRole('button', { name: pt.updatePause })).toBeTruthy()
+  })
+
   it('pauses and resumes with the current progress and lets the user cancel', async () => {
     const update = actions()
     const view = render(<DesktopUpdate state={{ phase: 'downloading', percent: 42 }} t={t} {...update} />)
@@ -90,8 +106,18 @@ describe('desktop update indicator', () => {
     expect(screen.queryByRole('dialog', { name: 'Reiniciar agora?' })).toBeNull()
   })
 
+  it('dismisses restart confirmation with Escape', async () => {
+    const install = vi.fn().mockRejectedValue('update_confirmation_required')
+    render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.updateRestart }))
+    const confirmation = await screen.findByRole('dialog', { name: pt.updateConfirmTitle })
+    fireEvent.keyDown(confirmation, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(install).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('keeps the failure visible if the restart request is rejected', async () => {
-    const install = vi.fn().mockRejectedValue(new Error('unavailable'))
+    const install = vi.fn().mockRejectedValue({ code: 'unavailable' })
     render(<DesktopUpdate state={{ phase: 'ready', percent: 100 }} t={t} {...actions()} install={install} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar agora' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Não foi possível concluir a atualização.') })
@@ -115,6 +141,77 @@ describe('desktop update indicator', () => {
 })
 
 describe('desktop update source', () => {
+  it('forwards update actions to the native bridge', async () => {
+    const bridge = actions()
+    globalThis.__VERBOO_UPDATE__ = {
+      getState: async () => ({ phase: 'idle', percent: null }),
+      subscribe: () => () => {},
+      ...bridge,
+    }
+    const source = createUpdateSource()
+    await source.setPaused(true)
+    await source.setPaused(false)
+    await source.cancel()
+    await source.install(true)
+    await source.retry()
+    expect(bridge.setPaused.mock.calls).toEqual([[true], [false]])
+    expect(bridge.cancel).toHaveBeenCalledOnce()
+    expect(bridge.install).toHaveBeenCalledExactlyOnceWith(true)
+    expect(bridge.retry).toHaveBeenCalledOnce()
+  })
+
+  it('stays idle without a native bridge and rejects unavailable actions', async () => {
+    globalThis.__VERBOO_UPDATE__ = undefined
+    const source = createUpdateSource()
+    const stop = source.start()
+    expect(source.state.getSnapshot()).toEqual({ phase: 'idle', percent: null })
+    for (const action of [() => source.setPaused(true), () => source.cancel(), () => source.install(false), () => source.retry()]) {
+      await expect(action()).rejects.toThrow('desktop update bridge unavailable')
+    }
+    stop()
+  })
+
+  it('accepts new lifecycle events after a failed initial snapshot', async () => {
+    let publish: ((state: DesktopUpdateState) => void) | undefined
+    const initial = Promise.withResolvers<DesktopUpdateState>()
+    globalThis.__VERBOO_UPDATE__ = {
+      getState: () => initial.promise,
+      subscribe: (listener) => { publish = listener; return () => {} },
+      ...actions(),
+    }
+    const source = createUpdateSource()
+    const stop = source.start()
+    initial.reject(new Error('fixture snapshot failed'))
+    await expect(initial.promise).rejects.toThrow('fixture snapshot failed')
+    expect(source.state.getSnapshot().phase).toBe('idle')
+    publish?.({ phase: 'paused', percent: 37 })
+    expect(source.state.getSnapshot()).toEqual({ phase: 'paused', percent: 37 })
+    stop()
+    publish?.({ phase: 'ready', percent: 100 })
+    expect(source.state.getSnapshot()).toEqual({ phase: 'paused', percent: 37 })
+  })
+
+  it('keeps a replacement subscription that starts during disposal', () => {
+    const source = createUpdateSource()
+    let stopReplacement: (() => void) | undefined
+    let publish: ((state: DesktopUpdateState) => void) | undefined
+    globalThis.__VERBOO_UPDATE__ = {
+      getState: async () => ({ phase: 'idle', percent: null }),
+      subscribe: vi.fn().mockImplementationOnce(() => () => {
+        stopReplacement = source.start()
+      }).mockImplementation((listener: (state: DesktopUpdateState) => void) => {
+        publish = listener
+        return () => {}
+      }),
+      ...actions(),
+    }
+    const stopFirst = source.start()
+    stopFirst()
+    publish?.({ phase: 'ready', percent: 100 })
+    expect(source.state.getSnapshot()).toEqual({ phase: 'ready', percent: 100 })
+    stopReplacement?.()
+  })
+
   it('does not overwrite a newer event with an older initial snapshot', async () => {
     let listener: ((state: DesktopUpdateState) => void) | undefined
     let resolve!: (state: DesktopUpdateState) => void

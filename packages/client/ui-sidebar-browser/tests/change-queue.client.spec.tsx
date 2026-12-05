@@ -44,9 +44,13 @@ it('reviews 30 requests and retries the same batch after losing its acknowledgem
     }
   }
 
+  const subscribeToTabs = (listener: () => void) => store.subscribe(listener)
+  const readTabs = () => store.getSnapshot()
+  const subscribeToActivity = (listener: () => void) => activity.subscribe(listener)
+  const readActivity = () => activity.getSnapshot()
   render(<BrowserChangeDock actions={store.actions} submitChanges={submitChanges} t={translate}
-    useStore={select => select(useSyncExternalStore(store.subscribe, store.getSnapshot))}
-    useBrowserChangeActivity={select => select(useSyncExternalStore(activity.subscribe, activity.getSnapshot))} />)
+    useStore={select => select(useSyncExternalStore(subscribeToTabs, readTabs))}
+    useBrowserChangeActivity={select => select(useSyncExternalStore(subscribeToActivity, readActivity))} />)
   fireEvent.click(screen.getByRole('button', { name: 'Requests (31)' }))
   fireEvent.click(screen.getByRole('button', { name: 'Edit request 1' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Change 1 with added detail' } })

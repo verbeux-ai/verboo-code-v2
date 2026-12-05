@@ -584,7 +584,7 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .readFailure p { margin:5px 0 0; color:var(--verboo-muted); font-size:12px; line-height:1.5; }
 .readFailureActions { display:flex; align-items:center; gap:12px; margin-top:12px; }
 .desktopUpdateRestart { align-self:flex-start; display:inline-flex; align-items:center; gap:7px; min-height:30px; border:0; border-radius:var(--dsw-radius-sm); padding:5px 9px; background:var(--verboo-accent-solid); color:var(--verboo-on-accent); font:inherit; font-size:12px; cursor:pointer; }
-.desktopUpdateRestart:focus-visible { outline:2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset:2px; }
+.desktopUpdateRestart:focus-visible { outline:2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset:2px; }
 .desktopUpdateRestart:disabled { opacity:.6; cursor:default; }
 .sidebar[data-wide='false'] .desktopUpdate { align-items:center; padding-inline:0; }
 .sidebar[data-wide='false'] .desktopUpdateRow { flex-direction:column; gap:0; }

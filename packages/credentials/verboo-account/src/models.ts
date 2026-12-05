@@ -152,7 +152,7 @@ const CATALOG_RETRY_INTERVAL_MS = 10_000
 async function waitForCatalog(work: Promise<boolean>, signal?: AbortSignal): Promise<boolean> {
   if (signal === undefined) return work
   const aborted = Promise.withResolvers<never>()
-  const listener = addAbortListener(signal, () => aborted.reject(signal.reason))
+  const listener = addAbortListener(signal, () => { aborted.reject(signal.reason) })
   try {
     return await Promise.race([work, aborted.promise])
   } finally {
@@ -274,7 +274,7 @@ class VerbooAdapter extends PiAiAdapter {
       this.generation.abort()
       this.generation = new AbortController()
     })
-    ctx.on('deepseek-account/signed-out', () => this.clearCatalog())
+    ctx.on('deepseek-account/signed-out', () => { this.clearCatalog() })
     ctx.effect(
       () => () => {
         this.lifetime.abort()

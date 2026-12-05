@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url'
 import { launchWebScaffold, watchConsole } from './scaffold.ts'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
-type Presentation = { phase: 'idle' | 'checking' | 'downloading' | 'ready' | 'error'; version?: string; percent?: number }
+type Presentation = { phase: 'idle' | 'downloading' | 'paused' | 'cancelled' | 'ready' | 'error'; percent: number | null }
 interface CarrierFixture {
   publish(state: Presentation): void
-  restarts: number
-  dismissed: string[]
+  installs: boolean[]
+  retries: number
   listeners: Set<(state: Presentation) => void>
 }
 type FixtureWindow = Window & typeof globalThis & { updateFixture: CarrierFixture }
@@ -31,6 +31,9 @@ describe('web e2e: Desktop update workspace chrome', () => {
     const overlay = join(directory, 'updates.patch.yml')
     await writeFile(overlay, `- id: verboo-account
   disabled: true
+- id: ui-verboo
+  config:
+    firstUseTourSeen: true
 - id: verboo-product
   config:
     apiOrigin: ${JSON.stringify(origin)}
@@ -53,20 +56,27 @@ describe('web e2e: Desktop update workspace chrome', () => {
       try {
         const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale })
         await page.addInitScript(() => {
-          let current: Presentation = { phase: 'idle' }
+          let current: Presentation = { phase: 'idle', percent: null }
           const listeners = new Set<(state: Presentation) => void>()
           const fixture: CarrierFixture = {
-            restarts: 0, dismissed: [], listeners,
+            installs: [], retries: 0, listeners,
             publish(state) { current = state; for (const listener of listeners) listener(state) },
           }
           Object.assign(window, {
             updateFixture: fixture,
-            __VERBOO_DESKTOP__: { protocolVersion: 1, updates: {
-              status: async () => current,
-              restart: async () => { fixture.restarts += 1 },
-              dismiss: async (version: string) => { fixture.dismissed.push(version) },
+            __VERBOO_UPDATE__: {
+              getState: async () => current,
+              install: async (confirmed: boolean) => {
+                fixture.installs.push(confirmed)
+                if (!confirmed) throw new Error('update_confirmation_required')
+              },
+              setPaused: async (paused: boolean) => {
+                fixture.publish({ ...current, phase: paused ? 'paused' : 'downloading' })
+              },
+              cancel: async () => { fixture.publish({ phase: 'cancelled', percent: null }) },
+              retry: async () => { fixture.retries += 1 },
               subscribe(listener: (state: Presentation) => void) { listeners.add(listener); return () => listeners.delete(listener) },
-            } },
+            },
           })
         })
         const tripwire = watchConsole(page)
@@ -74,29 +84,33 @@ describe('web e2e: Desktop update workspace chrome', () => {
         await page.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
         await expect.poll(() => page.evaluate(() => (window as FixtureWindow).updateFixture.listeners.size)).toBe(1)
         const publish = (state: Presentation) => page.evaluate((value) => { (window as FixtureWindow).updateFixture.publish(value) }, state)
-        const restarts = () => page.evaluate(() => (window as FixtureWindow).updateFixture.restarts)
-        const version = '0.2.2-alpha.37'
+        const installs = () => page.evaluate(() => (window as FixtureWindow).updateFixture.installs)
+        const zh = locale === 'zh-CN'
+        const update = page.locator('[data-verboo-update]')
 
-        await publish({ phase: 'downloading', version, percent: 58 })
-        const progress = page.getByRole('button', { name: '58%', exact: true })
-        await progress.waitFor()
-        expect(await progress.getAttribute('aria-disabled')).toBe('true')
-        await progress.click({ force: true })
-        expect(await restarts()).toBe(0)
+        await publish({ phase: 'downloading', percent: 58 })
+        const progress = update.getByRole('progressbar')
+        await expect.poll(() => progress.getAttribute('aria-valuenow')).toBe('58')
+        await update.getByRole('button', { name: zh ? '暂停下载' : 'Pause download' }).click()
+        await expect.poll(() => progress.getAttribute('aria-label')).toBe(zh ? '下载已暂停' : 'Download paused')
+        await update.getByRole('button', { name: zh ? '继续下载' : 'Resume download' }).click()
+        await expect.poll(() => progress.getAttribute('aria-label')).toBe(zh ? '正在下载更新' : 'Downloading update')
+        await update.getByRole('button', { name: zh ? '取消下载' : 'Cancel download' }).click()
+        await update.waitFor({ state: 'hidden' })
 
-        await publish({ phase: 'ready', version })
-        const ready = page.getByRole('button', { name: locale === 'zh-CN' ? /更新已就绪/ : /Update ready/ })
-        await ready.waitFor()
-        await ready.click()
-        const dialog = page.getByRole('dialog', { name: locale === 'zh-CN' ? '重启以完成更新？' : 'Restart to finish updating?' })
+        expect(await installs()).toEqual([])
+        await publish({ phase: 'ready', percent: 100 })
+        const restart = zh ? '立即重启' : 'Restart now'
+        await update.getByRole('button', { name: restart, exact: true }).click()
+        const dialog = page.getByRole('dialog', { name: zh ? '立即重启？' : 'Restart now?' })
         await dialog.waitFor()
-        expect(await restarts()).toBe(0)
-        await dialog.getByRole('button', { name: locale === 'zh-CN' ? '立即重启' : 'Restart now', exact: true }).click()
-        await expect.poll(restarts).toBe(1)
+        expect(await installs()).toEqual([false])
+        await dialog.getByRole('button', { name: restart, exact: true }).click()
+        await expect.poll(installs).toEqual([false, true])
 
-        await publish({ phase: 'error', version })
-        await page.getByRole('button', { name: locale === 'zh-CN' ? '重试更新' : 'Retry update', exact: true }).click()
-        await expect.poll(() => page.evaluate(() => (window as FixtureWindow).updateFixture.dismissed)).toEqual([version])
+        await publish({ phase: 'error', percent: null })
+        await update.getByRole('button', { name: zh ? '重试' : 'Try again', exact: true }).click()
+        await expect.poll(() => page.evaluate(() => (window as FixtureWindow).updateFixture.retries)).toBe(1)
         expect(tripwire.pageErrors).toEqual([])
       } finally { await browser.close() }
     } finally {
