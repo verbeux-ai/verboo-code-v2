@@ -309,6 +309,8 @@ export class ChatViewport {
             removed += amount
             above += Math.max(0, Math.min(amount, viewportTop - top))
             if (top >= viewportTop) below.push(box.element)
+            // When the reader is inside a closing row, shrink it in place without fading its visible content first.
+            else if (!tail && top + amount > viewportTop) travelling.add(box.element)
             closing.push(box)
           } else {
             growth += amount
