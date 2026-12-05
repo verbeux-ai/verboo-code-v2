@@ -535,6 +535,16 @@ describe('CI workflow', () => {
       if: "vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'",
       run: 'pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit',
     })
+    const linuxWorkers = "${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && '4' || '1' }}"
+    const serialLinuxGate = (serialLinux.steps as unknown[]).find((step): step is Record<string, unknown> => (
+      isRecord(step) && step.run === 'pnpm run check:ci:linux-primary'
+    ))
+    expect(serialLinuxGate?.env).toMatchObject({
+      DSH_COVERAGE_MAX_WORKERS: linuxWorkers,
+      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000',
+      DSH_GATE_CONCURRENCY: '1',
+      DSH_WEB_SNAPSHOT_WORKERS: linuxWorkers,
+    })
     // Its store must share the ReFS workspace volume for clone; the install
     // must carry the same filesystem branch as the PR jobs.
     const serialSteps = serialWindows.steps as unknown[]
