@@ -1073,6 +1073,8 @@ test('reports an observed desktop update and resumes account reads after connect
   const injected: object = entry.inject()
   const updater = injected as {
     installDesktopUpdate(confirmed: boolean): Promise<void>
+    pauseDesktopUpdate(paused: boolean): Promise<void>
+    cancelDesktopUpdate(): Promise<void>
     retryDesktopUpdate(): Promise<void>
   }
   if (receive === undefined) throw new Error('Desktop updater never subscribed')
@@ -1080,8 +1082,12 @@ test('reports an observed desktop update and resumes account reads after connect
   report({ phase: 'downloading', percent: 30 })
   report({ phase: 'ready', percent: 100 })
   await updater.installDesktopUpdate(true)
+  await updater.pauseDesktopUpdate(true)
+  await updater.cancelDesktopUpdate()
   await updater.retryDesktopUpdate()
   expect(bridge.install).toHaveBeenCalledExactlyOnceWith(true)
+  expect(bridge.setPaused).toHaveBeenCalledExactlyOnceWith(true)
+  expect(bridge.cancel).toHaveBeenCalledOnce()
   expect(bridge.retry).toHaveBeenCalledOnce()
   const plans = mock.remote.verboo.getPlans.mock.calls.length
   const online = vi.spyOn(navigator, 'onLine', 'get')

@@ -219,6 +219,34 @@ it('recovers automatic selection after a draft or native failure', async () => {
   expect(f.view.queryByText(zh['selection.draft-unavailable'])).toBeNull()
 })
 
+it('pauses automatic selection while the document is hidden and reports the native capture limits after resuming', async () => {
+  vi.useFakeTimers()
+  try {
+    const page = nativeFrame()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const captureSelection = vi.fn<NonNullable<BrowserInjected['captureSelection']>>()
+      .mockResolvedValueOnce({ status: 'sensitive' })
+      .mockResolvedValueOnce({ status: 'too-large' })
+      .mockResolvedValue({ status: 'empty' })
+    const insertQuote = vi.fn()
+    const f = mountBrowser(undefined, { createPage: page.createPage, captureSelection, insertQuote })
+    hidden.mockReturnValue(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(captureSelection).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    const visibleAt = Date.now()
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(captureSelection).toHaveBeenCalledExactlyOnceWith(TAB, visibleAt)
+    expect(f.view.getByText(zh['selection.sensitive'])).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+    expect(f.view.getByText(zh['selection.too-large'])).toBeTruthy()
+    expect(insertQuote).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('does not display a native selection failure after the originating panel is hidden', async () => {
   const page = nativeFrame()
   const result = Promise.withResolvers<Awaited<ReturnType<NonNullable<BrowserInjected['captureSelection']>>>>()

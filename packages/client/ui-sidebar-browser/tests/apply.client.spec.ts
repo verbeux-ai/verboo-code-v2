@@ -153,6 +153,10 @@ describe('ui-sidebar-browser apply', () => {
       hooks: { browserChangeActivity: HostObservable<BrowserChangeActivity> }
       submitChanges(id: string, text: string): Promise<void>
     }
+    const outside = injectDock('retired-conversation', store.actions)
+    await outside.submitChanges(id, 'Move the heading')
+    expect(outside.hooks.browserChangeActivity.getSnapshot().sending).toBe(false)
+    expect(h.prompt).not.toHaveBeenCalled()
     const injected = injectDock(h.target.sessionId, store.actions)
     const injectBrowser = body.inject as (sessionId: string, actions: typeof store.actions) => BrowserInjected
     const browser = injectBrowser(h.target.sessionId, store.actions)
@@ -163,10 +167,12 @@ describe('ui-sidebar-browser apply', () => {
     await picking
 
     const acknowledgement = Promise.withResolvers<{ ok: boolean }>()
-    h.prompt.mockReturnValueOnce(acknowledgement.promise).mockResolvedValueOnce({ ok: true })
+    h.prompt.mockReturnValueOnce(acknowledgement.promise)
+      .mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true })
     const firstSend = injected.submitChanges(id, 'Move the heading')
     const remounted = injectDock(h.target.sessionId, store.actions)
     expect(remounted.hooks.browserChangeActivity.getSnapshot().sending).toBe(true)
+    expect(await browser.pickChangeTarget!('tab' as TabId, new AbortController().signal, vi.fn())).toBe('cancelled')
     await remounted.submitChanges(id, 'Move the heading')
     expect(h.prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Move the heading' }], 'queue', undefined, id)
     acknowledgement.reject(new Error('connection lost'))
@@ -174,8 +180,11 @@ describe('ui-sidebar-browser apply', () => {
     expect(store.getSnapshot().changes).toMatchObject({ id, submitted: true })
 
     await remounted.submitChanges(id, 'Move the heading')
-    expect(h.prompt).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot().changes).toMatchObject({ id, submitted: true })
+    await remounted.submitChanges(id, 'Move the heading')
+    expect(h.prompt).toHaveBeenCalledTimes(3)
     expect(h.prompt.mock.calls[1]).toEqual(h.prompt.mock.calls[0])
+    expect(h.prompt.mock.calls[2]).toEqual(h.prompt.mock.calls[0])
     expect(store.getSnapshot().changes).toBeUndefined()
     store.clearPersisted?.()
   })

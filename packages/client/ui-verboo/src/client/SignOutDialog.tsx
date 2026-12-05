@@ -16,7 +16,7 @@ export function SignOutDialog({ open, busy, failed, onClose, signOut, t }: {
   t: ProductProps['t']
 }) {
   return <Modal open={open} onClose={onClose} title={t('signOutTitle')}
-    description={t('signOutDescription')} closeLabel={t('close')} className={css.confirmDialog ?? ''}
+    description={t('signOutDescription')} closeLabel={t('close')} className={css.confirmDialog as string}
     footer={<>
       <button type="button" className={css.secondary} onClick={onClose}>{t('cancel')}</button>
       <button type="button" className={css.primary} disabled={busy} onClick={() => {

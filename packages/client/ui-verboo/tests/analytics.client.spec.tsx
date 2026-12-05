@@ -66,7 +66,9 @@ it('shows an account speed measurement and marks the last reading', async () => 
   expect(screen.queryByText(/concorrência|simultânea/i)).toBeNull()
 })
 
-it('shows the selected subscription metrics and activity', async () => {
+it.each([26, 28])('shows subscription metrics and all 365 activity days for November %i', async (day) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 10, day, 12))
   const f = fixture()
   render(<AnalyticsPage {...f.props} />)
   expect(await screen.findByText('1.000')).toBeTruthy()

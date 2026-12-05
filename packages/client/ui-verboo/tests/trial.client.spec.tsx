@@ -255,6 +255,21 @@ describe('trial conversion interface', () => {
     expect(f.props.showTrial).toHaveBeenCalledOnce()
   })
 
+  it('shows the exhausted token balance and keeps its meter empty for ended grants', () => {
+    const f = fixture()
+    f.state.open = false
+    const notice = f.state.notices[0]!
+    const view = render(<TrialDock {...f.props as ComponentProps<typeof TrialDock>} />)
+    expect(screen.getByText(pt.trialFreeTokensEnded)).toBeTruthy()
+    const meter = () => screen.getByRole('meter', { name: pt.trialFreeBalance })
+    expect(meter().getAttribute('aria-valuenow')).toBe('0')
+    expect(meter().querySelector<HTMLElement>('[data-verboo-trial-fill]')?.style.clipPath).toBe('inset(0 100% 0 0)')
+    notice.tokensRemaining = 30
+    view.rerender(<TrialDock {...f.props as ComponentProps<typeof TrialDock>} />)
+    expect(screen.getByText(pt.trialEnded)).toBeTruthy()
+    expect(meter().getAttribute('aria-valuenow')).toBe('0')
+  })
+
   it('selects the trial for the accepted model group and hides it after payment', () => {
     const f = fixture()
     const groupId = 'pro' as PlanId

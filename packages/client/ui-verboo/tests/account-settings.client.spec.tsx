@@ -180,9 +180,14 @@ it('organizes settings into tabs and lets users preview and change conversation 
     getProfileSettings: vi.fn(), updateProfileSettings: vi.fn(), updateAccountPassword: vi.fn(),
     signOut: vi.fn(), signOutAll: vi.fn(), openShortcuts: vi.fn(),
   } satisfies Partial<PreferencesProps>
-  render(<PreferencesPage {...props as PreferencesProps} />)
+  const viewTour = vi.fn()
+  const view = render(<PreferencesPage {...props as PreferencesProps} />)
   fireEvent.click(screen.getByRole('button', { name: 'Geral' }))
   expect(screen.getByLabelText('Idioma')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: pt.settingsViewTour })).toBeNull()
+  view.rerender(<PreferencesPage {...props as PreferencesProps} viewTour={viewTour} />)
+  fireEvent.click(screen.getByRole('button', { name: pt.settingsViewTour }))
+  expect(viewTour).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole('button', { name: 'Aparência' }))
   expect(screen.getByRole('button', { name: 'Escura' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: pt.light }))

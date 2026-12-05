@@ -26,7 +26,7 @@ const props = {
   removeProject: vi.fn(),
 } as SidebarProps
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function renderProject() {
   return render(<ProjectGroup workspace={workspace} sessions={[]} current={undefined} props={props} query="" close={() => {}} />)
@@ -308,6 +308,26 @@ describe('compact product sidebar', () => {
     state.workspaces = { ...state.workspaces, state: 'idle', phase: 'ready' }
     view.rerender(<Sidebar {...sidebar} addProject={addProject} />)
     expect(screen.getByText(pt.projectsEmpty)).toBeTruthy()
+  })
+
+  it('leaves window controls in the native header and routes account actions through the sidebar menu', async () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+    const { sidebar, product } = navigation()
+    product.view = { status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } }
+    const help = vi.fn()
+    const signOut = vi.fn<SidebarProps['signOut']>().mockResolvedValue(true)
+    render(<><Leading {...sidebar} /><Sidebar {...sidebar} help={help} signOut={signOut} /></>)
+    expect(screen.queryByRole('button', { name: pt.expand })).toBeNull()
+    expect(screen.queryByRole('button', { name: pt.collapse })).toBeNull()
+    const account = screen.getByRole('button', { name: pt.account })
+    fireEvent.click(account)
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.help }))
+    expect(help).toHaveBeenCalledOnce()
+    fireEvent.click(account)
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.signOut }))
+    expect(signOut).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.confirmSignOut })) })
+    expect(signOut).toHaveBeenCalledOnce()
   })
 
   it('opens from the shell and delegates panel icon rendering through the requested slot', () => {
