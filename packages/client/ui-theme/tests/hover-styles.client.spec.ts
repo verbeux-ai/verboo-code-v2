@@ -1,5 +1,7 @@
 /** Hover capability checks for client stylesheets. */
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { atRuleBlock, packageFiles, packageStylesheets } from './stylesheet-scan.ts'
 
@@ -33,6 +35,21 @@ it('rejects unguarded hover and queries that also match devices without hover', 
       }
     }
   `)).toEqual([])
+})
+
+it('keeps temporary test workspaces out of the package source scan', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-stylesheet-scan-'))
+  try {
+    const authored = join(root, 'client', 'example')
+    const temporary = join(authored, 'tests', '.typert-worker-failure-example')
+    mkdirSync(temporary, { recursive: true })
+    writeFileSync(join(authored, 'package.json'), '{}')
+    writeFileSync(join(temporary, 'package.json'), '{}')
+    expect(packageFiles(name => name === 'package.json', root))
+      .toEqual([join(authored, 'package.json').replaceAll('\\', '/')])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 it('limits every client hover selector to hover-capable primary input', () => {
