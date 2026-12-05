@@ -19,7 +19,8 @@ export interface WindowHeaderInjected {
  */
 export function WindowHeader({
   titlebar, sidebarCollapsed, drawer, usePanelInfo, toggleSidebar, startSession, setConversationHeader, t,
-}: PropsRuntime<'shell.header'> & PropsLocale<'verboo'> & InjectFace<WindowHeaderInjected>) {
+}: Pick<PropsRuntime<'shell.header'>, 'sidebarCollapsed' | 'drawer' | 'usePanelInfo'> &
+  PropsLocale<'verboo'> & InjectFace<WindowHeaderInjected>) {
   const inConversation = usePanelInfo(panel => panel.activePanelId === null)
   const sidebarLabel = t(sidebarCollapsed ? 'expand' : 'collapse')
   return (
