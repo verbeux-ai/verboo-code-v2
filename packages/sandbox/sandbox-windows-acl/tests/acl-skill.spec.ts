@@ -2,10 +2,18 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ACL_DIAGNOSIS_SKILL, registerAclDiagnosisSkill } from '../src/acl-skill.ts'
+
+vi.mock('node:fs/promises', { spy: true })
+
+afterEach(() => {
+  vi.mocked(readFile).mockReset()
+  vi.mocked(mkdir).mockReset()
+})
 
 describe('bundled Windows ACL diagnosis skill', () => {
   it('registers the packaged body and removes the candidate on disposal', async () => {
@@ -50,6 +58,77 @@ describe('bundled Windows ACL diagnosis skill', () => {
       expect(await ctx.skills.list()).toEqual([])
       expect(existsSync(resourceDirectory)).toBe(false)
     } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('retries an incomplete catalog read without extracting resources', async () => {
+    const ctx = new Context()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await ctx.plugin(SkillRegistry)
+      await ctx.plugin({ inject: ['skills'], apply: registerAclDiagnosisSkill })
+      const read = vi.mocked(readFile)
+      read.mockRejectedValueOnce(new Error('Packaged metadata was temporarily unavailable'))
+      expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: false })
+      expect(await ctx.skills.list()).toMatchObject([{ name: ACL_DIAGNOSIS_SKILL }])
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(mkdir).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+      warn.mockRestore()
+    }
+  })
+
+  it('removes an incomplete extraction and allows another lookup of the same skill', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SkillRegistry)
+      await ctx.plugin({ inject: ['skills'], apply: registerAclDiagnosisSkill })
+      const failure = new Error('The fixture resource directory could not be created')
+      const create = vi.mocked(mkdir).mockRejectedValueOnce(failure)
+      await expect(ctx.skills.get(ACL_DIAGNOSIS_SKILL)).rejects.toThrow(failure)
+      const failedPath = create.mock.calls[0]?.[0]
+      if (typeof failedPath !== 'string') throw new Error('Expected the failed extraction directory')
+      expect(existsSync(dirname(failedPath))).toBe(false)
+      const recovered = await ctx.skills.get(ACL_DIAGNOSIS_SKILL)
+      expect(recovered?.resourceBase).toMatchObject({ kind: 'directory' })
+      expect(create).toHaveBeenCalledTimes(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('joins an extraction that fails while its owner is disposing', async () => {
+    const ctx = new Context()
+    const entered = Promise.withResolvers<string>()
+    const pending = Promise.withResolvers<undefined>()
+    const failure = new Error('The fixture resource directory became unavailable')
+    try {
+      await ctx.plugin(SkillRegistry)
+      const fiber = await ctx.plugin({ inject: ['skills'], apply: registerAclDiagnosisSkill })
+      await ctx.skills.list()
+      const options = vi.mocked(readFile).mock.calls[0]?.[1]
+      const lifetime = typeof options === 'object' && options !== null && 'signal' in options ? options.signal : undefined
+      if (lifetime === undefined) throw new Error('Expected an owned read lifetime')
+      vi.mocked(mkdir).mockImplementationOnce(async (path) => {
+        entered.resolve(String(path))
+        return pending.promise
+      })
+      const lookup = ctx.skills.get(ACL_DIAGNOSIS_SKILL)
+      const rejected = expect(lookup).rejects.toThrow(failure)
+      const directory = dirname(await entered.promise)
+      const disposed = fiber.dispose()
+      try {
+        await vi.waitFor(() => { expect(lifetime.aborted).toBe(true) })
+      } finally {
+        pending.reject(failure)
+      }
+      await rejected
+      await disposed
+      expect(existsSync(directory)).toBe(false)
+    } finally {
+      pending.resolve(undefined)
       await ctx.fiber.dispose()
     }
   })
