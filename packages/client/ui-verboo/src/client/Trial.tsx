@@ -23,6 +23,7 @@ export interface TrialInjected {
   selectTrialGroup(this: void, group: PlanId | null, slug?: string): void
   showTrial(this: void, plans?: boolean): void
   closeTrial(this: void): void
+  trackTrialModalShown(this: void): void
   quoteTrial(this: void, plan: PlanId): void
   confirmTrial(this: void, method: 'card'): void
   refreshTrial(this: void): void
@@ -155,7 +156,18 @@ export function TrialDock(
 export function TrialModal(props: TrialProps) {
   const state = props.useTrial(s => s)
   const product = props.useProduct(s => s)
-  if (!state.open || !product.profile) return null
+  const visible = state.open && product.profile !== null
+  const { trackTrialModalShown } = props
+  useEffect(() => {
+    if (!visible) return
+    const observeVisibleModal = () => {
+      if (document.visibilityState === 'visible') trackTrialModalShown()
+    }
+    observeVisibleModal()
+    document.addEventListener('visibilitychange', observeVisibleModal)
+    return () => document.removeEventListener('visibilitychange', observeVisibleModal)
+  }, [visible, trackTrialModalShown])
+  if (!visible || !product.profile) return null
   return (
     <OpenTrialModal
       key={`${product.profile.id}:${state.notices[0]?.id ?? ''}`}

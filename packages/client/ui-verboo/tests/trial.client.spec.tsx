@@ -116,6 +116,7 @@ function fixture(locale = 'pt') {
       (dictionary as Record<string, string>)[key]?.replace(/\{(\w+)\}/g, (_, name: string) => params[name] ?? name) ??
       key) as TrialFixture['t'],
     selectTrialGroup: vi.fn(),
+    trackTrialModalShown: vi.fn(),
     start: vi.fn(),
     reopen: vi.fn(),
     cancel: vi.fn(),
@@ -265,6 +266,20 @@ describe('trial conversion interface', () => {
     expect(within(dialog).getByText(pt.trialBalanceIntro)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: pt.trialUpgrade }))
     expect(screen.getByRole('dialog', { name: pt.trialHeadline })).toBeTruthy()
+  })
+
+  it('reports the displayed modal only when the app becomes visible', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      const f = fixture()
+      render(<TrialModal {...f.props} />)
+      expect(f.props.trackTrialModalShown).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(f.props.trackTrialModalShown).toHaveBeenCalledOnce()
+    } finally {
+      visibility.mockRestore()
+    }
   })
 
   it('takes a paused trial without a checkout notice to the app plans page', () => {

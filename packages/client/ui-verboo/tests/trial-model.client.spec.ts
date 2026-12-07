@@ -63,6 +63,7 @@ describe('trial attention lifetime', () => {
     const f = fixture()
     await f.model.refresh()
     expect(f.model.state.getSnapshot().open).toBe(true)
+    expect(f.model.markModalShown()).toBe('tokens_exhausted')
     f.model.close()
     await f.model.refresh()
     expect(f.model.state.getSnapshot().open).toBe(false)
@@ -93,11 +94,14 @@ describe('trial attention lifetime', () => {
     f.status.inferenceBlocks = [...f.status.inferenceBlocks, { slug: 'pro', reason: 'balance' }]
     await f.model.refresh()
     expect(f.model.state.getSnapshot()).toMatchObject({ open: true, balancePaused: true, openToPlans: false })
+    expect(f.model.markModalShown()).toBe('balance_refused')
+    expect(f.model.markModalShown()).toBeUndefined()
     f.model.close()
     await f.model.refresh()
     expect(f.model.state.getSnapshot()).toMatchObject({ open: false, balancePaused: true })
     f.model.show(true)
     expect(f.model.state.getSnapshot()).toMatchObject({ open: true, openToPlans: true })
+    expect(f.model.markModalShown()).toBe('manual')
 
     f.status.paidGroupIds = [plan]
     await f.model.refresh()

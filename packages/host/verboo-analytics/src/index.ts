@@ -57,6 +57,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopAcquisitionSupported: z.boolean().optional(),
   desktopTurnErrorReasonSupported: z.boolean().optional(),
   desktopDetailedUsageSupported: z.boolean().optional(),
+  desktopTrialTelemetrySupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -80,6 +81,7 @@ interface OrderReference {
   proof: string
   turnErrorReasonSupported: boolean
   detailedUsageSupported: boolean
+  trialTelemetrySupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -117,7 +119,7 @@ const responseErrorCategories = new Map([
 
 type ResponseFailure = {
   errorCategory: string
-  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout'
+  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout' | 'trial_accounting_pending'
   httpStatus?: number
 }
 
@@ -125,7 +127,7 @@ function responseFailure(code: string, message: string): ResponseFailure {
   if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
   if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', httpStatus: 422 }
   if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', httpStatus: 402 }
-  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503 }
+  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
   // Some account errors reach the turn with UNKNOWN. Match only the fixed
   // public timeout wording. The exception text is never part of the payload.
   if (code.toLowerCase() === 'request_timeout' ||
@@ -438,6 +440,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (this.config.surface === 'desktop' && path === '/api/analytics/product-consent') {
       headers.set('X-Verboo-Analytics-Turn-Error-Reason', '1')
       headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -466,7 +469,8 @@ export default class VerbooAnalytics extends TypertRemoteService {
     }
     const {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
-      desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported, desktopDetailedUsageSupported,
+      desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
+      desktopDetailedUsageSupported, desktopTrialTelemetrySupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -477,6 +481,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         order, serverTime: Date.parse(serverTime), proof: serverProof,
         turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
         detailedUsageSupported: desktopDetailedUsageSupported === true,
+        trialTelemetrySupported: desktopTrialTelemetrySupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -748,9 +753,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`response-error:${session.id}`, turn)
     const { errorCategory, errorReason, httpStatus } = failure
+    const reasonSupported = errorReason === 'trial_accounting_pending'
+      ? current.reference.trialTelemetrySupported : current.reference.turnErrorReasonSupported
     await this.enqueue('product_feature_used', {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
-      ...(current.reference.turnErrorReasonSupported && errorReason !== undefined ? { errorReason } : {}),
+      ...(reasonSupported && errorReason !== undefined ? { errorReason } : {}),
       ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
     }, at, id, startedAt, current.owner, current.reference.proof)
   }
@@ -793,6 +800,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const work = (async () => {
       const owner = await this.owner()
       if (owner?.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
+      if (feature.startsWith('desktop_trial_modal_') && !this.lastReference?.trialTelemetrySupported) return
       await this.enqueue('product_feature_used', { feature, outcome,
         ...(model === undefined ? {} : { modelProvider: model.provider, modelName: model.model, modelEffort: model.effort }),
         ...(model?.origin !== undefined && this.lastReference?.detailedUsageSupported ? { modelChoiceOrigin: model.origin } : {}),

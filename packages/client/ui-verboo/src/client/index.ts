@@ -1026,6 +1026,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     return { ...product, hooks: { ...product.hooks, trial: trial.state },
       selectTrialGroup: (group, slug) => { trial.selectGroup(group, slug) },
       showTrial: (plans) => { trial.show(plans) }, closeTrial: () => { trial.close() },
+      trackTrialModalShown: () => {
+        if (!globalThis.__VERBOO_DESKTOP__) return
+        const reason = trial.markModalShown()
+        if (reason !== undefined) observeFeature(`desktop_trial_modal_${reason}`, 'completed', captureProductConsent())
+      },
       quoteTrial: (id) => { void trial.quote(id) },
       confirmTrial: (method) => {
         try {

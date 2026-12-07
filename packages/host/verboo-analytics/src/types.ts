@@ -42,6 +42,8 @@ export const PRODUCT_FEATURES = [
   'preference_language_es', 'preference_language_fr', 'preference_language_de', 'preference_language_ru', 'preference_language_other',
   'desktop_update_download', 'desktop_update_install', 'desktop_update_error',
   'desktop_response_error', 'desktop_connection_recovered',
+  'desktop_trial_modal_tokens_exhausted', 'desktop_trial_modal_trial_ended',
+  'desktop_trial_modal_balance_refused', 'desktop_trial_modal_manual',
   'desktop_signin_prepare', 'desktop_signin_browser_open', 'desktop_signin_authorization', 'desktop_signin_callback',
   'desktop_startup_recovered_runtime', 'desktop_startup_recovered_timeout', 'desktop_startup_recovered_early_exit',
   'desktop_startup_recovered_profile', 'desktop_startup_recovered_other',

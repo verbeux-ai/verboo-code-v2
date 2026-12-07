@@ -798,6 +798,7 @@ it('requires consent and sends only a completed root response through the real s
   let rejectEvents = false
   let includeServerProof = true
   let supportsTurnErrorReason = false
+  let supportsTrialTelemetry = false
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -819,6 +820,8 @@ it('requires consent and sends only a completed root response through the real s
         ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
           ? { desktopDetailedUsageSupported: true }
           : {}),
+        ...(supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
+          ? { desktopTrialTelemetrySupported: true } : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -1019,6 +1022,26 @@ it('requires consent and sends only a completed root response through the real s
     expect(outcomes).toEqual(['queue_item_removed', 'queue_item_sent_automatically', 'queue_item_sent_now'])
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
+  const legacyPending = await observeFailure(14, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
+  expect(legacyPending).toMatchObject({ errorCategory: 'service', httpStatus: 503 })
+  expect(legacyPending).not.toHaveProperty('errorReason')
+  const recordTrialAppearance = async () => {
+    const reference = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
+    await ctx.verbooAnalytics.feature('desktop_trial_modal_balance_refused', 'completed', subject, consent.revision, reference)
+  }
+  await recordTrialAppearance()
+  expect(events).not.toContainEqual(expect.objectContaining({ feature: 'desktop_trial_modal_balance_refused' }))
+  supportsTrialTelemetry = true
+  await ctx.verbooAnalytics.status()
+  const pending = await observeFailure(15, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
+  expect(pending).toMatchObject({ errorCategory: 'service', errorReason: 'trial_accounting_pending', httpStatus: 503 })
+  await recordTrialAppearance()
+  await vi.waitFor(() => {
+    expect(events.filter(event => event.feature === 'desktop_trial_modal_balance_refused')).toEqual([
+      expect.objectContaining({ outcome: 'completed', surface: 'desktop' }),
+    ])
+  }, { timeout: 3000 })
+  expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })
