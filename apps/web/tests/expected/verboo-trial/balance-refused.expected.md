@@ -1,0 +1,6 @@
+- dialog "Você não precisa parar por aqui.":
+  - button "Fechar"
+  - heading "Você não precisa parar por aqui." [level=1]
+  - paragraph: Seu saldo gratuito é insuficiente para esta conversa. Escolha um plano e retome seu trabalho no Verboo Code.
+  - button "Ver planos"
+  - button "Agora não"

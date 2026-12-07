@@ -31,6 +31,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
   let page: Page | undefined
   let failure: unknown
   let ended = false
+  let balanceRefused = false
   let tokensRemaining = 200
   let writes = 0
   const quotedPlans: string[] = []
@@ -92,6 +93,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
       extraOverlayPath: [join(ROOT, 'apps/web/tests/pin-browse-picker.overlay.yml'), overlay],
     })
     cleanup.push(() => scaffold.close())
+    scaffold.ctx.on('verboo-account/trial-blocks', () => balanceRefused ? [{ slug: 'pro', reason: 'balance' }] : [])
     await seedSession(scaffold, await readFile(await selectedSessionFixture(join(ROOT, 'snapshots/web/turn-tail-actions/session.v4.jsonl')), 'utf8'), 'trial-history')
     const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {})
     cleanup.push(() => browser.close())
@@ -125,6 +127,29 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('12')
     await expect.poll(() => fill.getAttribute('data-animated')).toBe('')
+    const mode = webSnapshotMode()
+    const expected = join(ROOT, 'apps/web/tests/expected/verboo-trial')
+    if (mode === 'refresh') await mkdir(expected, { recursive: true })
+    const modelPicker = page.getByRole('button', { name: /^(Select model|Selecione o modelo)/ })
+    await modelPicker.click()
+    const controls = page.locator('[data-model-quick-controls]')
+    const models = controls.locator('[data-model-menu-current]')
+    await models.click()
+    await page.getByRole('menuitemradio', { name: 'Fixture model', exact: true }).click()
+    await expect.poll(() => models.textContent()).toContain('Fixture model')
+    await page.keyboard.press('Escape')
+    await controls.waitFor({ state: 'hidden' })
+    balanceRefused = true
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    const balanceDialog = page.getByRole('dialog', { name: 'Você não precisa parar por aqui.' })
+    await balanceDialog.waitFor()
+    await compareOrRefreshGolden(join(expected, 'balance-refused.expected.md'), await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), mode)
+    await balanceDialog.getByRole('button', { name: 'Agora não' }).click()
+    await balanceDialog.waitFor({ state: 'hidden' })
+    const balanceNotice = page.locator('[data-verboo-trial-prompt-notice]')
+    await balanceNotice.getByText('Sua conversa está salva. Escolha um plano e continue de onde parou.').waitFor()
+    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('0')
+    balanceRefused = false
     ended = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const dialog = page.getByRole('dialog')
@@ -140,9 +165,6 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     expect(await dialog.evaluate(el => getComputedStyle(el).animationName)).toBe('none')
     expect(await fill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    const mode = webSnapshotMode()
-    const expected = join(ROOT, 'apps/web/tests/expected/verboo-trial')
-    if (mode === 'refresh') await mkdir(expected, { recursive: true })
     await compareOrRefreshGolden(join(expected, 'exhausted.expected.md'), await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), mode)
     await page.screenshot({ path: join(artifacts, 'exhausted-boo.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: /^(Maybe later|Agora não)$/ }).click()

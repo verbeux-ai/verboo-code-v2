@@ -6,6 +6,7 @@ import type {
   InjectFace,
   PropsRuntime,
 } from '@deepseek-ai/dsh-client-ui-slots'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PlanId, TrialNotice } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'
 import type { ProductSnapshot } from './model.ts'
@@ -19,8 +20,8 @@ import css from './Trial.module.css'
 
 export interface TrialInjected {
   hooks: { trial: HostObservable<TrialSnapshot> }
-  selectTrialGroup(this: void, group: PlanId | null): void
-  showTrial(this: void): void
+  selectTrialGroup(this: void, group: PlanId | null, slug?: string): void
+  showTrial(this: void, plans?: boolean): void
   closeTrial(this: void): void
   quoteTrial(this: void, plan: PlanId): void
   confirmTrial(this: void, method: 'card'): void
@@ -32,7 +33,6 @@ type TrialComposerProps = TrialProps & StaminaModelProps
 
 export interface TrialPromptInjected {
   setTrialPromptBlock(this: void, owner: symbol, reason?: string): void
-  openTrialPlans(this: void): void
 }
 
 const SEGMENT_COUNT = 10
@@ -49,17 +49,17 @@ function useComposerTrial(props: TrialComposerProps) {
   const { group } = selectStaminaForModel(plans, model, undefined)
   const groupId = group?.id ?? undefined
   const paid = groupId !== undefined && state.paidGroupIds?.includes(groupId)
+  const block = paid ? undefined : state.inferenceBlocks?.find(item => item.slug === group?.slug)
   const notice = paid ? undefined : groupId !== undefined
     ? (state.allNotices ?? state.notices).find(item => item.groupId === groupId)
-    : state.notices[0]
-  const block = paid ? undefined : state.inferenceBlocks?.find(item => item.slug === group?.slug)
-  return { state, groupId, notice, block }
+    : block ? undefined : state.notices[0]
+  return { state, groupId, slug: group?.slug, notice, block }
 }
 
 /** Keep the draft accessible and offer plans above the disabled send control. */
 export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice'> &
   TrialComposerProps & InjectFace<TrialPromptInjected>) {
-  const { groupId, notice, block } = useComposerTrial(props)
+  const { groupId, slug, notice, block } = useComposerTrial(props)
   const [owner] = useState(() => Symbol('Verboo trial prompt block'))
   const reason = block?.reason === 'balance' ? props.t('trialBalancePaused')
     : block?.reason === 'exhausted' || (groupId !== undefined && exhaustedTokens(notice))
@@ -76,11 +76,11 @@ export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice
       <span role="status">{props.t('trialBalancePaused')}</span>
       <Button variant="primary" onClick={() => {
         if (notice === undefined) {
-          props.openTrialPlans()
+          props.selectPanel('verboo.plan' as MainPanelId)
           return
         }
-        props.selectTrialGroup(groupId ?? null)
-        props.showTrial()
+        props.selectTrialGroup(groupId ?? null, slug)
+        props.showTrial(true)
       }}>{props.t('trialUpgrade')}</Button>
     </aside>
   )
@@ -120,7 +120,7 @@ export function TrialDock(
     TrialProps &
     StaminaModelProps,
 ) {
-  const { state, groupId, notice, block } = useComposerTrial(props)
+  const { state, groupId, slug, notice, block } = useComposerTrial(props)
   if (!notice && !block) return null
   const balance = block ? { remaining: 0, limit: notice?.tokenLimit || 1 }
     : notice?.source === 'free_tokens' && notice.tokensRemaining !== undefined && notice.tokenLimit !== undefined && notice.tokenLimit > 0
@@ -135,7 +135,7 @@ export function TrialDock(
       {balance && <TrialMeter {...balance} label={props.t('trialFreeBalance')} />}
       {block?.reason !== 'balance' && <button
         onClick={() => {
-          props.selectTrialGroup(groupId ?? null)
+          props.selectTrialGroup(groupId ?? null, slug)
           props.showTrial()
         }}
       >
@@ -174,9 +174,11 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
   const locale = props.usePreferences(s => s.locale)
   const pending = state.payment?.status === 'completed' ? null : state.payment
   const recovery = pending !== null || state.paying || state.error === 'unconfirmed' || state.error === 'navigation'
-  const [choosing, setChoosing] = useState(() => recovery || !exhaustedTokens(state.notices[0]))
+  const exhausted = exhaustedTokens(state.notices[0])
+  const hasIntro = exhausted || state.balancePaused === true
+  const [choosing, setChoosing] = useState(() => state.openToPlans === true || recovery || !hasIntro)
   const [requestedPlanId, setRequestedPlanId] = useState<PlanId | null>(null)
-  const intro = !choosing && !recovery && exhaustedTokens(state.notices[0])
+  const intro = !choosing && !recovery && hasIntro
   const planHeading = useRef<HTMLHeadingElement>(null)
   const plans =
     product.plans?.catalog.filter(
@@ -247,11 +249,16 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
         <span className={css.mascot} data-verboo-trial-mascot />
       </div>
       <h1 className={css.exhaustedTitle}>{props.t('trialExhaustedTitle')}</h1>
-      <p className={css.exhaustedDescription}>{props.t('trialExhaustedDescription')}</p>
+      <p className={css.exhaustedDescription}>{props.t(exhausted ? 'trialExhaustedDescription' : 'trialBalanceIntro')}</p>
       <Button
         variant="primary"
         className={css.choosePlan}
         onClick={() => {
+          if (state.notices.length === 0) {
+            props.closeTrial()
+            props.selectPanel('verboo.plan' as MainPanelId)
+            return
+          }
           focusPlans.current = true
           setChoosing(true)
         }}
@@ -281,7 +288,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
         </div>
         <div className={css.catalogHeading}>
           <span className={css.eyebrow}>
-            {props.t(ended ? 'trialEnded' : 'trialEnding')}
+            {props.t(ended ? 'trialEnded' : state.balancePaused ? 'trialFreeBalance' : 'trialEnding')}
           </span>
           <h1 id="verboo-trial-title" tabIndex={-1} ref={planHeading}>{props.t('trialHeadline')}</h1>
           <p id="verboo-trial-description">{props.t('trialDescription')}</p>

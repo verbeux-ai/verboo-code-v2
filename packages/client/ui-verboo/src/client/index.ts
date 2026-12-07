@@ -386,7 +386,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       const selected = binding === undefined || session === null ? null
         : ctx.modelDirectories.directoryFor(session).store.getSnapshot().current
       const group = selectStaminaForModel(model.state.getSnapshot().plans, selected, undefined).group
-      trial.selectGroup(group?.id ?? null)
+      trial.selectGroup(group?.id ?? null, group?.slug ?? null)
     }
     const stopPanes = panes.subscribe(sync)
     const stopAccount = model.state.subscribe(sync)
@@ -1024,8 +1024,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const trialFace = (): ProductInjected & TrialInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, trial: trial.state },
-      selectTrialGroup: (group) => { trial.selectGroup(group) },
-      showTrial: () => { trial.show() }, closeTrial: () => { trial.close() },
+      selectTrialGroup: (group, slug) => { trial.selectGroup(group, slug) },
+      showTrial: (plans) => { trial.show(plans) }, closeTrial: () => { trial.close() },
       quoteTrial: (id) => { void trial.quote(id) },
       confirmTrial: (method) => {
         try {
@@ -1067,7 +1067,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         setTrialPromptBlock: (owner: symbol, reason?: string) => {
           ctx.conversation.blocks.set(sessionId, reason === undefined ? undefined : { reason, sendOnly: true }, owner)
         },
-        openTrialPlans: () => { void open('https://code.verboo.ai/plans').catch(() => { model.reportActionFailure() }) },
       }),
     }, TrialPromptNotice),
   )

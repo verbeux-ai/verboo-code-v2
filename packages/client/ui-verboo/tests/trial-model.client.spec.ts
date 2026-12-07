@@ -81,6 +81,29 @@ describe('trial attention lifetime', () => {
     await f.model.refresh()
     expect(f.model.state.getSnapshot()).toMatchObject({ open: false, notices: [{ state: 'ending' }] })
   })
+  it('opens as soon as the focused route is refused and stays dismissed during later status reads', async () => {
+    const f = fixture()
+    f.status.trials = []
+    await f.model.refresh()
+    f.model.selectGroup(plan, 'pro')
+    f.status.inferenceBlocks = [{ slug: 'other', reason: 'balance' }]
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot().open).toBe(false)
+
+    f.status.inferenceBlocks = [...f.status.inferenceBlocks, { slug: 'pro', reason: 'balance' }]
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot()).toMatchObject({ open: true, balancePaused: true, openToPlans: false })
+    f.model.close()
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot()).toMatchObject({ open: false, balancePaused: true })
+    f.model.show(true)
+    expect(f.model.state.getSnapshot()).toMatchObject({ open: true, openToPlans: true })
+
+    f.status.paidGroupIds = [plan]
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot()).toMatchObject({ open: false, balancePaused: false })
+  })
+
   it('retains the last trial reading on failure but prevents charging from stale data', async () => {
     const f = fixture()
     await f.model.refresh()

@@ -256,6 +256,29 @@ describe('trial conversion interface', () => {
     expect(f.props.showTrial).toHaveBeenCalledOnce()
   })
 
+  it('opens the Boo invitation on a balance hold and offers plans with the current trial', () => {
+    const f = fixture()
+    f.state.notices[0]!.state = 'ending'
+    f.state.balancePaused = true
+    render(<TrialModal {...f.props} />)
+    const dialog = screen.getByRole('dialog', { name: pt.trialExhaustedTitle })
+    expect(within(dialog).getByText(pt.trialBalanceIntro)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: pt.trialUpgrade }))
+    expect(screen.getByRole('dialog', { name: pt.trialHeadline })).toBeTruthy()
+  })
+
+  it('takes a paused trial without a checkout notice to the app plans page', () => {
+    const f = fixture()
+    f.state.notices = []
+    f.state.balancePaused = true
+    f.state.offer = null
+    render(<TrialModal {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+    expect(f.props.closeTrial).toHaveBeenCalledOnce()
+    expect(f.props.selectPanel).toHaveBeenCalledExactlyOnceWith('verboo.plan')
+    expect(f.props.quoteTrial).not.toHaveBeenCalled()
+  })
+
   it('shows the exhausted token balance and keeps its meter empty for ended grants', () => {
     const f = fixture()
     f.state.open = false
@@ -288,7 +311,7 @@ describe('trial conversion interface', () => {
     fireEvent.click(screen.getByRole('button', { name: pt.trialStale }))
     expect(f.props.refreshTrial).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
-    expect(f.props.selectTrialGroup).toHaveBeenCalledExactlyOnceWith(groupId)
+    expect(f.props.selectTrialGroup).toHaveBeenCalledExactlyOnceWith(groupId, 'pro')
     f.state.allNotices = f.state.notices
     f.state.notices = []
     f.state.paidGroupIds = []
