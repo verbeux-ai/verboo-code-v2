@@ -178,7 +178,6 @@ function isTransientCatalogFailure(error: AccountRequestError): boolean {
  * @returns the route failure to throw.
  */
 function tokenResolutionFailure(error: unknown): LlmError {
-  if (error instanceof LlmError) return error
   if (error instanceof AccountRequestError && error.code === 'request_cancelled') {
     return new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
   }

@@ -261,6 +261,63 @@ describe('agent loop', () => {
     })
   })
 
+  it('keeps an admitted prompt out of the queue when a retry preparation fails', async () => {
+    const failed: StreamChunk[] = [
+      { type: 'finish', reason: { kind: 'error', failure: { message: 'retry', code: 'SERVER' } } },
+    ]
+    const ctx = await harness(new MockAdapter([failed]))
+    const agent = await ctx.agentLoop.create(SessionId('retry-prepare-failure'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+    const prepareCall = ctx.llm.prepareCall.bind(ctx.llm)
+    let attempts = 0
+    vi.spyOn(ctx.llm, 'prepareCall').mockImplementation(async (config, signal) => {
+      attempts += 1
+      if (attempts === 1) return prepareCall(config, signal)
+      throw new Error('second preparation failed')
+    })
+
+    send(agent, 'already admitted')
+    await waitForIdle(ctx, agent)
+
+    // The first attempt admitted the prompt; the failed retry must not requeue it.
+    expect(userTexts(agent)).toEqual(['already admitted'])
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error' } },
+    })
+  })
+
+  it('drops the claimed prompt when cancellation aborts request preparation', async () => {
+    const ctx = await harness(new MockAdapter([]))
+    const agent = await ctx.agentLoop.create(SessionId('cancel-prepare-failure'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const gate = Promise.withResolvers<undefined>()
+    vi.spyOn(ctx.llm, 'prepareCall').mockImplementation(async () => {
+      await gate.promise
+      throw new Error('late preparation failure')
+    })
+
+    send(agent, 'cancel this prompt')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    agent.cancel({ kind: 'user' })
+    gate.resolve(undefined)
+    await waitForIdle(ctx, agent)
+
+    // Cancellation clears the queue; the aborted turn must not resurrect it.
+    expect(userTexts(agent)).toEqual([])
+    expect(agent.inbox.nextTurn).toHaveLength(0)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'aborted', reason: { kind: 'user' } } },
+    })
+  })
+
   it('preserves the stream failure when its durable attempt settlement is also rejected', async () => {
     const streamFailure = new Error('provider transport failed')
     const settlementFailure = new Error('attempt settlement rejected')

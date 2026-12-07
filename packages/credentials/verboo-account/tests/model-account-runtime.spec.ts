@@ -306,6 +306,7 @@ it.each([
   [new AccountRequestError('network_error'), 'ACCOUNT_REFRESH_FAILED'],
   [new AccountRequestError('request_timeout'), 'ACCOUNT_REFRESH_FAILED'],
   [new AccountRequestError('contract_error'), 'ACCOUNT_REFRESH_FAILED'],
+  [new Error('credential store unavailable'), 'ACCOUNT_REFRESH_FAILED'],
   [new AccountRequestError('request_cancelled'), 'ABORTED'],
 ])('classifies a token renewal failure before preparation: %s', async (failure, code) => {
   const f = await fixture()

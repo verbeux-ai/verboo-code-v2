@@ -449,9 +449,6 @@ export class ReactLoopAgent implements Agent {
     const { assembly } = decision
     const renderedPrompt = renderPrompt(assembly)
     let firstAttempt = true
-    // Stay false until the claimed batch is durable; a failed preparation then
-    // returns it to the queue instead of dropping a prompt the user sent.
-    let admitted = false
     while (true) {
       let prepared: { config: LlmCallConfig; preparedCall?: PreparedLlmCall }
       const startsRequestSeries = firstAttempt && decision.startsRequestSeries === true
@@ -484,14 +481,15 @@ export class ReactLoopAgent implements Agent {
               this.session.append('user/message', message, { surfaceOp: 'append' })
             }
           }
+          // The claimed batch is durable from here; a later failure must not
+          // return it to the queue on top of its admitted copy.
+          firstAttempt = false
         }
         if (context !== undefined && !contextAdmitted) {
           this.session.append('user/message', context, { surfaceOp: 'append' })
         }
-        firstAttempt = false
-        admitted = true
       } catch (error: unknown) {
-        if (!admitted && !signal.aborted) this.restoreClaimed(decision.messages)
+        if (firstAttempt && !signal.aborted) this.restoreClaimed(decision.messages)
         throw error
       }
       const { config, preparedCall } = prepared
@@ -637,11 +635,8 @@ export class ReactLoopAgent implements Agent {
    * @param messages - batch the failed step was about to admit.
    */
   private restoreClaimed(messages: readonly UserMessage[]): void {
-    for (const message of [...messages].reverse()) {
-      if (message.source.kind === 'runtime-context') continue
-      if (this.inbox.nextTurn.some(pending => pending.id === message.id)) continue
-      this.inbox.prepend('next-turn', message)
-    }
+    const restored = messages.filter(message => message.source.kind !== 'runtime-context')
+    for (const message of restored.reverse()) this.inbox.prepend('next-turn', message)
   }
 
   /** Resolve request config for the step's selection and bind its adapter before admitting model-visible input. */
