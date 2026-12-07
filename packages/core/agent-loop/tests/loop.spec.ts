@@ -240,6 +240,27 @@ describe('agent loop', () => {
     })
   })
 
+  it('returns a claimed prompt to the queue when request preparation fails', async () => {
+    const ctx = await harness(new MockAdapter([]))
+    const agent = await ctx.agentLoop.create(SessionId('prepare-failure-keeps-prompt'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    vi.spyOn(ctx.llm, 'prepareCall').mockRejectedValueOnce(new Error('account session renewal failed'))
+
+    send(agent, 'keep this prompt')
+    await waitForIdle(ctx, agent)
+
+    // The turn failed before admitting the prompt, so it stays queued for a retry.
+    expect(userTexts(agent)).toEqual([])
+    expect(agent.inbox.nextTurn.map(message => message.content[0]))
+      .toEqual([{ type: 'text', text: 'keep this prompt' }])
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error' } },
+    })
+  })
+
   it('preserves the stream failure when its durable attempt settlement is also rejected', async () => {
     const streamFailure = new Error('provider transport failed')
     const settlementFailure = new Error('attempt settlement rejected')
