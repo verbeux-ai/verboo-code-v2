@@ -129,7 +129,7 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const dialog = page.getByRole('dialog')
     await dialog.waitFor()
-    const choose = dialog.getByRole('button', { name: /^(Choose my plan|Escolher meu plano)$/ })
+    const choose = dialog.getByRole('button', { name: /^(View plans|Ver planos)$/ })
     await choose.waitFor()
     expect(quotedPlans).toEqual([])
     expect(await dialog.locator('[data-verboo-trial-mascot]').evaluate(el => getComputedStyle(el).maskImage)).toContain('data:image/png;base64,')

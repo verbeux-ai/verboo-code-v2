@@ -112,12 +112,6 @@
   -webkit-mask: var(--trial-boo-mask) center / contain no-repeat;
   mask: var(--trial-boo-mask) center / contain no-repeat;
 }
-.exhaustedLabel {
-  margin: 0 0 8px;
-  color: var(--verboo-accent);
-  font-size: 12px;
-  font-weight: 700;
-}
 .exhaustedTitle {
   margin: 0;
   font-size: clamp(26px, 5vw, 32px);

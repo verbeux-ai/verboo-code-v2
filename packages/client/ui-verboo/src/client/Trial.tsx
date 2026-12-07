@@ -206,7 +206,6 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
       <div className={css.mascotLight} aria-hidden="true">
         <span className={css.mascot} data-verboo-trial-mascot />
       </div>
-      <p className={css.exhaustedLabel}>{props.t('trialFreeTokensEnded')}</p>
       <h1 className={css.exhaustedTitle}>{props.t('trialExhaustedTitle')}</h1>
       <p className={css.exhaustedDescription}>{props.t('trialExhaustedDescription')}</p>
       <Button
@@ -217,7 +216,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
           setChoosing(true)
         }}
       >
-        {props.t('trialChoosePlan')}
+        {props.t('trialUpgrade')}
         <Glyph name="arrow-right" size={16} />
       </Button>
       <Button variant="ghost" className={css.later} onClick={props.closeTrial}>
