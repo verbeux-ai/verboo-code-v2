@@ -117,6 +117,7 @@ function fixture(locale = 'pt') {
       key) as TrialFixture['t'],
     selectTrialGroup: vi.fn(),
     trackTrialModalShown: vi.fn(),
+    trackTrialModalPlansClicked: vi.fn(),
     start: vi.fn(),
     reopen: vi.fn(),
     cancel: vi.fn(),
@@ -276,10 +277,18 @@ describe('trial conversion interface', () => {
       expect(f.props.trackTrialModalShown).not.toHaveBeenCalled()
       visibility.mockReturnValue('visible')
       document.dispatchEvent(new Event('visibilitychange'))
-      expect(f.props.trackTrialModalShown).toHaveBeenCalledOnce()
+      expect(f.props.trackTrialModalShown).toHaveBeenCalledExactlyOnceWith(true)
     } finally {
       visibility.mockRestore()
     }
+  })
+
+  it('records a direct catalog opening without a plans CTA impression', () => {
+    const f = fixture()
+    f.state.openToPlans = true
+    render(<TrialModal {...f.props} />)
+    expect(f.props.trackTrialModalShown).toHaveBeenCalledExactlyOnceWith(false)
+    expect(f.props.trackTrialModalPlansClicked).not.toHaveBeenCalled()
   })
 
   it('takes a paused trial without a checkout notice to the app plans page', () => {
@@ -291,6 +300,7 @@ describe('trial conversion interface', () => {
     fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
     expect(f.props.closeTrial).toHaveBeenCalledOnce()
     expect(f.props.selectPanel).toHaveBeenCalledExactlyOnceWith('verboo.plan')
+    expect(f.props.trackTrialModalPlansClicked).toHaveBeenCalledOnce()
     expect(f.props.quoteTrial).not.toHaveBeenCalled()
   })
 

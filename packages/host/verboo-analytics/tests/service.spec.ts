@@ -1041,6 +1041,46 @@ it('requires consent and sends only a completed root response through the real s
       expect.objectContaining({ outcome: 'completed', surface: 'desktop' }),
     ])
   }, { timeout: 3000 })
+  const ctaOperationId = randomUUID()
+  const ctaProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
+  for (const feature of ['desktop_trial_modal_cta_impression', 'desktop_trial_modal_cta_clicked'] as const) {
+    await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof)
+    await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof, undefined, ctaOperationId)
+  }
+  const retryTurns = [
+    { turn: 16, reason: { kind: 'completed' }, response: true },
+    { turn: 17, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'SECRET HTTP BODY' } } },
+    { turn: 18, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'SECRET HTTP BODY' } } },
+    { turn: 19, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+  ] as const
+  for (const { turn, reason, ...result } of retryTurns) {
+    session.append('turn/start', { turn })
+    session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    session.append('step/start', { turn, step: 1 })
+    ctx.emit('verboo-account/trial-retry-started', session.id)
+    ctx.emit('verboo-account/trial-retry-started', session.id)
+    if ('response' in result) {
+      session.append('assistant/message', { turn, step: 1, stream: [], message: createMessage({
+        role: 'assistant', content: [{ type: 'text', text: 'SECRET RECOVERED RESPONSE' }],
+        source: { kind: 'model', provider: 'deepseek-account', model: 'max/qwen3.6-27b' },
+      }) }, { surfaceOp: 'append' })
+    }
+    session.append('turn/end', { turn, reason })
+  }
+  await vi.waitFor(() => {
+    const cta = events.filter(event => event.feature?.startsWith('desktop_trial_modal_cta_'))
+    expect(cta.map(({ feature, operationId }) => ({ feature, operationId }))).toEqual([
+      { feature: 'desktop_trial_modal_cta_impression', operationId: ctaOperationId },
+      { feature: 'desktop_trial_modal_cta_clicked', operationId: ctaOperationId },
+    ])
+    const retries = events.filter(event => event.feature?.startsWith('desktop_trial_retry_'))
+    expect(retries.map(({ feature, outcome, operationId }) => ({ feature, outcome, operationId }))).toEqual([
+      { feature: 'desktop_trial_retry_recovered', outcome: 'completed', operationId: undefined },
+      { feature: 'desktop_trial_retry_exhausted', outcome: 'failed', operationId: undefined },
+      { feature: 'desktop_trial_retry_other_failure', outcome: 'failed', operationId: undefined },
+      { feature: 'desktop_trial_retry_cancelled', outcome: 'cancelled', operationId: undefined },
+    ])
+  }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,

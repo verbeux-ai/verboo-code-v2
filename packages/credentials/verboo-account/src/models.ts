@@ -466,7 +466,7 @@ class VerbooAdapter extends PiAiAdapter {
 
   private async *streamTrial(
     stream: () => AsyncIterable<StreamChunk>,
-    options: Pick<GenerateOptions, 'signal'>,
+    options: Pick<GenerateOptions, 'signal' | 'sessionId' | 'purpose'>,
     model: string,
   ): AsyncIterable<StreamChunk> {
     const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
@@ -519,6 +519,9 @@ class VerbooAdapter extends PiAiAdapter {
         yield chunk
       }
       if (wait === undefined) return
+      if (attempt === 0 && options.sessionId !== undefined && options.purpose === undefined && !options.signal?.aborted) {
+        this.ctx.emit('verboo-account/trial-retry-started', options.sessionId)
+      }
       try {
         await delay(wait, undefined, options.signal ? { signal: options.signal } : undefined)
       } catch {

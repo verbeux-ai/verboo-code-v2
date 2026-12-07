@@ -73,6 +73,7 @@ interface TurnOwner {
   owner: Promise<Owner | undefined>
   reference: OrderReference | undefined
   attempted: boolean
+  trialRetryStarted?: true
 }
 
 interface OrderReference {
@@ -186,7 +187,7 @@ export function responseOperationId(sessionId: string, turn: number): string {
 
 /** Host-owned consent, response observation and receipt-checked product outbox. */
 export default class VerbooAnalytics extends TypertRemoteService {
-  static inject = ['credentials', 'deepseekAccount', 'sessionProjections']
+  static inject = ['credentials', 'deepseekAccount', 'sessions', 'sessionProjections']
   static Config = Config
   private readonly store: AnalyticsStorageStore
   private readonly deployment
@@ -223,6 +224,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
     ctx.on('credentials/record-updated', (key) => {
       if (key !== 'verboo-account/default') return
       this.generation++
+    })
+    ctx.on('verboo-account/trial-retry-started', (sessionId) => {
+      if (this.config.surface !== 'desktop') return
+      const session = ctx.sessions.get(sessionId)
+      const capture = session === undefined ? undefined : this.turnOwners.get(session)
+      if (capture?.attempted && capture.reference?.trialTelemetrySupported) capture.trialRetryStarted = true
     })
     ctx.on('verboo-account/login-started', (attemptId) => {
       // Snapshot only a response already received before OAuth starts; a later
@@ -350,6 +357,14 @@ export default class VerbooAnalytics extends TypertRemoteService {
           if (failure.errorCategory === 'unknown') failure.errorCategory = status >= 500 ? 'service' : 'request'
         }
         this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, failure))
+      }
+      if (capture?.trialRetryStarted && capture.turn === event.data.turn) {
+        const reason = event.data.reason
+        const feature = facts.completedTurn === event.data.turn ? 'desktop_trial_retry_recovered'
+          : reason.kind === 'aborted' ? 'desktop_trial_retry_cancelled'
+            : reason.kind === 'error' && reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' ? 'desktop_trial_retry_exhausted'
+              : 'desktop_trial_retry_other_failure'
+        this.background(this.trialRetryOutcome(session, facts.startedAt, event.time, capture, feature))
       }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
       if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
@@ -692,6 +707,17 @@ export default class VerbooAnalytics extends TypertRemoteService {
     await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
+  private async trialRetryOutcome(
+    session: Session, startedAt: number, at: number, capture: TurnOwner, feature: ProductFeature,
+  ): Promise<void> {
+    const current = await this.currentCaptureOwner(capture)
+    if (current === undefined) return
+    const outcome = feature === 'desktop_trial_retry_recovered' ? 'completed'
+      : feature === 'desktop_trial_retry_cancelled' ? 'cancelled' : 'failed'
+    const id = responseOperationId(`trial-retry:${session.id}`, capture.turn)
+    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.reference.proof)
+  }
+
   private async completedTool(
     session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner, fromSidebar: boolean,
   ): Promise<void> {
@@ -792,16 +818,23 @@ export default class VerbooAnalytics extends TypertRemoteService {
    * @param consentRevision - granted revision observed when the action began.
    * @param consentProof - signed reference observed when the action began.
    * @param model - bounded model and effort dimensions for a message attempt.
+   * @param operationId - random per-opening correlation for the two trial CTA observations.
    * @returns after the eligible observation's local queue attempt settles.
    */
   @Remote
-  feature(feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails): Promise<void> {
+  feature(feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void> {
     const at = Date.now()
     const work = (async () => {
       const owner = await this.owner()
       if (owner?.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
-      if (feature.startsWith('desktop_trial_modal_') && !this.lastReference?.trialTelemetrySupported) return
+      if (feature.startsWith('desktop_trial_retry_')) return
+      if (feature.startsWith('desktop_trial_modal_') &&
+        (this.config.surface !== 'desktop' || !this.lastReference?.trialTelemetrySupported)) return
+      const trialCta = feature === 'desktop_trial_modal_cta_impression' || feature === 'desktop_trial_modal_cta_clicked'
+      const correlation = trialCta ? operationId : undefined
+      if (trialCta && correlation === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome,
+        ...(correlation === undefined ? {} : { operationId: correlation }),
         ...(model === undefined ? {} : { modelProvider: model.provider, modelName: model.model, modelEffort: model.effort }),
         ...(model?.origin !== undefined && this.lastReference?.detailedUsageSupported ? { modelChoiceOrigin: model.origin } : {}),
       }, at, randomUUID(), at, owner, consentProof)

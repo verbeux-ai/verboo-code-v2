@@ -92,6 +92,7 @@ export class TrialModel {
   private readonly shown = new Set<string>()
   private readonly shownBalanceRoutes = new Set<string>()
   private modalReported = false
+  private modalCta: { id: string; clicked: boolean } | undefined
   private pending: Promise<void> | undefined
   private abort: AbortController | undefined
   private recovery: Recovery | null = null
@@ -105,7 +106,10 @@ export class TrialModel {
   ) {}
   private patch(value: Partial<TrialSnapshot>): void {
     const current = this.state.getSnapshot()
-    if (!current.open && value.open) this.modalReported = false
+    if (!current.open && value.open) {
+      this.modalReported = false
+      this.modalCta = undefined
+    }
     this.state.set({ ...current, ...value })
   }
   private key(owner: string): string {
@@ -148,6 +152,7 @@ export class TrialModel {
     if (ownerChanged) {
       this.shown.clear()
       this.modalReported = false
+      this.modalCta = undefined
     }
     const modalReason = wasOpen ? this.state.getSnapshot().modalReason : undefined
     this.state.set({ ...empty(), open: wasOpen, ...(modalReason === undefined ? {} : { modalReason }) })
@@ -358,6 +363,19 @@ export class TrialModel {
     if (!open || modalReason === undefined || this.modalReported) return undefined
     this.modalReported = true
     return modalReason
+  }
+  /** @returns a new opaque correlation ID the first time the plans CTA is rendered. */
+  markModalCtaShown(): string | undefined {
+    if (!this.state.getSnapshot().open || this.modalCta !== undefined) return undefined
+    const id = randomUUID()
+    this.modalCta = { id, clicked: false }
+    return id
+  }
+  /** @returns the same opening ID on its first CTA click. */
+  markModalCtaClicked(): string | undefined {
+    if (!this.state.getSnapshot().open || this.modalCta === undefined || this.modalCta.clicked) return undefined
+    this.modalCta.clicked = true
+    return this.modalCta.id
   }
   /** Keep browsing available; no dismissal is stored across application launches. */
   close(): void {

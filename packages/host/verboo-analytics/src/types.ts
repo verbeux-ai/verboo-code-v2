@@ -44,6 +44,8 @@ export const PRODUCT_FEATURES = [
   'desktop_response_error', 'desktop_connection_recovered',
   'desktop_trial_modal_tokens_exhausted', 'desktop_trial_modal_trial_ended',
   'desktop_trial_modal_balance_refused', 'desktop_trial_modal_manual',
+  'desktop_trial_modal_cta_impression', 'desktop_trial_modal_cta_clicked',
+  'desktop_trial_retry_recovered', 'desktop_trial_retry_exhausted', 'desktop_trial_retry_other_failure', 'desktop_trial_retry_cancelled',
   'desktop_signin_prepare', 'desktop_signin_browser_open', 'desktop_signin_authorization', 'desktop_signin_callback',
   'desktop_startup_recovered_runtime', 'desktop_startup_recovered_timeout', 'desktop_startup_recovered_early_exit',
   'desktop_startup_recovered_profile', 'desktop_startup_recovered_other',

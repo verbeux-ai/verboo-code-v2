@@ -1423,9 +1423,13 @@ it('waits and retries a confirmed pending-usage refusal in the same stream', asy
   app.state.inferenceRetryVeto = true
   app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
   const start = performance.now()
+  const observeRetry = vi.fn()
+  app.ctx.on('verboo-account/trial-retry-started', observeRetry)
+  const sessionId = 'test-session' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
   const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
   const chunks: StreamChunk[] = []
-  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [], sessionId })) chunks.push(chunk)
+  expect(observeRetry).toHaveBeenCalledExactlyOnceWith(sessionId)
   expect(performance.now() - start).toBeGreaterThanOrEqual(1950)
   expect(app.state.inferences).toBe(2)
   expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])

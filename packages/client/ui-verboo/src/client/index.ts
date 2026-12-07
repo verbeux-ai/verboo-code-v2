@@ -188,11 +188,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       current: () => analyticsStateMatches(revision) && owner === model.state.getSnapshot().profile?.id,
     }
   }
-  const observeFeature = (feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', consent: FeatureConsent | undefined, model?: ProductModelDetails): void => {
+  const observeFeature = (feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', consent: FeatureConsent | undefined, model?: ProductModelDetails, operationId?: string): void => {
     if (!consent) return
     void (async () => {
       try {
-        await ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model)
+        await ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model, operationId)
       } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
     })()
   }
@@ -1021,15 +1021,29 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     }
   }
   const noStaminaModel = createSnapshotStore<StaminaModelState>({ current: null })
+  let trialCtaObservation: { id: string; owner: NonNullable<ReturnType<typeof captureOwnedConsent>> } | undefined
   const trialFace = (): ProductInjected & TrialInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, trial: trial.state },
       selectTrialGroup: (group, slug) => { trial.selectGroup(group, slug) },
       showTrial: (plans) => { trial.show(plans) }, closeTrial: () => { trial.close() },
-      trackTrialModalShown: () => {
+      trackTrialModalShown: (hasPlansCta) => {
         if (!globalThis.__VERBOO_DESKTOP__) return
         const reason = trial.markModalShown()
         if (reason !== undefined) observeFeature(`desktop_trial_modal_${reason}`, 'completed', captureProductConsent())
+        if (!hasPlansCta) return
+        const id = trial.markModalCtaShown()
+        if (id === undefined) return
+        const owner = captureOwnedConsent()
+        trialCtaObservation = owner === undefined ? undefined : { id, owner }
+        observeFeature('desktop_trial_modal_cta_impression', 'completed', owner?.consent, undefined, id)
+      },
+      trackTrialModalPlansClicked: () => {
+        if (!globalThis.__VERBOO_DESKTOP__) return
+        const id = trial.markModalCtaClicked()
+        const observation = trialCtaObservation
+        if (id === undefined || observation?.id !== id || !observation.owner.current()) return
+        observeFeature('desktop_trial_modal_cta_clicked', 'completed', observation.owner.consent, undefined, id)
       },
       quoteTrial: (id) => { void trial.quote(id) },
       confirmTrial: (method) => {

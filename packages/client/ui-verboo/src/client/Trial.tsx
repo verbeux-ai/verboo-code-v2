@@ -23,7 +23,8 @@ export interface TrialInjected {
   selectTrialGroup(this: void, group: PlanId | null, slug?: string): void
   showTrial(this: void, plans?: boolean): void
   closeTrial(this: void): void
-  trackTrialModalShown(this: void): void
+  trackTrialModalShown(this: void, hasPlansCta: boolean): void
+  trackTrialModalPlansClicked(this: void): void
   quoteTrial(this: void, plan: PlanId): void
   confirmTrial(this: void, method: 'card'): void
   refreshTrial(this: void): void
@@ -157,16 +158,6 @@ export function TrialModal(props: TrialProps) {
   const state = props.useTrial(s => s)
   const product = props.useProduct(s => s)
   const visible = state.open && product.profile !== null
-  const { trackTrialModalShown } = props
-  useEffect(() => {
-    if (!visible) return
-    const observeVisibleModal = () => {
-      if (document.visibilityState === 'visible') trackTrialModalShown()
-    }
-    observeVisibleModal()
-    document.addEventListener('visibilitychange', observeVisibleModal)
-    return () => document.removeEventListener('visibilitychange', observeVisibleModal)
-  }, [visible, trackTrialModalShown])
   if (!visible || !product.profile) return null
   return (
     <OpenTrialModal
@@ -191,6 +182,15 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
   const [choosing, setChoosing] = useState(() => state.openToPlans === true || recovery || !hasIntro)
   const [requestedPlanId, setRequestedPlanId] = useState<PlanId | null>(null)
   const intro = !choosing && !recovery && hasIntro
+  const { trackTrialModalShown } = props
+  useEffect(() => {
+    const observeVisibleModal = () => {
+      if (document.visibilityState === 'visible') trackTrialModalShown(intro)
+    }
+    observeVisibleModal()
+    document.addEventListener('visibilitychange', observeVisibleModal)
+    return () => document.removeEventListener('visibilitychange', observeVisibleModal)
+  }, [intro, trackTrialModalShown])
   const planHeading = useRef<HTMLHeadingElement>(null)
   const plans =
     product.plans?.catalog.filter(
@@ -266,6 +266,8 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
         variant="primary"
         className={css.choosePlan}
         onClick={() => {
+          trackTrialModalShown(true)
+          props.trackTrialModalPlansClicked()
           if (state.notices.length === 0) {
             props.closeTrial()
             props.selectPanel('verboo.plan' as MainPanelId)

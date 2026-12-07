@@ -76,6 +76,23 @@ describe('trial attention lifetime', () => {
     await reopened.refresh()
     expect(reopened.state.getSnapshot().open).toBe(true)
   })
+  it('correlates one CTA click to the recorded opening and resets after reopening', async () => {
+    const f = fixture()
+    await f.model.refresh()
+    expect(f.model.markModalCtaClicked()).toBeUndefined()
+    const first = f.model.markModalCtaShown()
+    expect(first).toMatch(/^[a-f0-9-]{36}$/)
+    expect(f.model.markModalCtaShown()).toBeUndefined()
+    expect(f.model.markModalCtaClicked()).toBe(first)
+    expect(f.model.markModalCtaClicked()).toBeUndefined()
+    f.model.close()
+    f.model.show()
+    const second = f.model.markModalCtaShown()
+    expect(second).toMatch(/^[a-f0-9-]{36}$/)
+    expect(second).not.toBe(first)
+    expect(f.model.markModalCtaClicked()).toBe(second)
+  })
+
   it('shows an early upgrade opportunity without an automatic modal', async () => {
     const f = fixture()
     f.status.trials[0]!.state = 'ending'
