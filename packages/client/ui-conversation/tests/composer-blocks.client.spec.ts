@@ -5,6 +5,20 @@ import { ComposerBlockRegistry } from '../src/client/input/blocks.ts'
 const SESSION = 'blocked-session' as SessionId
 
 describe('ComposerBlockRegistry', () => {
+  it('keeps separate ownership for a send block and a full composer lock', () => {
+    const registry = new ComposerBlockRegistry()
+    const trial = Symbol('trial')
+    const store = registry.storeFor(SESSION)
+    registry.set(SESSION, { reason: 'trial balance', sendOnly: true }, trial)
+    expect(store.getSnapshot()).toEqual({ reason: 'trial balance', sendOnly: true })
+    registry.set(SESSION, { reason: 'select a model first' })
+    expect(store.getSnapshot()).toEqual({ reason: 'select a model first' })
+    registry.set(SESSION, undefined)
+    expect(store.getSnapshot()).toEqual({ reason: 'trial balance', sendOnly: true })
+    registry.set(SESSION, undefined, trial)
+    expect(store.getSnapshot()).toBeUndefined()
+  })
+
   it('republishes only when the copy changes', () => {
     const registry = new ComposerBlockRegistry()
     const listener = vi.fn()

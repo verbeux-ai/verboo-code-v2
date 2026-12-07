@@ -28,12 +28,62 @@ export interface TrialInjected {
   reopenTrial(this: void): void
 }
 type TrialProps = ProductProps & InjectFace<TrialInjected>
+type TrialComposerProps = TrialProps & StaminaModelProps
+
+export interface TrialPromptInjected {
+  setTrialPromptBlock(this: void, owner: symbol, reason?: string): void
+  openTrialPlans(this: void): void
+}
 
 const SEGMENT_COUNT = 10
 const TRIAL_MODAL_MOTION = { durationMs: 360, closing: false }
 
 function exhaustedTokens(notice: TrialNotice | undefined): boolean {
   return notice?.source === 'free_tokens' && notice.state === 'ended' && notice.tokensRemaining === 0
+}
+
+function useComposerTrial(props: TrialComposerProps) {
+  const state = props.useTrial(s => s)
+  const plans = props.useProduct(s => s.plans)
+  const model = props.useStaminaModel(s => s.current)
+  const { group } = selectStaminaForModel(plans, model, undefined)
+  const groupId = group?.id ?? undefined
+  const paid = groupId !== undefined && state.paidGroupIds?.includes(groupId)
+  const notice = paid ? undefined : groupId !== undefined
+    ? (state.allNotices ?? state.notices).find(item => item.groupId === groupId)
+    : state.notices[0]
+  const block = paid ? undefined : state.inferenceBlocks?.find(item => item.slug === group?.slug)
+  return { state, groupId, notice, block }
+}
+
+/** Keep the draft accessible and offer plans above the disabled send control. */
+export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice'> &
+  TrialComposerProps & InjectFace<TrialPromptInjected>) {
+  const { groupId, notice, block } = useComposerTrial(props)
+  const [owner] = useState(() => Symbol('Verboo trial prompt block'))
+  const reason = block?.reason === 'balance' ? props.t('trialBalancePaused')
+    : block?.reason === 'exhausted' || (groupId !== undefined && exhaustedTokens(notice))
+      ? props.t('trialExhaustedDescription') : undefined
+  const { setTrialPromptBlock } = props
+  useEffect(() => {
+    if (reason === undefined) return
+    setTrialPromptBlock(owner, reason)
+    return () => { setTrialPromptBlock(owner) }
+  }, [owner, reason, setTrialPromptBlock])
+  if (block?.reason !== 'balance') return null
+  return (
+    <aside className={css.promptNotice} data-verboo-trial-prompt-notice>
+      <span role="status">{props.t('trialBalancePaused')}</span>
+      <Button variant="primary" onClick={() => {
+        if (notice === undefined) {
+          props.openTrialPlans()
+          return
+        }
+        props.selectTrialGroup(groupId ?? null)
+        props.showTrial()
+      }}>{props.t('trialUpgrade')}</Button>
+    </aside>
+  )
 }
 
 function TrialMeter({ remaining, limit, label }: {
@@ -70,30 +120,20 @@ export function TrialDock(
     TrialProps &
     StaminaModelProps,
 ) {
-  const state = props.useTrial(s => s)
-  const plans = props.useProduct(s => s.plans)
-  const model = props.useStaminaModel(s => s.current)
-  const selected = selectStaminaForModel(plans, model, undefined)
-  const groupId = selected.group?.id
-  const notice = groupId
-    ? state.paidGroupIds?.includes(groupId)
-      ? undefined
-      : (state.allNotices ?? state.notices).find(
-        item => item.groupId === groupId,
-      )
-    : state.notices[0]
-  if (!notice) return null
-  const balance = notice.source === 'free_tokens' && notice.tokensRemaining !== undefined && notice.tokenLimit !== undefined && notice.tokenLimit > 0
-    ? { remaining: notice.state === 'ended' ? 0 : notice.tokensRemaining, limit: notice.tokenLimit }
-    : null
+  const { state, groupId, notice, block } = useComposerTrial(props)
+  if (!notice && !block) return null
+  const balance = block ? { remaining: 0, limit: notice?.tokenLimit || 1 }
+    : notice?.source === 'free_tokens' && notice.tokensRemaining !== undefined && notice.tokenLimit !== undefined && notice.tokenLimit > 0
+      ? { remaining: notice.state === 'ended' ? 0 : notice.tokensRemaining, limit: notice.tokenLimit }
+      : null
   return (
     <aside className={css.dock} data-verboo-trial-notice>
       <Glyph name="sparkles" size={14} />
       <span>
-        {props.t(exhaustedTokens(notice) ? 'trialFreeTokensEnded' : notice.state === 'ended' ? 'trialEnded' : balance ? 'trialFreeBalance' : 'trialEnding')}
+        {props.t(exhaustedTokens(notice) ? 'trialFreeTokensEnded' : notice?.state === 'ended' ? 'trialEnded' : balance ? 'trialFreeBalance' : 'trialEnding')}
       </span>
       {balance && <TrialMeter {...balance} label={props.t('trialFreeBalance')} />}
-      <button
+      {block?.reason !== 'balance' && <button
         onClick={() => {
           props.selectTrialGroup(groupId ?? null)
           props.showTrial()
@@ -101,7 +141,7 @@ export function TrialDock(
       >
         {props.t('trialUpgrade')}
         <Glyph name="arrow-up-right" size={13} />
-      </button>
+      </button>}
       {state.stale && (
         <button onClick={props.refreshTrial} aria-label={props.t('trialStale')}>
           <Glyph name="rotate-cw" size={13} />

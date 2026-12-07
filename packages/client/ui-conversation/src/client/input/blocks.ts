@@ -16,16 +16,29 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerBlock, ComposerBlocks } from '../contract/composer-blocks.ts'
 
+const defaultOwner = Symbol('default composer block')
+
 /** The per-session composer-block registry (one instance per plugin fiber). */
 export class ComposerBlockRegistry implements ComposerBlocks {
   private readonly stores = new Map<SessionId, SnapshotStore<ComposerBlock | undefined>>()
+  private readonly reasons = new Map<SessionId, Map<symbol, ComposerBlock>>()
 
   /** @inheritdoc */
-  set(sessionId: SessionId, block: ComposerBlock | undefined): void {
+  set(sessionId: SessionId, block: ComposerBlock | undefined, owner = defaultOwner): void {
+    let reasons = this.reasons.get(sessionId)
+    if (reasons === undefined) {
+      if (block === undefined) return
+      reasons = new Map()
+      this.reasons.set(sessionId, reasons)
+    }
+    if (block === undefined) reasons.delete(owner)
+    else reasons.set(owner, block)
+    if (reasons.size === 0) this.reasons.delete(sessionId)
+    const next = [...reasons.values()].find(reason => !reason.sendOnly) ?? reasons.values().next().value
     const store = this.storeFor(sessionId)
     const current = store.getSnapshot()
-    if (current?.reason === block?.reason) return
-    store.set(block)
+    if (current?.reason === next?.reason && current?.sendOnly === next?.sendOnly) return
+    store.set(next)
   }
 
   /** @inheritdoc */
@@ -39,6 +52,7 @@ export class ComposerBlockRegistry implements ComposerBlocks {
 
   /** @inheritdoc */
   forget(sessionId: SessionId): void {
+    this.reasons.delete(sessionId)
     this.stores.delete(sessionId)
   }
 }

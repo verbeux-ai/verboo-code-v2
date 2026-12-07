@@ -4838,6 +4838,10 @@ export interface Config {
   fallbackMaxOutputTokens?: number
   /** Additional requests allowed after a malformed model tool-call response. */
   malformedResponseRetries?: number
+  /** Delay before the first retry of a refusal for unconfirmed trial usage. */
+  trialAccountingFirstRetryMs?: number
+  /** Delay before the final retry of a refusal for unconfirmed trial usage. */
+  trialAccountingFinalRetryMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->

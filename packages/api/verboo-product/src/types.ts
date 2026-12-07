@@ -1,5 +1,6 @@
 /** Safe product projections. OAuth grants and Composio credentials are Host/server-only. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { TrialInferenceBlock } from '@deepseek-ai/dsh-verboo-account'
 /** Opaque identity of one user-owned Composio connection. */
 export type ConnectionId = Branded<'VerbooConnectionId'>
 /** Opaque identifier of a Verboo plan. */
@@ -161,7 +162,12 @@ export interface TrialNotice {
   tokenLimit?: number | undefined
 }
 /** A timestamped authoritative snapshot; errors are never an ended trial. */
-export interface TrialStatus { asOf: string; trials: TrialNotice[]; paidGroupIds?: PlanId[] }
+export interface TrialStatus {
+  asOf: string
+  trials: TrialNotice[]
+  paidGroupIds?: PlanId[]
+  inferenceBlocks?: TrialInferenceBlock[]
+}
 /** Display-only commercial offer. Signed provider quotes remain on the Host. */
 export interface TrialOffer {
   attemptId?: TrialAttemptId

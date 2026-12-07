@@ -486,6 +486,10 @@
   opacity: 1;
 }
 
+.primary[data-send-blocked]:disabled {
+  opacity: 0.4;
+}
+
 .primary:has([data-composer-primary-visual]):disabled:not([data-sending]) > svg {
   opacity: 0.4;
 }

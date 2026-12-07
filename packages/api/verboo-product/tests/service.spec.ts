@@ -675,6 +675,21 @@ describe('failure classification', () => {
   })
 })
 
+it('shows a trial as exhausted only on the subscription route that was refused', async () => {
+  const pro = '00000000-0000-4000-8000-000000000020'
+  const team = '00000000-0000-4000-8000-000000000021'
+  const trial = (groupId: string) => ({ id: `tokens:${groupId}`, source: 'free_tokens', state: 'ending', groupId, tokensRemaining: 100, tokenLimit: 1_000 })
+  const subscription = (groupId: string, slug: string) => ({ id: groupId, groupId, group: { name: slug, slug }, status: 'trialing', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null })
+  const f = fixture(
+    Response.json({ data: { asOf: new Date().toISOString(), trials: [trial(pro), trial(team)], paidGroupIds: [] } }),
+    Response.json({ data: [subscription(pro, 'pro'), subscription(team, 'team')] }),
+  )
+  f.ctx.on('verboo-account/trial-blocks', () => [{ slug: 'pro', reason: 'exhausted' }])
+  await expect(f.product.getTrialStatus(f.signal)).resolves.toMatchObject({ ok: true, data: {
+    trials: [{ groupId: pro, state: 'ended', tokensRemaining: 0 }, { groupId: team, state: 'ending', tokensRemaining: 100 }],
+  } })
+})
+
 it('keeps commercial reads available when the operational fallback logger fails', async () => {
   const f = fixture(Response.json({ data: { asOf: new Date().toISOString(), trials: [], paidGroupIds: [] } }))
   const logger = vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('fixture collector unavailable') })

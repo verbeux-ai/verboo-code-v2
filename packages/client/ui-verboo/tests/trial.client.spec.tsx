@@ -180,7 +180,7 @@ describe('trial conversion interface', () => {
     const view = render(<TrialModal {...f.props} />)
     const dialog = screen.getByRole('dialog', { name: 'Você não precisa parar por aqui.' })
     expect(dialog.querySelector('[data-verboo-trial-mascot]')).not.toBeNull()
-    expect(dialog.textContent).toContain('Seu saldo gratuito é insuficiente para enviar esta mensagem. Escolha um plano e continue de onde parou com o Verboo Code.')
+    expect(dialog.textContent).toContain('Seu trial gratuito acabou. Escolha um plano e continue de onde parou com o Verboo Code.')
     expect(f.props.loadPlans).not.toHaveBeenCalled()
     expect(f.props.quoteTrial).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: pt.trialLater }))

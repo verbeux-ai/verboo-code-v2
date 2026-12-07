@@ -1,6 +1,7 @@
 /** Account-bound OpenAI-compatible model discovery using the existing pi-ai transport. */
 import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { z } from 'zod'
@@ -13,6 +14,7 @@ import type {
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { PiAiAdapter, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import type {
   PiAiModelProfile,
@@ -23,6 +25,7 @@ import type { Deployment } from './config.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
 import { publicModelName } from './model-names.ts'
+import { classifyTrialFailure, trialFailures, type TrialInferenceBlock } from './trial-inference.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -172,6 +175,8 @@ class VerbooAdapter extends PiAiAdapter {
   private pending: { sessionId: string; generation: AbortSignal; work: Promise<boolean> } | undefined
   private readonly lifetime = new AbortController()
   private generation = new AbortController()
+  private blockedLogin: PlatformSession['sessionId']
+  private readonly trialBlocks = new Map<string, TrialInferenceBlock['reason']>()
 
   /**
  * @param ctx - owning LLM and account services.
@@ -233,7 +238,9 @@ class VerbooAdapter extends PiAiAdapter {
         })
         return headers
       },
-      classifyHttpFailure: (status, headers) => {
+      classifyHttpFailure: async (status, headers, response) => {
+        const trialFailure = await classifyTrialFailure(response)
+        if (trialFailure) return trialFailure
         if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') {
           return 'ACCOUNT_REQUEST_RETRY_STOPPED'
         }
@@ -265,6 +272,11 @@ class VerbooAdapter extends PiAiAdapter {
     }
     replace([])
     this.replace = replace
+    ctx.on('verboo-account/trial-blocks', (login, paidSlugs) => {
+      if (login !== this.blockedLogin) return undefined
+      for (const slug of paidSlugs ?? []) this.trialBlocks.delete(slug)
+      return [...this.trialBlocks].map(([slug, reason]) => ({ slug, reason }))
+    })
     ctx.on('credentials/record-updated', (key) => {
       if (key !== 'verboo-account/default') return
       this.generation.abort()
@@ -440,7 +452,7 @@ class VerbooAdapter extends PiAiAdapter {
     const prepared = await super.prepareCall(provider, model, signal)
     return {
       ...prepared,
-      stream: options => this.observeAuthentication(() => prepared.stream(options), options),
+      stream: options => this.streamTrial(() => prepared.stream(options), options, model),
     }
   }
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -449,7 +461,70 @@ class VerbooAdapter extends PiAiAdapter {
         'Entre na sua conta Verboo para continuar.',
         'ACCOUNT_SIGN_IN_REQUIRED',
       )
-    yield* this.observeAuthentication(() => super.stream(options), options)
+    yield* this.streamTrial(() => super.stream(options), options, options.model)
+  }
+
+  private async *streamTrial(
+    stream: () => AsyncIterable<StreamChunk>,
+    options: Pick<GenerateOptions, 'signal'>,
+    model: string,
+  ): AsyncIterable<StreamChunk> {
+    const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+    if (login !== this.blockedLogin) {
+      this.trialBlocks.clear()
+      this.blockedLogin = login
+    }
+    const separator = model.indexOf('/')
+    const slug = separator > 0 ? model.slice(0, separator) : undefined
+    // Only the Router's accounting refusal proves this attempt stopped before
+    // inference. Keep these delays inside the same turn and cancel with it.
+    const delays = [this.deployment.trialAccountingFirstRetryMs, this.deployment.trialAccountingFinalRetryMs]
+    for (let attempt = 0; ; attempt++) {
+      const live = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+      if (options.signal?.aborted) throw new LlmError('Verboo request cancelled.', 'ABORTED')
+      if (live !== login) throw new LlmError('Your Verboo sign-in changed. Try again.', 'ACCOUNT_SIGN_IN_REQUIRED')
+      const block = login === this.blockedLogin && slug !== undefined ? this.trialBlocks.get(slug) : undefined
+      if (block) {
+        yield { type: 'finish', reason: { kind: 'error', failure: trialFailures[block] } }
+        return
+      }
+      let hadOutput = false
+      let emptyUsage: Extract<StreamChunk, { type: 'usage' }> | undefined
+      let wait: number | undefined
+      for await (const chunk of this.observeAuthentication(stream, options)) {
+        // The SDK emits zero usage on HTTP errors before its finish event.
+        if (chunk.type === 'usage' && !hadOutput && Object.values(chunk.usage).every(value => !value)) {
+          emptyUsage = chunk
+          continue
+        }
+        if (chunk.type !== 'finish') {
+          hadOutput = true
+          if (emptyUsage) yield emptyUsage
+          emptyUsage = undefined
+          yield chunk
+          continue
+        }
+        if (chunk.reason.kind === 'error' && !hadOutput) {
+          const code = chunk.reason.failure.code
+          if (login !== undefined && login === this.blockedLogin && slug !== undefined) {
+            if (code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
+            if (code === trialFailures.balance.code && !this.trialBlocks.has(slug)) this.trialBlocks.set(slug, 'balance')
+          }
+          if (code === trialFailures.pending.code && delays[attempt] !== undefined) {
+            wait = delays[attempt]
+            break
+          }
+        }
+        if (emptyUsage) yield emptyUsage
+        yield chunk
+      }
+      if (wait === undefined) return
+      try {
+        await delay(wait, undefined, options.signal ? { signal: options.signal } : undefined)
+      } catch {
+        throw new LlmError('Verboo request cancelled.', 'ABORTED')
+      }
+    }
   }
 
   private async *observeAuthentication(

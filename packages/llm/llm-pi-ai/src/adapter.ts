@@ -124,9 +124,12 @@ export interface PiAiAdapterOptions {
    * Classify a failed HTTP response before pi-ai converts it to error text.
    * @param status - response status for this inference attempt.
    * @param headers - response headers for the same attempt.
-   * @returns an override for the terminal failure code, or undefined to keep pi-ai's classification.
+   * @param response - original response. Inspect a bounded clone if the code is in the body.
+   * @returns the failure classification and optional safe message, or undefined to keep pi-ai's classification.
    */
-  classifyHttpFailure?: (status: number, headers: Headers) => LlmFailure['code'] | undefined
+  classifyHttpFailure?: (status: number, headers: Headers, response: Response) =>
+    LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message'> | undefined |
+    Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message'> | undefined>
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
   /** Resolve the optional durable attachment service at request time. */
@@ -474,13 +477,13 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onMalformedResponse?.({ provider: options.provider, model: options.model, ...diagnostic })
       }
       const classifyHttpFailure = this.config.classifyHttpFailure
-      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status'>> | undefined
+      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message'>> | undefined
       const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined ? undefined : async (input, init) => {
         httpFailure = undefined
         const response = await fetch(input, init)
         if (!response.ok && response.status >= 400 && response.status <= 599) {
-          const code = classifyHttpFailure(response.status, response.headers)
-          httpFailure = { status: response.status, ...(code === undefined ? {} : { code }) }
+          const failure = await classifyHttpFailure(response.status, response.headers, response)
+          httpFailure = { status: response.status, ...typeof failure === 'string' ? { code: failure } : failure }
         }
         return response
       }

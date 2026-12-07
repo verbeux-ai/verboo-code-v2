@@ -20,6 +20,7 @@ export interface TrialSnapshot {
   notices: TrialNotice[]
   allNotices?: TrialNotice[]
   paidGroupIds?: PlanId[]
+  inferenceBlocks?: TrialStatus['inferenceBlocks']
   open: boolean
   loading: boolean
   stale: boolean
@@ -195,6 +196,7 @@ export class TrialModel {
           notices,
           allNotices: result.data.trials,
           paidGroupIds: result.data.paidGroupIds ?? [],
+          inferenceBlocks: result.data.inferenceBlocks,
           stale: false,
           ...(ended ? { open: true } : {}),
           ...(notices.length === 0 ? { open: false, offer: null } : {}),
@@ -279,6 +281,11 @@ export class TrialModel {
       }
     })()
     return this.pending
+  }
+  /** Refresh after a live refusal, including when an older status read is already running. */
+  refreshAfterRefusal(): void {
+    if (this.pending) void this.pending.then(() => this.refresh())
+    else void this.refresh()
   }
   private relevant(status: TrialStatus): TrialNotice[] {
     if (this.selectedGroup !== null) {

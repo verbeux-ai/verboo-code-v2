@@ -24,6 +24,20 @@
   padding: 4px;
   font: inherit;
 }
+.promptNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--verboo-accent) 28%, var(--verboo-border));
+  border-radius: var(--dsw-radius-md);
+  background: var(--verboo-surface);
+  color: var(--verboo-ink);
+  font-size: 13px;
+}
 .meter {
   position: relative;
   display: inline-grid;
