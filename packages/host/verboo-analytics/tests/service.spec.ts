@@ -1068,12 +1068,12 @@ it('requires consent and sends only a completed root response through the real s
     session.append('turn/end', { turn, reason })
   }
   await vi.waitFor(() => {
-    const cta = events.filter(event => event.feature?.startsWith('desktop_trial_modal_cta_'))
+    const cta = events.filter(event => typeof event.feature === 'string' && event.feature.startsWith('desktop_trial_modal_cta_'))
     expect(cta.map(({ feature, operationId }) => ({ feature, operationId }))).toEqual([
       { feature: 'desktop_trial_modal_cta_impression', operationId: ctaOperationId },
       { feature: 'desktop_trial_modal_cta_clicked', operationId: ctaOperationId },
     ])
-    const retries = events.filter(event => event.feature?.startsWith('desktop_trial_retry_'))
+    const retries = events.filter(event => typeof event.feature === 'string' && event.feature.startsWith('desktop_trial_retry_'))
     expect(retries.map(({ feature, outcome, operationId }) => ({ feature, outcome, operationId }))).toEqual([
       { feature: 'desktop_trial_retry_recovered', outcome: 'completed', operationId: undefined },
       { feature: 'desktop_trial_retry_exhausted', outcome: 'failed', operationId: undefined },
