@@ -166,6 +166,29 @@ function isTransientCatalogFailure(error: AccountRequestError): boolean {
     (error.status !== undefined && error.status >= 500)
 }
 
+/**
+ * Classify a failure to resolve or renew the account grant.
+ *
+ * The account store reports transport failures as fixed codes. Letting one
+ * escape unclassified ends the turn as `UNKNOWN` with the raw account code, so
+ * the route reports a renewable session failure instead; the stored sign-in is
+ * kept either way. Cancellation keeps its own code so the loop records an
+ * interruption rather than an error.
+ * @param error - failure raised while resolving the account token.
+ * @returns the route failure to throw.
+ */
+function tokenResolutionFailure(error: unknown): LlmError {
+  if (error instanceof LlmError) return error
+  if (error instanceof AccountRequestError && error.code === 'request_cancelled') {
+    return new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
+  }
+  return new LlmError(
+    'Could not refresh the account session. Your sign-in was kept; try the request again.',
+    'ACCOUNT_REFRESH_FAILED',
+    { cause: error },
+  )
+}
+
 /** The shared transport with discovery and each prepared request bound to one account credential. */
 class VerbooAdapter extends PiAiAdapter {
   private loaded: { sessionId: string; freshUntil: number; staleUntil: number } | undefined
@@ -188,9 +211,14 @@ class VerbooAdapter extends PiAiAdapter {
       profiles: () => state.profiles,
       resolveApiKey: async (_provider, profile) => {
         const expected = tokens.get(profile)
-        const current = await ctx.deepseekAccount.resolveToken(
-          deployment.routerBaseURL,
-        )
+        let current: string | undefined
+        try {
+          current = await ctx.deepseekAccount.resolveToken(
+            deployment.routerBaseURL,
+          )
+        } catch (error: unknown) {
+          throw tokenResolutionFailure(error)
+        }
         const session = await ctx.deepseekAccount.getPlatformSession()
         if (
           expected === undefined ||
@@ -290,7 +318,12 @@ class VerbooAdapter extends PiAiAdapter {
   private async load(signal?: AbortSignal): Promise<boolean> {
     signal?.throwIfAborted()
     const account = this.ctx.deepseekAccount
-    const token = await account.resolveToken(this.deployment.routerBaseURL)
+    let token: string | undefined
+    try {
+      token = await account.resolveToken(this.deployment.routerBaseURL)
+    } catch (error: unknown) {
+      throw tokenResolutionFailure(error)
+    }
     const generation = this.generation.signal
     const session = await account.getPlatformSession()
     signal?.throwIfAborted()
