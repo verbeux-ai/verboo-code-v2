@@ -100,6 +100,7 @@ async function fixture(
     tokenResponse: undefined as object | undefined,
     revokeStatus: 200,
     rejectRefresh: false,
+    refreshUnavailable: false,
     collectionDown: false,
     catalogFailures: 0,
     catalogStatuses: [] as number[],
@@ -130,6 +131,10 @@ async function fixture(
         await delay(options.refreshDelayMs)
       if (refresh && state.rejectRefresh) {
         res.writeHead(400).end('{"error":"invalid_grant"}')
+        return
+      }
+      if (refresh && state.refreshUnavailable) {
+        res.writeHead(503).end('{}')
         return
       }
       res.end(
@@ -1235,7 +1240,7 @@ it('signs out locally and revokes the refresh grant with an empty success respon
   ).toBeUndefined()
 })
 
-it('expires an inference credential only after the refresh grant is rejected', async () => {
+it('asks for sign-in without replaying inference when the refresh grant is rejected', async () => {
   const app = await fixture()
   await app.login()
   app.state.inferenceStatuses.push(401)
@@ -1249,10 +1254,33 @@ it('expires an inference credential only after the refresh grant is rejected', a
     chunks.push(chunk)
   expect(chunks.at(-1)).toMatchObject({
     type: 'finish',
-    reason: { kind: 'error' },
+    reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } },
   })
   expect((await app.ctx.deepseekAccount.getState()).status).toBe('signed-out')
+  expect(await app.ctx.deepseekAccount.getPlatformSession()).toBeNull()
   expect(app.state.inferences).toBe(1)
+  expect(app.state.refreshes).toBe(1)
+})
+
+it('keeps the login when renewal fails before preparing inference and lets the user try again', async () => {
+  const app = await fixture({ expiresIn: 30 })
+  await app.login()
+  const before = await app.ctx.deepseekAccount.getPlatformSession()
+  const request = { provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [] }
+  app.state.refreshUnavailable = true
+
+  await expect(app.ctx.llm.prepareCall(request)).rejects.toMatchObject({ code: 'ACCOUNT_REFRESH_FAILED' })
+  expect(await app.ctx.deepseekAccount.getPlatformSession()).toEqual(before)
+  expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
+  expect(app.state.inferences).toBe(0)
+
+  app.state.refreshUnavailable = false
+  const prepared = await app.ctx.llm.prepareCall(request)
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(app.state.inferences).toBe(1)
+  expect((await app.ctx.deepseekAccount.getPlatformSession())?.sessionId).toBe(before?.sessionId)
 })
 
 it('refreshes a rejected inference token and replays the request once', async () => {
@@ -1324,29 +1352,6 @@ it('preserves the account and makes no extra inference request when token refres
   expect(app.state.refreshes).toBe(1)
   expect((await app.ctx.deepseekAccount.getPlatformSession())?.token).toBe(before?.token)
   expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
-})
-
-it('returns to sign-in without replaying the request when the server revokes the refresh grant', async () => {
-  const app = await fixture()
-  await app.login()
-  app.state.inferenceStatuses.push(401)
-  app.state.rejectRefresh = true
-
-  const chunks: StreamChunk[] = []
-  for await (const chunk of app.ctx.llm.stream({
-    provider: 'deepseek-account',
-    model: 'max/qwen3.6-27b',
-    messages: [],
-  })) chunks.push(chunk)
-
-  expect(chunks.at(-1)).toMatchObject({
-    type: 'finish',
-    reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } },
-  })
-  expect(app.state.inferences).toBe(1)
-  expect(app.state.refreshes).toBe(1)
-  expect((await app.ctx.deepseekAccount.getState()).status).toBe('signed-out')
-  expect(await app.ctx.deepseekAccount.getPlatformSession()).toBeNull()
 })
 
 it('preserves a valid account when the gateway rejects an entitlement', async () => {
@@ -1446,9 +1451,13 @@ it('waits and retries a confirmed pending-usage refusal in the same stream', asy
   app.state.inferenceRetryVeto = true
   app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
   const start = performance.now()
+  const observeRetry = vi.fn()
+  app.ctx.on('verboo-account/trial-retry-started', observeRetry)
+  const sessionId = 'test-session' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
   const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
   const chunks: StreamChunk[] = []
-  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [], sessionId })) chunks.push(chunk)
+  expect(observeRetry).toHaveBeenCalledExactlyOnceWith(sessionId)
   expect(performance.now() - start).toBeGreaterThanOrEqual(1950)
   expect(app.state.inferences).toBe(2)
   expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])

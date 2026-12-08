@@ -3,10 +3,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import { VerbooAccount } from './account.ts'
 import * as Models from './models.ts'
 import type { Config } from './config.ts'
+import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { AccountSessionId, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * A conversation request entered the automatic trial accounting retry.
+     * @param sessionId - local session identity used by live telemetry observers.
+     * @mode emit
+     */
+    'verboo-account/trial-retry-started'(sessionId: NonNullable<GenerateOptions['sessionId']>): void
     /**
      * A new local OAuth attempt is starting.
      * @param attemptId - opaque local attempt identity.

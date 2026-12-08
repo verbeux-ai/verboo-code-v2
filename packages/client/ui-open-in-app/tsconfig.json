@@ -24,6 +24,9 @@
       "path": "../../host/open-in-app"
     },
     {
+      "path": "../external-links"
+    },
+    {
       "path": "../locale/tsconfig.client.json"
     },
     {

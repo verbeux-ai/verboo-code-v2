@@ -310,6 +310,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.composer.dock': { kind: 'list'; scope: 'session' }
     /** Optional context-occupancy control below the composer; absent entries retain the built-in meter. */
     'conversation.input.context': { kind: 'single'; scope: 'session-maybe' }
+    /**
+     * Register a notice above the active Session's composer. The component receives the Session scope
+     * without owner props. A registration replaces the slot's previous entry. An empty slot renders nothing.
+     */
     'conversation.input.notice': { kind: 'single'; scope: 'session' }
     /**
      * Compact controls at the left of the composer tool row; fixed overlays must portal to the

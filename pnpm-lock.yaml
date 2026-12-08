@@ -5227,6 +5227,9 @@ importers:
       '@deepseek-ai/dsh-api-workspace-files':
         specifier: workspace:*
         version: link:../../api/workspace-files
+      '@deepseek-ai/dsh-client-external-links':
+        specifier: workspace:*
+        version: link:../external-links
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:../locale
