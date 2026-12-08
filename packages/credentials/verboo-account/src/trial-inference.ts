@@ -1,6 +1,9 @@
 /** Inference refusals and blocked trial routes shared by the account and product plugins. */
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
+import { z } from 'zod'
+
+const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 
 /** Stable app failure codes and safe diagnostics for recognized Router refusals. */
 export const trialFailures = {
@@ -47,8 +50,7 @@ export async function classifyTrialFailure(response: Response): Promise<Pick<Llm
       if (length > 8_192) return undefined
       body += decoder.decode(part.value, { stream: true })
     }
-    const payload: { error?: { code?: string } } | null = JSON.parse(body + decoder.decode())
-    const code = payload?.error?.code
+    const code = trialFailureBody.safeParse(JSON.parse(body + decoder.decode())).data?.error.code
     if (response.status === 402 && code === 'free_tokens_exhausted') return trialFailures.exhausted
     if (response.status === 422 && code === 'free_tokens_request_too_large') return trialFailures.balance
     if (response.status === 503 && code === 'free_tokens_accounting_pending') return trialFailures.pending

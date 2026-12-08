@@ -971,6 +971,43 @@ A new local OAuth attempt is starting.
 ```
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accounttrial-blocks--bail"></a>
+
+#### `verboo-account/trial-blocks` — bail
+
+Read this login's blocked trial routes and release routes whose paid access was confirmed.
+
+```ts cordis-catalog
+/**
+ * Read this login's blocked trial routes and release routes whose paid access was confirmed.
+ * @param login - current platform login.
+ * @param paidSlugs - routes with verified paid access from the product API.
+ * @mode bail
+ */
+'verboo-account/trial-blocks'(login: AccountSessionId, paidSlugs?: readonly string[]): TrialInferenceBlock[] | undefined
+```
+
+Source: [`packages/credentials/verboo-account/src/trial-inference.ts`](../../packages/credentials/verboo-account/src/trial-inference.ts)
+
+<a id="verboo-accounttrial-retry-started--emit"></a>
+
+#### `verboo-account/trial-retry-started` — emit
+
+A conversation request entered the automatic trial accounting retry.
+
+```ts cordis-catalog
+/**
+ * A conversation request entered the automatic trial accounting retry.
+ * @param sessionId - local session identity used by live telemetry observers.
+ * @mode emit
+ */
+'verboo-account/trial-retry-started'(sessionId: NonNullable<GenerateOptions['sessionId']>): void
+```
+
+Types: [GenerateOptions](llm-streaming.md)
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 <!-- END GENERATED cordis-surface -->
 
 The account Service Definition exposes getState, getProfile, getBalance, getUnnotifiedBonuses, ackBonusNotified, startSignIn, cancelSignIn, signOut, watch, and Host-only resolveToken, refreshRejectedToken, rejectToken, and getPlatformSession. The platform provider implements it with an AuthorizationFlow and a private GrantRecord. AccountView distinguishes stored presence from server validation; attempt IDs bind cancellation to one local flow. See [the account package](../../packages/credentials/deepseek-account/README.md).

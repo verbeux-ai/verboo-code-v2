@@ -31,7 +31,7 @@ export const eventSchema = z.object({
   ]).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
-  errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout']).optional(),
+  errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending']).optional(),
   httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),

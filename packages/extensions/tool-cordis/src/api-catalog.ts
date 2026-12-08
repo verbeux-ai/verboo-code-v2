@@ -4391,9 +4391,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'confirmed preference, or a fixed failure without credentials.',
       },
       {
-        signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails): Promise<void>',
+        signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>',
         description: 'Observe one allowlisted feature without tool names, arguments or page data.',
-        parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }],
+        parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random per-opening correlation for the two trial CTA observations.' }],
         returns: 'after the eligible observation\'s local queue attempt settles.',
       },
     ],
@@ -5896,6 +5896,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A new local OAuth attempt is starting.',
     description: 'A new local OAuth attempt is starting.',
     parameters: [{ name: 'attemptId', description: 'opaque local attempt identity.' }],
+  },
+  {
+    name: 'verboo-account/trial-blocks',
+    mode: 'bail',
+    signature: '\'verboo-account/trial-blocks\'(login: AccountSessionId, paidSlugs?: readonly string[]): TrialInferenceBlock[] | undefined',
+    summary: 'Read this login\'s blocked trial routes and release routes whose paid access was confirmed.',
+    description: 'Read this login\'s blocked trial routes and release routes whose paid access was confirmed.',
+    parameters: [{ name: 'login', description: 'current platform login.' }, { name: 'paidSlugs', description: 'routes with verified paid access from the product API.' }],
+  },
+  {
+    name: 'verboo-account/trial-retry-started',
+    mode: 'emit',
+    signature: '\'verboo-account/trial-retry-started\'(sessionId: NonNullable<GenerateOptions[\'sessionId\']>): void',
+    summary: 'A conversation request entered the automatic trial accounting retry.',
+    description: 'A conversation request entered the automatic trial accounting retry.',
+    parameters: [{ name: 'sessionId', description: 'local session identity used by live telemetry observers.' }],
   },
   {
     name: 'web/providers-changed',
@@ -10566,6 +10582,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TrialId = Branded<\'VerbooTrialId\'>;',
   },
   {
+    name: 'TrialInferenceBlock',
+    declaration: 'export type TrialInferenceBlock = {\n    readonly slug: string;\n    readonly reason: \'balance\' | \'exhausted\';\n};',
+  },
+  {
     name: 'TrialNotice',
     declaration: 'export interface TrialNotice {\n    id: TrialId;\n    groupId: PlanId;\n    source: \'free_tokens\' | \'trial\' | \'stripe_trial\';\n    state: \'ending\' | \'ended\';\n    endsAt?: string | undefined;\n    tokensRemaining?: number | undefined;\n    tokenLimit?: number | undefined;\n}',
   },
@@ -10583,7 +10603,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TrialStatus',
-    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n}',
+    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n    inferenceBlocks?: TrialInferenceBlock[];\n}',
   },
   {
     name: 'TurnBoundaryProjection',

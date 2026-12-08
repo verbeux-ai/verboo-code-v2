@@ -16,14 +16,15 @@ import type {
   PurchaseAttemptId, PurchaseProgress, Result, SpeedFrame, Subscription, TrialAttemptId, TrialId, TrialOffer, TrialOfferId, UsageSummary,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected } from '../src/client/contracts.ts'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
-import type { TrialInjected } from '../src/client/Trial.tsx'
+import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
 import type { PlanUsageActions } from '../src/client/PlanUsage.tsx'
 import type { PanesInjected } from '../src/client/panes/Panes.tsx'
@@ -33,7 +34,7 @@ import { staminaAddress } from '../src/client/stamina-resource.ts'
 import { subscriptionUsageAddress } from '../src/client/subscription-usage-resource.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
-import { followScript, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
+import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
 
 const account: AccountView = {
   status: 'signed-out',
@@ -375,6 +376,55 @@ test('connects the Plans seat to reviewed checkout, renewal and provider operati
   expect(billing.hooks.product.getSnapshot()).toMatchObject({ navigationFailed: true, browserBlocked: true })
 }, 60_000)
 
+test('records a desktop trial dialog reason and links one plans click to its visible button', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
+  const client = await start()
+  const product = await verified(client)
+  await vi.waitFor(() => {
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_theme_system', 'completed', subject, 3, proof, undefined, undefined)
+  })
+  const entry = client.ctx.slots.entries('shell.overlay').find(seat => seat.options.id === 'verboo.trial')
+  if (entry?.inject === undefined) throw new Error('Trial overlay is missing')
+  const injected: object = entry.inject()
+  const trial = injected as TrialInjected
+
+  trial.showTrial()
+  trial.trackTrialModalPlansClicked()
+  trial.trackTrialModalShown(false)
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  trial.trackTrialModalPlansClicked()
+  const calls = mock.remote.verbooAnalytics.feature.mock.calls
+    .filter(([feature]) => feature.startsWith('desktop_trial_modal_'))
+  expect(calls).toEqual([
+    ['desktop_trial_modal_manual', 'completed', subject, 3, proof, undefined, undefined],
+    ['desktop_trial_modal_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
+    ['desktop_trial_modal_cta_clicked', 'completed', subject, 3, proof, undefined, calls[1]?.[6]],
+  ])
+  trial.closeTrial()
+  vi.stubGlobal('__VERBOO_DESKTOP__', undefined)
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  expect(mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature.startsWith('desktop_trial_modal_'))).toHaveLength(3)
+
+  trial.closeTrial()
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  await product.signOut()
+  trial.trackTrialModalPlansClicked()
+  trial.closeTrial()
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  expect(mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature === 'desktop_trial_modal_cta_clicked')).toHaveLength(1)
+}, 60_000)
+
 test('keeps connection and MCP form actions bound to their exact product targets', async ({ mock, start }) => {
   authenticated(mock)
   const address = 'https://fixture.example.invalid/mcp'
@@ -409,7 +459,7 @@ test('keeps connection and MCP form actions bound to their exact product targets
   const reserve = vi.spyOn(links, 'begin').mockImplementation(() => {})
   vi.spyOn(links, 'end').mockImplementation(() => {})
   await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-    'preference_theme_system', 'completed', subject, 3, proof, undefined,
+    'preference_theme_system', 'completed', subject, 3, proof, undefined, undefined,
   ) })
   product.loadPlans()
   product.loadConnections()
@@ -425,7 +475,7 @@ test('keeps connection and MCP form actions bound to their exact product targets
   product.billing(plan.id, true)
   await vi.waitFor(() => {
     expect(mock.remote.verboo.billingURL).toHaveBeenCalledWith(plan.id, true)
-    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', 'completed', subject, 3, proof, undefined)
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', 'completed', subject, 3, proof, undefined, undefined)
   })
   product.loadMcpServers()
   await expect(product.saveMcpServer(input)).resolves.toBe(true)
@@ -438,7 +488,7 @@ test('keeps connection and MCP form actions bound to their exact product targets
   product.clearMcpProbe()
   expect(product.hooks.product.getSnapshot().mcpProbe).toBeNull()
   await expect(product.deleteMcpServer(server.name)).resolves.toBe(true)
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('mcp', 'completed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('mcp', 'completed', subject, 3, proof, undefined, undefined)
   expect(mock.remote.verbooMcp.removeServer).toHaveBeenCalledWith(server.name)
   mock.unary('verboo/connect', missing).unary('verboo/disconnect', missing).unary('verbooMcp/list', missing)
     .unary('verbooMcp/save', missing).unary('verbooMcp/removeServer', missing).unary('verbooMcp/setEnabled', missing)
@@ -454,12 +504,12 @@ test('keeps connection and MCP form actions bound to their exact product targets
   await expect(product.signOutMcpServer(server.name)).resolves.toBe(false)
   await expect(product.probeMcpServer(input)).resolves.toBe(false)
   await expect(product.deleteMcpServer(server.name)).resolves.toBe(false)
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('mcp', 'failed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('mcp', 'failed', subject, 3, proof, undefined, undefined)
   mock.remote.verbooMcp.probe.mockRejectedValueOnce(new Error('Fixture probe transport closed'))
   await expect(product.probeMcpServer(input)).resolves.toBe(false)
   mock.unary('verboo/billingURL', missing)
   product.billing(plan.id, true)
-  await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', 'failed', subject, 3, proof, undefined) })
+  await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', 'failed', subject, 3, proof, undefined, undefined) })
   reserve.mockImplementationOnce(() => { throw new ExternalNavigationError('Fixture navigation blocked') })
   await expect(product.connect('fixture-toolkit', 'Fixture integration')).resolves.toBe(false)
   expect(product.hooks.product.getSnapshot().browserBlocked).toBe(true)
@@ -559,7 +609,7 @@ test('holds product telemetry to the captured account and current consent', asyn
   const directory = { productMessageModel: () => undefined } as ReturnType<typeof directories.directoryFor>
   vi.spyOn(directories, 'directoryFor').mockReturnValue(directory)
   await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-    'preference_theme_system', 'completed', subject, 3, proof, undefined,
+    'preference_theme_system', 'completed', subject, 3, proof, undefined, undefined,
   ) })
   product.setTheme('dark')
   product.setFontSize('text', 15)
@@ -567,7 +617,7 @@ test('holds product telemetry to the captured account and current consent', asyn
   product.openShortcuts()
   await vi.waitFor(() => {
     expect(product.hooks.preferences.getSnapshot()).toMatchObject({ theme: 'dark', locale: 'pt', fontSizes: { text: 15 } })
-    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_language_pt', 'completed', subject, 3, proof, undefined)
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_language_pt', 'completed', subject, 3, proof, undefined, undefined)
   })
   const finish = conversation.beginProductAction('attachment_image')
   mock.remote.verbooAnalytics.feature.mockRejectedValueOnce(new Error('Fixture analytics transport was unavailable'))
@@ -581,10 +631,10 @@ test('holds product telemetry to the captured account and current consent', asyn
   submit()
   const retired = conversation.beginProductAction('attachment_folder')
   const staleMessage = conversation.beginMessageSubmission(id, 'click', 'queue', true)
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('attachment_image', 'completed', subject, 3, proof, undefined)
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('stop_button', 'started', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('attachment_image', 'completed', subject, 3, proof, undefined, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('stop_button', 'started', subject, 3, proof, undefined, undefined)
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('message_queue_enter', 'started', subject, 3, proof,
-    { provider: 'verboo', model: 'verboo/basic', effort: 'high' })
+    { provider: 'verboo', model: 'verboo/basic', effort: 'high' }, undefined)
   await expect(product.signOut()).resolves.toBe(true)
   retired('completed')
   staleMessage?.()
@@ -622,7 +672,7 @@ test('closes the native payment form when its verified account signs out', async
   reply.resolve(true)
   expect(billing.hooks.billingPanel.getSnapshot()).toMatchObject({ selectedSubscription: null, busy: false })
   expect(diagnostic).toHaveBeenCalledOnce()
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('desktop_startup_recovered_timeout', 'completed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('desktop_startup_recovered_timeout', 'completed', subject, 3, proof, undefined, undefined)
 }, 60_000)
 
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
@@ -719,7 +769,7 @@ test('dismisses the first-use guide through the local window even if its prefere
   expect(save).toHaveBeenCalledExactlyOnceWith('firstUseTourSeen', true)
   expect(tour.hooks.firstUse.getSnapshot().visible).toBe(false)
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-    'desktop_first_use_guide', 'cancelled', subject, 3, proof, undefined,
+    'desktop_first_use_guide', 'cancelled', subject, 3, proof, undefined, undefined,
   )
   expect(mock.remote.verbooAnalytics.feature.mock.calls.some(([feature]) => feature === 'desktop_first_use_task')).toBe(false)
 }, 60_000)
@@ -878,6 +928,10 @@ test('publishes allowance and usage refresh only to the current account resource
 }, 60_000)
 
 test('routes the first desktop draft, plugin command and model selection through their owning conversation', async ({ mock, start }) => {
+  if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+    Reflect.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+    onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  }
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
@@ -902,6 +956,7 @@ test('routes the first desktop draft, plugin command and model selection through
     .stream('workspace/follow', openStream([{ type: 'baseline', value: { items: [workspace],
       archivedSessionIds: [], pinnedSessionIds: [] } }]))
     .unary('commands/list', ok([])).unary('skills/list', ok([]))
+    .stream('job/list', openStream([]))
     .unary('verboo/pluginCatalog', ok([])).unary('verboo/listPlugins', ok({ ok: true, value: [] }))
     .unary('session/modelCatalog', ok({ default: inherited, routableProviders: [provider], failures: [],
       groups: [{ id: provider, name: 'Verboo', models: [{ id: inherited.model, name: 'Basic' }, { id: chosen.model, name: 'Pro' }] }] }))
@@ -913,7 +968,7 @@ test('routes the first desktop draft, plugin command and model selection through
   product.openSession(id)
   await vi.waitFor(() => {
     expect(client.ctx.sessions.binding(id)?.session.getSnapshot()).toMatchObject({ blank: true, openState: 'open' })
-    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_theme_system', 'completed', subject, 3, proof, undefined)
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_theme_system', 'completed', subject, 3, proof, undefined, undefined)
   })
   const scope = client.ctx.sessions.scope(id)
   if (scope === undefined) throw new Error('Desktop conversation scope was released')
@@ -922,7 +977,7 @@ test('routes the first desktop draft, plugin command and model selection through
   const suggest = suggestion.inject as (sessionId: SessionId) => { fillFirstMessage(text: string): void }
   const suggestionAction = suggest(id)
   const input = client.ctx.get('conversation')!.input.for(scope)
-  const focus = vi.spyOn(input, 'focus')
+  const focus = vi.spyOn(input, 'focus').mockImplementation(() => {})
   suggest('missing-fixture-session' as SessionId).fillFirstMessage('No session owns this draft')
   const text = t('firstReplySuggestionPrompt')
   suggest(id).fillFirstMessage(text)
@@ -938,8 +993,8 @@ test('routes the first desktop draft, plugin command and model selection through
   panes.selectConversation(focused, id)
   panes.splitPane(focused, 'x')
   panes.splitPane(focused, 'y')
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('pane_split_right', 'started', subject, 3, proof, undefined)
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('pane_split_down', 'started', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('pane_split_right', 'started', subject, 3, proof, undefined, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('pane_split_down', 'started', subject, 3, proof, undefined, undefined)
   const directory = client.ctx.modelDirectories.directoryFor(id)
   expect((await directory.load()).current).toEqual(inherited)
   const sessionHooks = (key: Parameters<typeof client.ctx.slots.entries>[0], seatId?: string) => {
@@ -970,16 +1025,16 @@ test('routes the first desktop draft, plugin command and model selection through
   client.ctx.uiConversation.beginMessageSubmission(id, 'click', 'queue', false)?.()
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
     'message_button', 'started', subject, 3, proof,
-    { provider: 'verboo', model: inherited.model, effort: 'default', origin: 'inherited' },
+    { provider: 'verboo', model: inherited.model, effort: 'default', origin: 'inherited' }, undefined,
   )
   await expect(directory.select(chosen)).resolves.toMatchObject({ ok: true })
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
     'model_choice', 'completed', subject, 3, proof,
-    { provider: 'verboo', model: chosen.model, effort: 'default' },
+    { provider: 'verboo', model: chosen.model, effort: 'default' }, undefined,
   )
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('model_switch', 'completed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('model_switch', 'completed', subject, 3, proof, undefined, undefined)
   client.ctx.commandUi.beginFeatureObservation('goal', id)('failed')
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined, undefined)
   const trigger = client.ctx.inputTriggers.sessionOf(scope)
   const signal = new AbortController().signal
   const connections = page(client, 'verboo.connections') as PluginsInjected
@@ -989,6 +1044,36 @@ test('routes the first desktop draft, plugin command and model selection through
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({
     tab: 'plugins', projectId: workspaceId, importDraft: { kind: 'npm', value: '@fixture/tool' },
   })
+  const notice = client.ctx.slots.entries('conversation.input.notice').find(entry => entry.locale === 'verboo')
+  if (notice?.inject === undefined) throw new Error('Trial prompt notice is missing')
+  const injectedNotice: object = notice.inject(id as never)
+  const promptNotice = injectedNotice as TrialPromptInjected
+  const owner = Symbol('fixture trial block')
+  const composerBlock = client.ctx.conversation.blocks.storeFor(id)
+  promptNotice.setTrialPromptBlock(owner, 'Fixture balance hold')
+  expect(composerBlock.getSnapshot()).toEqual({ reason: 'Fixture balance hold', sendOnly: true })
+  promptNotice.setTrialPromptBlock(owner)
+  expect(composerBlock.getSnapshot()).toBeUndefined()
+
+  await mock.streams.opened('session/follow', 1)
+  const eventSource = client.ctx.sessions.binding(id)?.eventSource
+  if (!(eventSource instanceof MutableSessionEventSource)) throw new Error('Missing desktop event feed')
+  const eventsBeforeRefusal = eventSource.getSnapshot()
+  eventSource.replace(eventsBeforeRefusal.entries, eventsBeforeRefusal.hasMore)
+  const trialReads = mock.remote.verboo.getTrialStatus.mock.calls.length
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'Fixture throttle' } } } },
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'turn/end', data: { turn: 3, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } },
+  ] as const
+  for (const [seq, event] of events.entries()) {
+    await pushEvent(mock, { ...event, seq: SessionSeq(seq), time: Date.now() })
+  }
+  await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(trialReads) })
+
   mock.streams.push('workspace/follow', { type: 'remove', workspaceId })
   await vi.waitFor(() => { expect(client.ctx.workspaces.list.getSnapshot().items).toEqual([]) })
   await expect(trigger.adjudicate('/plugin', signal, { attachments: 0 })).resolves.toBe('handled')
@@ -1066,7 +1151,7 @@ test('reports an observed desktop update and resumes account reads after connect
   const client = await start()
   const product = await verified(client)
   await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-    'preference_theme_system', 'completed', subject, 3, proof, undefined,
+    'preference_theme_system', 'completed', subject, 3, proof, undefined, undefined,
   ) })
   const entry = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')
   if (entry?.inject === undefined) throw new Error('Verboo sidebar is missing')
@@ -1110,7 +1195,7 @@ test('reports an observed desktop update and resumes account reads after connect
       expect(client.connection.state.getSnapshot()).toBe('disconnected')
     })
     expect(mock.remote.verbooAnalytics.feature).not.toHaveBeenCalledWith(
-      'desktop_connection_recovered', 'completed', subject, 3, proof, undefined,
+      'desktop_connection_recovered', 'completed', subject, 3, proof, undefined, undefined,
     )
     online.mockReturnValue(true)
     window.dispatchEvent(new Event('online'))
@@ -1118,7 +1203,7 @@ test('reports an observed desktop update and resumes account reads after connect
       expect(product.hooks.product.getSnapshot().profile).toEqual(profile)
       expect(mock.remote.verboo.getPlans.mock.calls.length).toBeGreaterThan(plans)
       expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-        'desktop_connection_recovered', 'completed', subject, 3, proof, undefined,
+        'desktop_connection_recovered', 'completed', subject, 3, proof, undefined, undefined,
       )
     })
   } finally {
@@ -1126,8 +1211,8 @@ test('reports an observed desktop update and resumes account reads after connect
     online.mockRestore()
   }
   expect(mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature.startsWith('desktop_update_')))
-    .toEqual([['desktop_update_download', 'started', subject, 3, proof, undefined],
-      ['desktop_update_download', 'completed', subject, 3, proof, undefined]])
+    .toEqual([['desktop_update_download', 'started', subject, 3, proof, undefined, undefined],
+      ['desktop_update_download', 'completed', subject, 3, proof, undefined, undefined]])
   await client.dispose()
   expect(remove).toHaveBeenCalledOnce()
 }, 60_000)
@@ -1447,14 +1532,14 @@ test('ignores a consent read and an integration probe that finish after their ac
   const fixtureSession = 'fixture-observation' as SessionId
   const observe = () => client.ctx.commandUi.beginFeatureObservation('goal', fixtureSession)
   await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
-    'preference_theme_system', 'completed', subject, 3, proof, undefined,
+    'preference_theme_system', 'completed', subject, 3, proof, undefined, undefined,
   ) })
   observe()('completed')
-  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'completed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'completed', subject, 3, proof, undefined, undefined)
   mock.remote.verbooAnalytics.status.mockRejectedValueOnce(new Error('Fixture consent service was unavailable'))
   await vi.advanceTimersByTimeAsync(15_000)
   observe()('failed')
-  expect(mock.remote.verbooAnalytics.feature).not.toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined)
+  expect(mock.remote.verbooAnalytics.feature).not.toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined, undefined)
   expect(client.ctx.uiConversation.beginMessageSubmission(fixtureSession, 'enter', 'queue', false)).toBeUndefined()
   await vi.advanceTimersByTimeAsync(15_000)
   expect(diagnostic).toHaveBeenCalledTimes(2)
