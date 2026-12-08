@@ -16,14 +16,15 @@ import type {
   PurchaseAttemptId, PurchaseProgress, Result, SpeedFrame, Subscription, TrialAttemptId, TrialId, TrialOffer, TrialOfferId, UsageSummary,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected } from '../src/client/contracts.ts'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
-import type { TrialInjected } from '../src/client/Trial.tsx'
+import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
 import type { PlanUsageActions } from '../src/client/PlanUsage.tsx'
 import type { PanesInjected } from '../src/client/panes/Panes.tsx'
@@ -33,7 +34,7 @@ import { staminaAddress } from '../src/client/stamina-resource.ts'
 import { subscriptionUsageAddress } from '../src/client/subscription-usage-resource.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
-import { followScript, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
+import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
 
 const account: AccountView = {
   status: 'signed-out',
@@ -373,6 +374,55 @@ test('connects the Plans seat to reviewed checkout, renewal and provider operati
   reserve.mockImplementationOnce(() => { throw new ExternalNavigationError('Fixture payment handoff blocked') })
   billing.openBillingLink(url)
   expect(billing.hooks.product.getSnapshot()).toMatchObject({ navigationFailed: true, browserBlocked: true })
+}, 60_000)
+
+test('records a desktop trial dialog reason and links one plans click to its visible button', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
+  const client = await start()
+  const product = await verified(client)
+  await vi.waitFor(() => {
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_theme_system', 'completed', subject, 3, proof, undefined)
+  })
+  const entry = client.ctx.slots.entries('shell.overlay').find(seat => seat.options.id === 'verboo.trial')
+  if (entry?.inject === undefined) throw new Error('Trial overlay is missing')
+  const injected: object = entry.inject()
+  const trial = injected as TrialInjected
+
+  trial.showTrial()
+  trial.trackTrialModalPlansClicked()
+  trial.trackTrialModalShown(false)
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  trial.trackTrialModalPlansClicked()
+  const calls = mock.remote.verbooAnalytics.feature.mock.calls
+    .filter(([feature]) => feature.startsWith('desktop_trial_modal_'))
+  expect(calls).toEqual([
+    ['desktop_trial_modal_manual', 'completed', subject, 3, proof, undefined],
+    ['desktop_trial_modal_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
+    ['desktop_trial_modal_cta_clicked', 'completed', subject, 3, proof, undefined, calls[1]?.[6]],
+  ])
+  trial.closeTrial()
+  vi.stubGlobal('__VERBOO_DESKTOP__', undefined)
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  expect(mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature.startsWith('desktop_trial_modal_'))).toHaveLength(3)
+
+  trial.closeTrial()
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  await product.signOut()
+  trial.trackTrialModalPlansClicked()
+  trial.closeTrial()
+  trial.showTrial()
+  trial.trackTrialModalShown(true)
+  trial.trackTrialModalPlansClicked()
+  expect(mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature === 'desktop_trial_modal_cta_clicked')).toHaveLength(1)
 }, 60_000)
 
 test('keeps connection and MCP form actions bound to their exact product targets', async ({ mock, start }) => {
@@ -878,6 +928,10 @@ test('publishes allowance and usage refresh only to the current account resource
 }, 60_000)
 
 test('routes the first desktop draft, plugin command and model selection through their owning conversation', async ({ mock, start }) => {
+  if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+    Reflect.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+    onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  }
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
@@ -902,6 +956,7 @@ test('routes the first desktop draft, plugin command and model selection through
     .stream('workspace/follow', openStream([{ type: 'baseline', value: { items: [workspace],
       archivedSessionIds: [], pinnedSessionIds: [] } }]))
     .unary('commands/list', ok([])).unary('skills/list', ok([]))
+    .stream('job/list', openStream([]))
     .unary('verboo/pluginCatalog', ok([])).unary('verboo/listPlugins', ok({ ok: true, value: [] }))
     .unary('session/modelCatalog', ok({ default: inherited, routableProviders: [provider], failures: [],
       groups: [{ id: provider, name: 'Verboo', models: [{ id: inherited.model, name: 'Basic' }, { id: chosen.model, name: 'Pro' }] }] }))
@@ -922,7 +977,7 @@ test('routes the first desktop draft, plugin command and model selection through
   const suggest = suggestion.inject as (sessionId: SessionId) => { fillFirstMessage(text: string): void }
   const suggestionAction = suggest(id)
   const input = client.ctx.get('conversation')!.input.for(scope)
-  const focus = vi.spyOn(input, 'focus')
+  const focus = vi.spyOn(input, 'focus').mockImplementation(() => {})
   suggest('missing-fixture-session' as SessionId).fillFirstMessage('No session owns this draft')
   const text = t('firstReplySuggestionPrompt')
   suggest(id).fillFirstMessage(text)
@@ -989,6 +1044,36 @@ test('routes the first desktop draft, plugin command and model selection through
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({
     tab: 'plugins', projectId: workspaceId, importDraft: { kind: 'npm', value: '@fixture/tool' },
   })
+  const notice = client.ctx.slots.entries('conversation.input.notice').find(entry => entry.locale === 'verboo')
+  if (notice?.inject === undefined) throw new Error('Trial prompt notice is missing')
+  const injectedNotice: object = notice.inject(id as never)
+  const promptNotice = injectedNotice as TrialPromptInjected
+  const owner = Symbol('fixture trial block')
+  const composerBlock = client.ctx.conversation.blocks.storeFor(id)
+  promptNotice.setTrialPromptBlock(owner, 'Fixture balance hold')
+  expect(composerBlock.getSnapshot()).toEqual({ reason: 'Fixture balance hold', sendOnly: true })
+  promptNotice.setTrialPromptBlock(owner)
+  expect(composerBlock.getSnapshot()).toBeUndefined()
+
+  await mock.streams.opened('session/follow', 1)
+  const eventSource = client.ctx.sessions.binding(id)?.eventSource
+  if (!(eventSource instanceof MutableSessionEventSource)) throw new Error('Missing desktop event feed')
+  const eventsBeforeRefusal = eventSource.getSnapshot()
+  eventSource.replace(eventsBeforeRefusal.entries, eventsBeforeRefusal.hasMore)
+  const trialReads = mock.remote.verboo.getTrialStatus.mock.calls.length
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'Fixture throttle' } } } },
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'turn/end', data: { turn: 3, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } },
+  ] as const
+  for (const [seq, event] of events.entries()) {
+    await pushEvent(mock, { ...event, seq: SessionSeq(seq), time: Date.now() })
+  }
+  await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(trialReads) })
+
   mock.streams.push('workspace/follow', { type: 'remove', workspaceId })
   await vi.waitFor(() => { expect(client.ctx.workspaces.list.getSnapshot().items).toEqual([]) })
   await expect(trigger.adjudicate('/plugin', signal, { attachments: 0 })).resolves.toBe('handled')

@@ -679,6 +679,26 @@ it('isolates an optional storage failure from a live conversation', async () => 
   expect(f.ctx.sessions.get(session.id)).toBe(session)
 })
 
+it.each(['dashboard', 'desktop'] as const)('does not deliver trial retry outcomes after the grant becomes invalid on %s', async (surface) => {
+  const f = await runtime(surface, readyConsent({ desktopTrialTelemetrySupported: true }))
+  const session = f.ctx.sessions.create(SessionId('fixture-ineligible-retry'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Fixture request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  f.ctx.emit('verboo-account/trial-retry-started', session.id)
+  if (surface === 'dashboard') {
+    await f.analytics.feature('desktop_trial_modal_manual', 'completed', subject, 1, proof('2'))
+  } else {
+    expect(await f.analytics.choose('denied')).toMatchObject({ ok: true })
+  }
+  session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await vi.advanceTimersByTimeAsync(1000)
+  const pending = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect([...pending, ...f.receipt.mock.calls.map(([event]) => event)]
+    .some(event => event.feature?.startsWith('desktop_trial_'))).toBe(false)
+})
+
 it('captures queue outcomes only for eligible user messages with a stable owner', async () => {
   const f = await runtime('desktop', readyConsent({ desktopDetailedUsageSupported: true }))
   await vi.advanceTimersByTimeAsync(0)
@@ -1031,10 +1051,14 @@ it('requires consent and sends only a completed root response through the real s
   }
   await recordTrialAppearance()
   expect(events).not.toContainEqual(expect.objectContaining({ feature: 'desktop_trial_modal_balance_refused' }))
+  ctx.emit('verboo-account/trial-retry-started', 'unknown-session' as typeof session.id)
+  ctx.emit('verboo-account/trial-retry-started', session.id)
   supportsTrialTelemetry = true
   await ctx.verbooAnalytics.status()
   const pending = await observeFailure(15, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(pending).toMatchObject({ errorCategory: 'service', errorReason: 'trial_accounting_pending', httpStatus: 503 })
+  expect(await observeFailure(16, 'VERBOO_TRIAL_BALANCE', 'SECRET HTTP BODY')).toMatchObject({ errorCategory: 'quota', httpStatus: 422 })
+  expect(await observeFailure(17, 'VERBOO_TRIAL_EXHAUSTED', 'SECRET HTTP BODY')).toMatchObject({ errorCategory: 'quota', httpStatus: 402 })
   await recordTrialAppearance()
   await vi.waitFor(() => {
     expect(events.filter(event => event.feature === 'desktop_trial_modal_balance_refused')).toEqual([
@@ -1043,15 +1067,16 @@ it('requires consent and sends only a completed root response through the real s
   }, { timeout: 3000 })
   const ctaOperationId = randomUUID()
   const ctaProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
+  await ctx.verbooAnalytics.feature('desktop_trial_retry_recovered', 'completed', subject, consent.revision, ctaProof)
   for (const feature of ['desktop_trial_modal_cta_impression', 'desktop_trial_modal_cta_clicked'] as const) {
     await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof)
     await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof, undefined, ctaOperationId)
   }
   const retryTurns = [
-    { turn: 16, reason: { kind: 'completed' }, response: true },
-    { turn: 17, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'SECRET HTTP BODY' } } },
-    { turn: 18, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'SECRET HTTP BODY' } } },
-    { turn: 19, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+    { turn: 18, reason: { kind: 'completed' }, response: true },
+    { turn: 19, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'SECRET HTTP BODY' } } },
+    { turn: 20, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'SECRET HTTP BODY' } } },
+    { turn: 21, reason: { kind: 'aborted', reason: { kind: 'user' } } },
   ] as const
   for (const { turn, reason, ...result } of retryTurns) {
     session.append('turn/start', { turn })

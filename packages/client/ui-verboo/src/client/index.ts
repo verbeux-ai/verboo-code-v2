@@ -192,7 +192,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     if (!consent) return
     void (async () => {
       try {
-        await ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model, operationId)
+        await ctx.remote.verbooAnalytics.feature(
+          feature, outcome, consent.subjectId, consent.revision, consent.proof, model,
+          ...(operationId === undefined ? [] : [operationId] as const),
+        )
       } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
     })()
   }

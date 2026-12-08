@@ -125,6 +125,42 @@ describe('trial attention lifetime', () => {
     expect(f.model.state.getSnapshot()).toMatchObject({ open: false, balancePaused: false })
   })
 
+  it('refreshes a refusal after the active read and reopens when a cleared balance hold returns', async () => {
+    const f = fixture()
+    f.status.trials = []
+    f.status.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
+    const firstRead = Promise.withResolvers<Result<TrialStatus>>()
+    vi.mocked(f.api.status).mockReturnValueOnce(firstRead.promise)
+    const pending = f.model.refresh()
+    f.model.selectGroup(null, 'pro')
+    f.model.refreshAfterRefusal()
+    firstRead.resolve({ ok: true, data: f.status })
+    await pending
+    await vi.waitFor(() => { expect(f.api.status).toHaveBeenCalledTimes(2) })
+    expect(f.model.markModalShown()).toBe('balance_refused')
+    expect(f.model.state.getSnapshot().notices).toEqual([])
+    f.model.close()
+
+    f.status.inferenceBlocks = []
+    f.model.refreshAfterRefusal()
+    await vi.waitFor(() => { expect(f.model.state.getSnapshot().balancePaused).toBe(false) })
+    f.status.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
+    await f.model.refresh()
+    expect(f.model.markModalShown()).toBe('balance_refused')
+  })
+
+  it('keeps the open trial-end reason when the same account refreshes its credentials', async () => {
+    const f = fixture()
+    f.status.trials[0]!.source = 'trial'
+    await f.model.refresh()
+    const state = f.account.getSnapshot()
+    if (state.view === null) throw new Error('Fixture account is required')
+    f.account.set({ ...state, view: { ...state.view, credentialRevision: 'refreshed' as AccountCredentialRevision } })
+    f.model.adopt()
+    expect(f.model.state.getSnapshot().open).toBe(true)
+    expect(f.model.markModalShown()).toBe('trial_ended')
+  })
+
   it('retains the last trial reading on failure but prevents charging from stale data', async () => {
     const f = fixture()
     await f.model.refresh()

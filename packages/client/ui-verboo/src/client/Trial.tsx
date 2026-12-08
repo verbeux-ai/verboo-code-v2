@@ -54,7 +54,7 @@ function useComposerTrial(props: TrialComposerProps) {
   const block = paid ? undefined : state.inferenceBlocks?.find(item => item.slug === group?.slug)
   const notice = paid ? undefined : groupId !== undefined
     ? (state.allNotices ?? state.notices).find(item => item.groupId === groupId)
-    : block ? undefined : state.notices[0]
+    : state.notices[0]
   return { state, groupId, slug: group?.slug, notice, block }
 }
 
@@ -81,7 +81,7 @@ export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice
           props.selectPanel('verboo.plan' as MainPanelId)
           return
         }
-        props.selectTrialGroup(groupId ?? null, slug)
+        props.selectTrialGroup(notice.groupId, slug)
         props.showTrial(true)
       }}>{props.t('trialUpgrade')}</Button>
     </aside>

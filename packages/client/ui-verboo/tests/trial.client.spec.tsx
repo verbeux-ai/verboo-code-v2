@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { PlanId, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
-import { TrialModal, TrialDock } from '../src/client/Trial.tsx'
+import { TrialModal, TrialDock, TrialPromptNotice } from '../src/client/Trial.tsx'
 import type { TrialSnapshot } from '../src/client/trial-model.ts'
 import type { OpenAiStatus, PreferenceSnapshot } from '../src/client/contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -317,6 +317,40 @@ describe('trial conversion interface', () => {
     view.rerender(<TrialDock {...f.props as ComponentProps<typeof TrialDock>} />)
     expect(screen.getByText(pt.trialEnded)).toBeTruthy()
     expect(meter().getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('blocks Send and routes the plans action when the selected trial cannot fund a request', () => {
+    const f = fixture()
+    const groupId = 'pro' as PlanId
+    const setTrialPromptBlock = vi.fn()
+    const props = {
+      ...f.props,
+      useStaminaModel: select => select({ current: { provider: 'deepseek-account', model: 'pro/flash' } }),
+      setTrialPromptBlock,
+    } as ComponentProps<typeof TrialPromptNotice>
+    f.state.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
+    const view = render(<TrialPromptNotice {...props} />)
+    expect(setTrialPromptBlock).toHaveBeenCalledWith(expect.any(Symbol), pt.trialBalancePaused)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+    expect(f.props.selectTrialGroup).toHaveBeenCalledWith(groupId, 'pro')
+    expect(f.props.showTrial).toHaveBeenCalledWith(true)
+
+    f.state.notices = []
+    view.rerender(<TrialPromptNotice {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+    expect(f.props.selectPanel).toHaveBeenCalledWith('verboo.plan')
+    const dock = render(<TrialDock {...props as unknown as ComponentProps<typeof TrialDock>} />)
+    expect(screen.getByRole('meter', { name: pt.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
+    dock.unmount()
+
+    f.state.inferenceBlocks = [{ slug: 'pro', reason: 'exhausted' }]
+    view.rerender(<TrialPromptNotice {...props} />)
+    expect(screen.queryByRole('button', { name: pt.trialUpgrade })).toBeNull()
+    expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol), pt.trialExhaustedDescription)
+
+    f.state.paidGroupIds = [groupId]
+    view.rerender(<TrialPromptNotice {...props} />)
+    expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
   })
 
   it('selects the trial for the accepted model group and hides it after payment', () => {
