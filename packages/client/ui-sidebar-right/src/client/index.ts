@@ -41,7 +41,7 @@ import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
 import { closeWithPaneFocus, openWithPaneFocus } from './shell/close-focus.ts'
-import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.tsx'
+import { RightbarRoot, RightbarToolbar, type RightbarRootInjected } from './shell/RightbarRoot.tsx'
 import { SidebarSessionViews } from './session-views.ts'
 import { createSidebarRightController, type SidebarRightController } from './service.ts'
 import { SidebarRightTabRegistry } from './tab-registry.ts'
@@ -273,6 +273,19 @@ export function apply(ctx: ClientContext): void {
       store,
       inject: () => ({ hooks: { shortcuts: ctx.shortcuts.catalog } }),
     }, ExpandButton))
+    const disposeToolbar = ctx.slots.inject('shell.header.rightbar', function* () {
+      yield ctx.slots.register({
+        name: 'shell.header.rightbar',
+        children: { 'shell.header.rightbar.session': { kind: 'single', scope: 'session' } },
+        inject: () => ({ hooks: { views: views.source } }),
+      }, RightbarToolbar)
+      yield ctx.slots.register({
+        name: 'shell.header.rightbar.session',
+        locale: NS,
+        store,
+        inject: () => ({ toggle: true, hooks: { shortcuts: ctx.shortcuts.catalog } }),
+      }, ExpandButton)
+    })
     // Stage two for the guide: it declares the chain child it hosts and reads
     // the registry's entry boxes, which an ordinary type has no reason to do.
     const guidePins = createGuidePins()
@@ -310,6 +323,7 @@ export function apply(ctx: ClientContext): void {
     return () => {
       disposeGuideTitle()
       disposeGuide()
+      disposeToolbar()
       disposeExpand()
       disposeSeat()
       for (const dispose of disposeTypes.reverse()) dispose()

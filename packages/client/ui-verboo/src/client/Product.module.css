@@ -139,17 +139,11 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .shortcutDetails li { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:6px 0; }
 .page h2 { margin:0; font-size:13px; font-weight:500; line-height:1.5; }
 .page h3 { margin:0; font-size:13px; font-weight:500; line-height:1.5; }
-.catalogSection,.connectedSection { margin-top:30px; }
-.catalogHead { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:10px; border-bottom:1px solid var(--verboo-border); }
-.catalogTitle { min-width:0; }
-.catalogTitle > span { display:block; margin-top:3px; color:var(--verboo-muted); font-size:11px; }
+.catalogSection,.connectedSection { margin-top:24px; }
 .catalogFooter { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-top:16px; color:var(--verboo-muted); font-size:11px; }
 .serviceIdentity { min-width:0; }
 .serviceIdentity h3 { overflow-wrap:anywhere; }
 .serviceIdentity p { margin:4px 0 0; color:var(--verboo-muted); font-size:11px; line-height:1.5; }
-.connectedSection > h2 { padding-bottom:12px; border-bottom:1px solid var(--verboo-border); }
-.search { display:flex; align-items:center; gap:7px; width:192px; max-width:50%; padding:6px 0 6px 8px; color:var(--verboo-muted); }
-.search input { width:100%; min-width:0; padding:0; border:0; outline:none; background:none; color:var(--verboo-ink); font:12px var(--dsw-font-family); }
 .catalogHint { margin:14px 0 0; color:var(--verboo-muted); font-size:12px; line-height:1.55; }
 .catalogBreadcrumb { display:flex; align-items:center; gap:10px; margin:12px 0 0; }
 .backButton { display:inline-flex; align-items:center; gap:4px; min-height:26px; padding:3px 8px 3px 5px; border:0; border-radius:999px; corner-shape:round; background:none; color:var(--verboo-muted); font:11px var(--dsw-font-family); cursor:pointer; transition:background .12s,color .12s; }
@@ -173,7 +167,7 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .serviceLogo { width:19px; height:19px; object-fit:contain; border-radius:3px; }
 .serviceCard .secondary { min-height:28px; padding:4px 10px; font-size:12px; }
 .connectedList { display:block; }
-.connectedRow { display:flex; align-items:center; gap:12px; padding:14px 0; border-bottom:1px solid var(--verboo-border); }
+.connectedRow { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--verboo-border); }
 .connectionIdentity { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 18px; }
 .connectionIdentity > span:first-child { grid-column:1; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .connectionService { grid-column:1; grid-row:2; color:var(--verboo-muted); font-size:11px; }
@@ -387,7 +381,6 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   .pageHead h1 { font-size:22px; }
   .pageHead p { font-size:12px; }
   .pageHead > .secondary { padding:7px; font-size:0; gap:0; }
-  .catalogHead { align-items:flex-start; }
   .categoryGrid { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
   .categoryCard { grid-template-columns:30px minmax(0,1fr); min-height:56px; padding:10px 11px; }
   .categoryIcon { width:30px; height:30px; }
@@ -395,7 +388,6 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   .serviceGrid { grid-template-columns:1fr; gap:8px; }
   .serviceCard { min-height:0; padding:12px; }
   .serviceCard .secondary { max-width:122px; white-space:normal; }
-  .search { width:160px; }
   .connectionIdentity { grid-template-columns:1fr; gap:3px; }
   .connectionStatus { grid-column:1; grid-row:3; }
   .connectedRow { gap:9px; }
@@ -434,15 +426,11 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   .runningDot,.executionDot { animation:none !important; }
 }
 
-/* Connections: summary band, section heads, and the MCP editor. */
-.summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; margin:26px 0 0; }
-.summaryItem { display:flex; flex-direction:column; align-items:flex-start; gap:3px; padding:10px 12px; border:0; border-radius:var(--dsw-radius-sm); background:var(--verboo-surface); color:var(--verboo-ink); font-family:inherit; text-align:start; cursor:pointer; transition:background .12s; }
-.summaryValue { font-size:20px; font-weight:600; line-height:1.2; letter-spacing:-.4px; }
-.summaryLabel { color:var(--verboo-muted); font-size:11px; line-height:1.4; }
+/* Connections: section heads and the MCP editor. */
 .sectionHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; padding-bottom:10px; border-bottom:1px solid var(--verboo-border); }
 .sectionTitle > p { margin:3px 0 0; max-width:52ch; color:var(--verboo-muted); font-size:11px; line-height:1.5; }
 .sectionMeta { color:var(--verboo-muted); font-size:11px; }
-.mcpSection { margin-top:30px; }
+.mcpSection { margin-top:24px; }
 .mcpList { display:flex; flex-direction:column; gap:2px; margin-top:6px; }
 .mcpCard { display:flex; flex-direction:column; gap:5px; padding:12px 0; border-bottom:1px solid var(--verboo-border); }
 .mcpHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; }
@@ -515,7 +503,7 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .mcpContent { min-height:0; overflow:auto; }
 
 @media (hover: hover) {
-  .summaryItem:hover,.chip:not([data-active='true']):hover,.segment:not([data-active='true']):hover { background:var(--verboo-hover); }
+  .chip:not([data-active='true']):hover,.segment:not([data-active='true']):hover { background:var(--verboo-hover); }
   .categoryCard:hover { background:var(--verboo-hover); }
   .categoryCard:hover .categoryArrow { color:var(--verboo-ink); }
   .serviceCard:hover { background:var(--verboo-hover); }
@@ -526,7 +514,6 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   .mcpActions { justify-content:flex-start; }
 }
 @media (max-width:480px) {
-  .summary { grid-template-columns:1fr; }
   .connectionIdentity > .statusPill { grid-column:1; grid-row:3; }
   .pairRow { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
   .pairRow .iconButton { justify-self:end; }

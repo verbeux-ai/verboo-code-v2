@@ -212,9 +212,11 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * only style hook that reaches a portaled list, which renders under
  * document.body outside the owner's DOM subtree.
  * @param props.nativeTab - retain native Tab traversal and form-control arrow keys.
+ * @param props.opaque - use a solid surface where underlying page text could compete with the menu.
+ * @param props.getAnchorElement - resolve a trigger rendered outside the menu wrapper for positioning, dismissal, and focus.
  * @returns anchor wrapper with the conditional list.
  */
-export function Menu({ open, anchor, items = [], children, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, autoFocus = false, selection = 'check', getAnchorRect, minWidthFromAnchor = false, footer, className, listClassName, contextual = false, exiting, returnFocus, nativeTab = false }: {
+export function Menu({ open, anchor, items = [], children, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, opaque = false, autoFocus = false, selection = 'check', getAnchorRect, getAnchorElement, minWidthFromAnchor = false, footer, className, listClassName, contextual = false, exiting, returnFocus, nativeTab = false }: {
   open: boolean
   /** Pointer-positioned popup: cursor clearance, grouped icons, and context gestures. */
   contextual?: boolean
@@ -239,8 +241,10 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
   closeOnPointerLeave?: boolean
   dense?: boolean
   compact?: boolean
+  opaque?: boolean
   selection?: 'check' | 'fill'
   getAnchorRect?: () => DOMRect | null
+  getAnchorElement?: () => HTMLElement | null
   minWidthFromAnchor?: boolean
   className?: string | undefined
   listClassName?: string | undefined
@@ -276,7 +280,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
    * @param navigation - whether explicit keyboard traversal should retain its focus indicator.
    */
   const refocusAnchor = (navigation = false): void => {
-    const trigger = returnFocus?.() ?? triggerRef.current
+    const trigger = returnFocus?.() ?? getAnchorElement?.() ?? triggerRef.current
     const target = trigger !== null && document.contains(trigger) && !(trigger as HTMLButtonElement).disabled
       ? trigger : rootRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
     if (target == null) return
@@ -309,14 +313,16 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
   // Keep the dismissal fade at the last interactive anchor position.
   const lastAnchorRect = useRef<DOMRect | null>(null)
   const readAnchor = useCallback(() => {
-    const anchorElement = returnFocus?.() ?? rootRef.current
+    const externalAnchor = getAnchorElement?.()
+    const anchorElement = externalAnchor ?? returnFocus?.() ?? rootRef.current
     if (anchorElement?.closest('[inert], [hidden]') != null) {
       if (exitingRef.current === undefined) close.current()
       return lastAnchorRect.current
     }
-    lastAnchorRect.current = getAnchorRect === undefined ? rootRef.current?.getBoundingClientRect() ?? null : getAnchorRect()
+    const positionAnchor = getAnchorElement === undefined ? rootRef.current : externalAnchor
+    lastAnchorRect.current = getAnchorRect === undefined ? positionAnchor?.getBoundingClientRect() ?? null : getAnchorRect()
     return lastAnchorRect.current
-  }, [getAnchorRect, returnFocus])
+  }, [getAnchorRect, getAnchorElement, returnFocus])
   const fixedPos = useAnchoredPosition({
     open: open && portal,
     anchorRef: rootRef,
@@ -360,19 +366,22 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
     const composition = observeComposition(document)
     const onPointerDown = (e: PointerEvent) => {
       if (!(e.target instanceof Node) || (contextual && e.button === 2)) return
-      // The portaled list is outside the anchor subtree; check both.
+      // The list and an externally rendered trigger live in separate subtrees.
       if (rootRef.current?.contains(e.target) === true) return
       if (listRef.current?.contains(e.target) === true) return
+      if (getAnchorElement?.()?.contains(e.target) === true) return
       onClose()
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (composition.guards(e) || isBehindModal(triggerRef.current ?? rootRef.current)
+      const externalAnchor = getAnchorElement?.()
+      if (composition.guards(e) || isBehindModal(externalAnchor ?? triggerRef.current ?? rootRef.current)
         || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return
       // Where the keyboard is, computed once: the menu owns it when it holds a
       // row or sits on its anchor region.
       const focused = document.activeElement
       const insideList = listRef.current?.contains(focused) === true
-      const anchored = focused === returnFocus?.() || rootRef.current?.contains(focused) === true || insideList
+      const anchored = focused === returnFocus?.() || rootRef.current?.contains(focused) === true
+        || externalAnchor?.contains(focused) === true || insideList
       if (e.key === 'Escape' && !e.shiftKey) {
         e.preventDefault()
         if (e.repeat) return
@@ -465,7 +474,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
       document.removeEventListener('keydown', onEscape, true)
       window.removeEventListener('blur', onWindowBlur)
     }
-  }, [open, onClose, autoFocus, contextual, exiting, nativeTab])
+  }, [open, onClose, autoFocus, contextual, exiting, nativeTab, getAnchorElement])
 
   useLayoutEffect(() => {
     if (exiting === 'dismiss' && listRef.current?.contains(document.activeElement)) refocusAnchor()
@@ -527,7 +536,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
           {selected && selection === 'check' && <IconCheckOutlineRegular className={css.check} />}
         </button>
         {subOpen && entry.submenu !== undefined && (
-          <MenuSurface compact={compact} className={clsx(css.submenu, compact && css.compactList)} role="menu">
+          <MenuSurface compact={compact} opaque={opaque} className={clsx(css.submenu, compact && css.compactList)} role="menu">
             {entry.submenu.map(sub => isSeparator(sub)
               ? <div key={sub.id} className={css.separator} role="separator" />
               : isLabel(sub) ? <div key={sub.id} className={css.label}>{sub.text}</div> : (
@@ -564,7 +573,7 @@ export function Menu({ open, anchor, items = [], children, selectedId, selectedI
 
   // Portal lists stay hidden until their first synchronous measurement.
   const list = open && (
-    <MenuSurface compact={compact} id={contextual ? menuId : undefined}
+    <MenuSurface compact={compact} opaque={opaque} id={contextual ? menuId : undefined}
       ref={listRef}
       className={clsx(css.list, listClassName, dense && css.denseList, compact && css.compactList, scrollable && css.scrollable, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd)}
       style={portal ? fixedPos ?? MEASURE_STYLE : undefined}

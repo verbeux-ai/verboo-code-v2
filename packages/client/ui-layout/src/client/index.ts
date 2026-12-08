@@ -95,6 +95,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'rightbar': { kind: 'single'; scope: 'root'; owner: RightbarOwnerProps }
     /** Optional full-width application toolbar above the three columns. */
     'shell.header': { kind: 'single'; scope: 'root'; owner: { sidebarCollapsed: boolean; drawer: boolean } }
+    /** The right panel's toggle, declared by application toolbars that host it. */
+    'shell.header.rightbar': { kind: 'single'; scope: 'root' }
     /**
      * Full-width bottom content below all three columns. Its rendered height
      * reduces the columns' available height; empty content reserves no space.
@@ -158,10 +160,12 @@ export interface RightbarOwnerProps {
   /** Current frame width in px. */
   viewportWidth: number
   /**
-   * Whether a normal right panel can retain 300px beside a 400px center.
+   * Whether a normal right panel can retain 300px beside the protected center.
    * Before a narrow opening, includes the space from collapsing the left sidebar.
    */
   canShow: boolean
+  /** Use automatic fullscreen when docking would cut off the conversation workspace. */
+  fullscreenFallback?: boolean | undefined
 }
 
 /** Required services (cordis fiber inject — the loader passes all module exports as an object plugin). */

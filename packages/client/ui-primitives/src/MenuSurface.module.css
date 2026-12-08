@@ -16,6 +16,10 @@
   isolation: isolate;
 }
 
+.opaque {
+  background: var(--dsw-alias-bg-layer-2);
+}
+
 /* Filtering only the background keeps nested menus and fixed overlays free of
  * an ancestor backdrop root or a new fixed-position containing block. */
 .material {

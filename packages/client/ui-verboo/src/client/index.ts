@@ -505,13 +505,17 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       if (!finished.ok) return false
       externalStatus.set(finished.value)
       subscriptionUsage.refresh()
+      ctx.modelDirectories.refreshCatalog()
       // Which models this account serves is the provider's answer, not the
       // catalog's. The sweep spends one small request per model, so it runs in
       // the background and never holds the dialog open.
       void (async () => {
         try {
           const discovered = await ctx.remote.llmOpenaiAccount.discoverModels()
-          if (discovered.ok) await ctx.remote.session.initializeDefaultModel()
+          if (discovered.ok) {
+            ctx.modelDirectories.refreshCatalog()
+            await ctx.remote.session.initializeDefaultModel()
+          }
         } catch (_error) { /* Discovery failures leave the existing catalog available. */ }
       })()
       return true
@@ -526,7 +530,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const signOutOpenAi = async (): Promise<void> => {
     try {
       const result = await ctx.remote.openaiAccountLogin.signOut()
-      if (result.ok) subscriptionUsage.refresh()
+      if (result.ok) {
+        externalStatus.set({ signedIn: false })
+        subscriptionUsage.refresh()
+        ctx.modelDirectories.refreshCatalog()
+      }
     } catch (_error) { /* The dialog re-reads the stored session after a refused sign-out. */ }
   }
   const externalStatus = createSnapshotStore<OpenAiStatus>({ signedIn: false })

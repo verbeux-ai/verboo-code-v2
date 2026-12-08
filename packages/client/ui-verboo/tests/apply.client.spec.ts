@@ -488,6 +488,63 @@ test('keeps connection and MCP form actions bound to their exact product targets
   await expect(handoff).resolves.toBe(false)
 }, 60_000)
 
+test('refreshes the model selector when the ChatGPT account changes', async ({ mock, start }) => {
+  authenticated(mock)
+  const id = 'fixture-chatgpt-models' as SessionId
+  const selected = { provider: 'deepseek-account', model: 'fixture/verboo' }
+  const verboo = { id: selected.provider, name: 'Verboo', models: [{ id: selected.model, name: 'Fixture Verboo' }] }
+  const supported = { id: 'fixture-gpt', name: 'Fixture GPT' }
+  const unavailable = { id: 'fixture-gpt-unavailable', name: 'Fixture GPT unavailable' }
+  const chatgpt = { id: 'openai-account', name: 'ChatGPT', models: [supported, unavailable] }
+  const catalog = (groups: typeof verboo[]) => ok({
+    default: selected, groups, failures: [], routableProviders: groups.map(group => group.id),
+  })
+  const verdict = ok({ supported: [supported.id], unsupported: [unavailable.id], skipped: [], stoppedAtLimit: false })
+  const discovery = Promise.withResolvers<typeof verdict>()
+  mock.load(sessionWorld)
+    .unary('commands/list', ok([])).unary('skills/list', ok([]))
+    .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
+    .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
+      projections: { asOfSeq: -1, values: { modelSelection: { next: selected } } } })))
+    .unary('session/modelCatalog', catalog([verboo]))
+    .unary('openaiAccountLogin/awaitLogin', ok({ signedIn: true }))
+    .unary('openaiAccountLogin/signOut', ok(undefined))
+    .unary('llmOpenaiAccount/discoverModels', () => discovery.promise)
+
+  const client = await start()
+  const product = await verified(client)
+  product.openSession(id)
+  await vi.waitFor(() => {
+    expect(client.ctx.sessions.binding(id)?.session.getSnapshot().openState).toBe('open')
+  })
+  const directory = client.ctx.modelDirectories.directoryFor(id)
+  expect(await directory.load()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
+
+  try {
+    mock.unary('session/modelCatalog', catalog([verboo, chatgpt]))
+    await expect(product.completeOpenAiSignIn('fixture-authenticated')).resolves.toBe(true)
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo, chatgpt], current: selected, status: 'ready' })
+    })
+
+    const discovered = { ...chatgpt, models: [supported] }
+    mock.unary('session/modelCatalog', catalog([verboo, discovered]))
+    discovery.resolve(verdict)
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot().groups).toEqual([verboo, discovered])
+    })
+
+    mock.unary('session/modelCatalog', catalog([verboo]))
+    await product.signOutOpenAi()
+    expect(product.hooks.externalStatus.getSnapshot()).toEqual({ signedIn: false })
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
+    })
+  } finally {
+    discovery.resolve(verdict)
+  }
+}, 60_000)
+
 test('opens and completes an external account handoff without sending browser data to the client', async ({ mock, start }) => {
   authenticated(mock)
   const status = { signedIn: true, planType: 'team' }
