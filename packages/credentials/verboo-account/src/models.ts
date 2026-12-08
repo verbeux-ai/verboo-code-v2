@@ -466,7 +466,7 @@ class VerbooAdapter extends PiAiAdapter {
 
   private async *streamTrial(
     stream: () => AsyncIterable<StreamChunk>,
-    options: Pick<GenerateOptions, 'signal' | 'sessionId' | 'purpose'>,
+    options: Pick<GenerateOptions<string>, 'signal' | 'sessionId' | 'purpose'>,
     model: string,
   ): AsyncIterable<StreamChunk> {
     const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId

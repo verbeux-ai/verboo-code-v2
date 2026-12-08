@@ -357,21 +357,30 @@ export class TrialModel {
   show(plans = false): void {
     this.patch({ open: true, openToPlans: plans, modalReason: 'manual' })
   }
-  /** @returns the opening reason on the first committed render of this modal. */
+  /**
+   * Record the first visible render of a trial dialog.
+   * @returns the opening reason on the first committed render of this modal.
+   */
   markModalShown(): TrialModalReason | undefined {
     const { open, modalReason } = this.state.getSnapshot()
     if (!open || modalReason === undefined || this.modalReported) return undefined
     this.modalReported = true
     return modalReason
   }
-  /** @returns a new opaque correlation ID the first time the plans CTA is rendered. */
+  /**
+   * Record the plans button when it first becomes visible in this opening.
+   * @returns a new opaque correlation ID the first time the plans CTA is rendered.
+   */
   markModalCtaShown(): string | undefined {
     if (!this.state.getSnapshot().open || this.modalCta !== undefined) return undefined
     const id = randomUUID()
     this.modalCta = { id, clicked: false }
     return id
   }
-  /** @returns the same opening ID on its first CTA click. */
+  /**
+   * Record the first click on the plans button in this opening.
+   * @returns the same opening ID on its first CTA click.
+   */
   markModalCtaClicked(): string | undefined {
     if (!this.state.getSnapshot().open || this.modalCta === undefined || this.modalCta.clicked) return undefined
     this.modalCta.clicked = true

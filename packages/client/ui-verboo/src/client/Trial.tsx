@@ -189,7 +189,9 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
     }
     observeVisibleModal()
     document.addEventListener('visibilitychange', observeVisibleModal)
-    return () => document.removeEventListener('visibilitychange', observeVisibleModal)
+    return () => {
+      document.removeEventListener('visibilitychange', observeVisibleModal)
+    }
   }, [intro, trackTrialModalShown])
   const planHeading = useRef<HTMLHeadingElement>(null)
   const plans =

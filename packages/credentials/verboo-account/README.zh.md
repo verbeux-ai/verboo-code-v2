@@ -31,7 +31,7 @@ kind: "package-reference"
 
 模型发现默认将经过验证的目录按当前登录缓存十分钟。显示名称由路由器提供。旧版目录响应中的已知路由使用内置的 Models.dev 名称。模型发现收到 HTTP 401 后，会用刷新后的令牌重试一次。取消某个对话轮次只会停止该轮次等待模型发现。遇到网络或网关的临时故障时，同一登录可在最多一个额外的目录周期内继续使用上次成功获取的目录。每次推理请求都由网关授权。访问被拒绝、更换登录或成功返回空目录时，会丢弃旧目录。
 
-当 Verboo 网关返回 HTTP 429 或 5xx 且包含 `x-should-retry: false` 标头时，账户路由会停止自动重试本次推理请求。没有该标头的暂时性故障仍适用有上限的重试策略。
+账户路由遵循 HTTP 429 和 5xx 上的 `x-should-retry: false`。对于结构化的 `free_tokens_accounting_pending` 拒绝，网关在推理前已拒绝请求，因此同一轮可重试两次。使用 `trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 可调整默认的 2,000 ms 与 5,000 ms 等待时长。取消对话轮次也会取消等待。对话请求首次进入等待时会发出本地 `verboo-account/trial-retry-started` 事件，让 Host 记录最终结果。收到结构化的免费令牌余额不足或耗尽拒绝后，受影响的路由会在本次登录期间暂停。确认付费权限后会解除暂停。
 
 <a id="understand-the-implementation"></a>
 ## 了解实现
