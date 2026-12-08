@@ -172,17 +172,24 @@ function isTransientCatalogFailure(error: AccountRequestError): boolean {
 /**
  * Classify a failure to resolve or renew the account grant.
  *
- * The account store reports transport failures as fixed codes. Letting one
- * escape unclassified ends the turn as `UNKNOWN` with the raw account code, so
- * the route reports a renewable session failure instead; the stored sign-in is
- * kept either way. Cancellation keeps its own code so the loop records an
- * interruption rather than an error.
+ * A grant the backend rejected definitively is a revoked sign-in, so the route
+ * asks for a new login. Transport failures are temporary: the account store
+ * keeps the stored sign-in and the route reports a renewable session failure
+ * instead of the raw account code. Cancellation keeps its own code so the loop
+ * records an interruption rather than an error.
  * @param error - failure raised while resolving the account token.
  * @returns the route failure to throw.
  */
 function tokenResolutionFailure(error: unknown): LlmError {
   if (error instanceof AccountRequestError && error.code === 'request_cancelled') {
     return new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
+  }
+  if (error instanceof AccountRequestError && error.code === 'authentication_invalid') {
+    return new LlmError(
+      'Your Verboo sign-in expired. Sign in again.',
+      'ACCOUNT_SIGN_IN_REQUIRED',
+      { cause: error },
+    )
   }
   return new LlmError(
     'Could not refresh the account session. Your sign-in was kept; try the request again.',
@@ -594,13 +601,7 @@ class VerbooAdapter extends PiAiAdapter {
               options.signal,
             )
           } catch (error: unknown) {
-            if (error instanceof AccountRequestError && error.code === 'request_cancelled')
-              throw new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
-            throw new LlmError(
-              'Could not refresh the account session. Your sign-in was kept; try the request again.',
-              'ACCOUNT_REFRESH_FAILED',
-              { cause: error },
-            )
+            throw tokenResolutionFailure(error)
           }
           if (options.signal?.aborted)
             throw new LlmError('Account token refresh was cancelled', 'ABORTED')

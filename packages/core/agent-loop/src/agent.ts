@@ -450,49 +450,40 @@ export class ReactLoopAgent implements Agent {
     const renderedPrompt = renderPrompt(assembly)
     let firstAttempt = true
     while (true) {
-      let prepared: { config: LlmCallConfig; preparedCall?: PreparedLlmCall }
+      const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
+      const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
+        ...assembleContextFor(this, signal), modelSelection: decision.selection,
+      })
+      const sections = renderContextSections(currentContext)
+      const context = this.runtimeContext.project(joinContextSections(sections), sections)
+      signal.throwIfAborted()
       const startsRequestSeries = firstAttempt && decision.startsRequestSeries === true
-      try {
-        prepared = await this.prepareRequest(turn, step, decision.selection, signal)
-        const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
-          ...assembleContextFor(this, signal), modelSelection: decision.selection,
-        })
-        const sections = renderContextSections(currentContext)
-        const context = this.runtimeContext.project(joinContextSections(sections), sections)
-        signal.throwIfAborted()
-        const commits = this.systemPrompt.project(renderedPrompt, {
-          inHistory: prepared.preparedCall?.systemPromptUpdate === 'in-history',
-          startsSeries: startsRequestSeries
-            || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
-            || (prepared.preparedCall?.toolUpdate === undefined && this.toolsChanged(assembly.tools)),
-        })
-        for (const { message, intent } of commits) {
-          this.session.append('system/message', { turn, step, message }, intent)
-        }
-        let contextAdmitted = false
-        if (firstAttempt) {
-          for (const message of decision.messages) {
-            if (message.source.kind === 'runtime-context') {
-              if (context !== undefined && !contextAdmitted) {
-                this.session.append('user/message', context, { surfaceOp: 'append' })
-                contextAdmitted = true
-              }
-            } else {
-              this.session.append('user/message', message, { surfaceOp: 'append' })
-            }
-          }
-          // The claimed batch is durable from here; a later failure must not
-          // return it to the queue on top of its admitted copy.
-          firstAttempt = false
-        }
-        if (context !== undefined && !contextAdmitted) {
-          this.session.append('user/message', context, { surfaceOp: 'append' })
-        }
-      } catch (error: unknown) {
-        if (firstAttempt && !signal.aborted) this.restoreClaimed(decision.messages)
-        throw error
+      const commits = this.systemPrompt.project(renderedPrompt, {
+        inHistory: preparedCall?.systemPromptUpdate === 'in-history',
+        startsSeries: startsRequestSeries
+          || this.requestSurfaceGeneration !== this.session.surface.contentGeneration
+          || (preparedCall?.toolUpdate === undefined && this.toolsChanged(assembly.tools)),
+      })
+      for (const { message, intent } of commits) {
+        this.session.append('system/message', { turn, step, message }, intent)
       }
-      const { config, preparedCall } = prepared
+      let contextAdmitted = false
+      if (firstAttempt) {
+        for (const message of decision.messages) {
+          if (message.source.kind === 'runtime-context') {
+            if (context !== undefined && !contextAdmitted) {
+              this.session.append('user/message', context, { surfaceOp: 'append' })
+              contextAdmitted = true
+            }
+          } else {
+            this.session.append('user/message', message, { surfaceOp: 'append' })
+          }
+        }
+      }
+      if (context !== undefined && !contextAdmitted) {
+        this.session.append('user/message', context, { surfaceOp: 'append' })
+      }
+      firstAttempt = false
       const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
       const live = new AssistantStreamAttempt(
         this.session.id,
@@ -624,19 +615,6 @@ export class ReactLoopAgent implements Agent {
         throw error
       }
     }
-  }
-
-  /**
-   * Return input claimed for a step that failed before admission to the queue.
-   * Preparation runs before the claimed batch becomes durable, so a transport
-   * or adapter failure there would otherwise discard a prompt the user already
-   * sent. The batch keeps its message identities and becomes the next turn's
-   * input; runtime context is re-projected per step and is not restored.
-   * @param messages - batch the failed step was about to admit.
-   */
-  private restoreClaimed(messages: readonly UserMessage[]): void {
-    const restored = messages.filter(message => message.source.kind !== 'runtime-context')
-    for (const message of restored.reverse()) this.inbox.prepend('next-turn', message)
   }
 
   /** Resolve request config for the step's selection and bind its adapter before admitting model-visible input. */

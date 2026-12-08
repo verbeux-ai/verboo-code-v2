@@ -1326,6 +1326,29 @@ it('preserves the account and makes no extra inference request when token refres
   expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
 })
 
+it('returns to sign-in without replaying the request when the server revokes the refresh grant', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceStatuses.push(401)
+  app.state.rejectRefresh = true
+
+  const chunks: StreamChunk[] = []
+  for await (const chunk of app.ctx.llm.stream({
+    provider: 'deepseek-account',
+    model: 'max/qwen3.6-27b',
+    messages: [],
+  })) chunks.push(chunk)
+
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish',
+    reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } },
+  })
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.refreshes).toBe(1)
+  expect((await app.ctx.deepseekAccount.getState()).status).toBe('signed-out')
+  expect(await app.ctx.deepseekAccount.getPlatformSession()).toBeNull()
+})
+
 it('preserves a valid account when the gateway rejects an entitlement', async () => {
   const app = await fixture()
   await app.login()
