@@ -885,6 +885,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   AccountSessionId: 'credentials.md',
   AccountUserId: 'credentials.md',
   PlatformSession: 'credentials.md',
+  TrialInferenceBlock: 'credentials.md',
   SignInAttemptId: 'credentials.md',
   AuthorizationPrompt: 'credentials.md',
   AuthorizationRequest: 'credentials.md',

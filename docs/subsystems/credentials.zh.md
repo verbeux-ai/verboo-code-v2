@@ -62,6 +62,11 @@ AccountDetails.balance 将充值钱包投影为 value、赠送钱包投影为 bo
 
 赠金通知查询返回 AccountBonusBatch，包含当前 Platform 账号 id 和按服务端顺序排列的可通知订单。AccountBonusNotification 保留服务端消息与到期时间，不投影凭证。确认请求携带预期账号 id 和订单 id；账号变化后 Host 拒绝该请求。两项通知操作都通过 x-client-locale 传递发起界面的语言，不使用语言查询参数。
 
+<a id="verboo-trial-inference"></a>
+## Verboo 试用推理
+
+`TrialInferenceBlock` 使用 `slug` 标识当前登录的模型路由。`balance` 表示免费令牌余额不足以处理请求。`exhausted` 表示试用已结束。验证同一路由的付费访问权限后，会解除该路由的限制。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -971,6 +976,24 @@ A new local OAuth attempt is starting.
 ```
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accounttrial-blocks--bail"></a>
+
+#### `verboo-account/trial-blocks` — bail
+
+Read this login's blocked trial routes and release routes whose paid access was confirmed.
+
+```ts cordis-catalog
+/**
+ * Read this login's blocked trial routes and release routes whose paid access was confirmed.
+ * @param login - current platform login.
+ * @param paidSlugs - routes with verified paid access from the product API.
+ * @mode bail
+ */
+'verboo-account/trial-blocks'(login: AccountSessionId, paidSlugs?: readonly string[]): TrialInferenceBlock[] | undefined
+```
+
+Source: [`packages/credentials/verboo-account/src/trial-inference.ts`](../../packages/credentials/verboo-account/src/trial-inference.ts)
 <!-- END GENERATED cordis-surface -->
 
 账号服务定义提供 getState、getProfile、getBalance、getUnnotifiedBonuses、ackBonusNotified、startSignIn、cancelSignIn、signOut、watch，以及仅限 Host 的 resolveToken、refreshRejectedToken、rejectToken 和 getPlatformSession。平台提供者使用 AuthorizationFlow 和私有 GrantRecord 实现这些操作。AccountView 区分本地存在与服务器验证；尝试 ID 将取消绑定到单次本地流程。参见[账号包](../../packages/credentials/deepseek-account/README.zh.md)。

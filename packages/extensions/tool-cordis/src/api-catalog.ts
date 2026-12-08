@@ -5898,6 +5898,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'attemptId', description: 'opaque local attempt identity.' }],
   },
   {
+    name: 'verboo-account/trial-blocks',
+    mode: 'bail',
+    signature: '\'verboo-account/trial-blocks\'(login: AccountSessionId, paidSlugs?: readonly string[]): TrialInferenceBlock[] | undefined',
+    summary: 'Read this login\'s blocked trial routes and release routes whose paid access was confirmed.',
+    description: 'Read this login\'s blocked trial routes and release routes whose paid access was confirmed.',
+    parameters: [{ name: 'login', description: 'current platform login.' }, { name: 'paidSlugs', description: 'routes with verified paid access from the product API.' }],
+  },
+  {
     name: 'web/providers-changed',
     mode: 'emit',
     signature: '\'web/providers-changed\'(): void',
@@ -10566,6 +10574,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TrialId = Branded<\'VerbooTrialId\'>;',
   },
   {
+    name: 'TrialInferenceBlock',
+    declaration: 'export type TrialInferenceBlock = {\n    readonly slug: string;\n    readonly reason: \'balance\' | \'exhausted\';\n};',
+  },
+  {
     name: 'TrialNotice',
     declaration: 'export interface TrialNotice {\n    id: TrialId;\n    groupId: PlanId;\n    source: \'free_tokens\' | \'trial\' | \'stripe_trial\';\n    state: \'ending\' | \'ended\';\n    endsAt?: string | undefined;\n    tokensRemaining?: number | undefined;\n    tokenLimit?: number | undefined;\n}',
   },
@@ -10583,7 +10595,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TrialStatus',
-    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n}',
+    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n    inferenceBlocks?: TrialInferenceBlock[];\n}',
   },
   {
     name: 'TurnBoundaryProjection',
