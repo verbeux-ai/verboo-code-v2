@@ -450,9 +450,12 @@ export async function readImageFile(
   // per-request pixel amplification on history replay).
   const metadata = await probeImage(data)
   signal?.throwIfAborted()
-  if (metadata.mediaType !== ref.mediaType || data.byteLength !== ref.bytes
+  // Older sidebar captures used the source PNG type even when normalization encoded JPEG or WebP.
+  const legacySidebarCapture = ref.name === 'Sidebar screenshot.png' && ref.mediaType === 'image/png'
+    && (metadata.mediaType === 'image/jpeg' || metadata.mediaType === 'image/webp')
+  if ((!legacySidebarCapture && metadata.mediaType !== ref.mediaType) || data.byteLength !== ref.bytes
     || metadata.width !== ref.width || metadata.height !== ref.height) {
     throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
   }
-  return { ref, data }
+  return { ref: legacySidebarCapture ? { ...ref, mediaType: metadata.mediaType } : ref, data }
 }

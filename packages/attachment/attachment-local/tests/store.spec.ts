@@ -156,6 +156,21 @@ describe('local attachment store', () => {
     await expect(readImageFile(storageRoot, { ...saved, ...mismatch })).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
   })
 
+  it.each(['jpeg', 'webp'] as const)('reads a stored %s sidebar screenshot with its former PNG label', async (format) => {
+    const storageRoot = await root()
+    const data = await sharp({ create: { width: 2, height: 3, channels: 3, background: 'white' } }).toFormat(format).toBuffer()
+    const saved = await saveImageFile(
+      storageRoot, { data, mediaType: `image/${format}`, name: 'Sidebar screenshot.png' }, LIMITS, POLICY,
+    )
+    const stored = await readImageFile(storageRoot, saved)
+    const legacy = { ...saved, mediaType: 'image/png' as const }
+    await expect(readImageFile(storageRoot, legacy)).resolves.toEqual(stored)
+    await expect(readImageFile(storageRoot, { ...legacy, width: saved.width + 1 }))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await expect(readImageFile(storageRoot, { ...legacy, name: 'Other screenshot.png' }))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+  })
+
   it('preserves supplied display fields while verifying stored image facts', async () => {
     const storageRoot = await root()
     const saved = await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)

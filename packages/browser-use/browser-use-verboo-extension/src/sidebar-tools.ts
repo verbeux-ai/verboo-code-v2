@@ -1,6 +1,6 @@
 /** Conversation tools for the native tab shared with the user. */
 import { Buffer } from 'node:buffer'
-import { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Context } from '@deepseek-ai/cordis'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -34,12 +34,22 @@ const screenshotOutput = {
     const image = body.attachment
     if (typeof image !== 'object' || image === null || Array.isArray(image)
       || typeof image.attachmentId !== 'string' || typeof image.bytes !== 'number'
-      || typeof image.width !== 'number' || typeof image.height !== 'number') return output.render(args, value)
+      || typeof image.width !== 'number' || typeof image.height !== 'number'
+      || (image.mediaType !== 'image/png' && image.mediaType !== 'image/jpeg' && image.mediaType !== 'image/webp')) {
+      return output.render(args, value)
+    }
     const { attachment: _reference, ...details } = body
+    const attachment: ImageAttachmentRef = {
+      attachmentId: AttachmentId(image.attachmentId),
+      mediaType: image.mediaType,
+      bytes: image.bytes,
+      width: image.width,
+      height: image.height,
+      name: 'Sidebar screenshot.png',
+    }
     return [
       ...output.render(args, details),
-      { type: 'image' as const, attachment: { attachmentId: AttachmentId(image.attachmentId),
-        mediaType: 'image/png' as const, bytes: image.bytes, width: image.width, height: image.height, name: 'Sidebar screenshot.png' } },
+      { type: 'image' as const, attachment },
     ]
   },
 } as const
@@ -255,7 +265,8 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
       exec.signal.throwIfAborted()
       const attachment = await ctx.attachments.saveImage({ data, mediaType: 'image/png', name: 'Sidebar screenshot.png' })
       return { ...details, attachment: {
-        attachmentId: String(attachment.attachmentId), bytes: attachment.bytes, width: attachment.width, height: attachment.height,
+        attachmentId: String(attachment.attachmentId), mediaType: attachment.mediaType,
+        bytes: attachment.bytes, width: attachment.width, height: attachment.height,
       } }
     },
   }))
