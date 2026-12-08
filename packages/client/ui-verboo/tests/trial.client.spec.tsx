@@ -323,11 +323,9 @@ describe('trial conversion interface', () => {
     const f = fixture()
     const groupId = 'pro' as PlanId
     const setTrialPromptBlock = vi.fn()
-    const props = {
-      ...f.props,
-      useStaminaModel: select => select({ current: { provider: 'deepseek-account', model: 'pro/flash' } }),
-      setTrialPromptBlock,
-    } as ComponentProps<typeof TrialPromptNotice>
+    const useStaminaModel: ComponentProps<typeof TrialDock>['useStaminaModel'] = select =>
+      select({ current: { provider: 'deepseek-account', model: 'pro/flash' } })
+    const props = { ...f.props, useStaminaModel, setTrialPromptBlock } as ComponentProps<typeof TrialPromptNotice>
     f.state.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
     const view = render(<TrialPromptNotice {...props} />)
     expect(setTrialPromptBlock).toHaveBeenCalledWith(expect.any(Symbol), pt.trialBalancePaused)
@@ -339,7 +337,8 @@ describe('trial conversion interface', () => {
     view.rerender(<TrialPromptNotice {...props} />)
     fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
     expect(f.props.selectPanel).toHaveBeenCalledWith('verboo.plan')
-    const dock = render(<TrialDock {...props as unknown as ComponentProps<typeof TrialDock>} />)
+    const dockProps = { ...f.props, useStaminaModel } as ComponentProps<typeof TrialDock>
+    const dock = render(<TrialDock {...dockProps} />)
     expect(screen.getByRole('meter', { name: pt.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
     dock.unmount()
 
