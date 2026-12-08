@@ -56,6 +56,9 @@ function failureMessage(
   if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
   if (code === 'INTERRUPTED') return t('message.failure.interrupted')
   if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
+  if (code === 'VERBOO_TRIAL_BALANCE') return t('message.failure.trialBalance')
+  if (code === 'VERBOO_TRIAL_EXHAUSTED') return t('message.failure.trialExhausted')
+  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return t('message.failure.trialPending')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
   if (code === 'AUTH_FORBIDDEN') return t('message.failure.permission')
   if (code === 'ACCOUNT_REFRESH_FAILED') return t('message.failure.accountRefresh')
@@ -139,6 +142,7 @@ function TurnErrorItem({ node, t }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
 }) {
+  const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && !node.code.startsWith('VERBOO_TRIAL_')
   return (
     <div className={css.turnErrorRow} role="status">
       <StateDot state="error" className={css.turnErrorDot} />
@@ -146,7 +150,7 @@ function TurnErrorItem({ node, t }: {
         <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
         <span className={css.turnErrorMessage}>{failureMessage(node.message, node.code, t)}</span>
       </div>
-      {node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
+      {showCode && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>
   )
 }

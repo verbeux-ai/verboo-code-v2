@@ -37,7 +37,7 @@ import { DesktopQuitHold } from './QuitHold.tsx'
 import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
 import { TrialModel } from './trial-model.ts'
-import { TrialDock, TrialModal, type TrialInjected } from './Trial.tsx'
+import { TrialDock, TrialModal, TrialPromptNotice, type TrialInjected } from './Trial.tsx'
 import { createUpdateSource } from './update-source.ts'
 import { createUpdateAnalytics } from './update-analytics.ts'
 import { createConnectionAnalytics } from './connection-analytics.ts'
@@ -361,26 +361,38 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   ctx.effect(() => {
     let selectedBinding: unknown
     let stopModel: (() => void) | undefined
+    let stopTrialEvents: (() => void) | undefined
     const sync = () => {
       // Restored pane IDs may precede their Session scope and retained binding.
       const { session, binding } = focusedBinding(panes.getSnapshot(), ctx.sessions)
       if (binding !== selectedBinding) {
         stopModel?.()
+        stopTrialEvents?.()
         stopModel = undefined
+        stopTrialEvents = undefined
         selectedBinding = binding
-        if (binding !== undefined && session !== null)
+        if (binding !== undefined && session !== null) {
           stopModel = ctx.modelDirectories.directoryFor(session).store.subscribe(sync)
+          stopTrialEvents = binding.eventSource.subscribe(() => {
+            const { change } = binding.eventSource.getSnapshot()
+            if (change.kind !== 'append') return
+            if (change.entries.some(({ event }) => event.type === 'turn/end' &&
+              event.data.reason.kind === 'error' &&
+              (event.data.reason.error.code === 'VERBOO_TRIAL_BALANCE' ||
+                event.data.reason.error.code === 'VERBOO_TRIAL_EXHAUSTED'))) trial.refreshAfterRefusal()
+          })
+        }
       }
       const selected = binding === undefined || session === null ? null
         : ctx.modelDirectories.directoryFor(session).store.getSnapshot().current
       const group = selectStaminaForModel(model.state.getSnapshot().plans, selected, undefined).group
-      trial.selectGroup(group?.id ?? null)
+      trial.selectGroup(group?.id ?? null, group?.slug ?? null)
     }
     const stopPanes = panes.subscribe(sync)
     const stopAccount = model.state.subscribe(sync)
     const stopSessions = ctx.sessions.list.subscribe(sync)
     sync()
-    return () => { stopPanes(); stopAccount(); stopSessions(); stopModel?.() }
+    return () => { stopPanes(); stopAccount(); stopSessions(); stopModel?.(); stopTrialEvents?.() }
   }, 'Verboo: focused trial group')
   const billingResult = async <T>(response: Promise<{ ok: true; value: Result<T> } | { ok: false }>): Promise<Result<T>> => {
     const result = await response
@@ -1012,8 +1024,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const trialFace = (): ProductInjected & TrialInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, trial: trial.state },
-      selectTrialGroup: (group) => { trial.selectGroup(group) },
-      showTrial: () => { trial.show() }, closeTrial: () => { trial.close() },
+      selectTrialGroup: (group, slug) => { trial.selectGroup(group, slug) },
+      showTrial: (plans) => { trial.show(plans) }, closeTrial: () => { trial.close() },
       quoteTrial: (id) => { void trial.quote(id) },
       confirmTrial: (method) => {
         try {
@@ -1046,6 +1058,17 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'conversation.composer.dock', id: 'verboo.trial-notice', order: -20, locale: 'verboo', inject: trialDockFace },
       TrialDock,
     ),
+  )
+  ctx.slots.inject('conversation.input.notice', () =>
+    ctx.slots.register({
+      name: 'conversation.input.notice', locale: 'verboo',
+      inject: (sessionId: SessionId) => ({
+        ...trialDockFace(sessionId),
+        setTrialPromptBlock: (owner: symbol, reason?: string) => {
+          ctx.conversation.blocks.set(sessionId, reason === undefined ? undefined : { reason, sendOnly: true }, owner)
+        },
+      }),
+    }, TrialPromptNotice),
   )
   const staminaFace = (sessionId?: SessionId) => {
     const product = face()

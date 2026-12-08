@@ -855,7 +855,35 @@ export class VerbooProduct extends TypertRemoteService {
    */
   @Remote
   getTrialStatus(signal: AbortSignal): Promise<Result<TrialStatus>> {
-    return this.result(async () => trialStatus.parse(await this.request('/api/me/trial-status', 'GET', undefined, signal)).data)
+    return this.result(async () => {
+      const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+      if (login === undefined) throw new AccountRequestError('authentication_invalid')
+      const read = (path: string) => this.request(path, 'GET', undefined, signal, undefined, undefined, login)
+      const status = trialStatus.parse(await read('/api/me/trial-status')).data
+      let inferenceBlocks = this.ctx.bail('verboo-account/trial-blocks', login) ?? []
+      let exhaustedGroups: PlanId[] = []
+      if (inferenceBlocks.length > 0 && (status.paidGroupIds.length > 0 || inferenceBlocks.some(block => block.reason === 'exhausted'))) {
+        try {
+          const plans = projectSubscriptions(await read('/api/me/subscriptions'))
+          const paidSlugs = plans.flatMap(plan =>
+            plan.slug !== undefined && status.paidGroupIds.includes(plan.planId) ? [plan.slug] : [],
+          )
+          inferenceBlocks = this.ctx.bail('verboo-account/trial-blocks', login, paidSlugs) ?? []
+          exhaustedGroups = plans.filter(plan => inferenceBlocks.some(block =>
+            block.reason === 'exhausted' && block.slug === plan.slug,
+          )).map(plan => plan.planId)
+        } catch (error) {
+          if (signal.aborted || (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId !== login) throw error
+          // The inference hold remains until the subscription can be verified.
+        }
+      }
+      const trials = status.trials.map(notice =>
+        notice.source === 'free_tokens' && exhaustedGroups.includes(notice.groupId)
+          ? { ...notice, state: 'ended' as const, tokensRemaining: 0 }
+          : notice,
+      )
+      return { ...status, trials, inferenceBlocks }
+    })
   }
   /**
    * Quote one eligible plan without authorizing payment.

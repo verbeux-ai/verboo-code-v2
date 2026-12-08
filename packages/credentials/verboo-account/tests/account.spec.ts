@@ -71,6 +71,7 @@ async function fixture(
     requestTimeoutMs?: number
     refreshDelayMs?: number
     catalogMaxAgeMs?: number
+    trialAccountingRetryMs?: number
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-account-'))
@@ -91,6 +92,7 @@ async function fixture(
     inferenceStatus: 200,
     inferenceStatuses: [] as number[],
     inferenceRetryVeto: false,
+    inferenceTrialCode: undefined as string | undefined,
     profileStatus: 200,
     profileAvatar: undefined as string | undefined,
     profileGate: null as Promise<void> | null,
@@ -183,9 +185,10 @@ async function fixture(
       if (status !== 200) {
         if (state.inferenceRetryVeto)
           res.setHeader('x-should-retry', 'false')
-        const error = status === 503 && state.inferenceRetryVeto
-          ? { code: 'free_tokens_accounting_pending', message: 'fixture billing rejection' }
-          : { message: 'fixture rejection' }
+        const error = {
+          ...(state.inferenceTrialCode === undefined ? {} : { code: state.inferenceTrialCode }),
+          message: status === 503 && state.inferenceRetryVeto ? 'fixture billing rejection' : 'fixture rejection',
+        }
         res
           .writeHead(status)
           .end(JSON.stringify({ error }))
@@ -298,6 +301,10 @@ async function fixture(
       '    allowLoopbackHttp: true',
       `    requestTimeoutMs: ${options.requestTimeoutMs ?? 1000}`,
       ...(options.catalogMaxAgeMs === undefined ? [] : [`    catalogMaxAgeMs: ${options.catalogMaxAgeMs}`]),
+      ...(options.trialAccountingRetryMs === undefined ? [] : [
+        `    trialAccountingFirstRetryMs: ${options.trialAccountingRetryMs}`,
+        `    trialAccountingFinalRetryMs: ${options.trialAccountingRetryMs}`,
+      ]),
       '',
     ].join('\n'),
   )
@@ -1370,6 +1377,94 @@ it.each([
   expect(policy.retryableCodes.includes(code)).toBe(retryable)
   expect(app.state.inferences).toBe(1)
   expect(app.state.refreshes).toBe(0)
+})
+
+it.each([
+  [402, 'free_tokens_exhausted', 'VERBOO_TRIAL_EXHAUSTED', 'exhausted'],
+  [422, 'free_tokens_request_too_large', 'VERBOO_TRIAL_BALANCE', 'balance'],
+] as const)('blocks subsequent free trial inference after HTTP %i until paid access is confirmed', async (status, wireCode, code, reason) => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceTrialCode = wireCode
+  app.state.inferenceStatuses.push(status)
+  const request = { provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [] }
+  const collect = async () => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream(request)) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code, status } } })
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
+  expect(app.state.inferences).toBe(1)
+  const login = (await app.ctx.deepseekAccount.getPlatformSession())!.sessionId!
+  expect(app.ctx.bail('verboo-account/trial-blocks', login, ['other-plan'])).toEqual([{ slug: 'max', reason }])
+  expect(app.ctx.bail('verboo-account/trial-blocks', login, ['max'])).toEqual([])
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(app.state.inferences).toBe(2)
+})
+
+it('allows a subsequent request after a 422 unrelated to trial balance', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceStatuses.push(422)
+  for (const kind of ['error', 'stop'] as const) {
+    const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+    const chunks: StreamChunk[] = []
+    for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind } })
+  }
+  expect(app.state.inferences).toBe(2)
+})
+
+it('waits and retries a confirmed pending-usage refusal in the same stream', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceStatuses.push(503)
+  app.state.inferenceRetryVeto = true
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  const start = performance.now()
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  expect(performance.now() - start).toBeGreaterThanOrEqual(1950)
+  expect(app.state.inferences).toBe(2)
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])
+})
+
+it('stops after two retries when trial usage is still pending', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10 })
+  await app.login()
+  app.state.inferenceStatus = 503
+  app.state.inferenceRetryVeto = true
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  expect(app.state.inferences).toBe(3)
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
+  }])
+})
+
+it('cancels the wait after an accounting refusal without a second inference', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceStatuses.push(503)
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  const cancellation = new AbortController()
+  const work = async () => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream({
+      provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [], signal: cancellation.signal,
+    })) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+  const outcome = work()
+  await until(async () => app.state.inferences === 1)
+  await delay(150)
+  cancellation.abort()
+  expect(await outcome).toMatchObject({ type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } })
+  expect(app.state.inferences).toBe(1)
 })
 
 it('authenticates ciphertext and keeps issuer or installation keys separate', async () => {

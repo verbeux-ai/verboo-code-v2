@@ -31,7 +31,7 @@ When an inference request returns HTTP 401, the account route forces one refresh
 
 Model discovery caches the validated catalog for the current login for ten minutes by default. It uses the router's public display names. Older catalog responses use the shipped Models.dev names for known routes. Discovery retries once with a renewed token after HTTP 401. Cancelling a turn only stops that turn from waiting for discovery. On a transient network or gateway failure, the same login can use its last successful catalog for up to one additional catalog interval. The gateway authorizes each inference request. A denial, a new login or a successful empty response discards the previous catalog.
 
-When the Verboo gateway sends `x-should-retry: false` with HTTP 429 or 5xx, the account route stops automatic retries for that inference attempt. Transient responses without that header still use the bounded retry policy.
+The account route honors `x-should-retry: false` on HTTP 429 and 5xx. The structured `free_tokens_accounting_pending` refusal allows two attempts in the same turn because the gateway rejected it before inference. Set `trialAccountingFirstRetryMs` and `trialAccountingFinalRetryMs` to change the 2,000 ms and 5,000 ms delays. Canceling the turn cancels the wait. A structured free-token balance or exhaustion refusal holds the affected route during the live login. Verified paid access releases that route.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

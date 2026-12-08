@@ -41,3 +41,4 @@ export function apply(ctx: Context, config: Config): void {
 
 export { VerbooHttp, AccountRequestError, operation, observe } from './http.ts'
 export { deploymentOf } from './config.ts'
+export type { TrialInferenceBlock } from './trial-inference.ts'

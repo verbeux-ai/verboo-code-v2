@@ -29,6 +29,7 @@ export function installDraftKeyboardDismissal(editor: LexicalEditor, destination
 
 interface DraftViewGate {
   locked: boolean
+  submissionBlocked?: boolean
   machineBusy: boolean
   canSteerQueue: boolean
   running: boolean
@@ -140,7 +141,7 @@ export function installDraftKeymap(
       return keyboard.space()
     },
     dismissPopup: () => { keyboard.dismissPopup() },
-    canSubmit: () => !gate.current.locked && !gate.current.machineBusy,
+    canSubmit: () => !gate.current.locked && !gate.current.submissionBlocked && !gate.current.machineBusy,
     submit: (accelerated) => {
       const g = gate.current
       // Empty-draft accelerated Enter acts on the queue instead of the

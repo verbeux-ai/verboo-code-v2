@@ -20,6 +20,9 @@ export interface TrialSnapshot {
   notices: TrialNotice[]
   allNotices?: TrialNotice[]
   paidGroupIds?: PlanId[]
+  inferenceBlocks?: TrialStatus['inferenceBlocks']
+  balancePaused?: boolean
+  openToPlans?: boolean
   open: boolean
   loading: boolean
   stale: boolean
@@ -77,11 +80,13 @@ export class TrialModel {
   readonly state = createSnapshotStore<TrialSnapshot>(empty())
   private owner: string | null = null
   private selectedGroup: PlanId | null = null
+  private selectedSlug: string | null = null
   private latest: TrialStatus | null = null
   private accountRevision: string | null = null
   private generation = 0
   private quoteGeneration = 0
   private readonly shown = new Set<string>()
+  private readonly shownBalanceRoutes = new Set<string>()
   private pending: Promise<void> | undefined
   private abort: AbortController | undefined
   private recovery: Recovery | null = null
@@ -131,6 +136,8 @@ export class TrialModel {
     this.recovery = null
     this.latest = null
     this.selectedGroup = null
+    this.selectedSlug = null
+    this.shownBalanceRoutes.clear()
     if (ownerChanged) this.shown.clear()
     this.state.set({ ...empty(), open: wasOpen })
     if (!owner) return
@@ -186,18 +193,12 @@ export class TrialModel {
           return
         }
         this.latest = result.data
-        const notices = this.relevant(result.data)
-        const ended = notices.find(
-          notice => notice.state === 'ended' && !this.shown.has(notice.id),
-        )
-        if (ended) this.shown.add(ended.id)
         this.patch({
-          notices,
+          ...this.attention(result.data),
           allNotices: result.data.trials,
           paidGroupIds: result.data.paidGroupIds ?? [],
+          inferenceBlocks: result.data.inferenceBlocks,
           stale: false,
-          ...(ended ? { open: true } : {}),
-          ...(notices.length === 0 ? { open: false, offer: null } : {}),
         })
         if (
           this.recovery &&
@@ -280,6 +281,11 @@ export class TrialModel {
     })()
     return this.pending
   }
+  /** Refresh after a live refusal, including when an older status read is already running. */
+  refreshAfterRefusal(): void {
+    if (this.pending) void this.pending.then(() => this.refresh())
+    else void this.refresh()
+  }
   private relevant(status: TrialStatus): TrialNotice[] {
     if (this.selectedGroup !== null) {
       if (status.paidGroupIds?.includes(this.selectedGroup)) return []
@@ -289,36 +295,47 @@ export class TrialModel {
     }
     return status.paidGroupIds?.length ? [] : status.trials
   }
+  private attention(status: TrialStatus): Partial<TrialSnapshot> {
+    const balanceRoutes = new Set(status.inferenceBlocks?.filter(block => block.reason === 'balance').map(block => block.slug))
+    for (const slug of this.shownBalanceRoutes) {
+      if (!balanceRoutes.has(slug)) this.shownBalanceRoutes.delete(slug)
+    }
+    const slug = this.selectedSlug
+    const paid = this.selectedGroup !== null && status.paidGroupIds?.includes(this.selectedGroup)
+    const balancePaused = !paid && slug !== null && balanceRoutes.has(slug)
+    const notices = balancePaused && this.selectedGroup === null ? [] : this.relevant(status)
+    const ended = notices.find(notice => notice.state === 'ended' && !this.shown.has(notice.id))
+    if (ended) this.shown.add(ended.id)
+    const firstBalanceNotice = balancePaused && !this.shownBalanceRoutes.has(slug)
+    if (firstBalanceNotice) this.shownBalanceRoutes.add(slug)
+    if (ended || firstBalanceNotice) return { notices, balancePaused, open: true, openToPlans: false }
+    if (!balancePaused && notices.length === 0) return { notices, balancePaused, open: false, offer: null }
+    return { notices, balancePaused }
+  }
   /**
    * Select the composer's server-routed group; unrelated paid access does not borrow trial state.
-   * @param group - focused group, or null when no accepted model resolves to a group.
+   * @param group - focused group, or null when its plan has not resolved.
+   * @param slug - focused routing slug, if the current selection is a Verboo model.
    */
-  selectGroup(group: PlanId | null): void {
-    if (group === this.selectedGroup) return
+  selectGroup(group: PlanId | null, slug: string | null = null): void {
+    if (group === this.selectedGroup && slug === this.selectedSlug) return
     this.selectedGroup = group
+    this.selectedSlug = slug
     this.quoteGeneration++
     if (!this.latest) return
-    const notices = this.relevant(this.latest)
-    const ended = notices.find(
-      notice => notice.state === 'ended' && !this.shown.has(notice.id),
-    )
-    if (ended) this.shown.add(ended.id)
-    this.patch({
-      notices,
-      offer: null,
-      quoting: false,
-      ...(ended ? { open: true } : {}),
-      ...(notices.length === 0 ? { open: false } : {}),
-    })
+    this.patch({ ...this.attention(this.latest), offer: null, quoting: false })
   }
   /** Pause an in-flight read when the app is hidden or offline. */
   pause(): void {
     this.abort?.abort()
     if (this.owner) this.patch({ stale: true })
   }
-  /** Explicitly reopen the offer without changing dismissal state or access. */
-  show(): void {
-    this.patch({ open: true })
+  /**
+   * Explicitly reopen the offer without changing dismissal state or access.
+   * @param plans - open the plan comparison directly.
+   */
+  show(plans = false): void {
+    this.patch({ open: true, openToPlans: plans })
   }
   /** Keep browsing available; no dismissal is stored across application launches. */
   close(): void {
