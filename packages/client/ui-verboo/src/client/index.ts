@@ -192,10 +192,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     if (!consent) return
     void (async () => {
       try {
-        await ctx.remote.verbooAnalytics.feature(
-          feature, outcome, consent.subjectId, consent.revision, consent.proof, model,
-          ...(operationId === undefined ? [] : [operationId] as const),
-        )
+        // Typert requires every declared argument position, including optional values.
+        await ctx.remote.verbooAnalytics.feature(feature, outcome, consent.subjectId, consent.revision, consent.proof, model, operationId)
       } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
     })()
   }
