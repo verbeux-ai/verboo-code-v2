@@ -387,11 +387,12 @@ it('keeps the chooser hidden when the replacement header supplies no anchor', ()
 it('measures only the owning conversation pane and disables splits when its layout reaches capacity', () => {
   const size = sizeObserver(200, 160)
   const f = conversationView()
+  let windowToolbar: HTMLDivElement | null = null
   type Controls = ComponentProps<typeof PaneControls>
   const owned: Pick<Controls,
   'usePanes' | 'useWindowHeaderTarget' | 't' | 'sessionId' | 'minimumWidth' | 'minimumHeight' | 'splitPane' | 'closePane'> = {
     usePanes: f.choose.usePanes, t, sessionId: f.current.id, minimumWidth: 180, minimumHeight: 140,
-    useWindowHeaderTarget: select => select(null),
+    useWindowHeaderTarget: select => select(windowToolbar),
     splitPane: f.splitPane, closePane: f.closePane,
   }
   const props = owned as Controls
@@ -414,6 +415,11 @@ it('measures only the owning conversation pane and disables splits when its layo
   view.rerender(renderControls())
   expect(horizontal.hasAttribute('disabled')).toBe(true)
   expect(vertical.hasAttribute('disabled')).toBe(true)
-  view.unmount()
+
+  windowToolbar = document.createElement('div')
+  view.rerender(renderControls())
+  expect(screen.queryByRole('button', { name: en.paneSplitRight })).toBeNull()
+  expect(screen.queryByRole('button', { name: en.paneSplitDown })).toBeNull()
+  expect(screen.getByRole('button', { name: en.paneClose })).toBeTruthy()
   expect(size.disconnected).toHaveBeenCalledOnce()
 })
