@@ -20,6 +20,7 @@ interface TurnErrorState {
     readonly time: number
     readonly message: string
     readonly code?: string
+    readonly unsentInput?: TurnErrorNode['unsentInput']
   }
 }
 
@@ -60,6 +61,7 @@ function failureFrom(match: ConversationMatch): TurnErrorState['failure'] | unde
     time: match.event.time,
     message: display.message,
     ...(display.code === undefined ? {} : { code: display.code }),
+    ...(match.event.data.unsentInput === undefined ? {} : { unsentInput: match.event.data.unsentInput }),
   }
 }
 
@@ -106,6 +108,7 @@ export const turnErrorDefinition: ConversationNodeDefinition<TurnErrorState> = {
       step: lastStep(context),
       message: failure.message,
       ...failure.code === undefined ? {} : { code: failure.code },
+      ...failure.unsentInput === undefined ? {} : { unsentInput: failure.unsentInput },
     }
     return chatNode(context, 'turn-error', node.seq, node, { groupTree: 'turn' })
   },

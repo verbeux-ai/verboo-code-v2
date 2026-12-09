@@ -27,11 +27,11 @@ kind: "package-reference"
 
 `verboo` 配置提供公开 API 地址、路由地址与 OAuth 客户端 ID。[Config](src/config.ts) 定义部署设置。生产客户端使用 `https://code.verboo.ai`、其 `/router/v1` 网关与已注册的公开客户端 `verboo-code-cli`。本地 HTTP 必须显式启用开发设置。每次推理请求都会发送生成的 `X-Request-Id`，并记录该 id 与路由；格式错误的工具调用诊断只记录故障类别和可用的提供方响应 id。账户路由会在分派工具前拒绝格式错误的调用，并默认对格式错误的模型响应重试一次；`malformedResponseRetries: 0` 会禁用这次额外请求。
 
-推理请求收到 HTTP 401 时，账户路由会针对该请求使用的精确 token 强制刷新一次；只有登录身份未变时才会重放一次请求。再次收到 401 后会直接返回错误，不再刷新。HTTP 403 会报告为访问被拒绝，不会刷新或删除登录凭据。刷新超时或网络失败会保留已存储的授权记录，并停止模型请求，不会自动重放。
+推理请求收到 HTTP 401 时，账户路由会针对该请求使用的精确 token 强制刷新一次；只有登录身份未变时才会重放一次请求。再次收到 401 后会直接返回错误，不再刷新。HTTP 403 会报告为访问被拒绝，不会刷新或删除登录凭据。刷新超时或网络失败会保留已存储的授权记录，并停止模型请求，不会自动重放；这些失败会报告为 `ACCOUNT_REFRESH_FAILED`，而不是暴露原始账户错误。如果服务器拒绝刷新授权记录本身，则视为登录已被撤销：已存储的授权记录会被删除，路由会报告 `ACCOUNT_SIGN_IN_REQUIRED`，以便客户端让用户重新登录。
 
 模型发现默认将经过验证的目录按当前登录缓存十分钟。显示名称由路由器提供。旧版目录响应中的已知路由使用内置的 Models.dev 名称。模型发现收到 HTTP 401 后，会用刷新后的令牌重试一次。取消某个对话轮次只会停止该轮次等待模型发现。遇到网络或网关的临时故障时，同一登录可在最多一个额外的目录周期内继续使用上次成功获取的目录。每次推理请求都由网关授权。访问被拒绝、更换登录或成功返回空目录时，会丢弃旧目录。
 
-账户路由遵循 HTTP 429 和 5xx 响应中的 `x-should-retry: false` 标头。网关在开始推理前返回结构化的 `free_tokens_accounting_pending` 拒绝时，可在同一轮对话中重试两次。通过 `trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 可调整默认的 2,000 毫秒和 5,000 毫秒延迟。取消对话轮次会结束等待。结构化的免费令牌余额不足或耗尽拒绝会在当前登录期间限制受影响的路由。验证付费访问权限后会解除该路由的限制。
+账户路由遵循 HTTP 429 和 5xx 上的 `x-should-retry: false`。对于结构化的 `free_tokens_accounting_pending` 拒绝，网关在推理前已拒绝请求，因此同一轮可重试两次。使用 `trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 可调整默认的 2,000 ms 与 5,000 ms 等待时长。取消对话轮次也会取消等待。对话请求首次进入等待时会发出本地 `verboo-account/trial-retry-started` 事件，让 Host 记录最终结果。收到结构化的免费令牌余额不足或耗尽拒绝后，受影响的路由会在本次登录期间暂停。确认付费权限后会解除暂停。
 
 <a id="understand-the-implementation"></a>
 ## 了解实现

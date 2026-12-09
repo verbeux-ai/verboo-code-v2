@@ -1,12 +1,15 @@
 /** Inference refusals and blocked trial routes shared by the account and product plugins. */
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
+import { z } from 'zod'
+
+const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 
 /** Stable app failure codes and safe diagnostics for recognized Router refusals. */
 export const trialFailures = {
   balance: { code: 'VERBOO_TRIAL_BALANCE', message: 'The free trial balance cannot cover this request. View plans to continue.' },
   exhausted: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Your free trial has ended. View plans to continue with Verboo Code.' },
-  pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'Previous trial usage is still being confirmed. Try again in a moment.' },
+  pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'We couldn’t send your message. Try again in a moment.' },
 } as const
 
 /** A refusal that pauses new inference on an authenticated trial route. */
@@ -47,8 +50,7 @@ export async function classifyTrialFailure(response: Response): Promise<Pick<Llm
       if (length > 8_192) return undefined
       body += decoder.decode(part.value, { stream: true })
     }
-    const payload: { error?: { code?: string } } | null = JSON.parse(body + decoder.decode())
-    const code = payload?.error?.code
+    const code = trialFailureBody.safeParse(JSON.parse(body + decoder.decode())).data?.error.code
     if (response.status === 402 && code === 'free_tokens_exhausted') return trialFailures.exhausted
     if (response.status === 422 && code === 'free_tokens_request_too_large') return trialFailures.balance
     if (response.status === 503 && code === 'free_tokens_accounting_pending') return trialFailures.pending

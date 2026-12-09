@@ -397,8 +397,26 @@ export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeVi
 })
 
 /** Terminal turn-error keyed Chat renderer. */
-export const TurnErrorNodeView = memo(function TurnErrorNodeView({ node, t }: ChatNodeViewProps<'turn-error'>) {
-  return <TurnErrorItem node={node.data} t={t} />
+export const TurnErrorNodeView = memo(function TurnErrorNodeView({
+  node, t, renderFactorySlot, loadImage,
+}: ChatNodeViewProps<'turn-error'>) {
+  return (
+    <>
+      {node.data.unsentInput?.map(message => (
+        <UserStyleBubble
+          key={message.id}
+          node={UNDECORATED_ROW}
+          renderSlotChain={NO_MESSAGE_SOURCE}
+          content={message.content}
+          renderFactorySlot={renderFactorySlot}
+          loadImage={loadImage}
+          interactive
+          actions={text => <MessageIconActions text={text} clock="start" className={css.actions} t={t} />}
+        />
+      ))}
+      <TurnErrorItem node={node.data} t={t} />
+    </>
+  )
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */

@@ -347,6 +347,7 @@ export class ReactLoopAgent implements Agent {
     }
     phase.turn = turn
     let turnEnds: TurnEndReason | null = null
+    let unsentInput: readonly UserMessage[] | undefined
     let target: InboxTarget = 'next-turn'
     try {
       while (true) {
@@ -375,7 +376,7 @@ export class ReactLoopAgent implements Agent {
           try {
             // max-tokens is sticky: once any step hits the ceiling, later steps
             // that complete normally must not downgrade the turn outcome.
-            const stepEnd = await this.step(decision)
+            const stepEnd = await this.step(decision, (messages) => { unsentInput = messages })
             // max-tokens stays sticky: a later completed step must not
             // downgrade the turn outcome.
             if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
@@ -426,8 +427,12 @@ export class ReactLoopAgent implements Agent {
       this.throwError(error)
     } finally {
       try {
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
-        this.session.append('turn/end', { turn, reason: turnEnds! })
+        this.session.append('turn/end', {
+          turn,
+          // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
+          reason: turnEnds!,
+          ...unsentInput !== undefined && turnEnds?.kind === 'error' ? { unsentInput } : {},
+        })
       } catch (error: unknown) {
         this.throwError(error)
       }
@@ -440,7 +445,10 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason | null> {
+  private async step(
+    decision: Extract<PreparedStep, { kind: 'enter' }>,
+    retainUnsentInput: (messages: readonly UserMessage[]) => void,
+  ): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -450,7 +458,17 @@ export class ReactLoopAgent implements Agent {
     const renderedPrompt = renderPrompt(assembly)
     let firstAttempt = true
     while (true) {
-      const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
+      let prepared: Awaited<ReturnType<ReactLoopAgent['prepareRequest']>>
+      try {
+        prepared = await this.prepareRequest(turn, step, decision.selection, signal)
+      } catch (error: unknown) {
+        if (firstAttempt && !signal.aborted && error instanceof LlmError && error.retainUnsentInput) {
+          const messages = decision.messages.filter(message => message.source.kind === 'user')
+          if (messages.length > 0) retainUnsentInput(messages)
+        }
+        throw error
+      }
+      const { config, preparedCall } = prepared
       const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
         ...assembleContextFor(this, signal), modelSelection: decision.selection,
       })

@@ -8,6 +8,7 @@ import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
 import * as Models from '../src/models.ts'
+import { classifyTrialFailure } from '../src/trial-inference.ts'
 
 const captures = vi.hoisted(() => ({ options: [] as PiAiAdapterOptions[] }))
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
@@ -263,16 +264,61 @@ it.each(['cancelled', 'aborted', 'replaced', 'signed-out'] as const)(
 
 it.each(['missing-session', 'replaced-session'] as const)('will not refresh inference under a %s', async (changed) => {
   const f = await fixture()
-  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
-    f.setSession(changed === 'missing-session' ? null : replacement)
+  const transport = vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
+    f.setSession(replacement)
     yield authError
   })
   if (changed === 'missing-session') {
-    // The transport capture observes a signed-out account after the catalog has been read.
+    // Trial inference verifies that the same account is present before the transport starts.
     f.account.getPlatformSession.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial).mockResolvedValueOnce(null)
+    await expect(collect(f.adapter.stream(modelRequest))).rejects.toMatchObject({ code: 'ACCOUNT_SIGN_IN_REQUIRED' })
+    expect(transport).not.toHaveBeenCalled()
+  } else {
+    await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([authError])
   }
-  await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([authError])
   expect(f.account.refreshRejectedToken).not.toHaveBeenCalled()
+})
+
+it('preserves usage that precedes a response on a route without a trial group', async () => {
+  const f = await fixture()
+  const emptyUsage: StreamChunk = { type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } }
+  const refusal: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_BALANCE', message: 'Fixture balance hold' } } }
+  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementationOnce(async function* () {
+    yield refusal
+  }).mockImplementation(async function* () {
+    yield emptyUsage
+    yield text
+    yield stop
+  })
+  const groupless = { ...modelRequest, model: 'fixture' }
+  await expect(collect(f.adapter.stream(groupless))).resolves.toEqual([refusal])
+  await expect(collect(f.adapter.stream(groupless))).resolves.toEqual([emptyUsage, text, stop])
+  expect(f.ctx.bail('verboo-account/trial-blocks', initial.sessionId)).toEqual([])
+  expect(f.ctx.bail('verboo-account/trial-blocks', replacement.sessionId)).toBeUndefined()
+})
+
+it('cancels a trial request whose signal changes before the transport starts', async () => {
+  const f = await fixture()
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  const cancellation = new AbortController()
+  f.account.getPlatformSession.mockImplementationOnce(async () => {
+    cancellation.abort()
+    return initial
+  })
+  const transport = vi.spyOn(PiAiAdapter.prototype, 'stream')
+  await expect(collect(prepared.stream({ ...prepared.config, messages: [], signal: cancellation.signal }))).resolves.toMatchObject([
+    { type: 'finish', reason: { kind: 'aborted' } },
+  ])
+  expect(transport).not.toHaveBeenCalled()
+})
+
+it('leaves empty, oversized and broken error bodies to the normal transport', async () => {
+  const broken = new ReadableStream({
+    start(controller) { controller.error(new Error('fixture interrupted')) },
+  })
+  for (const body of [null, 'x'.repeat(8193), broken]) {
+    await expect(classifyTrialFailure(new Response(body, { status: 503 }))).resolves.toBeUndefined()
+  }
 })
 
 it('preserves buffered usage and classifies malformed output without a provider id', async () => {
@@ -300,4 +346,28 @@ it('replays the same inference transport exactly once after a same-account renew
   })
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([text, stop])
   expect(request.mock.calls).toEqual([[modelRequest], [modelRequest]])
+})
+
+it.each([
+  [new AccountRequestError('network_error'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('request_timeout'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('contract_error'), 'ACCOUNT_REFRESH_FAILED'],
+  [new Error('credential store unavailable'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('authentication_invalid'), 'ACCOUNT_SIGN_IN_REQUIRED'],
+  [new AccountRequestError('request_cancelled'), 'ABORTED'],
+])('classifies a token renewal failure before preparation: %s', async (failure, code) => {
+  const f = await fixture()
+  f.account.resolveToken.mockRejectedValueOnce(failure)
+  await expect(f.ctx.llm.prepareCall({ provider, model })).rejects.toMatchObject({ code })
+})
+
+it('classifies a token renewal failure while binding the request', async () => {
+  const f = await fixture()
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  f.account.resolveToken.mockRejectedValueOnce(new AccountRequestError('network_error'))
+  const chunks = await collect(prepared.stream({ ...prepared.config, messages: [] }))
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish',
+    reason: { kind: 'error', failure: { code: 'ACCOUNT_REFRESH_FAILED' } },
+  })
 })

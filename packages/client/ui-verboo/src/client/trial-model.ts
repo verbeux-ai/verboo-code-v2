@@ -15,6 +15,9 @@ import type {
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductSnapshot } from './model.ts'
 
+/** Fixed reasons for opening the desktop trial modal. */
+export type TrialModalReason = 'tokens_exhausted' | 'trial_ended' | 'balance_refused' | 'manual'
+
 /** Window-owned presentation; a pending handoff never grants commercial access. */
 export interface TrialSnapshot {
   notices: TrialNotice[]
@@ -23,6 +26,7 @@ export interface TrialSnapshot {
   inferenceBlocks?: TrialStatus['inferenceBlocks']
   balancePaused?: boolean
   openToPlans?: boolean
+  modalReason?: TrialModalReason
   open: boolean
   loading: boolean
   stale: boolean
@@ -87,6 +91,8 @@ export class TrialModel {
   private quoteGeneration = 0
   private readonly shown = new Set<string>()
   private readonly shownBalanceRoutes = new Set<string>()
+  private modalReported = false
+  private modalCta: { id: string; clicked: boolean } | undefined
   private pending: Promise<void> | undefined
   private abort: AbortController | undefined
   private recovery: Recovery | null = null
@@ -99,7 +105,12 @@ export class TrialModel {
     >,
   ) {}
   private patch(value: Partial<TrialSnapshot>): void {
-    this.state.set({ ...this.state.getSnapshot(), ...value })
+    const current = this.state.getSnapshot()
+    if (!current.open && value.open) {
+      this.modalReported = false
+      this.modalCta = undefined
+    }
+    this.state.set({ ...current, ...value })
   }
   private key(owner: string): string {
     return 'verboo-trial-purchase:' + owner
@@ -138,8 +149,13 @@ export class TrialModel {
     this.selectedGroup = null
     this.selectedSlug = null
     this.shownBalanceRoutes.clear()
-    if (ownerChanged) this.shown.clear()
-    this.state.set({ ...empty(), open: wasOpen })
+    if (ownerChanged) {
+      this.shown.clear()
+      this.modalReported = false
+      this.modalCta = undefined
+    }
+    const modalReason = wasOpen ? this.state.getSnapshot().modalReason : undefined
+    this.state.set({ ...empty(), open: wasOpen, ...(modalReason === undefined ? {} : { modalReason }) })
     if (!owner) return
     try {
       const saved: unknown = JSON.parse(
@@ -308,7 +324,11 @@ export class TrialModel {
     if (ended) this.shown.add(ended.id)
     const firstBalanceNotice = balancePaused && !this.shownBalanceRoutes.has(slug)
     if (firstBalanceNotice) this.shownBalanceRoutes.add(slug)
-    if (ended || firstBalanceNotice) return { notices, balancePaused, open: true, openToPlans: false }
+    if (ended || firstBalanceNotice) {
+      const modalReason = ended === undefined ? 'balance_refused' : ended.source === 'free_tokens' && ended.tokensRemaining === 0
+        ? 'tokens_exhausted' : 'trial_ended'
+      return { notices, balancePaused, open: true, openToPlans: false, modalReason }
+    }
     if (!balancePaused && notices.length === 0) return { notices, balancePaused, open: false, offer: null }
     return { notices, balancePaused }
   }
@@ -335,7 +355,36 @@ export class TrialModel {
    * @param plans - open the plan comparison directly.
    */
   show(plans = false): void {
-    this.patch({ open: true, openToPlans: plans })
+    this.patch({ open: true, openToPlans: plans, modalReason: 'manual' })
+  }
+  /**
+   * Record the first visible render of a trial dialog.
+   * @returns the opening reason on the first committed render of this modal.
+   */
+  markModalShown(): TrialModalReason | undefined {
+    const { open, modalReason } = this.state.getSnapshot()
+    if (!open || modalReason === undefined || this.modalReported) return undefined
+    this.modalReported = true
+    return modalReason
+  }
+  /**
+   * Record the plans button when it first becomes visible in this opening.
+   * @returns a new opaque correlation ID the first time the plans CTA is rendered.
+   */
+  markModalCtaShown(): string | undefined {
+    if (!this.state.getSnapshot().open || this.modalCta !== undefined) return undefined
+    const id = randomUUID()
+    this.modalCta = { id, clicked: false }
+    return id
+  }
+  /**
+   * Record the first click on the plans button in this opening.
+   * @returns the same opening ID on its first CTA click.
+   */
+  markModalCtaClicked(): string | undefined {
+    if (!this.state.getSnapshot().open || this.modalCta === undefined || this.modalCta.clicked) return undefined
+    this.modalCta.clicked = true
+    return this.modalCta.id
   }
   /** Keep browsing available; no dismissal is stored across application launches. */
   close(): void {

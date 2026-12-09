@@ -592,6 +592,11 @@ function sdkActions(log: string, replayStandaloneCommands: boolean): SdkAction[]
       continue
     }
     if (record.type === 'turn/end' && current !== undefined) {
+      if (current.content === undefined && Array.isArray(data?.unsentInput)) {
+        const input = (data.unsentInput as JsonObject[]).find(message =>
+          (message.source as JsonObject | undefined)?.kind === 'user' && Array.isArray(message.content))
+        if (input !== undefined) current = { ...current, content: input.content as JsonObject[] }
+      }
       actions.push(current)
       current = undefined
     }
@@ -1213,6 +1218,17 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       )
       reconcileCatalogCreationTimes(ordered.map(log => log.content), 'validate')
       const actualContext = contextOf(ordered, cwd)
+      if (scenario.name === 'account-provider-signout') {
+        const renewal = results[1]!
+        expect(renewal.finishReason).toBe('error')
+        expect(renewal.events.some(event => event.type === 'user/message')).toBe(false)
+        expect(renewal.events.find(event => event.type === 'turn/end')).toMatchObject({
+          data: {
+            reason: { kind: 'error', error: { code: 'ACCOUNT_REFRESH_FAILED' } },
+            unsentInput: [{ content: [{ type: 'text', text: 'Keep this prompt if renewal fails.' }] }],
+          },
+        })
+      }
       if (scenario.name === 'team-default-enabled') {
         const parent = ordered[0]!
         const events = parseSessionLog(parent.content)

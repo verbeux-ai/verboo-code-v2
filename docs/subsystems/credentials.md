@@ -62,11 +62,6 @@ AccountDetails.balance projects recharge wallets in value and promotional wallet
 
 Bonus notification queries return an AccountBonusBatch with the current Platform account id and eligible orders in server order. AccountBonusNotification retains the server message and expiry without projecting credentials. Acknowledgment carries the expected account id and order id; the Host refuses it after an account change. Both notification operations use the initiating UI language through x-client-locale, without a language query parameter.
 
-<a id="verboo-trial-inference"></a>
-## Verboo trial inference
-
-`TrialInferenceBlock` identifies a model route by `slug` for the current login. The `balance` reason means the free tokens cannot cover the request. The `exhausted` reason means the trial has ended. Verified paid access to the same route releases its block.
-
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -994,6 +989,25 @@ Read this login's blocked trial routes and release routes whose paid access was 
 ```
 
 Source: [`packages/credentials/verboo-account/src/trial-inference.ts`](../../packages/credentials/verboo-account/src/trial-inference.ts)
+
+<a id="verboo-accounttrial-retry-started--emit"></a>
+
+#### `verboo-account/trial-retry-started` — emit
+
+A conversation request entered the automatic trial accounting retry.
+
+```ts cordis-catalog
+/**
+ * A conversation request entered the automatic trial accounting retry.
+ * @param sessionId - local session identity used by live telemetry observers.
+ * @mode emit
+ */
+'verboo-account/trial-retry-started'(sessionId: NonNullable<GenerateOptions['sessionId']>): void
+```
+
+Types: [GenerateOptions](llm-streaming.md)
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 <!-- END GENERATED cordis-surface -->
 
 The account Service Definition exposes getState, getProfile, getBalance, getUnnotifiedBonuses, ackBonusNotified, startSignIn, cancelSignIn, signOut, watch, and Host-only resolveToken, refreshRejectedToken, rejectToken, and getPlatformSession. The platform provider implements it with an AuthorizationFlow and a private GrantRecord. AccountView distinguishes stored presence from server validation; attempt IDs bind cancellation to one local flow. See [the account package](../../packages/credentials/deepseek-account/README.md).

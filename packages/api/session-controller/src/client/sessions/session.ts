@@ -785,6 +785,9 @@ export class Session implements SessionFace {
       return
     }
     if (event.type === 'request/context' || event.type === 'turn/end') {
+      if (event.type === 'turn/end') {
+        for (const message of event.data.unsentInput ?? []) this.observeSubmissionMessage(message, true)
+      }
       for (const [requestId, settlement] of this.submissionSettlements) {
         if (settlement.admitted === undefined && settlement.receipt?.index === null
           && settlement.receipt.seq < event.seq) this.retireFailedSubmission(requestId)

@@ -57,6 +57,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopAcquisitionSupported: z.boolean().optional(),
   desktopTurnErrorReasonSupported: z.boolean().optional(),
   desktopDetailedUsageSupported: z.boolean().optional(),
+  desktopTrialTelemetrySupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -72,6 +73,7 @@ interface TurnOwner {
   owner: Promise<Owner | undefined>
   reference: OrderReference | undefined
   attempted: boolean
+  trialRetryStarted?: true
 }
 
 interface OrderReference {
@@ -80,6 +82,7 @@ interface OrderReference {
   proof: string
   turnErrorReasonSupported: boolean
   detailedUsageSupported: boolean
+  trialTelemetrySupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -117,7 +120,7 @@ const responseErrorCategories = new Map([
 
 type ResponseFailure = {
   errorCategory: string
-  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout'
+  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout' | 'trial_accounting_pending'
   httpStatus?: number
 }
 
@@ -125,7 +128,7 @@ function responseFailure(code: string, message: string): ResponseFailure {
   if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
   if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', httpStatus: 422 }
   if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', httpStatus: 402 }
-  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503 }
+  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
   // Some account errors reach the turn with UNKNOWN. Match only the fixed
   // public timeout wording. The exception text is never part of the payload.
   if (code.toLowerCase() === 'request_timeout' ||
@@ -184,7 +187,7 @@ export function responseOperationId(sessionId: string, turn: number): string {
 
 /** Host-owned consent, response observation and receipt-checked product outbox. */
 export default class VerbooAnalytics extends TypertRemoteService {
-  static inject = ['credentials', 'deepseekAccount', 'sessionProjections']
+  static inject = ['credentials', 'deepseekAccount', 'sessions', 'sessionProjections']
   static Config = Config
   private readonly store: AnalyticsStorageStore
   private readonly deployment
@@ -221,6 +224,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
     ctx.on('credentials/record-updated', (key) => {
       if (key !== 'verboo-account/default') return
       this.generation++
+    })
+    ctx.on('verboo-account/trial-retry-started', (sessionId) => {
+      if (this.config.surface !== 'desktop') return
+      const session = ctx.sessions.get(sessionId)
+      const capture = session === undefined ? undefined : this.turnOwners.get(session)
+      if (capture?.attempted && capture.reference?.trialTelemetrySupported) capture.trialRetryStarted = true
     })
     ctx.on('verboo-account/login-started', (attemptId) => {
       // Snapshot only a response already received before OAuth starts; a later
@@ -349,6 +358,14 @@ export default class VerbooAnalytics extends TypertRemoteService {
         }
         this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, failure))
       }
+      if (capture?.trialRetryStarted && capture.turn === event.data.turn) {
+        const reason = event.data.reason
+        const feature = facts.completedTurn === event.data.turn ? 'desktop_trial_retry_recovered'
+          : reason.kind === 'aborted' ? 'desktop_trial_retry_cancelled'
+            : reason.kind === 'error' && reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' ? 'desktop_trial_retry_exhausted'
+              : 'desktop_trial_retry_other_failure'
+        this.background(this.trialRetryOutcome(session, facts.startedAt, event.time, capture, feature))
+      }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
       if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
     })
@@ -438,6 +455,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (this.config.surface === 'desktop' && path === '/api/analytics/product-consent') {
       headers.set('X-Verboo-Analytics-Turn-Error-Reason', '1')
       headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -466,7 +484,8 @@ export default class VerbooAnalytics extends TypertRemoteService {
     }
     const {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
-      desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported, desktopDetailedUsageSupported,
+      desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
+      desktopDetailedUsageSupported, desktopTrialTelemetrySupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -477,6 +496,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         order, serverTime: Date.parse(serverTime), proof: serverProof,
         turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
         detailedUsageSupported: desktopDetailedUsageSupported === true,
+        trialTelemetrySupported: desktopTrialTelemetrySupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -687,6 +707,17 @@ export default class VerbooAnalytics extends TypertRemoteService {
     await this.enqueue('product_first_text_observed', { operationId: id, outcome: 'completed', durationMs }, at, id, startedAt, current.owner, current.reference.proof)
   }
 
+  private async trialRetryOutcome(
+    session: Session, startedAt: number, at: number, capture: TurnOwner, feature: ProductFeature,
+  ): Promise<void> {
+    const current = await this.currentCaptureOwner(capture)
+    if (current === undefined) return
+    const outcome = feature === 'desktop_trial_retry_recovered' ? 'completed'
+      : feature === 'desktop_trial_retry_cancelled' ? 'cancelled' : 'failed'
+    const id = responseOperationId(`trial-retry:${session.id}`, capture.turn)
+    await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.reference.proof)
+  }
+
   private async completedTool(
     session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner, fromSidebar: boolean,
   ): Promise<void> {
@@ -748,9 +779,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
     if (current === undefined) return
     const id = responseOperationId(`response-error:${session.id}`, turn)
     const { errorCategory, errorReason, httpStatus } = failure
+    const reasonSupported = errorReason === 'trial_accounting_pending'
+      ? current.reference.trialTelemetrySupported : current.reference.turnErrorReasonSupported
     await this.enqueue('product_feature_used', {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
-      ...(current.reference.turnErrorReasonSupported && errorReason !== undefined ? { errorReason } : {}),
+      ...(reasonSupported && errorReason !== undefined ? { errorReason } : {}),
       ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
     }, at, id, startedAt, current.owner, current.reference.proof)
   }
@@ -785,15 +818,23 @@ export default class VerbooAnalytics extends TypertRemoteService {
    * @param consentRevision - granted revision observed when the action began.
    * @param consentProof - signed reference observed when the action began.
    * @param model - bounded model and effort dimensions for a message attempt.
+   * @param operationId - random per-opening correlation for the two trial CTA observations.
    * @returns after the eligible observation's local queue attempt settles.
    */
   @Remote
-  feature(feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails): Promise<void> {
+  feature(feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void> {
     const at = Date.now()
     const work = (async () => {
       const owner = await this.owner()
       if (owner?.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
+      if (feature.startsWith('desktop_trial_retry_')) return
+      if (feature.startsWith('desktop_trial_modal_') &&
+        (this.config.surface !== 'desktop' || !this.lastReference?.trialTelemetrySupported)) return
+      const trialCta = feature === 'desktop_trial_modal_cta_impression' || feature === 'desktop_trial_modal_cta_clicked'
+      const correlation = trialCta ? operationId : undefined
+      if (trialCta && correlation === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome,
+        ...(correlation === undefined ? {} : { operationId: correlation }),
         ...(model === undefined ? {} : { modelProvider: model.provider, modelName: model.model, modelEffort: model.effort }),
         ...(model?.origin !== undefined && this.lastReference?.detailedUsageSupported ? { modelChoiceOrigin: model.origin } : {}),
       }, at, randomUUID(), at, owner, consentProof)

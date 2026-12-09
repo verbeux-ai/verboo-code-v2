@@ -169,6 +169,35 @@ function isTransientCatalogFailure(error: AccountRequestError): boolean {
     (error.status !== undefined && error.status >= 500)
 }
 
+/**
+ * Classify a failure to resolve or renew the account grant.
+ *
+ * A grant the backend rejected definitively is a revoked sign-in, so the route
+ * asks for a new login. Transport failures are temporary: the account store
+ * keeps the stored sign-in and the route reports a renewable session failure
+ * instead of the raw account code. Cancellation keeps its own code so the loop
+ * records an interruption rather than an error.
+ * @param error - failure raised while resolving the account token.
+ * @returns the route failure to throw.
+ */
+function tokenResolutionFailure(error: unknown): LlmError {
+  if (error instanceof AccountRequestError && error.code === 'request_cancelled') {
+    return new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
+  }
+  if (error instanceof AccountRequestError && error.code === 'authentication_invalid') {
+    return new LlmError(
+      'Your Verboo sign-in expired. Sign in again.',
+      'ACCOUNT_SIGN_IN_REQUIRED',
+      { cause: error, retainUnsentInput: true },
+    )
+  }
+  return new LlmError(
+    'Could not refresh the account session. Your sign-in was kept; try the request again.',
+    'ACCOUNT_REFRESH_FAILED',
+    { cause: error, retainUnsentInput: true },
+  )
+}
+
 /** The shared transport with discovery and each prepared request bound to one account credential. */
 class VerbooAdapter extends PiAiAdapter {
   private loaded: { sessionId: string; freshUntil: number; staleUntil: number } | undefined
@@ -193,9 +222,14 @@ class VerbooAdapter extends PiAiAdapter {
       profiles: () => state.profiles,
       resolveApiKey: async (_provider, profile) => {
         const expected = tokens.get(profile)
-        const current = await ctx.deepseekAccount.resolveToken(
-          deployment.routerBaseURL,
-        )
+        let current: string | undefined
+        try {
+          current = await ctx.deepseekAccount.resolveToken(
+            deployment.routerBaseURL,
+          )
+        } catch (error: unknown) {
+          throw tokenResolutionFailure(error)
+        }
         const session = await ctx.deepseekAccount.getPlatformSession()
         if (
           expected === undefined ||
@@ -205,6 +239,7 @@ class VerbooAdapter extends PiAiAdapter {
           throw new LlmError(
             'Entre na sua conta Verboo para continuar.',
             'ACCOUNT_SIGN_IN_REQUIRED',
+            { retainUnsentInput: true },
           )
         return session.token
       },
@@ -302,7 +337,12 @@ class VerbooAdapter extends PiAiAdapter {
   private async load(signal?: AbortSignal): Promise<boolean> {
     signal?.throwIfAborted()
     const account = this.ctx.deepseekAccount
-    const token = await account.resolveToken(this.deployment.routerBaseURL)
+    let token: string | undefined
+    try {
+      token = await account.resolveToken(this.deployment.routerBaseURL)
+    } catch (error: unknown) {
+      throw tokenResolutionFailure(error)
+    }
     const generation = this.generation.signal
     const session = await account.getPlatformSession()
     signal?.throwIfAborted()
@@ -448,6 +488,7 @@ class VerbooAdapter extends PiAiAdapter {
       throw new LlmError(
         'Entre na sua conta Verboo para continuar.',
         'ACCOUNT_SIGN_IN_REQUIRED',
+        { retainUnsentInput: true },
       )
     const prepared = await super.prepareCall(provider, model, signal)
     return {
@@ -466,7 +507,7 @@ class VerbooAdapter extends PiAiAdapter {
 
   private async *streamTrial(
     stream: () => AsyncIterable<StreamChunk>,
-    options: Pick<GenerateOptions, 'signal'>,
+    options: Pick<GenerateOptions<string>, 'signal' | 'sessionId' | 'purpose'>,
     model: string,
   ): AsyncIterable<StreamChunk> {
     const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
@@ -519,6 +560,9 @@ class VerbooAdapter extends PiAiAdapter {
         yield chunk
       }
       if (wait === undefined) return
+      if (attempt === 0 && options.sessionId !== undefined && options.purpose === undefined && !options.signal?.aborted) {
+        this.ctx.emit('verboo-account/trial-retry-started', options.sessionId)
+      }
       try {
         await delay(wait, undefined, options.signal ? { signal: options.signal } : undefined)
       } catch {
@@ -562,13 +606,7 @@ class VerbooAdapter extends PiAiAdapter {
               options.signal,
             )
           } catch (error: unknown) {
-            if (error instanceof AccountRequestError && error.code === 'request_cancelled')
-              throw new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
-            throw new LlmError(
-              'Could not refresh the account session. Your sign-in was kept; try the request again.',
-              'ACCOUNT_REFRESH_FAILED',
-              { cause: error },
-            )
+            throw tokenResolutionFailure(error)
           }
           if (options.signal?.aborted)
             throw new LlmError('Account token refresh was cancelled', 'ABORTED')

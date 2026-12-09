@@ -690,6 +690,33 @@ it('shows a trial as exhausted only on the subscription route that was refused',
   } })
 })
 
+it('leaves trial holds private when the account is signed out', async () => {
+  const f = fixture()
+  f.account.getPlatformSession.mockResolvedValue(null)
+  await expect(f.product.getTrialStatus(f.signal)).resolves.toMatchObject({ ok: false, code: 'signed_out' })
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it.each(['paid', 'unavailable', 'account changed'] as const)('handles a held trial route when subscriptions are %s', async (result) => {
+  const pro = '00000000-0000-4000-8000-000000000020'
+  const block = { slug: 'pro', reason: 'balance' } as const
+  const subscription = { id: pro, groupId: pro, group: { name: 'Pro', slug: 'pro' }, status: 'active', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null }
+  const f = fixture()
+  f.ctx.on('verboo-account/trial-blocks', (_login, paidSlugs) => paidSlugs?.includes('pro') ? undefined : [block])
+  f.fetch.mockResolvedValueOnce(Response.json({ data: { asOf: new Date().toISOString(), trials: [], paidGroupIds: [pro] } }))
+  if (result === 'paid') {
+    f.fetch.mockResolvedValueOnce(Response.json({ data: [subscription] }))
+  } else {
+    f.fetch.mockImplementationOnce(async () => {
+      if (result === 'account changed') f.account.getPlatformSession.mockResolvedValue(session('account-b'))
+      return new Response(null, { status: 500 })
+    })
+  }
+  const outcome = await f.product.getTrialStatus(f.signal)
+  if (result === 'account changed') expect(outcome).toMatchObject({ ok: false })
+  else expect(outcome).toMatchObject({ ok: true, data: { inferenceBlocks: result === 'paid' ? [] : [block] } })
+})
+
 it('keeps commercial reads available when the operational fallback logger fails', async () => {
   const f = fixture(Response.json({ data: { asOf: new Date().toISOString(), trials: [], paidGroupIds: [] } }))
   const logger = vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('fixture collector unavailable') })
