@@ -5,13 +5,16 @@ import { runPnpmCommand } from './compile-referenced-projects.ts'
 /**
  * Cases whose wall-clock endpoints cannot absorb a sibling: they drive a
  * browser page, compare animation frames or paced streams, or spawn fresh
- * children and budget their startup. Corpus cases tolerate a sibling.
+ * children and budget their startup. Corpus list and fork workloads create
+ * large on-disk fixtures and measure storage latency on the same runner.
  */
 export const SERIAL_BENCH_FILES = [
   'benchmarks/long-session-browser/long-session.bench.ts',
   'benchmarks/user-text/user-text.bench.client.ts',
   'benchmarks/conversation-fold/conversation-fold.bench.client.ts',
   'benchmarks/active-stream-reconnect/reconnect.bench.client.ts',
+  'benchmarks/session-corpus/projection-list.bench.ts',
+  'benchmarks/session-corpus/session-corpus.bench.ts',
   // Fresh-child reopen case: its endpoints budget 63 ms and 120 ms, and a
   // sibling process pushed them to 76 ms and 131 ms.
   'benchmarks/session-open/session-open.bench.ts',
