@@ -116,6 +116,12 @@
       setPaused: paused => invoke('update_set_paused', { paused }),
       cancel: () => invoke('update_cancel'),
       retry: () => invoke('update_retry'),
+      async getBeta() {
+        const enabled = await invoke('update_get_beta')
+        if (typeof enabled !== 'boolean') throw new Error('Verboo Code: desktop_update_preference_invalid')
+        return enabled
+      },
+      setBeta: enabled => invoke('update_set_beta', { enabled }),
     }),
   })
   // Buffer requests until the React overlay has subscribed.

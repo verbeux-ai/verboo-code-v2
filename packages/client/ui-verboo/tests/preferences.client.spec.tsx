@@ -64,6 +64,7 @@ it('keeps settings usable without local storage or a native notification command
   const notify = screen.getByRole<HTMLButtonElement>('switch', { name: pt.settingsNotifications })
   expect(notify.disabled).toBe(true)
   expect(notify.getAttribute('aria-checked')).toBe('false')
+  expect(screen.queryByRole('switch', { name: pt.settingsBetaUpdates })).toBeNull()
   expect(get).toHaveBeenCalledWith(key)
   fireEvent.change(screen.getByLabelText(pt.language), { target: { value: 'en' } })
   expect(f.props.setLocale).toHaveBeenCalledExactlyOnceWith('en')
@@ -109,6 +110,29 @@ it('asks for notification permission once at a time and keeps the last confirmed
   expect(notify.getAttribute('aria-checked')).toBe('false')
   expect(localStorage.getItem(key)).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('places the desktop Beta opt-in after notifications and displays the saved preference', async () => {
+  let optedIn = false
+  const getBeta = vi.fn(async () => optedIn)
+  const setBeta = vi.fn(async (enabled: boolean) => { optedIn = enabled })
+  vi.stubGlobal('__VERBOO_UPDATE__', { getBeta, setBeta })
+  const f = fixture()
+  const view = render(<PreferencesPage {...f.props} />)
+  click(pt.settingsGeneral)
+  const beta = screen.getByRole<HTMLButtonElement>('switch', { name: pt.settingsBetaUpdates })
+  expect(screen.getAllByRole('switch').at(-1)).toBe(beta)
+  expect(beta.getAttribute('aria-checked')).toBe('false')
+  await waitFor(() => { expect(beta.disabled).toBe(false) })
+  fireEvent.click(beta)
+  await waitFor(() => { expect(beta.getAttribute('aria-checked')).toBe('true') })
+  expect(setBeta).toHaveBeenCalledWith(true)
+  view.unmount()
+  render(<PreferencesPage {...f.props} />)
+  click(pt.settingsGeneral)
+  await waitFor(() => {
+    expect(screen.getByRole('switch', { name: pt.settingsBetaUpdates }).getAttribute('aria-checked')).toBe('true')
+  })
 })
 
 it('keeps the single-session confirmation open until the current sign-out succeeds', async () => {

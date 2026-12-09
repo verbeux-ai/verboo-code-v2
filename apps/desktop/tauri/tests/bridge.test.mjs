@@ -159,6 +159,22 @@ test('exposes validated update snapshots, subscribes to changes and unregisters'
   assert.ok(allowed.includes('desktop_layout_write'))
 })
 
+test('reads and saves the desktop Beta opt-in through the native bridge', async (t) => {
+  const { dom, requests } = page(t, '<main>workspace</main>')
+  const invoke = dom.window.__TAURI_INTERNALS__.invoke
+  let preference = false
+  dom.window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'update_get_beta'
+    ? Promise.resolve(preference)
+    : invoke(command, args)
+  const updates = dom.window.__VERBOO_UPDATE__
+  assert.equal(await updates.getBeta(), false)
+  await updates.setBeta(true)
+  assert.equal(requests.at(-1).command, 'update_set_beta')
+  assert.equal(requests.at(-1).args.enabled, true)
+  preference = 'invalid'
+  await assert.rejects(updates.getBeta(), /desktop_update_preference_invalid/)
+})
+
 test('rejects malformed native update snapshots', async (t) => {
   const { dom } = page(t, '<main>workspace</main>')
   dom.window.__TAURI_INTERNALS__.invoke = () => Promise.resolve({ phase: 'ready', percent: -1 })

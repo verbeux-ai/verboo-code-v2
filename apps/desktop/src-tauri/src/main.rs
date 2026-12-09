@@ -16,6 +16,7 @@ mod browser_profile;
 mod startup_diagnostics;
 mod update;
 mod update_logic;
+mod update_channel;
 
 use host::{authenticated_url, startup_preview_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig, STARTUP_DEADLINE};
 use std::{
@@ -465,6 +466,8 @@ fn main() {
             update::update_install,
             update::update_close,
             update::update_snapshot,
+            update_channel::update_get_beta,
+            update_channel::update_set_beta,
             update::update_set_paused,
             update::update_cancel,
             update::update_restart,

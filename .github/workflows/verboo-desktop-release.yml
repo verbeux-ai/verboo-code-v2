@@ -2,7 +2,7 @@ name: Release Verboo Code desktop
 
 on:
   release:
-    types: [published]
+    types: [published, edited, released]
   workflow_dispatch:
     inputs:
       verify_only:
@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'release' || github.event.action == 'published'
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
@@ -340,9 +341,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
         run: node apps/desktop/tauri/publish-release.mjs release-assets
-      - name: Publish the update feed the installed app reads
+      - name: Sync the production feed for older installations
         if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
         env:
           GH_TOKEN: ${{ github.token }}
-          VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
-        run: node apps/desktop/tauri/publish-feed.mjs update-feed/latest.json
+        run: node apps/desktop/tauri/publish-feed.mjs
+
+  sync-promoted-release:
+    if: github.event_name == 'release' && github.event.action != 'published' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/master
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - name: Sync the newly selected GitHub Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/tauri/publish-feed.mjs

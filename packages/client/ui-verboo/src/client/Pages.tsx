@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal, ShortcutKeys, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -14,6 +14,43 @@ const notificationsKey = 'dsh.verboo.notifications.v1'
 function notificationsEnabled(): boolean {
   try { return localStorage.getItem(notificationsKey) === 'on' }
   catch { return false }
+}
+
+function BetaUpdatesPreference({ t }: { t: PageProps['t'] }) {
+  const bridge = globalThis.__VERBOO_UPDATE__
+  const [enabled, setEnabled] = useState<boolean>()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!bridge?.getBeta || !bridge.setBeta) return
+    let active = true
+    void bridge.getBeta().then((value) => {
+      if (active) setEnabled(value)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [bridge])
+
+  if (!bridge?.getBeta || !bridge.setBeta) return null
+  const save = bridge.setBeta
+  return <section className={css.preferenceCard}>
+    <label className={css.settingsSwitch}>
+      <span>{t('settingsBetaUpdates')}<small>{t('settingsBetaUpdatesDescription')}</small></span>
+      <Switch
+        className={css.settingsSwitchControl}
+        label={t('settingsBetaUpdates')}
+        disabled={busy || enabled === undefined}
+        checked={enabled === true}
+        onChange={(value) => {
+          setBusy(true)
+          setFailed(false)
+          void save(value).then(() => { setEnabled(value) })
+            .catch(() => { setFailed(true) }).finally(() => { setBusy(false) })
+        }}
+      />
+    </label>
+    {failed && <p className={css.error} role="alert">{t('settingsBetaUpdatesFailed')}</p>}
+  </section>
 }
 
 /** Preferences are an ordinary page. Destructive session changes use one accessible confirmation. */
@@ -135,6 +172,7 @@ export function PreferencesPage(props: Pick<PageProps,
         {!globalThis.__VERBOO_DESKTOP__?.notificationPermission && <small>{props.t('settingsInDesign')}</small>}
         {notificationsFailed && <p className={css.error} role="alert">{props.t('settingsNotificationsFailed')}</p>}
       </section>
+      <BetaUpdatesPreference t={props.t} />
       <section className={css.preferenceCard}>
         <button className={css.secondary} onClick={props.openShortcuts}>{props.t('settingsEditShortcuts')}</button>
         <details className={css.shortcutDetails}>
