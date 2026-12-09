@@ -544,7 +544,7 @@
 .compact .card {
   gap: 5px;
   padding-top: 6px;
-  border-radius: var(--dsw-radius-2xl, 18px);
+  border-radius: var(--dsw-radius-xl);
   background: color-mix(in srgb, var(--dsw-specific-input-major) 95%, var(--dsw-alias-brand-primary));
   --dsw-elevation-stroke-color: color-mix(in srgb, var(--dsw-alias-border-l2) 83%, var(--dsw-alias-brand-primary));
 }

@@ -212,6 +212,8 @@ test('routes profile settings and confirmed sign-out to the owning Host account'
 }, 60_000)
 
 test('uses registered controls to open a reviewed plugin source and manage a workspace', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
   const workspace: WorkspaceView = { workspaceId: 'fixture-workspace' as WorkspaceId, title: 'Sample workspace', path: '/fixture/local',
     sessionIds: [], createdAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z' }
@@ -223,6 +225,20 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   const client = await start()
   const product = await verified(client)
   const connections = page(client, 'verboo.connections') as PluginsInjected
+  const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as {
+    hooks: { navigationSearch: { getSnapshot(): boolean } }
+    setNavigationSearch(open: boolean): void
+    showConnectionTab(tab: 'accounts' | 'plugins'): void
+  }
+  const header = client.ctx.slots.entries('shell.header').find(seat => seat.locale === 'verboo')?.inject?.() as {
+    openNavigationSearch(): void
+  }
+  header.openNavigationSearch()
+  expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(true)
+  sidebar.setNavigationSearch(false)
+  expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(false)
+  sidebar.showConnectionTab('plugins')
+  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'plugins' })
   const select = vi.spyOn(client.ctx.layout, 'selectPanel').mockImplementation(() => {})
   const directory = vi.spyOn(client.ctx.uiWorkspace, 'pickDirectory').mockResolvedValue(workspace.path)
   const openWorkspace = vi.spyOn(client.ctx.uiWorkspace, 'openWorkspace').mockResolvedValue(undefined)
@@ -254,7 +270,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   expect(create).not.toHaveBeenCalled()
   const picker = vi.fn<() => Promise<string | null>>().mockResolvedValue(workspace.path)
   vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { pick: picker })
-  onTestFinished(() => { vi.unstubAllGlobals() })
   await product.addProject()
   expect(picker).toHaveBeenCalledOnce()
   expect(create).toHaveBeenCalledExactlyOnceWith({ path: workspace.path })
@@ -266,6 +281,8 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   connections.showConnections({ tab: 'plugins', projectId: workspace.workspaceId, importDraft: { kind: 'npm', value: '@fixture/help' } })
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toMatchObject({ tab: 'plugins', projectId: workspace.workspaceId })
   expect(select).toHaveBeenLastCalledWith('verboo.connections')
+  sidebar.showConnectionTab('accounts')
+  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'accounts', projectId: workspace.workspaceId })
   const source = { kind: 'folder', path: workspace.path } as const
   const signal = new AbortController().signal
   await expect(connections.readPluginCatalog()).resolves.toEqual([])

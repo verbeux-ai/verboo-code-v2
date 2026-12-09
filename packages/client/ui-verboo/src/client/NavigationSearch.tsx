@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuSurface, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ProductProps } from './contracts.ts'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
@@ -18,7 +18,7 @@ export function NavigationSearch({ open, t, results, onClose }: {
   open: boolean
   t: ProductProps['t']
   results: readonly NavigationResult[]
-  onClose(): void
+  onClose(this: void): void
 }) {
   const [query, setQuery] = useState('')
   const [position, setPosition] = useState(0)
@@ -40,7 +40,7 @@ export function NavigationSearch({ open, t, results, onClose }: {
     dismiss()
     result.run()
   }
-  return <Modal open={open} onClose={dismiss} title={t('searchShort')} headless className={css.navigationSearch ?? ''}>
+  return <Modal open={open} onClose={dismiss} title={t('searchShort')} headless className={[css.navigationSearch].join(' ')}>
     <input className={css.navigationSearchInput} data-modal-autofocus role="combobox"
       aria-label={t('navSearch')} placeholder={t('navSearch')} aria-expanded={open}
       aria-controls={listId} aria-autocomplete="list"
@@ -51,29 +51,31 @@ export function NavigationSearch({ open, t, results, onClose }: {
         if (list.current !== null) list.current.scrollTop = 0
       }}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || listed.length === 0) return
+        if (event.nativeEvent.isComposing) return
         if (event.key === 'Enter') {
-          const row = listed[selected]
-          if (row === undefined) return
+          const result = listed[selected]
+          if (result === undefined) return
           event.preventDefault()
-          choose(row)
-        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          choose(result)
+        } else if (listed.length > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
           event.preventDefault()
           const direction = event.key === 'ArrowDown' ? 1 : -1
           const next = (selected + direction + listed.length) % listed.length
           setPosition(next)
-          list.current?.children[next]?.scrollIntoView?.({ block: 'nearest' })
+          list.current?.children.item(next)?.scrollIntoView({ block: 'nearest' })
         }
       }} />
-    <ul id={listId} ref={list} role="listbox" aria-label={t('searchShort')} className={css.navigationSearchResults}>
-      {listed.map((result, index) => (
-        <li key={result.id} id={`${listId}-${index}`} role="option" aria-selected={index === selected}
-          title={result.title} onMouseDown={(event) => { event.preventDefault() }} onClick={() => { choose(result) }}>
-          <Glyph name={result.icon} size={16} />
-          <span>{result.title}</span>
-        </li>
-      ))}
-    </ul>
+    <MenuSurface compact opaque className={css.navigationSearchSurface}>
+      <ul id={listId} ref={list} role="listbox" aria-label={t('searchShort')} className={css.navigationSearchResults}>
+        {listed.map((result, index) => (
+          <li key={result.id} id={`${listId}-${index}`} role="option" aria-selected={index === selected}
+            title={result.title} onMouseDown={(event) => { event.preventDefault() }} onClick={() => { choose(result) }}>
+            <Glyph name={result.icon} size={16} />
+            <span>{result.title}</span>
+          </li>
+        ))}
+      </ul>
+    </MenuSurface>
     {listed.length === 0 && <p className={css.navigationSearchEmpty} role="status">{t('navNoResults')}</p>}
   </Modal>
 }

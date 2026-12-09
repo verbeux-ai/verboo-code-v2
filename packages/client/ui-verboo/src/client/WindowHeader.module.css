@@ -35,7 +35,8 @@
   --verboo-toolbar-start: max(calc(var(--dsh-frame-desktop-rail-width) + var(--verboo-toolbar-inset)), calc(86px / var(--verboo-window-zoom, 1)));
 }
 
-.bar:has(> .conversation > .paneTools > :global([data-verboo-tour-split])) {
+:global([data-desktop-rail]:has([data-pane-split]))
+  .bar:has(> .conversation > .paneTools > :global([data-verboo-tour-split])) {
   border-block-end: 0.5px solid var(--dsh-frame-sidebar-divider);
 }
 
@@ -68,7 +69,7 @@
   align-items: center;
   gap: var(--verboo-toolbar-gap);
   min-width: 0;
-  margin-inline-start: calc(var(--verboo-toolbar-inset) + max(var(--dsh-frame-sidebar-width, 0px), var(--verboo-toolbar-navigation-end)));
+  margin-inline-start: calc(var(--verboo-toolbar-navigation-end) + var(--verboo-toolbar-inset));
   margin-inline-end: var(--verboo-toolbar-inset);
 }
 

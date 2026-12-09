@@ -613,7 +613,7 @@ export function Sidebar(props: SidebarProps) {
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : props.width } : undefined}>
       <div className={css.sidebarHead}>
         {wide ? <Brand t={t} /> : <BrandMark />}
-        {!windowHeader && <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
+        <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
           <button
             className={css.iconButton}
             aria-label={t(collapsed ? 'expand' : 'collapse')}
@@ -625,9 +625,9 @@ export function Sidebar(props: SidebarProps) {
               size={17}
             />
           </button>
-        </Tooltip>}
+        </Tooltip>
       </div>
-      {!windowHeader && <Tooltip portal label={t('newTask')} disabled={wide}>
+      <Tooltip portal label={t('newTask')} disabled={wide}>
         <button
           className={css.newTask}
           onClick={() => {
@@ -639,7 +639,7 @@ export function Sidebar(props: SidebarProps) {
           <span className={css.newTaskIcon}><Glyph name="plus" size={14} /></span>
           {wide && <span>{t('newTask')}</span>}
         </button>
-      </Tooltip>}
+      </Tooltip>
       <nav className={css.navigation} aria-label={t('navigation')}>
         <Tooltip portal label={t('searchProjects')} disabled={wide}>
           <button className={css.navRow} aria-label={t('searchProjects')} aria-pressed={searching}

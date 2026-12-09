@@ -59,24 +59,25 @@ afterEach(() => {
 // unknown source comes back verbatim (its raw name).
 const t = makeTranslate(zh, commonZh)
 
-function mount(state: MenuState, crumbs: ReadonlyMap<string, readonly InputTriggerCrumb[]> = new Map()) {
+function mount(state: MenuState, crumbs: ReadonlyMap<string, readonly InputTriggerCrumb[]> = new Map(), inComposer = false) {
   const menu = createSnapshotStore<MenuState>(state)
   const headers = createSnapshotStore<ReadonlyMap<string, readonly InputTriggerCrumb[]>>(crumbs)
   const onPick = vi.fn()
   const onCrumb = vi.fn()
   const onHover = vi.fn()
   const onDismiss = vi.fn()
-  const view = render(
-    <MenuView
-      menu={menu}
-      headers={headers}
-      onPick={onPick}
-      onCrumb={onCrumb}
-      onHover={onHover}
-      onDismiss={onDismiss}
-      t={t}
-    />,
-  )
+  const overlay = <MenuView
+    menu={menu}
+    headers={headers}
+    onPick={onPick}
+    onCrumb={onCrumb}
+    onHover={onHover}
+    onDismiss={onDismiss}
+    t={t}
+  />
+  const view = render(inComposer
+    ? <div data-composer-card><button data-composer-add>Attach</button>{overlay}</div>
+    : overlay)
   return { menu, headers, onPick, onCrumb, onHover, onDismiss, view }
 }
 
@@ -94,6 +95,24 @@ function titles(container: HTMLElement): string[] {
 }
 
 describe('MenuView', () => {
+  it('portals the attachment menu and dismisses it only outside its composer', () => {
+    const state = openState({ hit: { ...hit, anchor: 'composer-add' }, highlight: null })
+    const { view, onDismiss, menu } = mount(state, new Map(), true)
+    const shell = menuShell()
+    expect(view.container.contains(shell)).toBe(false)
+    expect(shell.style.visibility).not.toBe('hidden')
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Attach' }))
+    fireEvent.pointerDown(shell)
+    expect(onDismiss).not.toHaveBeenCalled()
+    fireEvent.pointerDown(document.body)
+    expect(onDismiss).toHaveBeenCalledOnce()
+    act(() => { menu.set(CLOSED) })
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    mount(state)
+    expect(menuShell().style.visibility).toBe('hidden')
+  })
+
   it('renders null while closed and appears when the store opens', () => {
     const { menu, view } = mount(CLOSED)
     expect(view.container.childElementCount).toBe(0)

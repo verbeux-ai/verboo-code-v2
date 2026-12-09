@@ -518,10 +518,15 @@ describe('ui-schedule browser half', () => {
       children: {
         main: { kind: 'keyed', scope: 'root' },
         'sidebar.panellist': { kind: 'list', scope: 'root' },
+        'sidebar.context': { kind: 'keyed', scope: 'root' },
       },
     } as never, Empty)
     const entry = ctx.slots.entries('main')[0]!
     expect(entry.options.key).toBe('schedules')
+    const context = ctx.slots.entries('sidebar.context')[0]!
+    expect(context.options.key).toBe('schedules')
+    const action = injectedFace(context, undefined as never) as { onNewTask: () => void }
+    action.onNewTask()
     const panel = ctx.slots.entries('sidebar.panellist')[0]!
     expect(panel.options.id).toBe('schedules')
     ctx.locale.setLocale('en')

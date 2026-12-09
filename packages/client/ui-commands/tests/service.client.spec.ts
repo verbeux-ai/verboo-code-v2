@@ -424,6 +424,14 @@ describe('candidates', () => {
       expect(rows.slice(1).every(row => row.section === 'command:section.commands')).toBe(true)
     })
 
+    it('still shows toolbar commands when there is no attachment contribution', async () => {
+      const { source } = await bench({ commands: () => Promise.resolve({ commands: SHIPPED }) })
+      const rows = await source.candidates(proj('s1'), { ...req(''), anchor: 'composer-add' })
+      expect(rows.some(row => row.name === 'file')).toBe(false)
+      expect(rows.length).toBeGreaterThan(0)
+      expect(rows.every(row => row.section === 'command:section.commands')).toBe(true)
+    })
+
     it('a same-name override keeps its own presentation even when it copies the first-party description', async () => {
       const commands: CommandDescriptor[] = [{ name: 'goal', description: en['description.goal'], input: { hint: 'x' } }]
       const { source } = await bench({ commands: () => Promise.resolve({ commands }) })

@@ -752,9 +752,15 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   font: 16px/24px 'Verboo Nunito', var(--dsw-font-family);
 }
 
+.navigationSearchSurface {
+  margin-top: 8px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .navigationSearchResults {
   list-style: none;
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
   min-height: 0;
   overflow-y: auto;

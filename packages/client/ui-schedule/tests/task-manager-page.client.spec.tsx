@@ -13,6 +13,7 @@ import type {
 } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TaskManagerPage, type TaskManagerPageProps } from '../src/client/TaskManagerPage.tsx'
+import { ScheduleSidebarActions } from '../src/client/ScheduleSidebarActions.tsx'
 import { createEditorStore } from '../src/client/editor-store.ts'
 import { TaskManagerIcon } from '../src/client/TaskManagerIcon.tsx'
 import type { HostTaskActions } from '../src/client/TaskDetail.tsx'
@@ -2495,4 +2496,12 @@ describe('timing pickers', () => {
     expect(screen.getByRole('button', { name: dictionary['timing.prevMonth'] })).toBeDefined()
     expect(screen.getByRole('button', { name: dictionary['timing.nextMonth'] })).toBeDefined()
   })
+})
+
+it('closes the navigation drawer before starting a task from the sidebar', () => {
+  const calls: string[] = []
+  render(<ScheduleSidebarActions t={makeTranslate(en)}
+    afterNavigate={() => { calls.push('close drawer') }} onNewTask={() => { calls.push('start task') }} />)
+  fireEvent.click(screen.getByRole('button', { name: en['empty.action'] }))
+  expect(calls).toEqual(['close drawer', 'start task'])
 })

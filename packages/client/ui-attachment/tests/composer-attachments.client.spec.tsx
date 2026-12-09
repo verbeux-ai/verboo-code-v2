@@ -279,6 +279,19 @@ describe('ComposerAttachments image uploads', () => {
     expect(view.queryByRole('dialog', { name: '原图预览' })).toBeNull()
   })
 
+  it('keeps refused and failed images identifiable in the compact rail', () => {
+    const view = render(<ComposerAttachments {...props({
+      compact: true,
+      attachments: [attachment('failed'), attachment('refused')],
+      uploads: {
+        failed: { status: 'error', message: 'boom' },
+        refused: { status: 'error', message: 'too wide', reason: 'IMAGE_DIMENSION_TOO_LARGE' },
+      },
+    })} />)
+    expect(view.getByRole('button', { name: '重试上传 failed.png' }).textContent).toContain('failed.png')
+    expect(view.getByRole('button', { name: 'refused:IMAGE_DIMENSION_TOO_LARGE' }).textContent).toContain('refused.png')
+  })
+
   it('explains a failed image on hover and pins a refusal on tap', () => {
     vi.useFakeTimers()
     try {

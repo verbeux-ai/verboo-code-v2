@@ -44,6 +44,11 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   expect(toggleSidebar).toHaveBeenCalledOnce()
   expect(startSession).toHaveBeenCalledTimes(2)
 
+  view.rerender(<WindowHeader {...props} titlebar="native" drawer sidebarCollapsed={false}
+    usePanelInfo={select => select(preferences)} />)
+  fireEvent.click(screen.getByRole('button', { name: en.newTask }))
+  expect(toggleSidebar).toHaveBeenCalledTimes(2)
+  expect(startSession).toHaveBeenCalledTimes(3)
   view.rerender(<WindowHeader {...props} titlebar="native" drawer={false} sidebarCollapsed />)
   expect(screen.getByRole('button', { name: en.expand })).toBeDefined()
 })
