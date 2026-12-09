@@ -1134,15 +1134,21 @@ describe('Runtime and LLM e2e Blacksmith routing', () => {
 })
 
 describe('bubblewrap preparation script', () => {
-  it('pins bubblewrap to a recorded Launchpad build and excludes Ubuntu pool downloads', () => {
+  it('downloads the pinned bubblewrap archive with a recorded build as fallback', () => {
     const script = readFileSync(resolve(root, 'scripts/prepare-ci-bubblewrap.sh'), 'utf8')
-    const url = /^readonly BUBBLEWRAP_URL="([^"]+)"$/mu.exec(script)?.[1]
+    const archiveUrl = /^readonly BUBBLEWRAP_URL="([^"]+)"$/mu.exec(script)?.[1]
+    const buildUrl = /^readonly BUBBLEWRAP_BUILD_URL="([^"]+)"$/mu.exec(script)?.[1]
 
-    expect(url).toMatch(
+    expect(archiveUrl).toBe('https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_${BUBBLEWRAP_VERSION}_amd64.deb')
+    expect(buildUrl).toMatch(
       /^https:\/\/launchpad\.net\/ubuntu\/\+source\/bubblewrap\/[^/]+\/\+build\/\d+\/\+files\/bubblewrap_[^/]+_amd64\.deb$/u,
     )
-    // Ubuntu removes superseded versions from its live package pool.
-    expect(script).not.toMatch(/https?:\/\/[^/'"\s]+\/ubuntu(?:-ports)?\/pool\//u)
+    expect(script).toMatch(/^readonly BUBBLEWRAP_SHA256='[\da-f]{64}'$/mu)
+    const download = 'curl "${download_flags[@]}" "$BUBBLEWRAP_URL" || curl "${download_flags[@]}" "$BUBBLEWRAP_BUILD_URL"'
+    const verify = '"$BUBBLEWRAP_SHA256" "$archive" | sha256sum --check --status'
+    expect(script).toContain(download)
+    expect(script.indexOf(verify)).toBeGreaterThan(script.indexOf(download))
+    expect(script.indexOf('dpkg-deb --extract')).toBeGreaterThan(script.indexOf(verify))
   })
 })
 
