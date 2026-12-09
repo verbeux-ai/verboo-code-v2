@@ -16,7 +16,8 @@ it('searches projects and conversations, wraps selection and keeps focus while c
     { id: 'session:one', title: 'Review the project', icon: 'message-square', run: vi.fn() },
     { id: 'project:one', title: 'Verboo Code', icon: 'folder-closed', run },
   ]
-  render(<NavigationSearch open t={t} results={results} onClose={onClose} />)
+  const view = render(<NavigationSearch open={false} t={t} results={results} onClose={onClose} />)
+  view.rerender(<NavigationSearch open t={t} results={results} onClose={onClose} />)
   const input = screen.getByRole('combobox', { name: en.navSearch })
   const conversation = screen.getByRole('option', { name: 'Review the project' })
   const scrollIntoView = vi.fn()

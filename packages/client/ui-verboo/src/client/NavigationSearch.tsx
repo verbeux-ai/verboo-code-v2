@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { MenuSurface, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ProductProps } from './contracts.ts'
@@ -24,6 +24,9 @@ export function NavigationSearch({ open, t, results, onClose }: {
   const [position, setPosition] = useState(0)
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    if (list.current !== null) list.current.scrollTop = 0
+  }, [open, query])
   const words = query.trim().toLocaleLowerCase().split(/\s+/u)
   const matches = results.filter(result => words.every(word => result.title.toLocaleLowerCase().includes(word)))
   const listed = query.trim() === '' ? [
@@ -48,7 +51,6 @@ export function NavigationSearch({ open, t, results, onClose }: {
       value={query} onChange={(event) => {
         setQuery(event.target.value)
         setPosition(0)
-        if (list.current !== null) list.current.scrollTop = 0
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
