@@ -63,6 +63,7 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   const activePanel = createSnapshotStore<{ activePanelId: MainPanelId | null }>({ activePanelId: null })
   const beginNavigation = vi.fn()
   const toggleSidebar = vi.fn()
+  const setConversationMinimumWidth = vi.fn()
   const openSession = vi.fn()
   const startSession = vi.fn()
   const focus = vi.fn()
@@ -77,7 +78,7 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   ctx.provide('sessions', { list, retain, create } as never)
   ctx.provide('workspaces', { list: projects } as never)
   ctx.provide('uiWorkspace', { openSession, startSession } as never)
-  ctx.provide('layout', { panelInfo: activePanel, beginNavigation, toggleSidebar } as never)
+  ctx.provide('layout', { panelInfo: activePanel, beginNavigation, toggleSidebar, setConversationMinimumWidth } as never)
   ctx.provide('conversation', { input: { for: () => ({ focus }) } } as never)
   ctx.provide('locale', { bind: () => (name: string) => name } as never)
   ctx.provide('shortcuts', shortcuts)
@@ -85,7 +86,7 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   let state: ReturnType<typeof installPanes> | undefined
   await ctx.plugin({
     inject: ['configForms', 'sessions', 'workspaces', 'uiWorkspace', 'layout', 'conversation', 'locale', 'shortcuts', 'slots'],
-    apply(scope) { state = installPanes(scope, Config({}), splitClick) },
+    apply(scope) { state = installPanes(scope, Config({}), splitClick, vi.fn()) },
   }).await()
   if (state === undefined) throw new Error('Pane installation did not run')
   const seat = slots.entries('main').find(entry => entry.options.key === 'conversation')?.inject?.() as PanesInjected | undefined

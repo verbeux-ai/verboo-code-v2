@@ -2,7 +2,7 @@
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /** Sidebar presentation and tab subscriptions through the production slot renderer. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, waitFor } from '@testing-library/react'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { SlotTestRuntime, type SlotView } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -85,6 +85,7 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   await runtime.declare({
     'sidebar-right.test.opener': { kind: 'single', scope: 'session' },
     'rightbar': { kind: 'single', scope: 'root' },
+    'shell.header.rightbar': { kind: 'single', scope: 'root' },
     'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.session.header.corner': { kind: 'single', scope: 'session' },
   })
@@ -167,9 +168,30 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   return {
     runtime, feature, controller, instance, actions: instance.actions, layout,
     open, selectSession, frame, pin, bodies, titles, hooks, view, arm, opened, registerPage, catalog,
+    releaseSession: () => { reference.release() },
     openerView: () => openerView!,
   }
 }
+
+it('toggles the selected Session sidebar from the window toolbar', async () => {
+  const h = await mountSeat()
+  const toolbar = within(h.runtime.renderSlot('shell.header.rightbar', {}).container)
+  const expand = toolbar.getByRole('button', { name: 'Open right sidebar' })
+  expect(expand.getAttribute('aria-expanded')).toBe('false')
+
+  fireEvent.click(expand)
+  const collapse = toolbar.getByRole('button', { name: 'Collapse right sidebar' })
+  expect(collapse).toBe(expand)
+  expect(collapse.getAttribute('aria-expanded')).toBe('true')
+  expect(h.layout().expanded).toBe(true)
+
+  fireEvent.click(collapse)
+  expect(toolbar.getByRole('button', { name: 'Open right sidebar' })).toBe(expand)
+  expect(h.layout().expanded).toBe(false)
+
+  act(() => { h.releaseSession() })
+  expect(toolbar.queryByRole('button')).toBeNull()
+})
 
 it('keeps duplicate Session Tabs independent and preserves a body through docking and float focus', async () => {
   const h = await mountSeat()

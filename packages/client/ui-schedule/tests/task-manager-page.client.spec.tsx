@@ -13,6 +13,7 @@ import type {
 } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TaskManagerPage, type TaskManagerPageProps } from '../src/client/TaskManagerPage.tsx'
+import { ScheduleSidebarActions } from '../src/client/ScheduleSidebarActions.tsx'
 import { createEditorStore } from '../src/client/editor-store.ts'
 import { TaskManagerIcon } from '../src/client/TaskManagerIcon.tsx'
 import type { HostTaskActions } from '../src/client/TaskDetail.tsx'
@@ -1860,7 +1861,8 @@ describe('Mock detail metrics shared with the task list', () => {
   it('states the Plugins-aligned list-page column, heading, search field, and row metrics', () => {
     // jsdom computes no layout, so the values are read from the applied
     // stylesheet the way the detail-metric assertions above read it.
-    expect(rule('pageScroll')).toMatch(/overflow:\s*auto;/)
+    expect(rule('pageScroll')).toMatch(/overflow:\s*auto scroll;/)
+    expect(rule('pageScroll')).toMatch(/scrollbar-gutter:\s*stable;/)
     expect(rule('pageContent')).toMatch(/max-width:\s*960px;/)
     expect(rule('pageContent')).toMatch(/margin:\s*0 auto;/)
     // The Plugins page's own column inset, shared by both first-level pages:
@@ -2494,4 +2496,12 @@ describe('timing pickers', () => {
     expect(screen.getByRole('button', { name: dictionary['timing.prevMonth'] })).toBeDefined()
     expect(screen.getByRole('button', { name: dictionary['timing.nextMonth'] })).toBeDefined()
   })
+})
+
+it('closes the navigation drawer before starting a task from the sidebar', () => {
+  const calls: string[] = []
+  render(<ScheduleSidebarActions t={makeTranslate(en)}
+    afterNavigate={() => { calls.push('close drawer') }} onNewTask={() => { calls.push('start task') }} />)
+  fireEvent.click(screen.getByRole('button', { name: en['empty.action'] }))
+  expect(calls).toEqual(['close drawer', 'start task'])
 })

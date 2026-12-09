@@ -6,7 +6,7 @@ import type { Config } from '../../config.ts'
 import { PaneController } from './controller.ts'
 import { findPaneElement, Pane, PaneControls, Panes } from './Panes.tsx'
 import type { PanesInjected } from './Panes.tsx'
-import type { PaneAxis } from './layout.ts'
+import { minimumSize, type PaneAxis } from './layout.ts'
 import { ConversationSwitcher, type ConversationSwitch, sidebarConversationOrder, stepConversation } from './ConversationSwitcher.tsx'
 import { WindowHeader, type WindowHeaderInjected } from '../WindowHeader.tsx'
 
@@ -14,8 +14,9 @@ import { WindowHeader, type WindowHeaderInjected } from '../WindowHeader.tsx'
  * @param ctx - product Client context.
  * @param config - pane size constraints.
  * @param onSplitClick - observe a split control without pane or session data.
+ * @param openNavigationSearch - open the desktop navigation picker.
  * @returns the owned pane state, for product-level composition. */
-export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: PaneAxis) => void): PaneController['state'] {
+export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: PaneAxis) => void, openNavigationSearch: () => void): PaneController['state'] {
   const form = ctx.configForms.get<Pick<Config, 'paneLayout' | 'conversationWidth'>>('ui-verboo')
   const saveError = createSnapshotStore(false)
   const windowHeaderTarget = createSnapshotStore<HTMLDivElement | null>(null)
@@ -25,10 +26,16 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
       titlebar,
       setConversationHeader: (element) => { windowHeaderTarget.set(element) },
       toggleSidebar: () => { ctx.layout.toggleSidebar() },
+      openNavigationSearch,
       startSession: () => { ctx.uiWorkspace.startSession() },
     }
     ctx.slots.inject('shell.header', () => ctx.slots.register(
-      { name: 'shell.header', locale: 'verboo', inject: () => header },
+      {
+        name: 'shell.header',
+        locale: 'verboo',
+        children: { 'shell.header.rightbar': { kind: 'single', scope: 'root' } },
+        inject: () => header,
+      },
       WindowHeader,
     ))
   }
@@ -86,6 +93,13 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     controller.restore(value)
   }
   ctx.effect(() => {
+    const syncMinimumWidth = (): void => {
+      const root = controller.state.getSnapshot().layout.root
+      ctx.layout.setConversationMinimumWidth(root.kind === 'pane'
+        ? 0 : minimumSize(root, config.minimumPaneWidth, config.minimumPaneHeight).width)
+    }
+    const offPanes = controller.state.subscribe(syncMinimumWidth)
+    syncMinimumWidth()
     const off = form.subscribe(() => {
       restore()
       if (pending !== null && form.getSnapshot().status === 'ready') void flush()
@@ -93,6 +107,8 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     restore()
     return async () => {
       off()
+      offPanes()
+      ctx.layout.setConversationMinimumWidth(0)
       controller.dispose()
       await flush()
     }

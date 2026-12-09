@@ -169,19 +169,26 @@ it('sends anonymous, bounded observations for actual project and split controls'
       { timeout: 10000 }).toBe(4)
     expect(events.filter(event => event.feature === 'desktop_update_download').map(event => event.outcome).sort()).toEqual(['completed', 'started'])
     expect(events.filter(event => event.feature === 'desktop_update_install').map(event => event.outcome).sort()).toEqual(['failed', 'started'])
-    const workspaceTab = page.getByRole('button', { name: /^(Workspace|Área de trabalho)$/ }).first()
-    await workspaceTab.click()
-    await expect.poll(() => workspaceTab.getAttribute('aria-current')).toBe('page')
-    const selectedColor = () => workspaceTab.evaluate(element => getComputedStyle(element).backgroundColor)
+    const home = page.getByRole('button', { name: /^(Home|Início)$/ })
+    await home.click()
+    await expect.poll(() => home.getAttribute('aria-current')).toBe('page')
+    const selectedColor = () => home.evaluate(element => getComputedStyle(element).backgroundColor)
     const selectedWhileHovered = await selectedColor()
     await page.mouse.move(0, 0)
     expect(await selectedColor()).toBe(selectedWhileHovered)
-    expect(await workspaceTab.locator('svg').evaluate(element => getComputedStyle(element).color)).toBe('rgb(173, 52, 254)')
+    expect(await home.locator('svg').evaluate((icon) => {
+      const reference = document.createElement('span')
+      reference.style.color = 'var(--verboo-accent-solid)'
+      icon.parentElement!.append(reference)
+      const accent = getComputedStyle(reference).color
+      reference.remove()
+      return getComputedStyle(icon).color === accent
+    })).toBe(true)
+    await expandVerbooNavigation(page)
     await page.getByRole('button', { name: /^(Add project|Adicionar projeto)$/ }).click()
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'cancelled'), { timeout: 10000 }).toBe(true)
     await expect.poll(() => events.some(event => event.feature === 'project_add' && event.outcome === 'started'), { timeout: 10000 }).toBe(true)
-    await expandVerbooNavigation(page)
-    await page.locator('[data-verboo-session="analytics-history"]').getByRole('button').first().click()
+    await page.locator('[data-verboo-session="analytics-history"]:visible').first().getByRole('button').first().click()
     await expect.poll(() => events.some(event => event.feature === 'conversation_open' && event.outcome === 'completed'), { timeout: 10000 }).toBe(true)
     const header = page.locator('[data-verboo-window-bar]')
     const title = header.locator('[data-conversation-selector]')
@@ -194,38 +201,47 @@ it('sends anonymous, bounded observations for actual project and split controls'
       const conversation = bar.querySelector('[data-verboo-window-conversation]')!.getBoundingClientRect()
       const sidebar = document.querySelector('[data-verboo-shell]')!
       const sidebarBounds = sidebar.getBoundingClientRect()
+      const frame = sidebar.closest('[data-desktop-rail]')!
       const actions = Array.from(bar.querySelectorAll(
         '[data-open-target="directory"], [data-session-header-more], [data-verboo-tour-split] button, [data-sidebar-right-expand]',
       ), element => element.getBoundingClientRect())
+      const toggle = bar.querySelector('[data-sidebar-toggle]')!.getBoundingClientRect()
       return {
-        sidebarGap: conversation.left - sidebarBounds.right,
+        sidebarWidth: Number.parseFloat(getComputedStyle(frame).gridTemplateColumns),
+        toggleLeft: toggle.left,
+        titleLeft: conversation.left,
         sidebarNavOffset: sidebar.querySelector('nav')!.getBoundingClientRect().top - sidebarBounds.top,
         heights: actions.map(action => action.height),
         centers: actions.map(action => action.top + action.height / 2 - toolbar.top),
         gaps: actions.slice(1).map((action, index) => action.left - actions[index]!.right),
         rightInset: toolbar.right - actions.at(-1)!.right,
-        background: getComputedStyle(bar).backgroundColor,
-        sidebarBackground: getComputedStyle(sidebar).backgroundColor,
+        background: getComputedStyle(bar).backgroundImage,
         bottomBorder: getComputedStyle(bar).borderBottomWidth,
       }
     })
-    await expect.poll(async () => (await toolbarGeometry()).sidebarGap).toBe(14)
     const expanded = await toolbarGeometry()
+    expect(expanded.sidebarWidth).toBeGreaterThanOrEqual(288)
+    expect(expanded.sidebarWidth).toBeLessThanOrEqual(332)
+    expect(expanded.titleLeft).toBeLessThan(expanded.sidebarWidth)
     expect(expanded.heights.length).toBeGreaterThanOrEqual(4)
     expect(expanded.heights.every(height => height === 28)).toBe(true)
     expect(expanded.centers.every(center => center === 23)).toBe(true)
     expect(expanded.gaps.every(gap => gap === 6)).toBe(true)
     expect(expanded.rightInset).toBe(14)
-    expect(expanded.background).toBe(expanded.sidebarBackground)
     expect(expanded.bottomBorder).toBe('0px')
     await sidebarToggle.click()
     await expect.poll(() => sidebarToggle.getAttribute('aria-expanded')).toBe('false')
-    await expect.poll(async () => (await toolbarGeometry()).sidebarGap).toBeGreaterThan(expanded.sidebarGap)
+    await expect.poll(async () => Math.round((await toolbarGeometry()).sidebarWidth)).toBe(52)
     const collapsed = await toolbarGeometry()
     expect(collapsed.sidebarNavOffset).toBe(expanded.sidebarNavOffset)
+    expect(collapsed.toggleLeft).toBe(expanded.toggleLeft)
+    expect(collapsed.titleLeft).toBeGreaterThan(expanded.titleLeft)
+    await expect.poll(() => header.getByRole('button', { name: 'Search', exact: true }).isVisible()).toBe(true)
+    await expect.poll(() => header.getByRole('button', { name: 'New conversation', exact: true }).isVisible()).toBe(true)
     expect(collapsed.background).toBe(expanded.background)
     expect(collapsed.rightInset).toBe(expanded.rightInset)
     await sidebarToggle.click()
+    await expect.poll(() => header.getByRole('button', { name: 'Search', exact: true }).count()).toBe(0)
     await title.click()
     const choices = page.locator('[data-conversation-choices]').getByRole('textbox', { name: 'Search conversations' })
     await choices.waitFor()

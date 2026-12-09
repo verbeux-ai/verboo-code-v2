@@ -118,10 +118,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     'Verboo: icon family',
   )
   ctx.effect(() => ctx.modelDirectories.enableCompactMenu(), 'Verboo: compact model menu')
+  const navigationSearch = createSnapshotStore(false)
+  const connectionsNavigation = createSnapshotStore<ConnectionsNavigation>({ tab: 'accounts' })
+  const showConnections = (target: ConnectionsNavigation) => {
+    connectionsNavigation.set(target)
+    ctx.layout.selectPanel('verboo.connections' as MainPanelId)
+  }
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
-  })
+  }, () => { navigationSearch.set(true) })
   const navigationEntries = createSnapshotStore<
     readonly { id: MainPanelId; label: string }[]
   >([])
@@ -506,13 +512,17 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       if (!finished.ok) return false
       externalStatus.set(finished.value)
       subscriptionUsage.refresh()
+      ctx.modelDirectories.refreshCatalog()
       // Which models this account serves is the provider's answer, not the
       // catalog's. The sweep spends one small request per model, so it runs in
       // the background and never holds the dialog open.
       void (async () => {
         try {
           const discovered = await ctx.remote.llmOpenaiAccount.discoverModels()
-          if (discovered.ok) await ctx.remote.session.initializeDefaultModel()
+          if (discovered.ok) {
+            ctx.modelDirectories.refreshCatalog()
+            await ctx.remote.session.initializeDefaultModel()
+          }
         } catch (_error) { /* Discovery failures leave the existing catalog available. */ }
       })()
       return true
@@ -527,7 +537,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const signOutOpenAi = async (): Promise<void> => {
     try {
       const result = await ctx.remote.openaiAccountLogin.signOut()
-      if (result.ok) subscriptionUsage.refresh()
+      if (result.ok) {
+        externalStatus.set({ signedIn: false })
+        subscriptionUsage.refresh()
+        ctx.modelDirectories.refreshCatalog()
+      }
     } catch (_error) { /* The dialog re-reads the stored session after a refused sign-out. */ }
   }
   const externalStatus = createSnapshotStore<OpenAiStatus>({ signedIn: false })
@@ -1145,16 +1159,24 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'sidebar', locale: 'verboo',
         // The product footer seat: rows such as the desktop update indicator
         // sit above the plan shortcut.
-        children: { 'sidebar.footer.row': { kind: 'single', scope: 'root' } },
+        children: {
+          'sidebar.footer.row': { kind: 'single', scope: 'root' },
+          'sidebar.context': { kind: 'keyed', scope: 'root' },
+        },
         inject: () => {
           const product = face()
           return {
             ...product,
+            setNavigationSearch: (open: boolean) => { navigationSearch.set(open) },
+            showConnectionTab: (tab: ConnectionsNavigation['tab']) => {
+              const { projectId } = connectionsNavigation.getSnapshot()
+              showConnections(projectId === undefined ? { tab } : { tab, projectId })
+            },
             installDesktopUpdate: (confirmed: boolean) => desktopUpdate.install(confirmed),
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,
@@ -1294,11 +1316,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       SubscriptionUsage,
     ),
   )
-  const connectionsNavigation = createSnapshotStore<ConnectionsNavigation>({ tab: 'accounts' })
-  const showConnections = (target: ConnectionsNavigation) => {
-    connectionsNavigation.set(target)
-    ctx.layout.selectPanel('verboo.connections' as MainPanelId)
-  }
   const pluginsFace: PluginsInjected = {
     hooks: { connectionsNavigation, pluginWorkspaces: ctx.workspaces.list },
     showConnections,

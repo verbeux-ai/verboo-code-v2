@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type Locator, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { launchWebScaffold, webSnapshotMode, type WebScaffold } from './scaffold.ts'
@@ -201,6 +201,48 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     await scaffold?.close()
     await platform?.close()
     if (directory) await rm(directory, { recursive: true, force: true })
+  })
+
+  it('aligns the Connections heading and controls with Automation tasks', async () => {
+    const geometry = (panel: Locator) => panel.evaluate((element) => {
+      const heading = element.querySelector('h1')!
+      const header = heading.parentElement!
+      const action = header.querySelector('button')!
+      const selected = element.querySelector('button[aria-current="page"], button[aria-pressed="true"]')!
+      const headerBox = header.getBoundingClientRect()
+      return {
+        left: Math.round(headerBox.left),
+        right: Math.round(headerBox.right),
+        headingTop: Math.round(heading.getBoundingClientRect().top),
+        headingSize: getComputedStyle(heading).fontSize,
+        actionHeight: action.getBoundingClientRect().height,
+        actionRadius: getComputedStyle(action).borderTopLeftRadius,
+        selectedHeight: selected.getBoundingClientRect().height,
+        selectedFill: getComputedStyle(selected).backgroundColor,
+        selectedRadius: getComputedStyle(selected).borderTopLeftRadius,
+      }
+    })
+    await page.getByRole('button', { name: 'Tarefas de automação', exact: true }).click()
+    const automation = page.getByTestId('task-manager-page')
+    await automation.getByRole('heading', { name: 'Tarefas de automação' }).waitFor()
+    const reference = await geometry(automation)
+    await page.getByRole('button', { name: 'Conexões', exact: true }).first().click()
+    const search = pageRegion().getByRole('searchbox', { name: 'Buscar um serviço' })
+    await search.waitFor()
+    expect(await geometry(pageRegion())).toEqual(reference)
+    const searchBounds = await search.evaluate((input) => {
+      const { left, right, height } = input.parentElement!.getBoundingClientRect()
+      return { left, right, height }
+    })
+    expect(Math.round(searchBounds.left)).toBe(reference.left)
+    expect(Math.round(searchBounds.right)).toBe(reference.right)
+    expect(searchBounds.height).toBe(36)
+
+    const plugins = pageRegion().getByRole('button', { name: 'Plugins', exact: true })
+    await plugins.click()
+    await expect.poll(() => plugins.evaluate(button => document.activeElement === button)).toBe(true)
+    expect(await geometry(pageRegion())).toEqual(reference)
+    await pageRegion().getByRole('button', { name: 'Contas e MCP' }).click()
   })
 
   it('opens Plugins directly from /plugin and installs a local skill for the profile', async () => {
@@ -406,8 +448,10 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     await pageRegion().getByLabel('Buscar um serviço').fill('git')
     await expect.poll(() => catalogSection().getByRole('heading', { name: 'GitHub' }).count()).toBe(1)
     expect(await catalogSection().getByRole('heading', { name: 'Stripe' }).count()).toBe(0)
+    expect(await pageRegion().getByRole('heading', { name: 'Contas conectadas', exact: true }).isVisible()).toBe(false)
     await pageRegion().getByLabel('Buscar um serviço').fill('')
     await expect.poll(() => catalogSection().getByRole('heading', { name: 'GitHub' }).count()).toBe(0)
+    expect(await pageRegion().getByRole('heading', { name: 'Contas conectadas', exact: true }).isVisible()).toBe(true)
   })
 
   it('shows the catalog brand mark beside the service and on its account', async () => {
@@ -424,6 +468,7 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
     // The adjacent name labels it, so the mark stays out of the accessibility tree.
     expect(await mark.getAttribute('alt')).toBe('')
     expect(await mark.getAttribute('aria-hidden')).toBe('true')
+    await pageRegion().getByRole('searchbox', { name: 'Buscar um serviço' }).clear()
   })
 
   it('creates a server, then edits it with its key shown and its value blank', async () => {
@@ -502,6 +547,8 @@ describe.skipIf(MODE === 'record')('Verboo Connections page in the built applica
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 1000 })
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+        await expect.poll(() => pageRegion().evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+        await pageRegion().evaluate((element) => { element.scrollTop = 0 })
         await page.screenshot({ path: join(ARTIFACTS, `connections-${theme}-${width}.png`), animations: 'disabled' })
         await catalogSection().scrollIntoViewIfNeeded()
         await page.screenshot({ path: join(ARTIFACTS, `catalog-${theme}-${width}.png`), animations: 'disabled' })

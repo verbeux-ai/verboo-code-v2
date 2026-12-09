@@ -50,7 +50,7 @@ async function fixture(withTransport = true) {
   })
   const saveImage = vi.fn<Context['attachments']['saveImage']>().mockResolvedValue({
     attachmentId: 'fixture-image' as Awaited<ReturnType<Context['attachments']['saveImage']>>['attachmentId'],
-    mediaType: 'image/png', bytes: 1, width: 2, height: 3, name: 'Sidebar screenshot.png',
+    mediaType: 'image/webp', bytes: 1, width: 2, height: 3, name: 'Sidebar screenshot.png',
   })
   const agent = { session: { requestHeader: () => undefined }, options: { provider: 'fixture', model: 'vision' } } as Agent
   ctx.provide('llm', { resolveModelInfo: vi.fn(async () => ({ inputModalities: ['image'] })) })
@@ -333,16 +333,18 @@ it('sanitizes screenshot bytes and projects accepted images through the attachme
   await expect(f.invoke('screenshot', {}, aborted.signal)).rejects.toThrow('Fixture viewport closed')
   expect(f.saveImage).not.toHaveBeenCalled()
   f.request.mockResolvedValueOnce(observation).mockResolvedValueOnce({ status: 'viewport-captured', image: 'eA==' })
-  const value = { status: 'viewport-captured', attachment: { attachmentId: 'fixture-image', bytes: 1, width: 2, height: 3 } }
+  const value = { status: 'viewport-captured',
+    attachment: { attachmentId: 'fixture-image', mediaType: 'image/webp', bytes: 1, width: 2, height: 3 } }
   expect(await f.invoke('screenshot')).toEqual(value)
   expect(f.saveImage).toHaveBeenCalledExactlyOnceWith({ data: Buffer.from('x'), mediaType: 'image/png', name: 'Sidebar screenshot.png' })
   const output = f.tool('screenshot').output
   expect(output.render({}, value)).toEqual([
     { type: 'text', text: JSON.stringify({ status: value.status }, null, 2) },
-    { type: 'image', attachment: { ...value.attachment, name: 'Sidebar screenshot.png', mediaType: 'image/png' } },
+    { type: 'image', attachment: { ...value.attachment, name: 'Sidebar screenshot.png' } },
   ])
   for (const attachment of [undefined, null, [], 'invalid', { bytes: 1 }, { attachmentId: 'a' },
-    { attachmentId: 'a', bytes: 1 }, { attachmentId: 'a', bytes: 1, width: 2 }]) {
+    { attachmentId: 'a', bytes: 1 }, { attachmentId: 'a', bytes: 1, width: 2 },
+    { ...value.attachment, mediaType: 'application/pdf' }]) {
     const incomplete = { status: value.status, ...(attachment === undefined ? {} : { attachment }) }
     expect(output.render({}, incomplete)).toEqual([{ type: 'text', text: JSON.stringify(incomplete, null, 2) }])
   }

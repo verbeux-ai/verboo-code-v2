@@ -212,6 +212,8 @@ test('routes profile settings and confirmed sign-out to the owning Host account'
 }, 60_000)
 
 test('uses registered controls to open a reviewed plugin source and manage a workspace', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
   const workspace: WorkspaceView = { workspaceId: 'fixture-workspace' as WorkspaceId, title: 'Sample workspace', path: '/fixture/local',
     sessionIds: [], createdAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z' }
@@ -223,6 +225,20 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   const client = await start()
   const product = await verified(client)
   const connections = page(client, 'verboo.connections') as PluginsInjected
+  const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as {
+    hooks: { navigationSearch: { getSnapshot(): boolean } }
+    setNavigationSearch(open: boolean): void
+    showConnectionTab(tab: 'accounts' | 'plugins'): void
+  }
+  const header = client.ctx.slots.entries('shell.header').find(seat => seat.locale === 'verboo')?.inject?.() as {
+    openNavigationSearch(): void
+  }
+  header.openNavigationSearch()
+  expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(true)
+  sidebar.setNavigationSearch(false)
+  expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(false)
+  sidebar.showConnectionTab('plugins')
+  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'plugins' })
   const select = vi.spyOn(client.ctx.layout, 'selectPanel').mockImplementation(() => {})
   const directory = vi.spyOn(client.ctx.uiWorkspace, 'pickDirectory').mockResolvedValue(workspace.path)
   const openWorkspace = vi.spyOn(client.ctx.uiWorkspace, 'openWorkspace').mockResolvedValue(undefined)
@@ -254,7 +270,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   expect(create).not.toHaveBeenCalled()
   const picker = vi.fn<() => Promise<string | null>>().mockResolvedValue(workspace.path)
   vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { pick: picker })
-  onTestFinished(() => { vi.unstubAllGlobals() })
   await product.addProject()
   expect(picker).toHaveBeenCalledOnce()
   expect(create).toHaveBeenCalledExactlyOnceWith({ path: workspace.path })
@@ -266,6 +281,8 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   connections.showConnections({ tab: 'plugins', projectId: workspace.workspaceId, importDraft: { kind: 'npm', value: '@fixture/help' } })
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toMatchObject({ tab: 'plugins', projectId: workspace.workspaceId })
   expect(select).toHaveBeenLastCalledWith('verboo.connections')
+  sidebar.showConnectionTab('accounts')
+  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'accounts', projectId: workspace.workspaceId })
   const source = { kind: 'folder', path: workspace.path } as const
   const signal = new AbortController().signal
   await expect(connections.readPluginCatalog()).resolves.toEqual([])
@@ -536,6 +553,63 @@ test('keeps connection and MCP form actions bound to their exact product targets
     pending.resolve(unavailable)
   }
   await expect(handoff).resolves.toBe(false)
+}, 60_000)
+
+test('refreshes the model selector when the ChatGPT account changes', async ({ mock, start }) => {
+  authenticated(mock)
+  const id = 'fixture-chatgpt-models' as SessionId
+  const selected = { provider: 'deepseek-account', model: 'fixture/verboo' }
+  const verboo = { id: selected.provider, name: 'Verboo', models: [{ id: selected.model, name: 'Fixture Verboo' }] }
+  const supported = { id: 'fixture-gpt', name: 'Fixture GPT' }
+  const unavailable = { id: 'fixture-gpt-unavailable', name: 'Fixture GPT unavailable' }
+  const chatgpt = { id: 'openai-account', name: 'ChatGPT', models: [supported, unavailable] }
+  const catalog = (groups: typeof verboo[]) => ok({
+    default: selected, groups, failures: [], routableProviders: groups.map(group => group.id),
+  })
+  const verdict = ok({ supported: [supported.id], unsupported: [unavailable.id], skipped: [], stoppedAtLimit: false })
+  const discovery = Promise.withResolvers<typeof verdict>()
+  mock.load(sessionWorld)
+    .unary('commands/list', ok([])).unary('skills/list', ok([]))
+    .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
+    .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
+      projections: { asOfSeq: -1, values: { modelSelection: { next: selected } } } })))
+    .unary('session/modelCatalog', catalog([verboo]))
+    .unary('openaiAccountLogin/awaitLogin', ok({ signedIn: true }))
+    .unary('openaiAccountLogin/signOut', ok(undefined))
+    .unary('llmOpenaiAccount/discoverModels', () => discovery.promise)
+
+  const client = await start()
+  const product = await verified(client)
+  product.openSession(id)
+  await vi.waitFor(() => {
+    expect(client.ctx.sessions.binding(id)?.session.getSnapshot().openState).toBe('open')
+  })
+  const directory = client.ctx.modelDirectories.directoryFor(id)
+  expect(await directory.load()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
+
+  try {
+    mock.unary('session/modelCatalog', catalog([verboo, chatgpt]))
+    await expect(product.completeOpenAiSignIn('fixture-authenticated')).resolves.toBe(true)
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo, chatgpt], current: selected, status: 'ready' })
+    })
+
+    const discovered = { ...chatgpt, models: [supported] }
+    mock.unary('session/modelCatalog', catalog([verboo, discovered]))
+    discovery.resolve(verdict)
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot().groups).toEqual([verboo, discovered])
+    })
+
+    mock.unary('session/modelCatalog', catalog([verboo]))
+    await product.signOutOpenAi()
+    expect(product.hooks.externalStatus.getSnapshot()).toEqual({ signedIn: false })
+    await vi.waitFor(() => {
+      expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
+    })
+  } finally {
+    discovery.resolve(verdict)
+  }
 }, 60_000)
 
 test('opens and completes an external account handoff without sending browser data to the client', async ({ mock, start }) => {

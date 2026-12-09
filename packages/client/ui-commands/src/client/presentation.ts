@@ -69,9 +69,12 @@ export function builtinRowFace(
  * order; each row carries its section heading.
  * @param rows - the visible candidates in catalog-then-contribution order.
  * @param t - the `command` namespace translator.
+ * @param attachFirst - puts the file picker before the commands in the composer menu.
  * @returns the sectioned rows.
  */
-export function sectionRows(rows: readonly InputTriggerCandidate[], t: TranslateNS<'command'>): readonly InputTriggerCandidate[] {
+export function sectionRows(
+  rows: readonly InputTriggerCandidate[], t: TranslateNS<'command'>, attachFirst = false,
+): readonly InputTriggerCandidate[] {
   const listed = new Set([...SECTION_ROWS.add, ...SECTION_ROWS.commands])
   const byName = new Map(rows.map(row => [row.name, row]))
   const pick = (names: readonly string[]): InputTriggerCandidate[] =>
@@ -79,6 +82,13 @@ export function sectionRows(rows: readonly InputTriggerCandidate[], t: Translate
       const row = byName.get(name)
       return row === undefined ? [] : [row]
     })
+  if (attachFirst) {
+    const file = byName.get('file')
+    const commands = [...pick(SECTION_ROWS.add).filter(row => row.name !== 'file'),
+      ...pick(SECTION_ROWS.commands), ...rows.filter(row => !listed.has(row.name))]
+      .map(row => ({ ...row, section: t('section.commands') }))
+    return file === undefined ? commands : [{ ...file, label: t('label.attachFile') }, ...commands]
+  }
   const add = pick(SECTION_ROWS.add).map(row => ({ ...row, section: t('section.add') }))
   const commands = [...pick(SECTION_ROWS.commands), ...rows.filter(row => !listed.has(row.name))]
     .map(row => ({ ...row, section: t('section.commands') }))

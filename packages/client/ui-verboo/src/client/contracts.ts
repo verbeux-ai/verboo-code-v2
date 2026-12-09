@@ -141,9 +141,11 @@ export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 /** Product capabilities and the central page renderer. */
 export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
-export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
+export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row' | 'sidebar.context'>
   & InjectFace<ExecutionInjected & {
-    hooks: { desktopUpdate: HostObservable<DesktopUpdateState> }
+    hooks: { desktopUpdate: HostObservable<DesktopUpdateState>; navigationSearch: HostObservable<boolean>; connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation> }
+    setNavigationSearch(open: boolean): void
+    showConnectionTab(tab: 'accounts' | 'plugins'): void
     installDesktopUpdate(confirmed: boolean): Promise<void>
     pauseDesktopUpdate(paused: boolean): Promise<void>
     cancelDesktopUpdate(): Promise<void>

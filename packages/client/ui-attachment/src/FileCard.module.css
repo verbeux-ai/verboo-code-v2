@@ -173,3 +173,42 @@
     opacity: 1;
   }
 }
+
+.card[data-compact] {
+  gap: 5px;
+  width: max-content;
+  max-width: 240px;
+  min-height: 30px;
+  height: auto;
+  padding: 2px 5px 2px 7px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.card[data-compact] .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.card[data-compact] .icon > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.card[data-compact] .spinner {
+  width: 12px;
+  height: 12px;
+}
+
+.card[data-compact] .body { padding: 0; }
+.card[data-compact] .name { font-size: 12px; line-height: 18px; }
+.card[data-compact] .meta { font-size: 11px; }
+.card[data-compact][data-state='ready'] .meta { display: none; }
+
+.card[data-compact] .remove {
+  position: static;
+  flex: none;
+  opacity: 1;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+}

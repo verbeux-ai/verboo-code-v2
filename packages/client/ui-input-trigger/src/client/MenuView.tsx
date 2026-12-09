@@ -12,10 +12,11 @@
  * (a localized title), then the description right-aligned. A source publishing crumbs gets a breadcrumb
  * header pinned above the scrolling list.
  */
+import { createPortal } from 'react-dom'
 import { MenuSurface } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
-import { IconChevronRightOutlineRegular, ReferenceIconRegular, useAnchoredMaxHeight } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronRightOutlineRegular, ReferenceIconRegular, useAnchoredMaxHeight, useAnchoredPosition } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import css from './MenuView.module.css'
 import type { MenuViewInjected } from './slots.ts'
@@ -54,6 +55,14 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
     () => headers.getSnapshot(),
   )
   const listRef = useRef<HTMLDivElement>(null)
+  const attachRef = useRef<HTMLElement | null>(null)
+  const bindAttach = useCallback((node: HTMLSpanElement | null) => {
+    attachRef.current = node?.closest('[data-composer-card]')?.querySelector<HTMLElement>('[data-composer-add]') ?? null
+  }, [])
+  const anchored = state.open && state.hit?.anchor === 'composer-add'
+  const position = useAnchoredPosition({
+    open: anchored, anchorRef: attachRef, panelRef: listRef, side: 'top', gap: 6, margin: 8,
+  })
   const viewportRef = useRef<HTMLDivElement>(null)
   const [hasOverflowBelow, setHasOverflowBelow] = useState(false)
   // The list is bottom-anchored above the composer; clamp the design cap to
@@ -83,21 +92,21 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
     const onPointerDown = (ev: PointerEvent): void => {
       if (!(ev.target instanceof Node)) return
       if (listRef.current?.contains(ev.target)) return
-      const composerCard = listRef.current?.closest('[data-composer-card]')
+      const composerCard = (anchored ? attachRef.current : listRef.current)?.closest('[data-composer-card]')
       if (composerCard?.contains(ev.target)) return
       onDismiss()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
-  }, [state.open, onDismiss])
+  }, [state.open, anchored, onDismiss])
   if (!state.open) return null
-  return (
+  const panel = (
     // The listbox role sits on the scrolling viewport, not this shell: a
     // breadcrumb header is not an option, and a listbox may not carry one.
     <MenuSurface
       ref={listRef}
-      className={css.menu}
-      style={{ maxHeight }}
+      className={clsx(css.menu, anchored && css.anchored)}
+      style={anchored ? position ?? { visibility: 'hidden' } : { maxHeight }}
       data-trigger-menu=""
       data-overflow-below={hasOverflowBelow || undefined}
     >
@@ -219,4 +228,7 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
       </div>
     </MenuSurface>
   )
+  return anchored
+    ? <><span ref={bindAttach} hidden />{createPortal(panel, document.body)}</>
+    : panel
 }

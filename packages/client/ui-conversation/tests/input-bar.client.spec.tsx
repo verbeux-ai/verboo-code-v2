@@ -96,6 +96,7 @@ interface BenchOptions {
   /** The hub's steer-all face (empty-draft accelerated Enter). */
   steerQueue?: () => void
   variant?: 'hero' | 'composer'
+  compact?: boolean
   placeholder?: string
   t?: InputBarProps['t']
   accessory?: React.ReactNode
@@ -229,6 +230,7 @@ function bench(over?: BenchOptions) {
     t: over?.t ?? makeTranslate(zh, commonZh),
     renderSlot,
     variant: over?.variant ?? 'composer',
+    ...(over?.compact === true ? { compact: true } : {}),
     ...(over?.inert === true ? { disabled: true } : {}),
     ...(over?.blocked !== undefined ? { blocked: over.blocked } : {}),
     ...(over?.workspacePickerOpen !== undefined ? { workspacePickerOpen: over.workspacePickerOpen } : {}),
@@ -2194,6 +2196,19 @@ describe('command launcher chrome and control seats', () => {
     expect(toggleCommandMenu).toHaveBeenCalledExactlyOnceWith({ start: 2, end: 7 })
     act(() => { menuLauncher.set('command') })
     expect(launcher.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('uses the compact placeholder and the anchored toolbar menu in the open desktop conversation', () => {
+    const toggleCommandMenu = vi.fn()
+    const { view, textarea, stop } = bench({ compact: true, running: true, toggleCommandMenu })
+    expect(textarea.getAttribute('data-placeholder')).toBe(zh['placeholder.compactRunning'])
+    fireEvent.click(view.getByLabelText(zh['input.commands']))
+    expect(toggleCommandMenu).toHaveBeenCalledWith({ start: 0, end: 0 }, 'composer-add')
+    const stopButton = view.getByLabelText(zh['input.stop'])
+    expect(stopButton.hasAttribute('data-composer-primary')).toBe(true)
+    expect(stopButton.querySelector('[data-composer-primary-background]')).not.toBeNull()
+    fireEvent.click(stopButton)
+    expect(stop).toHaveBeenCalledOnce()
   })
 
   it('follows the access answers over a running Session, and restores the actions when they return', () => {

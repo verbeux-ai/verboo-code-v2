@@ -189,6 +189,7 @@ export function Panes(props: PanesProps) {
   const snapshot = usePanes(s => s)
   const saveError = props.usePaneSaveError(value => value)
   const conversationWidth = props.usePanePreferences(value => value.value?.conversationWidth ?? 'standard')
+  const hasWindowHeader = props.useWindowHeaderTarget(target => target !== null)
   const restoredFocus = useRef(false)
   useEffect(() => {
     if (
@@ -220,11 +221,17 @@ export function Panes(props: PanesProps) {
   const panes = leaves(layout.root)
   const bounds = minimumSize(layout.root, minimumWidth, minimumHeight)
   const split = panes.length > 1
+  const canvasWidth = split ? Math.max(size.width, bounds.width) : size.width
+  const canvasHeight = split ? Math.max(size.height, bounds.height) : size.height
   const boxes = rectangles(layout.root)
   return (
     <div className={css.workspace} data-verboo-panes="" data-pane-split={split || undefined}
+      data-pane-window-header={hasWindowHeader || undefined}
       data-conversation-minimalist=""
-      style={{ '--verboo-conversation-max-width': `${CONVERSATION_WIDTHS[conversationWidth]}px` } as CSSProperties}
+      style={{
+        '--verboo-conversation-max-width': `${CONVERSATION_WIDTHS[conversationWidth]}px`,
+        '--verboo-open-conversation-max-width': `${conversationWidth === 'standard' ? 760 : CONVERSATION_WIDTHS[conversationWidth]}px`,
+      } as CSSProperties}
       aria-label={t('paneWorkspace')}>
       {saveError && (
         <div className={css.saveNotice} role="alert">
@@ -242,8 +249,8 @@ export function Panes(props: PanesProps) {
               const box = boxAt(boxes, pane.id)
               const owner = {
                 pane,
-                canSplitX: panes.length < MAX_PANES && box.width * size.width >= minimumWidth * 2,
-                canSplitY: panes.length < MAX_PANES && box.height * size.height >= minimumHeight * 2,
+                canSplitX: panes.length < MAX_PANES && box.width * canvasWidth >= minimumWidth * 2,
+                canSplitY: panes.length < MAX_PANES && box.height * canvasHeight >= minimumHeight * 2,
               }
               return (
                 <section
@@ -280,8 +287,8 @@ export function Panes(props: PanesProps) {
               key={node.id}
               node={node}
               box={boxAt(boxes, node.id)}
-              width={Math.max(size.width, bounds.width)}
-              height={Math.max(size.height, bounds.height)}
+              width={canvasWidth}
+              height={canvasHeight}
               minimumWidth={minimumWidth}
               minimumHeight={minimumHeight}
               resize={resizePane}
@@ -312,8 +319,9 @@ export function Choices(props: ChoicesProps) {
     pane.workspaceId ??
     workspaces.items.find(w => pane.sessionId !== null && w.sessionIds.includes(pane.sessionId))?.workspaceId
   const [project, setProject] = useState<WorkspaceId | undefined>(inherited)
-  const selectedProject = [project, inherited].find(id => workspaces.items.some(w => w.workspaceId === id))
-    ?? workspaces.items[0]?.workspaceId
+  const selectedProject = workspaces.items.find(w => w.workspaceId === project)
+    ?? workspaces.items.find(w => w.workspaceId === inherited)
+    ?? workspaces.items[0]
   const input = useRef<HTMLInputElement>(null)
   const composition = useRef<ReturnType<typeof observeComposition> | null>(null)
   useEffect(() => {
@@ -336,7 +344,7 @@ export function Choices(props: ChoicesProps) {
     })
     .filter(s => s.origin !== 'subagent' && !workspaces.archivedSessionIds.includes(s.id))
     .map(session => ({ session, project: workspaces.items.find(w => w.sessionIds.includes(session.id)) }))
-    .filter(row => row.project?.workspaceId === selectedProject && selectedProject !== undefined)
+    .filter(row => row.project?.workspaceId === selectedProject?.workspaceId && selectedProject !== undefined)
     .filter(row => row.session.displayTitle.toLocaleLowerCase().includes(normalized))
     .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
     .slice(0, 30)
@@ -353,10 +361,17 @@ export function Choices(props: ChoicesProps) {
           }}
         >
           <span className={css.choiceRow}>
-            <span className={css.choiceTitle} data-conversation-choice={session.id}>
+            <span className={css.choiceTitle} data-conversation-choice={session.id} title={session.displayTitle}>
               {session.displayTitle}
             </span>
-            {opened.includes(session.id) && <span className={css.choiceOpened}>{t('paneOpened')}</span>}
+            {opened.includes(session.id) && (
+              <>
+                {session.id === pane.sessionId
+                  ? <Glyph name="check" size={13} className={css.choiceCurrent} />
+                  : <span className={css.choiceOpened} aria-hidden="true" />}
+                <span className={css.srOnly}>{t('paneOpened')}</span>
+              </>
+            )}
           </span>
         </MenuItemButton>
       ))}
@@ -386,43 +401,52 @@ export function Choices(props: ChoicesProps) {
           buttons[next]?.scrollIntoView({ block: 'nearest' })
         }
       }}>
-      <input
-        ref={input}
-        className={css.search}
-        aria-label={t('paneSearch')}
-        placeholder={t('paneSearch')}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value)
-        }}
-        disabled={busy}
-      />
+      <div className={css.searchField}>
+        <Glyph name="search" size={14} />
+        <input
+          ref={input}
+          className={css.search}
+          aria-label={t('paneSearch')}
+          placeholder={t('paneSearch')}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
+          }}
+          disabled={busy}
+        />
+      </div>
       <div className={css.newConversation}>
-        <label className={css.projectFilter}>
-          <span>{t('paneProject')}</span>
+        <div className={css.projectFilter}>
+          <Glyph name="folder" size={14} />
           <select
             aria-label={t('paneProject')}
-            value={selectedProject ?? ''}
+            title={selectedProject?.title}
+            value={selectedProject?.workspaceId ?? ''}
             onChange={(event) => {
-              setProject(event.target.value as WorkspaceId)
+              const value = event.currentTarget.value
+              setProject(workspaces.items.find(workspace => workspace.workspaceId === value)?.workspaceId)
             }}
-            disabled={busy}
+            disabled={busy || selectedProject === undefined}
           >
+            {selectedProject === undefined && <option value="">{t('paneProject')}</option>}
             {workspaces.items.map(w => (
               <option key={w.workspaceId} value={w.workspaceId}>
                 {w.title}
               </option>
             ))}
           </select>
-        </label>
+          <Glyph name="chevron-down" size={12} />
+        </div>
         <button
           type="button"
           className={css.newButton}
+          aria-label={t('newTask')}
           disabled={busy || selectedProject === undefined}
-          onClick={selectedProject === undefined ? undefined : () => { void createConversation(pane.id, selectedProject) }}
+          onClick={selectedProject === undefined ? undefined
+            : () => { void createConversation(pane.id, selectedProject.workspaceId) }}
         >
-          <Glyph name="plus" size={16} />
-          {t('newTask')}
+          <Glyph name="plus" size={14} />
+          <span>{t('newTask')}</span>
         </button>
       </div>
       {failed && (
@@ -430,22 +454,20 @@ export function Choices(props: ChoicesProps) {
           {t('paneCreateFailed')}
         </p>
       )}
-      <div className={css.recentGroup}>
-        <h3>{t('paneRecent')}</h3>
-        <div className={css.recent} data-pane-recent="" role="group" aria-label={t('paneRecent')}>
-          {rows}
-        </div>
+      <div className={css.recent} data-pane-recent="" role="group" aria-label={t('paneRecent')}>
+        {rows}
       </div>
     </div>
   )
 }
 
-/** Pane controls use the same icons and primitives inside the original conversation header. */
+/** Render split and close actions in the header responsible for each command. */
 function PaneButtons({
   id,
   canSplitX,
   canSplitY,
-  count,
+  showSplit,
+  showClose,
   splitPane,
   closePane,
   t,
@@ -453,43 +475,42 @@ function PaneButtons({
   id: string
   canSplitX: boolean
   canSplitY: boolean
-  count: number
+  showSplit: boolean
+  showClose: boolean
   splitPane: PanesInjected['splitPane']
   closePane: PanesInjected['closePane']
   t: PaneProps['t']
 }) {
   const shortcuts = paneShortcutKeys()
   return (
-    <div className={css.actions} data-verboo-tour-split>
-      <Tooltip label={t('paneSplitRight')} shortcutKeys={shortcuts.right} portal>
-        <button
-          type="button"
-          className={css.iconButton}
-          aria-label={t('paneSplitRight')}
-          disabled={!canSplitX}
-          onClick={() => {
-            splitPane(id, 'x')
-          }}
-        >
-          <Glyph name="columns-2" size={16} />
-        </button>
-      </Tooltip>
-      <Tooltip label={t('paneSplitDown')} shortcutKeys={shortcuts.down} portal>
-        <button
-          type="button"
-          className={css.iconButton}
-          aria-label={t('paneSplitDown')}
-          disabled={!canSplitY}
-          onClick={() => {
-            splitPane(id, 'y')
-          }}
-        >
-          <span className={css.horizontalIcon}>
-            <Glyph name="columns-2" size={16} />
-          </span>
-        </button>
-      </Tooltip>
-      {count > 1 && (
+    <div className={css.actions} data-verboo-tour-split={showSplit || undefined}>
+      {showSplit && (
+        <>
+          <Tooltip label={t('paneSplitRight')} shortcutKeys={shortcuts.right} portal>
+            <button
+              type="button"
+              className={css.iconButton}
+              aria-label={t('paneSplitRight')}
+              disabled={!canSplitX}
+              onClick={() => { splitPane(id, 'x') }}
+            >
+              <Glyph name="columns-2" size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('paneSplitDown')} shortcutKeys={shortcuts.down} portal>
+            <button
+              type="button"
+              className={css.iconButton}
+              aria-label={t('paneSplitDown')}
+              disabled={!canSplitY}
+              onClick={() => { splitPane(id, 'y') }}
+            >
+              <Glyph name="columns-2" size={16} className={css.horizontalIcon} />
+            </button>
+          </Tooltip>
+        </>
+      )}
+      {showClose && (
         <Tooltip label={t('paneClose')} shortcutKeys={shortcuts.close} portal>
           <button
             type="button"
@@ -513,8 +534,10 @@ export function PaneControls(
 ) {
   const pane = props.usePanes(s => leaves(s.layout.root).find(p => p.sessionId === props.sessionId))
   const count = props.usePanes(s => leaves(s.layout.root).length)
+  const showSplit = props.useWindowHeaderTarget(target => count === 1 || target === null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
+    if (!showSplit) return
     const area = pane && findPaneElement(pane.id)
     if (!area) return
     const update = () => {
@@ -530,21 +553,18 @@ export function PaneControls(
     return () => {
       observer.disconnect()
     }
-  }, [pane?.id])
-  return (
-    <div>
-      {pane && (
-        <PaneButtons
-          id={pane.id}
-          count={count}
-          canSplitX={count < MAX_PANES && size.width >= props.minimumWidth * 2}
-          canSplitY={count < MAX_PANES && size.height >= props.minimumHeight * 2}
-          splitPane={props.splitPane}
-          closePane={props.closePane}
-          t={props.t}
-        />
-      )}
-    </div>
+  }, [pane?.id, showSplit])
+  return pane === undefined ? null : (
+    <PaneButtons
+      id={pane.id}
+      showSplit={showSplit}
+      showClose={count > 1}
+      canSplitX={count < MAX_PANES && size.width >= props.minimumWidth * 2}
+      canSplitY={count < MAX_PANES && size.height >= props.minimumHeight * 2}
+      splitPane={props.splitPane}
+      closePane={props.closePane}
+      t={props.t}
+    />
   )
 }
 
@@ -571,10 +591,15 @@ export function Pane(props: PaneProps) {
   const summary = useSessions(s => (sessionId === undefined ? undefined : s.byId[sessionId]))
   const selecting = usePanes(s => s.choosing === pane.id)
   const count = usePanes(s => leaves(s.layout.root).length)
-  const headerTarget = props.useWindowHeaderTarget(target => count === 1 ? target : null)
+  const focused = usePanes(s => s.layout.focused === pane.id)
+  const windowTarget = props.useWindowHeaderTarget(target => target)
+  const headerTarget = count === 1 ? windowTarget : null
+  const splitTarget = count > 1 ? windowTarget : null
   const focusRequest = usePanes(s => (s.focusRequest?.pane === pane.id ? s.focusRequest.sequence : 0))
   const appliedFocus = useRef(0)
   const root = useRef<HTMLDivElement>(null)
+  const getChooserAnchor = useCallback(() =>
+    (headerTarget ?? root.current)?.querySelector<HTMLElement>('[data-conversation-selector]') ?? null, [headerTarget])
   useEffect(() => {
     if (focusRequest === 0 || appliedFocus.current === focusRequest) return
     appliedFocus.current = focusRequest
@@ -597,7 +622,8 @@ export function Pane(props: PaneProps) {
       <span className={css.title}>{t('paneChoose')}</span>
       <PaneButtons
         id={pane.id}
-        count={count}
+        showSplit={splitTarget === null}
+        showClose={count > 1}
         canSplitX={canSplitX}
         canSplitY={canSplitY}
         splitPane={splitPane}
@@ -607,25 +633,30 @@ export function Pane(props: PaneProps) {
     </header>
   ) : renderFactorySlot('conversation.header.content', {
     onChooseConversation: () => { choosePane(selecting ? null : pane.id) },
+    chooserOpen: selecting,
+    hideCorner: windowTarget !== null,
   })
   return (
     <div className={css.conversation} ref={root}>
+      {splitTarget !== null && focused && createPortal(
+        <PaneButtons id={pane.id} showSplit showClose={false} canSplitX={canSplitX} canSplitY={canSplitY}
+          splitPane={splitPane} closePane={closePane} t={t} />,
+        splitTarget,
+      )}
       {headerTarget === null ? header : createPortal(header, headerTarget)}
       <Menu
-        autoFocus={false}
+        compact
+        opaque
         nativeTab
         open={selecting && pane.sessionId !== null}
         onClose={() => {
           choosePane(null)
         }}
         portal
-        minWidthFromAnchor
-        getAnchorRect={() =>
-          (headerTarget ?? root.current)?.querySelector('[data-conversation-selector]')?.getBoundingClientRect() ?? null
-        }
+        getAnchorElement={getChooserAnchor}
         returnFocus={() => props.paneFocusTarget(pane.id)}
         listClassName={css.choiceMenu}
-        anchor={<span />}
+        anchor={null}
       >
         {selecting && pane.sessionId !== null && <Choices {...props} />}
       </Menu>

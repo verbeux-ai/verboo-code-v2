@@ -125,9 +125,9 @@ const platformNote = omitted.length
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
 const highlights = [
-  'A opção Desejo receber atualizações Beta fica em Preferências → Geral e vem desligada por padrão.',
-  'O canal de produção acompanha a release marcada como Latest no GitHub.',
-  'Quem ativa o Beta recebe também pré-lançamentos assinados e compatíveis.',
+  'A nova navegação lateral mantém a faixa de atalhos fixa e organiza Projetos e Recentes no painel recolhível.',
+  'O campo de mensagem acompanha a largura da conversa, mostra anexos acima do texto e mantém a Stamina em Enviar e Parar.',
+  'Conexões, Automações e os controles de painéis usam o layout atualizado do desktop.',
 ]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,

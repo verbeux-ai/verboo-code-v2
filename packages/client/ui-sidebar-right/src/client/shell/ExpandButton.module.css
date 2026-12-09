@@ -15,6 +15,11 @@
   visibility: hidden;
 }
 
+.button[data-sidebar-right-window-toggle][aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
 /* The left sidebar's panel icon, mirrored: the divider moves to the right side. */
 .icon {
   transform: scaleX(-1);

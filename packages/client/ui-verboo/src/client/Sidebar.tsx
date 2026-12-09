@@ -1,5 +1,5 @@
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   Menu,
   MenuItemButton,
@@ -18,7 +18,8 @@ import { Brand, BrandMark } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
-import { sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
+import { sidebarConversationOrder, sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
+import { NavigationSearch, type NavigationResult } from './NavigationSearch.tsx'
 import css from './Product.module.css'
 const panels = {
   analytics: 'verboo.analytics' as MainPanelId,
@@ -342,6 +343,8 @@ export function Sidebar(props: SidebarProps) {
   const windowHeader = globalThis.__VERBOO_DESKTOP__?.titlebar !== undefined
   const state = props.useProduct(s => s)
   const desktopUpdate = props.useDesktopUpdate(s => s)
+  const navigationSearch = props.useNavigationSearch(s => s)
+  const connectionTab = props.useConnectionsNavigation(s => s.tab)
   const extras = props.useNavigation(s => s)
   const selected = usePanelInfo(s => s.activePanelId)
   const ref = useRef<HTMLDivElement>(null)
@@ -359,7 +362,20 @@ export function Sidebar(props: SidebarProps) {
   // renders it statically.
   const animateRail = useRef(!collapsed)
   if (drawer || !collapsed) animateRail.current = !collapsed
-  useModalLayer(ref, drawer && !collapsed, toggleSidebar)
+  useModalLayer(ref, !windowHeader && drawer && !collapsed, toggleSidebar)
+  useEffect(() => {
+    if (!windowHeader || !drawer || collapsed || navigationSearch) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+        || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+        || document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return
+      event.preventDefault()
+      toggleSidebar()
+      document.querySelector<HTMLButtonElement>('[data-sidebar-toggle]')?.focus({ preventScroll: true })
+    }
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('keydown', escape) }
+  }, [windowHeader, drawer, collapsed, navigationSearch, toggleSidebar])
   const workspaces = props.useWorkspaces(s => s)
   const sessions = props.useSessions(s => s)
   const current = Object.values(sessions.byId).find(
@@ -370,6 +386,11 @@ export function Sidebar(props: SidebarProps) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [archived, setArchived] = useState(false)
+  const [projectsExpanded, setProjectsExpanded] = useState(true)
+  const [recentsExpanded, setRecentsExpanded] = useState(true)
+  const [showAllRecents, setShowAllRecents] = useState(false)
+  const projectsId = useId()
+  const recentsId = useId()
   const openProject = async () => {
     setAdding(true)
     setProjectError(false)
@@ -394,6 +415,197 @@ export function Sidebar(props: SidebarProps) {
       .filter(s => needle === '' || s.displayTitle.toLocaleLowerCase().includes(needle))
   const owned = new Set(workspaces.items.flatMap(w => w.sessionIds))
   const ungrouped = rows(sessions.ids.filter(id => !owned.has(id)))
+  const update = <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
+    setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
+  const account = (full: boolean) => <AccountMenu name={state.profile?.name} wide={full} selected={selected} go={go} t={t}
+    help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
+    busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
+  const projectTools = (
+    <div className={css.sectionActions}>
+      {(windowHeader || wide) && (
+        <Tooltip
+          portal
+          label={t(archived ? 'showActive' : 'showArchived')}
+        >
+          <button
+            className={css.iconButton}
+            aria-label={t(archived ? 'showActive' : 'showArchived')}
+            aria-pressed={archived}
+            onClick={() =>{  setArchived(!archived) }}
+          >
+            <Glyph name="archive" size={14} />
+          </button>
+        </Tooltip>
+      )}
+      <Tooltip portal label={t('addProject')}>
+        <button
+          className={css.iconButton}
+          disabled={adding}
+          aria-label={t('addProject')}
+          data-verboo-tour-project
+          onClick={() => {
+            void openProject()
+          }}
+        >
+          <Glyph name={adding ? 'loader-circle' : 'plus'} size={15} />
+        </button>
+      </Tooltip>
+    </div>
+  )
+  const projectGroups = (
+    <>
+      {workspaces.items
+        .map(workspace => ({
+          workspace,
+          rows: rows(workspace.sessionIds),
+        }))
+        .filter(
+          ({ workspace, rows }) =>
+            needle === '' ||
+            rows.length > 0 ||
+            workspace.title.toLocaleLowerCase().includes(needle),
+        )
+        .map(({ workspace, rows }) => (
+          <ProjectGroup
+            key={workspace.workspaceId}
+            workspace={workspace}
+            sessions={rows}
+            current={selected === null ? current : undefined}
+            props={props}
+            query={query}
+            close={closeDrawer}
+          />
+        ))}
+    </>
+  )
+  const recent = windowHeader
+    ? (archived
+      ? sidebarConversationRows(sessions.ids.filter(id => !owned.has(id)), sessions, workspaces, current, true)
+      : sidebarConversationOrder(sessions, workspaces, current).filter(session => !session.blank))
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+    : []
+  const automation = extras.find(panel => panel.id === 'schedules')
+  const start = () => {
+    closeDrawer()
+    props.startSession()
+  }
+  const railEntries = [
+    { id: null, label: t('navHome'), icon: 'house' },
+    { id: panels.connections, label: t('connections'), icon: 'cable' },
+    ...(automation === undefined ? [] : [{ id: automation.id, label: t('automations'), icon: 'clock-3' } as const]),
+  ] as const
+  const searchResults: NavigationResult[] = !navigationSearch ? [] : [
+    ...sidebarConversationOrder(sessions, workspaces, current)
+      .filter(session => !session.blank)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .map(session => ({ id: `session:${session.id}`, title: session.displayTitle, icon: 'message-square' as const,
+        run: () => { closeDrawer(); props.openSession(session.id) } })),
+    ...workspaces.items.map(project => ({ id: `project:${project.workspaceId}`,
+      title: workspaceDisplayTitle(project.title, t('workspace')), icon: 'folder-closed' as const,
+      run: () => { closeDrawer(); props.openWorkspace(project.workspaceId) } })),
+    { id: 'new', title: t('newTask'), icon: 'square-pen', run: start },
+    { id: 'project', title: t('addProject'), icon: 'folder-plus', run: () => { void openProject() } },
+    ...railEntries.map(({ id, label, icon }) => ({ id: `area:${id}`, title: label, icon, run: () => { go(id) } })),
+  ]
+  if (windowHeader) return (
+    <div ref={ref} className={css.desktopSidebar} data-verboo-shell data-wide={!collapsed} data-context-open={!collapsed || undefined}>
+      <div className={css.desktopRail}>
+        <nav className={css.railNavigation} aria-label={t('navigation')}>
+          {railEntries.map(({ id, label, icon }) => (
+            <Tooltip portal key={id ?? 'home'} label={label}>
+              <button type="button" className={css.navRow} data-active={selected === id} aria-label={label}
+                aria-current={selected === id ? 'page' : undefined}
+                data-verboo-tour-connections={id === panels.connections || undefined}
+                onClick={() => { props.selectPanel(id) }}>
+                <Glyph name={icon} />
+              </button>
+            </Tooltip>
+          ))}
+        </nav>
+        <footer className={css.railFoot}>
+          {props.renderSlot('sidebar.footer.row', { wide: false })}
+          {account(false)}
+        </footer>
+      </div>
+      <div id="verboo-desktop-context" className={css.desktopContext} hidden={collapsed}>
+        <div className={css.desktopHome} hidden={selected !== null}>
+          <div className={css.sidebarHead}>
+            <Brand t={t} />
+            <Tooltip portal label={t('searchShort')}>
+              <button type="button" className={css.iconButton} aria-label={t('searchShort')} onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true })
+                props.setNavigationSearch(true)
+              }}>
+                <Glyph name="search" />
+              </button>
+            </Tooltip>
+          </div>
+          <button type="button" className={css.newTask} onClick={start}>
+            <Glyph name="square-pen" />
+            <span>{t('newTask')}</span>
+          </button>
+          <div className={css.desktopScroll} data-verboo-navigation-scroll>
+            <div className={css.sectionHeader}>
+              <button type="button" className={css.sectionToggle} aria-expanded={projectsExpanded}
+                aria-controls={projectsId} onClick={() => { setProjectsExpanded(value => !value) }}>
+                {t(archived ? 'archived' : 'projects')}<Glyph name={projectsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
+              </button>
+              {projectTools}
+            </div>
+            {(projectError || workspaces.state === 'error') && (
+              <p className={css.error} role="alert">
+                {t(projectError ? 'actionFailed' : 'projectsUnavailable')}
+              </p>
+            )}
+            <div id={projectsId} hidden={!projectsExpanded}>
+              {projectGroups}
+              {workspaces.phase === 'ready' && workspaces.items.length === 0 && (
+                <p className={css.sidebarEmpty}>{t('projectsEmpty')}</p>
+              )}
+            </div>
+            {(recent.length > 0 || !archived) && <section className={css.recentSection}>
+              <div className={css.sectionHeader}>
+                <button type="button" className={css.sectionToggle} aria-expanded={recentsExpanded}
+                  aria-controls={recentsId} onClick={() => { setRecentsExpanded(value => !value) }}>
+                  {t(archived ? 'conversations' : 'navRecent')}<Glyph name={recentsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
+                </button>
+              </div>
+              <div id={recentsId} hidden={!recentsExpanded}>
+                {(archived || showAllRecents ? recent : recent.slice(0, 10)).map(session => (
+                  <ConversationRow key={session.id} session={session} active={current === session.id} props={props} close={closeDrawer} />
+                ))}
+                {!archived && !showAllRecents && recent.length > 10 && (
+                  <button type="button" className={css.projectStart} onClick={() => { setShowAllRecents(true) }}>
+                    {t('showMore')}
+                  </button>
+                )}
+              </div>
+            </section>}
+          </div>
+        </div>
+        {selected === panels.connections && <nav className={css.contextNavigation} aria-label={t('connections')}>
+          {(['accounts', 'plugins'] as const).map(tab => (
+            <button key={tab} type="button" className={css.navRow} data-active={connectionTab === tab}
+              aria-current={connectionTab === tab ? 'page' : undefined} onClick={() => {
+                if (connectionTab !== tab) props.showConnectionTab(tab)
+                closeDrawer()
+              }}>
+              {t(tab === 'accounts' ? 'connectionsAccountsMcp' : 'plugins')}
+            </button>
+          ))}
+        </nav>}
+        {selected !== null && selected !== panels.connections && (
+          <div className={css.contextNavigation}>
+            {props.renderSlot('sidebar.context', { afterNavigate: closeDrawer }, { entryKey: selected })}
+          </div>
+        )}
+      </div>
+      <div className={css.desktopUpdateDock}>{update}</div>
+      <NavigationSearch open={navigationSearch} t={t} results={searchResults} onClose={() => {
+        props.setNavigationSearch(false)
+      }} />
+    </div>
+  )
   const content = (
     <div ref={ref} className={css.sidebar} data-wide={wide} data-verboo-shell
       data-sidebar-fading={!drawer && collapsed && wide || undefined}
@@ -401,7 +613,7 @@ export function Sidebar(props: SidebarProps) {
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : props.width } : undefined}>
       <div className={css.sidebarHead}>
         {wide ? <Brand t={t} /> : <BrandMark />}
-        {!windowHeader && <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
+        <Tooltip portal label={t(collapsed ? 'expand' : 'collapse')}>
           <button
             className={css.iconButton}
             aria-label={t(collapsed ? 'expand' : 'collapse')}
@@ -413,9 +625,9 @@ export function Sidebar(props: SidebarProps) {
               size={17}
             />
           </button>
-        </Tooltip>}
+        </Tooltip>
       </div>
-      {!windowHeader && <Tooltip portal label={t('newTask')} disabled={wide}>
+      <Tooltip portal label={t('newTask')} disabled={wide}>
         <button
           className={css.newTask}
           onClick={() => {
@@ -427,7 +639,7 @@ export function Sidebar(props: SidebarProps) {
           <span className={css.newTaskIcon}><Glyph name="plus" size={14} /></span>
           {wide && <span>{t('newTask')}</span>}
         </button>
-      </Tooltip>}
+      </Tooltip>
       <nav className={css.navigation} aria-label={t('navigation')}>
         <Tooltip portal label={t('searchProjects')} disabled={wide}>
           <button className={css.navRow} aria-label={t('searchProjects')} aria-pressed={searching}
@@ -498,36 +710,7 @@ export function Sidebar(props: SidebarProps) {
               {t(archived ? 'archived' : 'projects')}
             </p>
           )}
-          <div className={css.sectionActions}>
-            {wide && (
-              <Tooltip
-                portal
-                label={t(archived ? 'showActive' : 'showArchived')}
-              >
-                <button
-                  className={css.iconButton}
-                  aria-label={t(archived ? 'showActive' : 'showArchived')}
-                  aria-pressed={archived}
-                  onClick={() =>{  setArchived(!archived) }}
-                >
-                  <Glyph name="archive" size={14} />
-                </button>
-              </Tooltip>
-            )}
-            <Tooltip portal label={t('addProject')}>
-              <button
-                className={css.iconButton}
-                disabled={adding}
-                aria-label={t('addProject')}
-                data-verboo-tour-project
-                onClick={() => {
-                  void openProject()
-                }}
-              >
-                <Glyph name={adding ? 'loader-circle' : 'plus'} size={15} />
-              </button>
-            </Tooltip>
-          </div>
+          {projectTools}
         </div>
         {searching && wide && (
           <label className={css.projectSearch}>
@@ -547,28 +730,7 @@ export function Sidebar(props: SidebarProps) {
         )}
         {wide && (
           <div className={css.projectList}>
-            {workspaces.items
-              .map(workspace => ({
-                workspace,
-                rows: rows(workspace.sessionIds),
-              }))
-              .filter(
-                ({ workspace, rows }) =>
-                  needle === '' ||
-                  rows.length > 0 ||
-                  workspace.title.toLocaleLowerCase().includes(needle),
-              )
-              .map(({ workspace, rows }) => (
-                <ProjectGroup
-                  key={workspace.workspaceId}
-                  workspace={workspace}
-                  sessions={rows}
-                  current={selected === null ? current : undefined}
-                  props={props}
-                  query={query}
-                  close={closeDrawer}
-                />
-              ))}
+            {projectGroups}
             {ungrouped.length > 0 && (
               <div className={css.ungrouped}>
                 <p className={css.sectionLabel}>{t('conversations')}</p>
@@ -591,13 +753,10 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
       </div>
-      <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
-        setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
+      {update}
       <footer className={css.sidebarFoot}>
         {props.renderSlot('sidebar.footer.row', { wide })}
-        <AccountMenu name={state.profile?.name} wide={wide} selected={selected} go={go} t={t}
-          help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
-          busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
+        {account(wide)}
       </footer>
     </div>
   )

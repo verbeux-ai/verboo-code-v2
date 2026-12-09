@@ -142,6 +142,7 @@ export function AppFrame({
   const frameRef = useRef<HTMLDivElement | null>(null)
   const viewport = layoutInfo.viewportWidth
   const foldedLandscape = useFoldedLandscape(matches => matches)
+  const centerMinimum = Math.max(CENTER_MIN, layoutInfo.conversationMinimumWidth)
 
   // Track the frame's own box (not the window): rAF-throttled ResizeObserver.
   useLayoutEffect(() => {
@@ -172,7 +173,9 @@ export function AppFrame({
 
   const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
-  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
+  const desktop = (globalThis as { __VERBOO_DESKTOP__?: { titlebar?: string } }).__VERBOO_DESKTOP__
+  const desktopRail = desktop?.titlebar !== undefined
+  const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && (desktopRail || !windowsTitlebar)
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
   const sidebarCollapsed = narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0
   const drawerOpen = drawer && !sidebarCollapsed
@@ -181,21 +184,25 @@ export function AppFrame({
   if (sidebarTransition.drawer !== drawer || sidebarTransition.collapsed !== sidebarCollapsed) {
     setSidebarTransition({ drawer, collapsed: sidebarCollapsed, instant: drawer && sidebarCollapsed && sidebarTransition.collapsed })
   }
-  const sidebarPreference = sidebarCollapsed
-    ? 0
-    : layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : layoutInfo.sidebar
+  const desktopRailWidth = 52
+  const desktopSidebarMin = desktopRailWidth + 236
+  const desktopSidebarMax = desktopRailWidth + 280
+  const savedSidebarWidth = layoutInfo.sidebar || SIDEBAR_DEFAULT
+  const expandedSidebarWidth = desktopRail
+    ? savedSidebarWidth === SIDEBAR_DEFAULT ? desktopRailWidth + 252 : clampWidth(savedSidebarWidth, desktopSidebarMin, desktopSidebarMax)
+    : savedSidebarWidth
+  const sidebarPreference = sidebarCollapsed ? 0 : expandedSidebarWidth
   const rightbarPreference = layoutInfo.rightbar ?? viewport * RIGHTBAR_DEFAULT_RATIO
-  // Desktop reopen controls occupy the frame's shell.leading seat (macOS) or
-  // the Windows caption row; neither platform keeps an icon rail.
+  // The native product keeps its rail even when its context becomes a drawer.
   const darwin = document.documentElement.dataset.platform === 'darwin'
-  const collapsedWidth = drawer || darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
+  const collapsedWidth = desktopRail ? desktopRailWidth : drawer || darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
-  const normal = computeColumns(
-    viewport, !layoutInfo.rightbarShown && narrow ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
-  )
+  const sidebarForRightbar = (drawer && desktopRail) || (!layoutInfo.rightbarShown && narrow) ? 0 : sidebarPreference
+  const normal = computeColumns(viewport, sidebarForRightbar, rightbarPreference, collapsedWidth, centeredSidebar, centerMinimum)
   const cols = computeColumns(
     viewport, drawer ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
+    centerMinimum,
   )
   const colsRef = useRef(cols)
   colsRef.current = cols
@@ -255,8 +262,9 @@ export function AppFrame({
   const onDragEnd = useCallback(() => { setDragging(false) }, [])
   const onSidebarStart = useCallback(() => { sidebarBase.current = colsRef.current.sidebar; setDragging(true) }, [])
   const onSidebarDrag = useCallback((dx: number) => {
-    actions.setSidebar(sidebarBase.current + dx)
-  }, [actions])
+    const width = sidebarBase.current + dx
+    actions.setSidebar(desktopRail ? clampWidth(width, desktopSidebarMin, desktopSidebarMax) : width)
+  }, [actions, desktopRail, desktopSidebarMin, desktopSidebarMax])
   const onRightbarStart = useCallback(() => { rightbarBase.current = rightbarWidth.current; setDragging(true) }, [])
   const onRightbarDrag = useCallback((dx: number) => {
     actions.setRightbar(rightbarBase.current - dx)
@@ -270,8 +278,15 @@ export function AppFrame({
   // whole and was corrected two frames later — visible jitter. cols keeps only
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
+  const sidebarTrack = `${cols.sidebar}px`
+  const frameStyle = {
+    '--dsh-frame-sidebar-width': sidebarTrack,
+    ...(windowsTitlebar ? { '--dsh-windows-sidebar-width': sidebarTrack } : {}),
+    gridTemplateColumns:
+      `${sidebarTrack} minmax(${cols.rightbar === 0 ? 0 : centerMinimum}px, 1fr) minmax(0px, ${rightbarMax}px)`,
+  }
   const sidebarWidth = drawer
-    ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
+    ? desktopRail && sidebarCollapsed ? collapsedWidth : Math.min(expandedSidebarWidth, Math.max(0, viewport - 48))
     : cols.sidebar
   const sidebar = useMemo(() => renderSlot('sidebar', {
     collapsed: sidebarCollapsed,
@@ -286,18 +301,14 @@ export function AppFrame({
   // Windows native captions keep their controls in the caption row instead.
   // AppFrame.module.css reserves clearance for the seat's rendered controls.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
-  const leadingMounted = drawer || darwin && sidebarCollapsed
+  const leadingMounted = !desktopRail && (drawer || darwin && sidebarCollapsed)
 
   return (
     <div
       ref={frameRef}
       className={css.frame}
-      style={{
-        ...(windowsTitlebar
-          ? { '--dsh-windows-sidebar-width': `${cols.sidebar}px` } : {}),
-        gridTemplateColumns:
-          `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
-      }}
+      style={frameStyle}
+      data-desktop-rail={desktopRail || undefined}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-sidebar-drawer={drawer || undefined}
       data-sidebar-instant={drawer && sidebarCollapsed && sidebarTransition.instant || undefined}
@@ -319,13 +330,18 @@ export function AppFrame({
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
       <div className={css.sidebarCol}
         style={drawer ? { width: sidebarWidth } : undefined}
-        {...{ inert: drawer && sidebarCollapsed ? '' : undefined }}>
+        {...{ inert: drawer && sidebarCollapsed && !desktopRail ? '' : undefined }}>
         {sidebar}
       </div>
       <>
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
         <RightbarColumn inert={drawerOpen}>
-          {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
+          {renderSlot('rightbar', {
+            width: normal.rightbar,
+            viewportWidth: viewport,
+            canShow: normal.rightbar > 0,
+            ...(centerMinimum > CENTER_MIN && normal.rightbar === 0 ? { fullscreenFallback: true } : {}),
+          })}
         </RightbarColumn>
       </>
       <div className={css.bottomRow} data-shell-bottom {...{ inert: drawerOpen ? '' : undefined }}>

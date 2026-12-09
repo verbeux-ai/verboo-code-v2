@@ -338,6 +338,176 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await desktop.close()
     }
   }, 90000)
+
+  it('keeps the desktop split commands above a compact, pane-local conversation chooser', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1366, height: 900 }, locale: 'en-US', deviceScaleFactor: 2 })
+    desktop.setDefaultTimeout(10000)
+    try {
+      await desktop.addInitScript(() => {
+        Object.defineProperty(window, '__VERBOO_DESKTOP__', {
+          value: { framework: 'tauri', protocolVersion: 1, titlebar: 'overlay', deviceInfo: async () => undefined },
+        })
+      })
+      await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
+      await expandVerbooNavigation(desktop)
+      const start = desktop.locator('[data-verboo-session="stamina-history"]')
+      await start.getByRole('button').first().click()
+      const bar = desktop.locator('[data-verboo-window-bar]')
+      const toolbar = desktop.locator('[data-verboo-window-conversation]')
+      const panes = desktop.locator('[data-pane-id]')
+      const frame = desktop.locator('[data-shell-header]').locator('..')
+      const selector = toolbar.locator('[data-conversation-selector]')
+      const newConversation = bar.getByRole('button', { name: 'New conversation', exact: true })
+      const readDivider = () => bar.evaluate((element) => {
+        const divider = getComputedStyle(element, '::before')
+        return {
+          width: parseFloat(divider.width),
+          fullHeight: divider.height === getComputedStyle(element).height,
+        }
+      })
+      await desktop.setViewportSize({ width: 980, height: 900 })
+      await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBe('true')
+      await frame.evaluate((element) => {
+        element.style.zoom = '1.2'
+        document.documentElement.style.setProperty('--verboo-window-zoom', '1.2')
+      })
+      await expect.poll(async () => {
+        const [button, title] = await Promise.all([newConversation.boundingBox(), selector.boundingBox()])
+        return button === null || title === null ? -Infinity : title.x - button.x - button.width
+      }).toBeGreaterThanOrEqual(8)
+      await newConversation.click({ trial: true })
+      await selector.click({ trial: true })
+      await frame.evaluate((element) => {
+        element.style.removeProperty('zoom')
+        document.documentElement.style.removeProperty('--verboo-window-zoom')
+      })
+      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      await desktop.setViewportSize({ width: 720, height: 900 })
+      await expect.poll(() => frame.getAttribute('data-sidebar-drawer')).toBe('true')
+      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      await desktop.setViewportSize({ width: 1366, height: 900 })
+      await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBeNull()
+      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+
+      const splitRight = toolbar.getByRole('button', { name: 'Split to the right', exact: true })
+      const splitDown = toolbar.getByRole('button', { name: 'Split below', exact: true })
+      await splitRight.click()
+      await expect.poll(() => panes.count()).toBe(2)
+      const second = panes.nth(1)
+      const target = second.locator('[data-conversation-choice="switch-history"]')
+      await target.click()
+      const secondSelector = second.locator('[data-conversation-selector]')
+      await secondSelector.waitFor()
+      expect(await splitRight.count()).toBe(1)
+      expect(await splitDown.count()).toBe(1)
+      expect(await toolbar.getByRole('button', { name: 'Close pane', exact: true }).count()).toBe(0)
+      expect(await second.getByRole('button', { name: 'Close pane', exact: true }).count()).toBe(1)
+      expect(await panes.locator('[data-sidebar-right-expand]').count()).toBe(0)
+      const openRightbar = toolbar.getByRole('button', { name: 'Open right sidebar', exact: true })
+      const closeRightbar = toolbar.getByRole('button', { name: 'Collapse right sidebar', exact: true })
+      await openRightbar.click()
+      const rightbarPanel = desktop.locator('[data-sidebar-right-panel][data-sidebar-right-open]:visible')
+      await rightbarPanel.waitFor()
+      expect(await rightbarPanel.getAttribute('data-sidebar-right-panel')).toBe('push')
+      await expect.poll(() => desktop.locator('[data-verboo-panes]').evaluate((workspace) => {
+        const dock = document.querySelector('[data-rightbar-col]')
+        if (dock === null || dock.parentElement?.hasAttribute('data-animating') || dock.getBoundingClientRect().width < 300) return false
+        const bounds = workspace.getBoundingClientRect()
+        return [...workspace.querySelectorAll('[data-pane-id]')].every((pane) => {
+          const { left, right } = pane.getBoundingClientRect()
+          return left >= bounds.left - 1 && right <= bounds.right + 1
+        })
+      })).toBe(true)
+      await closeRightbar.waitFor()
+      expect(await closeRightbar.getAttribute('aria-expanded')).toBe('true')
+      expect(await desktop.locator('[data-sidebar-right-toggle]:visible').count()).toBe(0)
+      const openSidebarChrome = await captureStableAria(desktop, '[data-verboo-window-conversation]', scaffold.workspaceCwd)
+      await desktop.screenshot({ path: join(ARTIFACTS, 'split-sidebar-docked.png'), animations: 'disabled' })
+      const firstSelector = panes.first().locator('[data-conversation-selector]')
+      await firstSelector.focus()
+      await openRightbar.waitFor()
+      await rightbarPanel.waitFor({ state: 'hidden' })
+      await secondSelector.focus()
+      await closeRightbar.waitFor()
+      await rightbarPanel.waitFor()
+      expect(await rightbarPanel.getAttribute('data-sidebar-right-session')).toBe('switch-history')
+      await desktop.setViewportSize({ width: 980, height: 900 })
+      await expect.poll(() => rightbarPanel.getAttribute('data-sidebar-right-panel')).toBe('fullscreen')
+      await desktop.screenshot({ path: join(ARTIFACTS, 'split-sidebar-fullscreen.png'), animations: 'disabled' })
+      await closeRightbar.click()
+      await rightbarPanel.waitFor({ state: 'hidden' })
+      await openRightbar.click()
+      await expect.poll(() => rightbarPanel.getAttribute('data-sidebar-right-panel')).toBe('fullscreen')
+      await desktop.setViewportSize({ width: 1366, height: 900 })
+      await expect.poll(() => rightbarPanel.getAttribute('data-sidebar-right-panel')).toBe('push')
+      await closeRightbar.click()
+      await rightbarPanel.waitFor({ state: 'hidden' })
+      expect(await openRightbar.getAttribute('aria-expanded')).toBe('false')
+
+      await secondSelector.click()
+      const chooser = desktop.locator('[data-conversation-choices]:visible')
+      const search = chooser.getByRole('textbox', { name: 'Search conversations' })
+      await expect.poll(() => search.evaluate(element => document.activeElement === element)).toBe(true)
+      expect(await secondSelector.getAttribute('aria-expanded')).toBe('true')
+      const choices = await captureStableAria(desktop, '[data-conversation-choices]:visible', scaffold.workspaceCwd)
+      await compareOrRefreshGolden(join(EXPECTED, 'pane-chooser.expected.md'), `${openSidebarChrome}\n${choices}`, MODE)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await desktop.emulateMedia({ colorScheme })
+        const menu = desktop.getByRole('menu').filter({ has: search })
+        expect(await menu.evaluate(element => getComputedStyle(element).backgroundColor)).toMatch(/^rgb\(/)
+        await desktop.screenshot({ path: join(ARTIFACTS, `pane-chooser-${colorScheme}.png`), animations: 'disabled' })
+      }
+      await desktop.setViewportSize({ width: 820, height: 700 })
+      await expect.poll(() => chooser.evaluate((element) => {
+        const menu = element.closest('[role="menu"]')?.getBoundingClientRect()
+        return menu !== undefined && menu.left >= 12 && menu.right <= innerWidth - 12 && menu.height <= 300
+      })).toBe(true)
+      await desktop.setViewportSize({ width: 1366, height: 900 })
+      await secondSelector.click()
+      await chooser.waitFor({ state: 'hidden' })
+      expect(await secondSelector.getAttribute('aria-expanded')).toBe('false')
+      await secondSelector.click()
+      await search.fill('This title is absent')
+      await chooser.getByText('No conversations found.', { exact: true }).waitFor()
+      await search.fill('')
+      await search.press('ArrowDown')
+      await expect.poll(() => chooser.getByRole('menuitem').evaluateAll(items =>
+        items.some(item => item === document.activeElement))).toBe(true)
+      await chooser.locator('[data-conversation-choice="stamina-history"]').click()
+      await chooser.waitFor({ state: 'hidden' })
+      await expect.poll(() => panes.first().getAttribute('data-pane-focused')).toBe('true')
+      await secondSelector.click()
+      await search.press('Escape')
+      await chooser.waitFor({ state: 'hidden' })
+      expect(await secondSelector.evaluate(element => element === document.activeElement)).toBe(true)
+      await splitDown.click()
+      await expect.poll(() => panes.count()).toBe(3)
+      expect(await panes.last().getAttribute('data-pane-focused')).toBe('true')
+      const dividerColors = await desktop.getByRole('separator', { name: 'Resize conversation panes' }).evaluateAll((handles) => {
+        const sidebar = document.querySelector('[data-verboo-window-bar]')!
+        const header = document.querySelector('[data-pane-id] [data-conversation-header]')!
+        return {
+          sidebar: getComputedStyle(sidebar, '::before').backgroundColor,
+          header: getComputedStyle(header).borderBottomColor,
+          dividers: handles.map(handle => getComputedStyle(handle, '::after').backgroundColor),
+        }
+      })
+      expect(dividerColors.dividers).toEqual([dividerColors.sidebar, dividerColors.sidebar])
+      expect(dividerColors.header).toBe(dividerColors.sidebar)
+      await panes.last().getByRole('button', { name: 'Close pane', exact: true }).click()
+      await expect.poll(() => panes.count()).toBe(2)
+      await panes.nth(1).locator('header').hover()
+      const saved = desktop.waitForResponse(response => new URL(response.url()).pathname === '/api/settings/mutate')
+      await panes.nth(1).getByRole('button', { name: 'Close pane', exact: true }).click()
+      expect((await saved).ok()).toBe(true)
+      await expect.poll(() => panes.count()).toBe(1)
+      await toolbar.locator('[data-conversation-selector]').waitFor()
+    } finally {
+      await desktop.close()
+    }
+  }, 90000)
+
   afterEach(async ({ task }) => {
     if (task.result?.state !== 'fail' || !page) return
     const path = join(ARTIFACTS, `failure-${++failures}`)

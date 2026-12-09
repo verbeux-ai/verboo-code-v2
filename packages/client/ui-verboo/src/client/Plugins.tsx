@@ -4,14 +4,15 @@ import type {
   InstalledPlugin, PluginCatalogEntry, PluginErrorCode, PluginPreview, PluginResult, PluginScope, PluginSource,
 } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
 import { ConnectionsPage, type McpCatalogPreset } from './Connections.tsx'
-import { Busy, Notice, PageHead } from './PageParts.tsx'
+import { Busy, ConnectionsLayout, Notice } from './PageParts.tsx'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
+import layout from './Connections.module.css'
 import styles from './Plugins.module.css'
 
 export interface ConnectionsNavigation {
@@ -104,7 +105,7 @@ export function ConnectionsPanel(props: PanelProps) {
     selectedTab.current?.focus({ preventScroll: true })
   }, [tab])
   const sections = (
-    <nav className={styles.sections} aria-label={t('connections')}>
+    <nav className={layout.tabs} aria-label={t('connections')}>
       {(['accounts', 'plugins'] as const).map(id => (
         <button
           key={id} type="button" aria-current={tab === id ? 'page' : undefined}
@@ -244,22 +245,13 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const installTarget: PluginScope | null = scope === 'profile' ? { kind: 'profile' }
     : projects.some(item => item.workspaceId === project) ? { kind: 'project', workspaceId: project } : null
   return (
-    <main className={`${css.page} ${styles.pluginsPage}`} data-verboo-page="connections" data-verboo-connections-section="plugins">
-      <PageHead title={t('connections')} description={t('pluginsDescription')} t={t} />
-      {props.sections}
-      <div className={styles.toolbar}>
-        <nav className={styles.filters} aria-label={t('plugins')}>
-          {(['discover', 'installed'] as const).map(id => (
-            <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id) }}>
-              {t(id === 'discover' ? 'pluginsDiscover' : 'pluginsInstalled')}
-            </button>
-          ))}
-        </nav>
-        <button className={css.secondary} type="button" disabled={busy} aria-expanded={sourceMenu} aria-busy={folderPending || undefined}
-          onClick={() => { setSourceMenu(open => !open) }}>
-          <ActionLabel pending={folderPending}><Glyph name="plus" size={15} />{t('pluginsImport')}</ActionLabel>
-        </button>
-      </div>
+    <ConnectionsLayout title={t('connections')} section="plugins" tabs={props.sections} actions={
+      <Button variant="primary" size="sm" className={layout.action}
+        disabled={busy} aria-expanded={sourceMenu} aria-busy={folderPending || undefined}
+        onClick={() => { setSourceMenu(open => !open) }}>
+        <ActionLabel pending={folderPending}><Glyph name="plus" size={13} />{t('pluginsImport')}</ActionLabel>
+      </Button>
+    }>
       {sourceMenu && <div className={styles.sources}>
         <button className={css.secondary} type="button" onClick={() => { openSource('github') }}>
           <Glyph name="git-branch" size={15} />{t('pluginsGitHub')}
@@ -287,6 +279,13 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         </button>
         <button type="button" className={css.secondary} disabled={busy} onClick={() => { setDraft(undefined) }}>{t('cancel')}</button>
       </form>}
+      <nav className={layout.tabs} aria-label={t('plugins')}>
+        {(['discover', 'installed'] as const).map(id => (
+          <button key={id} type="button" aria-pressed={view === id} onClick={() => { setView(id) }}>
+            {t(id === 'discover' ? 'pluginsDiscover' : 'pluginsInstalled')}
+          </button>
+        ))}
+      </nav>
       {error !== null && pendingRemoval === null && preview === null && <Notice error text={t(errorLabels[error])} />}
       {loadError && <Notice error text={t('pluginsStorageError')} label={t('retry')} retry={() => {
         setLoading(true)
@@ -393,6 +392,6 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         <p>{t('pluginsRemoveDescription')}</p>
         {error !== null && <Notice error text={t(errorLabels[error])} />}
       </Modal>}
-    </main>
+    </ConnectionsLayout>
   )
 }

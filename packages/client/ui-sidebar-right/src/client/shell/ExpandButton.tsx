@@ -1,6 +1,6 @@
 /**
- * The way into a hidden panel: one button in the conversation header's corner
- * seat, visible only while the panel is collapsed.
+ * The conversation corner opens a collapsed panel. The window toolbar uses
+ * the same Session-bound button for both opening and closing.
  *
  * It lives in the conversation's own header rather than in the frame's right
  * column so that a collapsed Sidebar costs the conversation nothing — no rail,
@@ -26,28 +26,35 @@ import css from './ExpandButton.module.css'
 
 /** The button's props: the header corner seat, the shared store, and copy. */
 export type ExpandButtonProps =
-  & PropsRuntime<'conversation.session.header.corner'>
+  & (PropsRuntime<'conversation.session.header.corner'> | PropsRuntime<'shell.header.rightbar.session'>)
   & PropsStore<ReturnType<typeof createSidebarRightStore>>
   & PropsLocale<'sidebarRight'>
-  & InjectFace<{ hooks: { shortcuts: HostObservable<readonly ShortcutCatalogEntry[]> } }>
+  & InjectFace<{ hooks: { shortcuts: HostObservable<readonly ShortcutCatalogEntry[]> }; toggle?: boolean }>
 
-/** Opens a collapsed panel; when expanded, hides and disables on mobile devices and renders nothing on desktop devices. */
-export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts }: ExpandButtonProps): ReactNode {
+/** Opens a collapsed panel in the corner or toggles it from the window toolbar. */
+export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts, toggle = false }: ExpandButtonProps): ReactNode {
   // A session with no surface yet is collapsed: the panel seat materializes the
   // surface on its own mount, and until then there is nothing expanded.
   const shortcut = useShortcuts(entries => entries.find(entry => entry.id === 'sidebar.right.toggle'))
   const expanded = useStore(state => state.bySession[sessionId]?.layout.expanded ?? false)
-  if (expanded && !isMobileDevice()) return null
+  const hidden = expanded && !toggle
+  if (hidden && !isMobileDevice()) return null
   return (
-    <Tooltip label={t('chrome.expand')} shortcutKeys={shortcut?.keys} side="bottom" delayMs={500} disabled={expanded}>
+    <Tooltip label={t(expanded && toggle ? 'chrome.collapse' : 'chrome.expand')}
+      shortcutKeys={shortcut?.keys} side="bottom" delayMs={500} disabled={hidden}>
       <Button
         size="sm"
-        className={clsx(css.button, expanded && css.expanded)}
-        disabled={expanded}
-        aria-label={t('chrome.expandAria')}
+        className={clsx(css.button, hidden && css.expanded)}
+        disabled={hidden}
+        aria-label={t(expanded && toggle ? 'chrome.collapseAria' : 'chrome.expandAria')}
         aria-keyshortcuts={shortcut?.aria}
-        data-sidebar-right-expand
-        onClick={() => { actions.setExpanded(sessionId, true) }}
+        aria-expanded={expanded}
+        data-sidebar-right-expand={!toggle || !expanded || undefined}
+        data-sidebar-right-window-toggle={toggle || undefined}
+        onClick={() => {
+          if (toggle) actions.toggleExpanded(sessionId)
+          else actions.setExpanded(sessionId, true)
+        }}
       >
         <IconPanelLeftOutlineRegular className={css.icon} />
       </Button>

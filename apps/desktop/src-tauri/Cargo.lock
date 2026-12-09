@@ -4736,7 +4736,7 @@ dependencies = [
 
 [[package]]
 name = "verboo-code-desktop"
-version = "0.2.2-alpha.52"
+version = "0.2.2-alpha.53"
 dependencies = [
  "base64 0.23.1",
  "block2",

@@ -68,6 +68,8 @@ export type DraftFileUploads = Readonly<Record<string, DraftFileUpload>>
 
 /** Input state handed to the optional attachment presentation plugin. */
 export interface ComposerAttachmentsOwnerProps {
+  /** Compact attachment rows in an open desktop conversation. */
+  compact?: boolean
   /** Browser-owned draft attachments in input order. */
   attachments: readonly ComposerAttachment[]
   /** Whether a document-level file drop may add attachments now. */
@@ -232,11 +234,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.session.header': {
       kind: 'single'
       scope: 'session'
-      owner: {
+      owner: ConversationHeaderPlacement & {
         /** Parent-owned visibility shared with the header container styling. */
         hideChrome: boolean
-        /** Optional embedding-owned action for selecting another conversation. */
-        onChooseConversation?: (() => void) | undefined
       }
     }
     /** Optional replacement for one Session breadcrumb title; overlays must portal because the title area clips overflow. */
@@ -373,7 +373,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Reusable header retaining the original controls and optional conversation selection. */
     'conversation.header.content': {
       scope: 'session-maybe'
-      props: { onChooseConversation?: (() => void) | undefined }
+      props: ConversationHeaderPlacement
       children: {
         'conversation.header.leading': { kind: 'single'; scope: 'root' }
         'conversation.session.header': { kind: 'single'; scope: 'session' }
@@ -560,6 +560,8 @@ export interface ConversationSessionHeaderInjected {
 
 /** Owner share of the resident composer bar. */
 export interface ComposerBarOwnerProps {
+  /** Compact presentation of the active Verboo desktop conversation. */
+  compact?: boolean
   /** Hero uses centered placement; composer uses the active bottom placement. */
   variant: 'hero' | 'composer'
   /** A feature-owned reason that makes message input inert while leaving model selection live. */
@@ -590,7 +592,7 @@ export interface ComposerBarInjected {
   resolveDraftAttachments: ((ids: readonly DraftAttachmentId[]) => readonly ComposerAttachment[]) | undefined
   /** Restart one failed file upload; absent without a session. */
   retryFileUpload: ((id: DraftAttachmentId) => void) | undefined
-  toggleCommandMenu: ((selection: EditSelection) => void) | undefined
+  toggleCommandMenu: ((selection: EditSelection, anchor?: 'composer-add') => void) | undefined
   stop: (() => void) | undefined
   /** Move through this Session's sent text while preserving its draft. */
   promptHistory?: ((direction: 'up' | 'down') => boolean) | undefined
@@ -614,6 +616,8 @@ export interface ComposerBarInjected {
 
 /** Owner share of the named plan, permission, and model controls. */
 export interface InputControlOwnerProps {
+  /** Use the compact labels of an active desktop conversation if available. */
+  compactComposer?: boolean
   /** Whether the composer currently refuses interaction. */
   locked: boolean
 }
@@ -703,11 +707,21 @@ export type ConversationSessionSlotProps =
   & PropsStore<ConversationStore>
   & InjectFace<ConversationSessionInjected>
 
+/** Header options owned by an embedding workspace. */
+export interface ConversationHeaderPlacement {
+  /** Optional action for selecting another conversation. */
+  onChooseConversation?: (() => void) | undefined
+  /** Whether the conversation selector's popup is open. */
+  chooserOpen?: boolean | undefined
+  /** Omit the corner when the embedding toolbar already hosts its control. */
+  hideCorner?: boolean | undefined
+}
+
 /** Full props of the resident navigation header. */
 export type ConversationHeaderProps =
   PropsRuntime<'conversation.header'>
   & PropsRenderSlots<'conversation.header.leading' | 'conversation.session.header'>
-  & { onChooseConversation?: (() => void) | undefined }
+  & ConversationHeaderPlacement
 
 /** Full props of the strict Session header. */
 export type ConversationSessionHeaderSlotProps =

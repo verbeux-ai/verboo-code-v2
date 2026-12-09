@@ -49,6 +49,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
         readonly retainTab: (tabId: TabId, signal: AbortSignal) => () => void
       }
     }
+    /** Window toggle bound to the Session of the displayed right Sidebar. */
+    'shell.header.rightbar.session': { kind: 'single'; scope: 'session' }
     /**
      * One tab's body, dispatched with the `id` of the type in force for
      * `tab.kind`. A tab type registers here under its definition's `id` and

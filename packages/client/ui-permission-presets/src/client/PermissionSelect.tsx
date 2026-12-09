@@ -41,9 +41,10 @@ function permissionLabel(
   value: string,
   name: string,
   t: PermissionSelectProps['t'],
+  compact = false,
 ): string {
   if (value === AUTO_REVIEW) return t('auto.label')
-  return displayPermissionPreset(value, name, key => t(key))
+  return displayPermissionPreset(value, name, key => t(compact && key === 'preset.workspaceWrite' ? 'preset.workspaceWriteCompact' : key))
 }
 
 function optionBadge(value: string, t: PermissionSelectProps['t']): string | undefined {
@@ -75,7 +76,7 @@ export type PermissionSelectProps =
   & PropsLocale<typeof PERMISSION_ACCESS_NS>
 
 export function PermissionSelect({
-  locked, select, usePermissionCatalog, useProjection, t,
+  locked, compactComposer = false, select, usePermissionCatalog, useProjection, t,
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
@@ -97,9 +98,9 @@ export function PermissionSelect({
   const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
     ? pick : selection.currentValue
   const current = catalog.options.find(option => option.value === currentValue)
-  const currentLabel = current === undefined
-    ? permissionLabel(currentValue, currentValue, t)
-    : permissionLabel(current.value, current.name, t)
+  const currentName = current?.name ?? currentValue
+  const currentLabel = permissionLabel(currentValue, currentName, t)
+  const triggerLabel = compactComposer ? permissionLabel(currentValue, currentName, t, true) : currentLabel
   const busy = pick !== null || confirmation !== null
 
   const items: MenuEntry[] = catalog.options.map((option) => {
@@ -183,7 +184,7 @@ export function PermissionSelect({
             {permissionGlyph(currentValue) !== undefined && (
               <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
             )}
-            <span className={css.triggerLabel}>{currentLabel}</span>
+            <span className={css.triggerLabel}>{triggerLabel}</span>
             <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
               <IconChevronDownOutlineRegular />
             </span>

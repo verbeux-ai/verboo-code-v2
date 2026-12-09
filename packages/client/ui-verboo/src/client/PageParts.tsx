@@ -5,24 +5,21 @@ import type { ProductError } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
+import connectionsCss from './Connections.module.css'
 
-/** Product page heading with optional page-level actions beside refresh. */
-export function PageHead({ title, description, t, onRefresh, onClose, loading, actions }: {
+/** Product page heading with optional refresh and close actions. */
+export function PageHead({ title, description, t, onRefresh, onClose }: {
   title: string
   description: string
   t: ProductProps['t']
   onRefresh?: () => void
   onClose?: () => void
-  loading?: boolean
-  /** Page-level actions, placed left of refresh in the heading's trailing group. */
-  actions?: ReactNode
 }) {
   return (
     <header className={css.pageHead}>
       <div><h1>{title}</h1><p>{description}</p></div>
       <div className={css.pageActions}>
-        {actions}
-        {onRefresh && <button className={css.secondary} disabled={loading} onClick={onRefresh}>
+        {onRefresh && <button className={css.secondary} onClick={onRefresh}>
           <Glyph name="rotate-cw" size={16} />{t('refresh')}
         </button>}
         {onClose && <button type="button" className={css.iconButton} aria-label={t('close')} onClick={onClose}>
@@ -30,6 +27,28 @@ export function PageHead({ title, description, t, onRefresh, onClose, loading, a
         </button>}
       </div>
     </header>
+  )
+}
+
+/** The shared page frame for the accounts and plugins views. */
+export function ConnectionsLayout({ title, section, tabs, actions, children }: {
+  title: string
+  section?: 'plugins'
+  tabs?: ReactNode
+  actions: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <main className={connectionsCss.page} data-verboo-page="connections" data-verboo-connections-section={section}>
+      <div className={connectionsCss.content}>
+        <header className={connectionsCss.heading}>
+          <h1>{title}</h1>
+          <div className={connectionsCss.actions}>{actions}</div>
+        </header>
+        {tabs}
+        {children}
+      </div>
+    </main>
   )
 }
 

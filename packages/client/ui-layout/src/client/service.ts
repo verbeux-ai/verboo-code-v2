@@ -42,6 +42,11 @@ export interface ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void
   /**
+   * Reserve the conversation workspace's width beside a docked right panel.
+   * @param width - desired minimum in pixels, or zero to use the default.
+   */
+  setConversationMinimumWidth(width: number): void
+  /**
    * Report the right panel's presentation without changing its expanded state.
    * @param track - whether the normal panel width reserves a grid track,
    *   including beneath a fullscreen overlay.
@@ -92,6 +97,11 @@ export class LayoutController implements ILayout {
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
   toggleSidebar(): void {
     this.panels.toggleSidebar()
+  }
+
+  /** Report the width required to keep the conversation workspace visible. */
+  setConversationMinimumWidth(width: number): void {
+    this.panels.setConversationMinimumWidth(width)
   }
 
   /** Report the right panel's track and fullscreen presentation. */

@@ -167,10 +167,12 @@ function workspaceView() {
     <button type="button" aria-label={`${owner.pane.id} control`} />
   </>
   const owned: Pick<PanesProps, 't' | 'usePanes' | 'usePaneSaveError' | 'usePanePreferences' | 'SessionProvider'
-  | 'renderSlot' | 'resizePane' | 'focusPane' | 'focusPaneInput' | 'savePanes' | 'minimumWidth' | 'minimumHeight'> = {
+  | 'renderSlot' | 'resizePane' | 'focusPane' | 'focusPaneInput' | 'savePanes' | 'minimumWidth' | 'minimumHeight'
+  | 'useWindowHeaderTarget'> = {
     t, usePanes: f.choose.usePanes, usePaneSaveError: select => select(model.saveError),
     usePanePreferences: select => select({ status: 'ready', value: model.width === undefined ? undefined
       : { conversationWidth: model.width, paneLayout: '' }, user: {}, base: {}, revision: 1, writable: true }),
+    useWindowHeaderTarget: select => select(null),
     SessionProvider: ({ session, children, empty }) => <>{session === undefined ? empty?.() : children}</>,
     renderSlot: renderSlot as PanesProps['renderSlot'],
     resizePane, focusPane, focusPaneInput, savePanes, minimumWidth: 180, minimumHeight: 140,
@@ -329,7 +331,7 @@ it('renders the correct conversation phase and manages the chooser in the focuse
   expect(f.focusComposer).toHaveBeenCalledTimes(1)
 })
 
-it('anchors the only conversation header in the desktop toolbar and returns it to the pane after splitting', () => {
+it('keeps split actions in the desktop toolbar and the titles and close controls in their own pane', () => {
   const f = conversationView()
   f.snapshot.layout = { ...f.snapshot.layout, root: f.left }
   const toolbar = document.createElement('div')
@@ -344,6 +346,16 @@ it('anchors the only conversation header in the desktop toolbar and returns it t
     view.rerender(<Pane {...props} />)
     expect(toolbar.contains(selector())).toBe(false)
     expect(view.container.contains(selector())).toBe(true)
+    const commands = within(toolbar)
+    fireEvent.click(commands.getByRole('button', { name: en.paneSplitRight }))
+    expect(f.splitPane).toHaveBeenLastCalledWith(f.left.id, 'x')
+    expect(commands.queryByRole('button', { name: en.paneClose })).toBeNull()
+    f.snapshot.layout = { ...f.snapshot.layout, focused: f.right.id }
+    view.rerender(<><Pane {...props} /><Pane {...props} pane={f.right} sessionId={undefined} /></>)
+    fireEvent.click(commands.getByRole('button', { name: en.paneSplitDown }))
+    expect(f.splitPane).toHaveBeenLastCalledWith(f.right.id, 'y')
+    fireEvent.click(screen.getByRole('button', { name: en.paneClose }))
+    expect(f.closePane).toHaveBeenLastCalledWith(f.right.id)
   } finally {
     toolbar.remove()
   }
@@ -375,9 +387,12 @@ it('keeps the chooser hidden when the replacement header supplies no anchor', ()
 it('measures only the owning conversation pane and disables splits when its layout reaches capacity', () => {
   const size = sizeObserver(200, 160)
   const f = conversationView()
+  let windowToolbar: HTMLDivElement | null = null
   type Controls = ComponentProps<typeof PaneControls>
-  const owned: Pick<Controls, 'usePanes' | 't' | 'sessionId' | 'minimumWidth' | 'minimumHeight' | 'splitPane' | 'closePane'> = {
+  const owned: Pick<Controls,
+  'usePanes' | 'useWindowHeaderTarget' | 't' | 'sessionId' | 'minimumWidth' | 'minimumHeight' | 'splitPane' | 'closePane'> = {
     usePanes: f.choose.usePanes, t, sessionId: f.current.id, minimumWidth: 180, minimumHeight: 140,
+    useWindowHeaderTarget: select => select(windowToolbar),
     splitPane: f.splitPane, closePane: f.closePane,
   }
   const props = owned as Controls
@@ -400,6 +415,11 @@ it('measures only the owning conversation pane and disables splits when its layo
   view.rerender(renderControls())
   expect(horizontal.hasAttribute('disabled')).toBe(true)
   expect(vertical.hasAttribute('disabled')).toBe(true)
-  view.unmount()
+
+  windowToolbar = document.createElement('div')
+  view.rerender(renderControls())
+  expect(screen.queryByRole('button', { name: en.paneSplitRight })).toBeNull()
+  expect(screen.queryByRole('button', { name: en.paneSplitDown })).toBeNull()
+  expect(screen.getByRole('button', { name: en.paneClose })).toBeTruthy()
   expect(size.disconnected).toHaveBeenCalledOnce()
 })
