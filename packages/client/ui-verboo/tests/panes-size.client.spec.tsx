@@ -27,6 +27,7 @@ it('lets CSS resize the canvas while measurements update split controls independ
   const props = {
     minimumWidth: 360, minimumHeight: 280,
     usePanes: select => select(state), usePaneSaveError: select => select(false),
+    useWindowHeaderTarget: select => select(null),
     usePanePreferences: select => select({
       status: 'loading', value: undefined, base: undefined, user: undefined, revision: undefined, writable: false,
     }),
@@ -38,7 +39,7 @@ it('lets CSS resize the canvas while measurements update split controls independ
       return <button type="button" disabled={!canSplitX}>{pane.id}</button>
     },
     focusPaneInput: vi.fn(), focusPane: vi.fn(), resizePane: vi.fn(), savePanes: vi.fn(), t: key => key,
-  } satisfies Pick<PanesProps, 'minimumWidth' | 'minimumHeight' | 'usePanes' | 'usePaneSaveError' | 'usePanePreferences'
+  } satisfies Pick<PanesProps, 'minimumWidth' | 'minimumHeight' | 'usePanes' | 'usePaneSaveError' | 'usePanePreferences' | 'useWindowHeaderTarget'
     | 'SessionProvider' | 'renderSlot' | 'focusPaneInput' | 'focusPane' | 'resizePane' | 'savePanes' | 't'>
   const { rerender } = render(<Panes {...props as PanesProps} />)
   const pane = screen.getByRole('button', { name: first.id })

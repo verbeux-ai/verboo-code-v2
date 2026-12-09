@@ -107,7 +107,8 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
  */
 export function ConversationSessionHeader({
   sessionId, hideChrome, useSessions, useConversationViews, useStore,
-  renderSlot, open, useContextMenu, selectView, setPinned, t, useEntryPins, useEntryActions, onChooseConversation,
+  renderSlot, open, useContextMenu, selectView, setPinned, t, useEntryPins, useEntryActions,
+  onChooseConversation, chooserOpen, hideCorner,
 }: ConversationSessionHeaderProps) {
   const { getTriggerProps } = useContextMenu()
   const tabs = useConversationViews(value => value)
@@ -160,7 +161,8 @@ export function ConversationSessionHeader({
                       onChooseConversation === undefined ? <span className={clsx(css.crumb, css.crumbCurrent)}>
                         {summary.displayTitle}
                       </span> : <button type="button" className={clsx(css.crumb, css.crumbCurrent)}
-                        data-conversation-selector="" aria-haspopup="menu" onClick={onChooseConversation}>
+                        data-conversation-selector="" aria-haspopup="menu" aria-expanded={chooserOpen ?? false}
+                        onClick={onChooseConversation}>
                         <span>{summary.displayTitle}</span>
                         <IconChevronDownOutlineRegular size={14} />
                       </button>
@@ -215,9 +217,9 @@ export function ConversationSessionHeader({
             </div>
           </>
         )}
-        <div className={css.headerCorner} data-conversation-header-corner="">
+        {!hideCorner && <div className={css.headerCorner} data-conversation-header-corner="">
           {renderSlot('conversation.session.header.corner', {})}
-        </div>
+        </div>}
       </div>
       {showTabs && (
         // data-conversation-tabs: marks the tab strip, which the window-chrome

@@ -14,14 +14,14 @@ export interface RightbarRootInjected {
 
 type RootProps = PropsRuntime<'rightbar'> & PropsRenderSlots<'rightbar.session'> & InjectFace<RightbarRootInjected>
 
-function SessionView({ view, visible, SessionProvider, renderSlot, mountView, width, viewportWidth, canShow }:
-  Pick<RootProps, 'SessionProvider' | 'renderSlot' | 'mountView' | 'width' | 'viewportWidth' | 'canShow'>
+function SessionView({ view, visible, SessionProvider, renderSlot, mountView, width, viewportWidth, canShow, fullscreenFallback }:
+  Pick<RootProps, 'SessionProvider' | 'renderSlot' | 'mountView' | 'width' | 'viewportWidth' | 'canShow' | 'fullscreenFallback'>
   & { readonly view: SidebarSessionViewSnapshot; readonly visible: boolean }) {
   useLayoutEffect(() => mountView(view.reference), [mountView, view.reference])
   const active = visible && view.selected
   return <div className={css.session} hidden={!active} data-sidebar-right-session={view.sessionId}>
     <SessionProvider session={view.reference}>
-      {renderSlot('rightbar.session', { width, viewportWidth, canShow, active, retainTab: view.retainTab })}
+      {renderSlot('rightbar.session', { width, viewportWidth, canShow, fullscreenFallback, active, retainTab: view.retainTab })}
     </SessionProvider>
   </div>
 }
@@ -35,4 +35,21 @@ export function RightbarRoot({ usePanelInfo, useViews, ...props }: RootProps) {
   const visible = usePanelInfo(info => info.activePanelId === null)
   const views = useViews(value => value)
   return <>{views.map(view => <SessionView key={view.sessionId} {...props} view={view} visible={visible} />)}</>
+}
+
+/**
+ * Bind the window button to the Session whose Sidebar is displayed.
+ * @param props - retained Session roster and the toolbar's Session slot.
+ * @returns the toggle while a Session is selected.
+ */
+export function RightbarToolbar({ useViews, SessionProvider, renderSlot }:
+  PropsRuntime<'shell.header.rightbar'>
+  & PropsRenderSlots<'shell.header.rightbar.session'>
+  & InjectFace<Pick<RightbarRootInjected, 'hooks'>>) {
+  const reference = useViews(views => views.find(view => view.selected)?.reference)
+  return reference === undefined ? null : (
+    <SessionProvider session={reference}>
+      {renderSlot('shell.header.rightbar.session', {})}
+    </SessionProvider>
+  )
 }

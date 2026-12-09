@@ -26,7 +26,8 @@
 .pageScroll {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /* Keep the inline gutter reserved when the catalog fits in WebKit. */
+  overflow: auto scroll;
   scrollbar-gutter: stable;
   /* A 9px rail carries the 5px thumb inset 2px from the pane edge (rendered by
      ui-theme styles/scrollbar.css). */

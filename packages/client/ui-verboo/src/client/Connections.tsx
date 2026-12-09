@@ -8,7 +8,7 @@
 import type { PluginCatalogMcp } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
 import { useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
-import { Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { Connection, Toolkit } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type {
@@ -21,10 +21,11 @@ import type {
 } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
-import { PageHead, Notice, Busy, ReadFailure } from './PageParts.tsx'
+import { ConnectionsLayout, Notice, Busy, ReadFailure } from './PageParts.tsx'
 import { CATEGORY_ORDER, categoryOf } from './categories.ts'
 import type { CategoryId } from './categories.ts'
 import css from './Product.module.css'
+import styles from './Connections.module.css'
 
 type GlyphName = Parameters<typeof Glyph>[0]['name']
 type Tone = 'success' | 'pending' | 'danger' | 'muted'
@@ -747,19 +748,33 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
   }
 
   return (
-    <main className={css.page} data-verboo-page="connections">
-      <PageHead
-        title={t('connections')}
-        description={t('connectionsDescription')}
-        t={t}
-        onRefresh={refresh}
-        loading={state.loadingConnections || state.loadingMcp}
-        actions={<button className={css.primary} disabled={mcpBusy} onClick={openCreate}>
-          <Glyph name="plus" size={15} />
+    <ConnectionsLayout title={t('connections')} tabs={props.sections} actions={
+      <>
+        <Button variant="primary" size="sm" className={styles.action} disabled={mcpBusy}
+          icon={<Glyph name="plus" size={13} />} onClick={openCreate}>
           {t('mcpAdd')}
-        </button>}
-      />
-      {props.sections}
+        </Button>
+        <Button variant="outline" size="sm" className={styles.action}
+          disabled={state.loadingConnections || state.loadingMcp}
+          icon={<Glyph name="rotate-cw" size={14} />} onClick={refresh}>
+          {t('refresh')}
+        </Button>
+      </>
+    }>
+      {data !== null && (
+        <Input
+          type="search"
+          className={cls(styles.search)}
+          icon={<Glyph name="search" size={14} />}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setVisibleCount(40)
+          }}
+          placeholder={t('searchConnections')}
+          aria-label={t('searchConnections')}
+        />
+      )}
       {state.connectionsFailed && (
         <ReadFailure kind="connections" reason={state.connectionsFailureReason} hasPrevious={data !== null && data.available}
           retry={props.loadConnections} signIn={props.start} t={t} />
@@ -775,31 +790,26 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       {data !== null && !data.available && !state.connectionsFailed && <ReadFailure kind="connections" reason="unavailable"
         hasPrevious={false} retry={props.loadConnections} signIn={props.start} t={t} />}
 
-      {data !== null && (
-        <div className={css.summary}>
+      {data !== null && !searching && (
+        <div className={styles.summary}>
           <button
             type="button"
-            className={css.summaryItem}
+            disabled={data.accounts.length === 0}
             onClick={() => accountsRef.current?.scrollIntoView({ block: 'start' })}
           >
-            <span className={css.summaryValue}>{accountCount}</span>
-            <span className={css.summaryLabel}>{t('summaryAccounts')}</span>
+            {t('summaryAccounts')} <span className={styles.summaryValue}>{accountCount}</span>
           </button>
           <button
             type="button"
-            className={css.summaryItem}
             onClick={() => mcpRef.current?.scrollIntoView({ block: 'start' })}
           >
-            <span className={css.summaryValue}>{activeMcp}</span>
-            <span className={css.summaryLabel}>{t('summaryMcp')}</span>
+            {t('summaryMcp')} <span className={styles.summaryValue}>{activeMcp}</span>
           </button>
           <button
             type="button"
-            className={css.summaryItem}
             onClick={() => catalogRef.current?.scrollIntoView({ block: 'start' })}
           >
-            <span className={css.summaryValue}>{catalogSize}</span>
-            <span className={css.summaryLabel}>{t('summaryCatalog')}</span>
+            {t('summaryCatalog')} <span className={styles.summaryValue}>{catalogSize}</span>
           </button>
         </div>
       )}
@@ -815,7 +825,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       )}
 
       {data !== null && data.accounts.length > 0 && (
-        <section className={css.connectedSection} ref={accountsRef}>
+        <section className={css.connectedSection} ref={accountsRef} hidden={searching}>
           <div className={css.sectionHead}>
             <h2>{t('connectedAccounts')}</h2>
             <span className={css.sectionMeta}>
@@ -864,7 +874,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
 
       {/* The [OI] subscription belongs with the connected accounts, because that
           is what it is; the catalog below lists services, not accounts. */}
-      <section className={css.connectedSection} data-verboo-external-account>
+      <section className={css.connectedSection} data-verboo-external-account hidden={searching}>
         <div className={css.sectionHead}>
           <h2>{t('openAiExternalTitle')}</h2>
           <span className={css.sectionMeta}>{t('openAiSubscriptionMeta')}</span>
@@ -888,9 +898,9 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       </section>
 
       {/* MCP servers are this page's own inventory, so they follow the account
-          lists without a second heading: the tally card and the page action
+          lists without a second heading: the section shortcut and the page action
           already name them. */}
-      <section className={css.mcpSection} ref={mcpRef} data-verboo-mcp>
+      <section className={css.mcpSection} ref={mcpRef} data-verboo-mcp hidden={searching}>
 
 
         {state.mcpFailed && (
@@ -1076,27 +1086,13 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
 
       {data !== null && (
         <section className={css.catalogSection} ref={catalogRef}>
-          <div className={css.catalogHead}>
-            <div className={css.catalogTitle}>
-              <h2>{t('allTools')}</h2>
-              <span>{t(countKey('catalogCount', data.toolkits.length), { count: data.toolkits.length })}</span>
-            </div>
-            <label className={css.search}>
-              <Glyph name="search" size={16} />
-              <input
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value)
-                  setVisibleCount(40)
-                }}
-                placeholder={t('searchConnections')}
-                aria-label={t('searchConnections')}
-              />
-            </label>
+          <div className={css.sectionHead}>
+            <h2>{t('allTools')}</h2>
+            <span className={css.sectionMeta}>{t(countKey('catalogCount', data.toolkits.length), { count: data.toolkits.length })}</span>
           </div>
 
           {searching ? (
-            <p className={css.catalogHint}>
+            <p className={css.catalogHint} role="status">
               {t(countKey('catalogSearchResults', visibleToolkits.length), { count: visibleToolkits.length })}
             </p>
           ) : category === null ? (
@@ -1583,6 +1579,6 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
           onDone={props.dismiss}
         />
       )}
-    </main>
+    </ConnectionsLayout>
   )
 }

@@ -16,10 +16,10 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   const setConversationHeader = vi.fn()
   const panel: PanelInfo = { activePanelId: null }
   const usePanelInfo = <T,>(select: (state: PanelInfo) => T): T => select(panel)
-  const props = { t, usePanelInfo, toggleSidebar, startSession, setConversationHeader }
+  const props = { t, usePanelInfo, toggleSidebar, startSession, setConversationHeader, renderSlot: vi.fn(() => null) }
   const view = render(<WindowHeader {...props} titlebar="overlay" drawer={false} sidebarCollapsed={false} />)
-  expect(setConversationHeader).toHaveBeenCalledWith(view.container.querySelector('[data-verboo-window-conversation]'))
-  expect(view.container.querySelector('[data-verboo-window-bar]')?.getAttribute('data-sidebar-docked')).toBe('true')
+  expect(setConversationHeader).toHaveBeenCalledWith(view.container.querySelector('[data-verboo-window-header-outlet]'))
+  expect(props.renderSlot).toHaveBeenCalledWith('shell.header.rightbar', {})
   const collapse = screen.getByRole('button', { name: en.collapse })
   expect(collapse.getAttribute('aria-expanded')).toBe('true')
   fireEvent.click(collapse)
@@ -36,7 +36,6 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   view.rerender(<WindowHeader {...props} titlebar="native" drawer sidebarCollapsed
     usePanelInfo={select => select(preferences)} />)
   expect(setConversationHeader).toHaveBeenLastCalledWith(null)
-  expect(view.container.querySelector('[data-verboo-window-bar]')?.hasAttribute('data-sidebar-docked')).toBe(false)
   expect(screen.getByRole('button', { name: en.expand }).getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(screen.getByRole('button', { name: en.newTask }))
   expect(toggleSidebar).toHaveBeenCalledTimes(2)

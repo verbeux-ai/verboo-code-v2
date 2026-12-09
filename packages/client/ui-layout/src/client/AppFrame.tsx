@@ -142,6 +142,7 @@ export function AppFrame({
   const frameRef = useRef<HTMLDivElement | null>(null)
   const viewport = layoutInfo.viewportWidth
   const foldedLandscape = useFoldedLandscape(matches => matches)
+  const centerMinimum = Math.max(CENTER_MIN, layoutInfo.conversationMinimumWidth)
 
   // Track the frame's own box (not the window): rAF-throttled ResizeObserver.
   useLayoutEffect(() => {
@@ -193,9 +194,11 @@ export function AppFrame({
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
     viewport, !layoutInfo.rightbarShown && narrow ? 0 : sidebarPreference, rightbarPreference, collapsedWidth, centeredSidebar,
+    centerMinimum,
   )
   const cols = computeColumns(
     viewport, drawer ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
+    centerMinimum,
   )
   const colsRef = useRef(cols)
   colsRef.current = cols
@@ -270,6 +273,13 @@ export function AppFrame({
   // whole and was corrected two frames later — visible jitter. cols keeps only
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
+  const sidebarTrack = `${cols.sidebar}px`
+  const frameStyle = {
+    '--dsh-frame-sidebar-width': sidebarTrack,
+    ...(windowsTitlebar ? { '--dsh-windows-sidebar-width': sidebarTrack } : {}),
+    gridTemplateColumns:
+      `${sidebarTrack} minmax(${cols.rightbar === 0 ? 0 : centerMinimum}px, 1fr) minmax(0px, ${rightbarMax}px)`,
+  }
   const sidebarWidth = drawer
     ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
     : cols.sidebar
@@ -292,12 +302,7 @@ export function AppFrame({
     <div
       ref={frameRef}
       className={css.frame}
-      style={{
-        ...(windowsTitlebar
-          ? { '--dsh-windows-sidebar-width': `${cols.sidebar}px` } : {}),
-        gridTemplateColumns:
-          `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
-      }}
+      style={frameStyle}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-sidebar-drawer={drawer || undefined}
       data-sidebar-instant={drawer && sidebarCollapsed && sidebarTransition.instant || undefined}
@@ -325,7 +330,12 @@ export function AppFrame({
       <>
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
         <RightbarColumn inert={drawerOpen}>
-          {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
+          {renderSlot('rightbar', {
+            width: normal.rightbar,
+            viewportWidth: viewport,
+            canShow: normal.rightbar > 0,
+            ...(centerMinimum > CENTER_MIN && normal.rightbar === 0 ? { fullscreenFallback: true } : {}),
+          })}
         </RightbarColumn>
       </>
       <div className={css.bottomRow} data-shell-bottom {...{ inert: drawerOpen ? '' : undefined }}>

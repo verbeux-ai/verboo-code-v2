@@ -79,7 +79,7 @@ it.each([26, 28])('shows subscription metrics and all 365 activity days for Nove
   expect(screen.getByRole('img', { name: 'Tokens por período' })).toBeTruthy()
   expect(screen.queryByText(/concorrência|simultânea/i)).toBeNull()
   expect(f.summaryRead).toHaveBeenCalledWith('30d', null, expect.any(AbortSignal))
-  expect(f.summaryRead).toHaveBeenCalledWith('30d', planId, expect.any(AbortSignal))
+  await waitFor(() => { expect(f.summaryRead).toHaveBeenCalledWith('30d', planId, expect.any(AbortSignal)) })
   fireEvent.change(screen.getByRole('combobox', { name: 'Período' }), { target: { value: '7d' } })
   await waitFor(() => { expect(f.summaryRead).toHaveBeenCalledWith('7d', null, expect.any(AbortSignal)) })
 }, 15000)

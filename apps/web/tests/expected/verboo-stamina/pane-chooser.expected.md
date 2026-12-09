@@ -1,0 +1,11 @@
+- button "Split to the right" [disabled]
+- button "Split below"
+- button "Collapse right sidebar" [expanded]
+- textbox "Search conversations"
+- combobox "Project":
+  - option "{{workspace}}" [selected]
+- button "New conversation"
+- group "Recent conversations":
+  - menuitem "{{workspace}}"
+  - menuitem "Begin your reply with the Open"
+  - menuitem "Begin your reply with the Open"

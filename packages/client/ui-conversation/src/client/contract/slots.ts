@@ -232,11 +232,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.session.header': {
       kind: 'single'
       scope: 'session'
-      owner: {
+      owner: ConversationHeaderPlacement & {
         /** Parent-owned visibility shared with the header container styling. */
         hideChrome: boolean
-        /** Optional embedding-owned action for selecting another conversation. */
-        onChooseConversation?: (() => void) | undefined
       }
     }
     /** Optional replacement for one Session breadcrumb title; overlays must portal because the title area clips overflow. */
@@ -373,7 +371,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     /** Reusable header retaining the original controls and optional conversation selection. */
     'conversation.header.content': {
       scope: 'session-maybe'
-      props: { onChooseConversation?: (() => void) | undefined }
+      props: ConversationHeaderPlacement
       children: {
         'conversation.header.leading': { kind: 'single'; scope: 'root' }
         'conversation.session.header': { kind: 'single'; scope: 'session' }
@@ -703,11 +701,21 @@ export type ConversationSessionSlotProps =
   & PropsStore<ConversationStore>
   & InjectFace<ConversationSessionInjected>
 
+/** Header options owned by an embedding workspace. */
+export interface ConversationHeaderPlacement {
+  /** Optional action for selecting another conversation. */
+  onChooseConversation?: (() => void) | undefined
+  /** Whether the conversation selector's popup is open. */
+  chooserOpen?: boolean | undefined
+  /** Omit the corner when the embedding toolbar already hosts its control. */
+  hideCorner?: boolean | undefined
+}
+
 /** Full props of the resident navigation header. */
 export type ConversationHeaderProps =
   PropsRuntime<'conversation.header'>
   & PropsRenderSlots<'conversation.header.leading' | 'conversation.session.header'>
-  & { onChooseConversation?: (() => void) | undefined }
+  & ConversationHeaderPlacement
 
 /** Full props of the strict Session header. */
 export type ConversationSessionHeaderSlotProps =

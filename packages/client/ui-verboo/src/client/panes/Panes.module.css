@@ -52,6 +52,9 @@
   padding-top: var(--dsh-frame-top-clearance, 0px);
   box-sizing: border-box;
 }
+.workspace[data-pane-window-header] {
+  padding-top: 0;
+}
 .viewport {
   position: relative;
   height: 100%;
@@ -102,11 +105,8 @@
   --dsh-chat-content-width: min(calc(100% - 32px), var(--verboo-conversation-max-width));
   --dsh-composer-card-max-width: min(calc(100% - 16px), calc(var(--verboo-conversation-max-width) + 32px));
 }
-.workspace[data-pane-split] .canvas {
-  background: var(--dsw-alias-bg-base);
-}
 .workspace[data-pane-split] .pane {
-  padding: 0.75px;
+  padding: 0;
 }
 /* Send fills in as soon as a draft can be sent; fading that edge keeps the
    composer from flickering between empty and ready. */
@@ -118,37 +118,54 @@
     transition: none;
   }
 }
-/* A split pane's header sits on the elevated rung, so it rebinds the scrollbar
-   indirection; inheriting from `body` would carry the base rung's thumb colour. */
+.workspace[data-pane-split][data-pane-window-header] :global([data-conversation-header-leading]) {
+  display: none;
+}
 .workspace[data-pane-split] :global([data-conversation-header]) {
-  padding-top: 6px;
-  padding-bottom: 6px;
-  background: var(--dsw-alias-bg-layer-2);
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  padding: 3px 12px;
+  background: var(--dsw-alias-bg-base);
+  border-bottom: 0.5px solid var(--dsh-frame-sidebar-divider);
+  --dsh-conversation-utility-gap: 6px;
+  --dsh-conversation-corner-outset: 0px;
 }
-.workspace[data-pane-split] .header {
-  background: var(--dsw-alias-bg-layer-2);
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+.workspace[data-pane-split][data-pane-window-header] :global([data-conversation-title-row]) {
+  padding-inline-start: 0;
 }
-.workspace :global([data-conversation-selector]) {
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector]) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  background: var(--dsw-alias-interactive-bg-hover);
+  gap: 5px;
+  min-width: 0;
+  max-width: min(100%, 440px);
+  min-height: 28px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--verboo-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
   cursor: pointer;
 }
-.workspace :global([data-conversation-selector]) > span {
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector]) > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.workspace :global([data-conversation-selector]) > svg {
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector]) > svg {
   flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--verboo-muted);
+}
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector][aria-expanded='true']) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector][aria-expanded='true']) > svg {
+  transform: rotate(180deg);
+}
+.workspace[data-pane-split] .pane:not([data-pane-focused]) :global([data-conversation-selector]) {
+  color: var(--verboo-muted);
 }
 /* Collapsing a cluster must not wrap its labels into a taller invisible row. */
 .workspace[data-pane-split]
@@ -165,37 +182,27 @@
 .workspace[data-conversation-minimalist] :global([data-message-bubble]) {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--verboo-ink);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 .header {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 42px;
+  min-height: 36px;
   padding: 0 12px;
   flex: none;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  border-bottom: 0.5px solid var(--dsh-frame-sidebar-divider);
 }
 .title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
-  max-width: 100%;
-  padding: 6px 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  padding-inline: 6px;
+  color: var(--verboo-muted);
   font-size: 13px;
-  cursor: pointer;
-}
-.title span {
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.title svg {
-  flex: none;
 }
 .actions {
   display: flex;
@@ -209,7 +216,7 @@
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 30px;
+  height: 28px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -221,16 +228,14 @@
   cursor: default;
 }
 .horizontalIcon {
-  display: flex;
   transform: rotate(90deg);
 }
-.title:focus-visible,
+:is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector]):focus-visible,
 .iconButton:focus-visible,
 .newButton:focus-visible,
-.search:focus-visible,
-.newConversation select:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
+.projectFilter select:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .divider {
   position: absolute;
@@ -247,24 +252,15 @@
   margin-top: -4px;
   cursor: row-resize;
 }
-/* Pane gutter. One 1px hairline on the exact boundary, the same weight and
-   colour as every other divider in the product: panes are separated by a seam,
-   not outlined. The accent is reserved for the gesture that needs feedback —
-   an active drag or keyboard focus on the handle — so the resting layout never
-   carries a permanent purple bar. */
+/* Match the sidebar hairline while retaining the 8px resize target. */
 .divider::after {
   content: '';
   position: absolute;
-  background: var(--dsw-alias-border-l3);
-  transition: background-color 120ms ease;
+  background: var(--dsh-frame-sidebar-divider);
   pointer-events: none;
 }
-/* `:active` covers the whole pointer drag: the handle holds pointer capture, so
-   the accent survives the pointer leaving the 8px strip mid-resize. */
-.divider:active::after { background: var(--dsw-alias-state-business-primary); }
-/* Half of (strip − 1px) centres the hairline on the boundary the strip straddles. */
-.divider[data-axis='x']::after { left: 3.5px; top: 0; width: 1px; height: 100%; }
-.divider[data-axis='y']::after { top: 3.5px; left: 0; height: 1px; width: 100%; }
+.divider[data-axis='x']::after { left: calc(50% - 0.25px); top: 0; width: 0.5px; height: 100%; }
+.divider[data-axis='y']::after { top: calc(50% - 0.25px); left: 0; height: 0.5px; width: 100%; }
 .divider:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
@@ -272,12 +268,12 @@
 .emptyPane {
   display: flex;
   flex-direction: column;
-  width: min(480px, 100%);
+  width: min(368px, 100%);
   box-sizing: border-box;
   max-height: 100%;
   min-height: 0;
   flex: 1;
-  padding: 28px 24px;
+  padding: 20px 16px;
   margin: 0 auto;
   overflow: auto;
 }
@@ -286,102 +282,141 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  gap: 14px;
+  gap: 6px;
 }
 .emptyPane > .choices {
   flex: 1;
 }
+.searchField {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding-inline: 9px;
+  border: 0.5px solid var(--dsh-frame-sidebar-divider);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--verboo-muted);
+}
+.searchField:focus-within {
+  border-color: color-mix(in srgb, var(--verboo-muted) 68%, var(--dsw-alias-bg-layer-1));
+}
+.searchField > svg {
+  flex: none;
+}
 .search {
   width: 100%;
-  box-sizing: border-box;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm);
-  padding: 11px 12px;
-  background: var(--dsw-alias-bg-base);
+  min-width: 0;
+  min-height: 31px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--verboo-ink);
+  caret-color: var(--verboo-accent);
   font: inherit;
   font-size: 13px;
+  line-height: 20px;
+}
+.search:focus-visible {
+  outline: none;
 }
 .search::placeholder {
   color: var(--verboo-muted);
 }
 .newConversation {
+  container-type: inline-size;
   display: flex;
-  gap: 8px;
+  flex: none;
+  gap: 4px;
   align-items: center;
-  flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
 }
-.newConversation select {
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  background: var(--dsw-alias-bg-base);
-  color: var(--verboo-ink);
+.projectFilter select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-height: 28px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
+  padding: 0 26px 0 28px;
+  background: transparent;
+  color: var(--verboo-ink);
   font: inherit;
-  font-size: 13px;
-  padding: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  text-overflow: ellipsis;
 }
 .projectFilter {
-  display: flex;
+  position: relative;
   flex: 1;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
   color: var(--verboo-muted);
-  font-size: 12px;
 }
-.projectFilter > span {
-  flex: none;
+.projectFilter > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.projectFilter > svg:first-child {
+  inset-inline-start: 8px;
+}
+.projectFilter > svg:last-child {
+  inset-inline-end: 7px;
 }
 .newButton {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 6px;
+  gap: 5px;
+  min-height: 28px;
   background: transparent;
   color: var(--verboo-ink);
   font: inherit;
-  font-size: 13px;
-  padding: 8px 10px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  padding: 0 7px;
+  border: 0;
   cursor: pointer;
   border-radius: var(--dsw-radius-sm);
 }
-.newButton:disabled {
+.newButton svg {
+  color: var(--verboo-accent);
+}
+.newButton:disabled,
+.projectFilter select:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.recentGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-.recentGroup h3 {
-  margin: 2px 8px 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--verboo-muted);
+@container (max-width: 220px) {
+  .newButton span { display: none; }
 }
 .recent {
-  max-height: 320px;
-  overflow: auto;
+  min-height: 0;
+  max-height: 215px;
+  padding-block-start: 4px;
+  overflow-y: auto;
+  border-block-start: 0.5px solid var(--dsh-frame-sidebar-divider);
 }
-.recent button {
-  min-height: 40px;
+.choices .recent button {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 13px;
+  line-height: 18px;
+}
+.recent button[aria-current='page'] {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 .recent button:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
 .choiceRow {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 .choiceTitle {
   flex: 1;
@@ -393,19 +428,37 @@
 }
 .choiceOpened {
   flex: none;
-  color: var(--verboo-muted);
-  font-size: 11px;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 4px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--verboo-muted);
+}
+.choiceCurrent {
+  flex: none;
+  color: var(--verboo-accent);
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .choiceMenu {
-  min-width: 300px;
-  width: 380px;
-  max-width: calc(100vw - 32px);
-  padding: 12px;
+  width: 320px;
+  max-width: min(calc(100vw - 24px), var(--dsh-anchored-max-width, 100vw));
+}
+.choiceMenu .choices {
+  padding: 3px;
 }
 .empty {
   color: var(--verboo-muted);
   font-size: 13px;
-  margin: 8px 0;
+  line-height: 18px;
+  margin: 0;
+  padding: 6px 8px;
 }
 .failure {
   color: var(--verboo-error);
@@ -428,19 +481,22 @@
     pointer-events: none;
   }
   .iconButton:not(:disabled):hover,
-  .newButton:not(:disabled):hover {
+  .newButton:not(:disabled):hover,
+  .projectFilter select:not(:disabled):hover {
     background: var(--dsw-alias-interactive-bg-hover);
     color: var(--verboo-ink);
-  }
-  /* Hover only brightens the hairline: the gutter reads as a grab target
-     without turning into an accent bar before the user actually resizes. */
-  .divider:hover::after {
-    background: var(--dsw-alias-label-dimmed);
   }
 }
 @media (pointer: coarse) {
   .search {
     font-size: 16px;
+  }
+  .search,
+  .newButton,
+  .projectFilter select,
+  .choices .recent button,
+  :is(.workspace, :global([data-verboo-window-conversation])) :global([data-conversation-selector]) {
+    min-height: 36px;
   }
   .iconButton {
     min-width: 36px;

@@ -16,6 +16,7 @@ describe('createLayoutStore', () => {
         sidebar: 280,
         viewportWidth: 1920,
         narrowExpanded: false,
+        conversationMinimumWidth: 0,
         rightbar: null,
         rightbarShown: false,
         rightbarTrack: false,
