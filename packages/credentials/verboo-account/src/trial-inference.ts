@@ -9,7 +9,7 @@ const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 export const trialFailures = {
   balance: { code: 'VERBOO_TRIAL_BALANCE', message: 'The free trial balance cannot cover this request. View plans to continue.' },
   exhausted: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Your free trial has ended. View plans to continue with Verboo Code.' },
-  pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'Previous trial usage is still being confirmed. Try again in a moment.' },
+  pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'We couldn’t send your message. Try again in a moment.' },
 } as const
 
 /** A refusal that pauses new inference on an authenticated trial route. */
