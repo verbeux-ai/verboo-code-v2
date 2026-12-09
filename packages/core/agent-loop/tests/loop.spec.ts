@@ -117,6 +117,30 @@ describe('agent loop', () => {
     ])
   })
 
+  it('keeps background input out of the transcript after a preparation failure', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('prepare-failure-with-synthetic-input'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    vi.spyOn(ctx.llm, 'prepareCall').mockRejectedValueOnce(
+      new LlmError('Could not refresh the account', 'ACCOUNT_REFRESH_FAILED', { retainUnsentInput: true }),
+    )
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'background input' }],
+      source: { kind: 'test' },
+    }))
+    await idle
+
+    expect(userTexts(agent)).toEqual([])
+    expect(adapter.requests).toHaveLength(0)
+    const ending = agent.session.snapshotEvents().at(-1)
+    expect(ending).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error' } } })
+    expect(ending?.data).not.toHaveProperty('unsentInput')
+  })
+
   it('publishes one dense live attempt and commits one v2 message with the exact embedded stream', async () => {
     const ctx = await harness(new MockAdapter([textResponse('live')]))
     const agent = await ctx.agentLoop.create(SessionId('live-assistant-attempt'), {
