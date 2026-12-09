@@ -87,6 +87,8 @@ export interface LlmErrorOptions extends ErrorOptions {
   requestId?: ProviderRequestId
   /** Positive count of additional oldest retained image occurrences to offload; only with `IMAGE_OFFLOAD_REQUIRED`. */
   offloadImages?: number
+  /** Keep human input in the transcript when preparation fails before admission. */
+  retainUnsentInput?: true
 }
 
 /**
@@ -96,6 +98,8 @@ export interface LlmErrorOptions extends ErrorOptions {
 export class LlmError extends HarnessError {
   /** Serializable facts retained beside this live Error. */
   readonly failure: LlmFailure
+  /** Local admission hint, separate from the serializable provider failure. */
+  readonly retainUnsentInput: boolean
 
   /**
    * @param message - non-empty human-readable failure summary.
@@ -119,6 +123,7 @@ export class LlmError extends HarnessError {
     }
     super(message, code, options)
     this.name = 'LlmError'
+    this.retainUnsentInput = options?.retainUnsentInput === true
     this.failure = Object.freeze({
       message,
       code,

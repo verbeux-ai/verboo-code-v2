@@ -17,7 +17,7 @@ import type { PendingSubmissionAttachment, SessionSnapshot } from './snapshot.ts
 
 /**
  * Why a local submission echo left the snapshot: `observed` when its durable
- * `user/message` event or host queue occurrence arrived (with the admitted
+ * `user/message` event, retained unsent draft, or host queue occurrence arrived (with the durable
  * attachment references in prompt order), `failed` when the prompt was rejected,
  * threw, or was aborted before acceptance.
  */

@@ -4,7 +4,7 @@
 
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import type { ContentBlock, UserMessage } from '@deepseek-ai/dsh-llm/types'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry/types'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
@@ -146,6 +146,8 @@ export interface TurnErrorNode {
    * turn closed after DSH stopped.
    */
   code?: string
+  /** Human drafts preserved in the transcript without entering model history. */
+  unsentInput?: readonly UserMessage[]
 }
 
 /** Durable notice for a turn ended by the per-request output-token cap. */

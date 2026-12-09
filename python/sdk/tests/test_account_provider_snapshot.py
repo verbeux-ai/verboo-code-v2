@@ -25,11 +25,19 @@ def test_account_provider_signout_snapshot(tmp_path: Path) -> None:
         env={'DSH_TELEMETRY_DISABLED': '1', 'DSH_SNAPSHOT': 'replay'},
     ) as harness:
         result = harness.run('Reply with exactly: SDK snapshot')
+        unsent = harness.run('Keep this prompt if renewal fails.', session_id=result.session_id)
     ending = next(event for event in reversed(result.events) if event['type'] == 'turn/end')
+    unsent_ending = next(event['data'] for event in unsent.events if event['type'] == 'turn/end')
     actual = {
         'final_response': result.final_response,
         'finish_reason': result.finish_reason,
         'reason': ending['data']['reason'],
+        'renewal_failure': {
+            'finish_reason': unsent.finish_reason,
+            'reason': unsent_ending['reason'],
+            'unsent_content': unsent_ending['unsentInput'][0]['content'],
+            'model_input_recorded': any(event['type'] == 'user/message' for event in unsent.events),
+        },
     }
     expected = Path(__file__).with_name('expected') / 'account-provider-signout.json'
     assert actual == json.loads(expected.read_text())

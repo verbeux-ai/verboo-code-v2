@@ -188,13 +188,13 @@ function tokenResolutionFailure(error: unknown): LlmError {
     return new LlmError(
       'Your Verboo sign-in expired. Sign in again.',
       'ACCOUNT_SIGN_IN_REQUIRED',
-      { cause: error },
+      { cause: error, retainUnsentInput: true },
     )
   }
   return new LlmError(
     'Could not refresh the account session. Your sign-in was kept; try the request again.',
     'ACCOUNT_REFRESH_FAILED',
-    { cause: error },
+    { cause: error, retainUnsentInput: true },
   )
 }
 
@@ -239,6 +239,7 @@ class VerbooAdapter extends PiAiAdapter {
           throw new LlmError(
             'Entre na sua conta Verboo para continuar.',
             'ACCOUNT_SIGN_IN_REQUIRED',
+            { retainUnsentInput: true },
           )
         return session.token
       },
@@ -487,6 +488,7 @@ class VerbooAdapter extends PiAiAdapter {
       throw new LlmError(
         'Entre na sua conta Verboo para continuar.',
         'ACCOUNT_SIGN_IN_REQUIRED',
+        { retainUnsentInput: true },
       )
     const prepared = await super.prepareCall(provider, model, signal)
     return {

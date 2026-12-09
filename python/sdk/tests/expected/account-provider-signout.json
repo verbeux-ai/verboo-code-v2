@@ -7,5 +7,22 @@
       "kind": "hook",
       "reason": "deepseek-account/signed-out"
     }
+  },
+  "renewal_failure": {
+    "finish_reason": "error",
+    "reason": {
+      "kind": "error",
+      "error": {
+        "message": "Account renewal unavailable",
+        "code": "ACCOUNT_REFRESH_FAILED"
+      }
+    },
+    "unsent_content": [
+      {
+        "type": "text",
+        "text": "Keep this prompt if renewal fails."
+      }
+    ],
+    "model_input_recorded": false
   }
 }

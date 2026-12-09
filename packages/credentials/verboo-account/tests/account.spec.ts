@@ -1269,7 +1269,10 @@ it('keeps the login when renewal fails before preparing inference and lets the u
   const request = { provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [] }
   app.state.refreshUnavailable = true
 
-  await expect(app.ctx.llm.prepareCall(request)).rejects.toMatchObject({ code: 'ACCOUNT_REFRESH_FAILED' })
+  await expect(app.ctx.llm.prepareCall(request)).rejects.toMatchObject({
+    code: 'ACCOUNT_REFRESH_FAILED',
+    retainUnsentInput: true,
+  })
   expect(await app.ctx.deepseekAccount.getPlatformSession()).toEqual(before)
   expect((await app.ctx.deepseekAccount.getState()).status).toBe('credential-stored')
   expect(app.state.inferences).toBe(0)

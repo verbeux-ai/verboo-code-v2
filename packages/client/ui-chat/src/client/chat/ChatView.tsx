@@ -12,7 +12,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isAtOrOutside } from '../contract/group-tree.ts'
 import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
-import type { ChatSnapshot } from '../contract/snapshot.ts'
+import type { ChatSnapshot, TurnErrorNode } from '../contract/snapshot.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
 import { useTextInteraction } from './text-interaction.ts'
@@ -39,7 +39,14 @@ function observedInputs(
   let lastInputTurn: number | undefined
   for (const key of order) {
     const node = nodes.get(key)
-    if (node === undefined || !isAtOrOutside(node, 'input')) continue
+    if (node === undefined) continue
+    if (node.kind === 'turn-error') {
+      for (const { source } of (node.data as TurnErrorNode).unsentInput ?? []) {
+        if (source.kind === 'user' && 'rpcId' in source) observed.add(source.rpcId)
+      }
+      continue
+    }
+    if (!isAtOrOutside(node, 'input')) continue
     if (node.location.kind === 'turn' || node.location.kind === 'step') lastInputTurn = node.location.turn.turn
     const data: unknown = node.data
     const source = typeof data === 'object' && data !== null && 'source' in data ? data.source : undefined

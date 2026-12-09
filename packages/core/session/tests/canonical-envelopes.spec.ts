@@ -29,6 +29,16 @@ function toolEvent(data: unknown): SessionEvent {
   return { type: 'tool/result', seq: SessionSeq(0), time: 1, data, surfaceOp: 'append' } as SessionEvent
 }
 
+function turnEnd(data: unknown): SessionEvent {
+  return { type: 'turn/end', seq: SessionSeq(0), time: 1, data } as SessionEvent
+}
+
+const failedTurn = { turn: 1, reason: { kind: 'error', error: { code: 'ACCOUNT_REFRESH_FAILED', message: 'Renewal failed' } } }
+const unsentPrompt = createUserMessage({
+  source: { kind: 'user' },
+  content: [{ type: 'text', text: 'Keep this prompt' }],
+})
+
 function toolData(isError: boolean) {
   return {
     turn: 1, step: 1,
@@ -77,6 +87,17 @@ const invalidData = [
     event: toolEvent({ turn: 1, step: 1, ...message === undefined ? {} : { message }, error: failure }),
     rule: /error requires/,
   })),
+  ...[
+    { turn: 1, unsentInput: [unsentPrompt] },
+    { turn: 1, reason: { kind: 'completed' }, unsentInput: [unsentPrompt] },
+    ...[{}, [], [null], [{ ...unsentPrompt, role: 'assistant' }], [{ ...unsentPrompt, id: 1 }],
+      [{ ...unsentPrompt, content: null }], [{ ...unsentPrompt, source: null }],
+      [{ ...unsentPrompt, source: { kind: 'runtime-context' } }]].map(unsentInput => ({ ...failedTurn, unsentInput })),
+  ].map(data => ({
+    name: 'invalid unsent input on a turn ending',
+    event: turnEnd(data),
+    rule: /unsentInput requires human messages on a failed turn/,
+  })),
 ]
 
 describe('canonical event payload acceptance', () => {
@@ -113,6 +134,8 @@ describe('canonical event payload acceptance', () => {
           requestEvent({ header: { config }, reason: 'initial' }),
           requestEvent({ header: { config, extension: { nested: true }, tools: [{ name: 'tool', description: '', parameters: {} }], adapterDefaults: { maxTokens: true } }, reason: 'initial' }),
           toolEvent(toolData(false)),
+          turnEnd(failedTurn),
+          turnEnd({ ...failedTurn, unsentInput: [unsentPrompt] }),
           toolEvent(toolData(true)),
           toolEvent({ ...toolData(true), error: failure }),
         ]

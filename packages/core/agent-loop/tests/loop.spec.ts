@@ -76,6 +76,47 @@ function userTexts(agent: Agent): string[] {
 }
 
 describe('agent loop', () => {
+  it.each(['ACCOUNT_REFRESH_FAILED', 'ACCOUNT_SIGN_IN_REQUIRED'])('retains the unsent prompt for %s and runs a manual resend once', async (code) => {
+    const adapter = new MockAdapter([textResponse('received')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('prepare-failure-keeps-prompt'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    vi.spyOn(ctx.llm, 'prepareCall').mockRejectedValueOnce(
+      new LlmError('Could not prepare the account request', code, { retainUnsentInput: true }),
+    )
+    agent.inject(createUserMessage({
+      content: [{ type: 'text', text: 'context for the first request' }],
+      source: { kind: 'test' },
+    }))
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'keep this prompt' }],
+      source: { kind: 'user' },
+    })
+    const firstIdle = waitForIdle(ctx, agent)
+    agent.followup(message)
+    await firstIdle
+
+    expect(userTexts(agent)).toEqual([])
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(agent.inbox.nextStep).toEqual([])
+    expect(adapter.requests).toHaveLength(0)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error', error: { code } }, unsentInput: [message] },
+    })
+
+    const retryIdle = waitForIdle(ctx, agent)
+    send(agent, 'keep this prompt')
+    await retryIdle
+    expect(userTexts(agent)).toEqual(['keep this prompt'])
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]?.messages.filter(input => input.role === 'user')).toMatchObject([
+      { content: [{ type: 'text', text: 'keep this prompt' }] },
+    ])
+  })
+
   it('publishes one dense live attempt and commits one v2 message with the exact embedded stream', async () => {
     const ctx = await harness(new MockAdapter([textResponse('live')]))
     const agent = await ctx.agentLoop.create(SessionId('live-assistant-attempt'), {
