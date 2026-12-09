@@ -2692,6 +2692,28 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: '去充值' })).toBeNull()
   })
 
+  it('shows an unsent prompt once with its terminal account failure', () => {
+    const failure = turnError(2, 'ACCOUNT_REFRESH_FAILED')
+    const requestId = 'unsent-request' as SessionSnapshot['pendingSubmissions'][number]['requestId']
+    const prompt: NonNullable<TurnErrorNode['unsentInput']>[number] = {
+      id: MessageId('unsent-prompt'),
+      role: 'user',
+      content: [{ type: 'text', text: 'unsent project question' }],
+      source: { kind: 'user', rpcId: requestId },
+    }
+    const h = makeHarness({}, {
+      pendingSubmissions: [{
+        requestId, placement: 'transcript', time: 5_000, text: 'unsent project question', attachments: [],
+      }],
+    })
+    const view = render(<h.ChatView {...h.props} />)
+
+    expect(view.getAllByText('unsent project question')).toHaveLength(1)
+    act(() => { h.setChat({ nodes: [{ ...failure, unsentInput: [prompt] }] }) })
+    expect(view.getAllByText('unsent project question')).toHaveLength(1)
+    expect(view.getByRole('status').textContent).toContain('ACCOUNT_REFRESH_FAILED')
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

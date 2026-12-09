@@ -40,7 +40,12 @@ interface SessionEventMap {
    * `whenIdle()` flush themselves. Success commits the turn; rejection is
    * reported live and does not prevent later work.
    */
-  'turn/end': { turn: number; reason: TurnEndReason }
+  'turn/end': {
+    turn: number
+    reason: TurnEndReason
+    /** Claimed human input retained for display after an opted-in failure before model admission. */
+    unsentInput?: readonly UserMessage[]
+  }
   /** Opens step `step` of turn `turn` — one model call plus the tool executions it requested. */
   'step/start': { turn: number; step: number }
   /** Closes step `step` of turn `turn`. */

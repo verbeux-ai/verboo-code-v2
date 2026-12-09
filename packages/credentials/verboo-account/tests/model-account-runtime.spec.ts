@@ -347,3 +347,27 @@ it('replays the same inference transport exactly once after a same-account renew
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([text, stop])
   expect(request.mock.calls).toEqual([[modelRequest], [modelRequest]])
 })
+
+it.each([
+  [new AccountRequestError('network_error'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('request_timeout'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('contract_error'), 'ACCOUNT_REFRESH_FAILED'],
+  [new Error('credential store unavailable'), 'ACCOUNT_REFRESH_FAILED'],
+  [new AccountRequestError('authentication_invalid'), 'ACCOUNT_SIGN_IN_REQUIRED'],
+  [new AccountRequestError('request_cancelled'), 'ABORTED'],
+])('classifies a token renewal failure before preparation: %s', async (failure, code) => {
+  const f = await fixture()
+  f.account.resolveToken.mockRejectedValueOnce(failure)
+  await expect(f.ctx.llm.prepareCall({ provider, model })).rejects.toMatchObject({ code })
+})
+
+it('classifies a token renewal failure while binding the request', async () => {
+  const f = await fixture()
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  f.account.resolveToken.mockRejectedValueOnce(new AccountRequestError('network_error'))
+  const chunks = await collect(prepared.stream({ ...prepared.config, messages: [] }))
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish',
+    reason: { kind: 'error', failure: { code: 'ACCOUNT_REFRESH_FAILED' } },
+  })
+})

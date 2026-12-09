@@ -157,11 +157,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Reject noncanonical request-header fields, developer roles/content, and contradictory tool failure metadata.
+ * Reject noncanonical request headers, developer content, tool failure metadata, and unsent input.
  * This does not validate complete event payloads or embedded provider streams.
  * @param event - event whose locally related payload fields are inspected.
  * @param subject - event location to include in validation errors.
- * @throws when request-header fields, developer roles/content, or tool failure metadata are invalid.
+ * @throws when one of the inspected fields is invalid.
  */
 export function validateSessionEventData(
   event: Pick<SessionEvent, 'type' | 'data'>,
@@ -215,6 +215,15 @@ export function validateSessionEventData(
     const message = data['message']
     if (!isRecord(message) || message['isError'] !== true) {
       throw new Error(`${subject} error requires message.isError === true`)
+    }
+  } else if (event.type === 'turn/end' && isRecord(data) && data['unsentInput'] !== undefined) {
+    const reason = data['reason']
+    const messages = data['unsentInput']
+    if (!isRecord(reason) || reason['kind'] !== 'error' || !Array.isArray(messages) || messages.length === 0
+      || messages.some((message: unknown) => !isRecord(message) || message['role'] !== 'user'
+        || typeof message['id'] !== 'string' || !Array.isArray(message['content'])
+        || !isRecord(message['source']) || message['source']['kind'] !== 'user')) {
+      throw new Error(`${subject} unsentInput requires human messages on a failed turn`)
     }
   }
 }

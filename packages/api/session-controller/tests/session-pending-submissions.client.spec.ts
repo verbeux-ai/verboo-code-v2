@@ -467,6 +467,40 @@ describe('observed retirement', () => {
     expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'observed', attachments: refs })
   })
 
+  it('hands a retained unsent prompt off to the transcript with its attachments', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    await session.open()
+    const onRetire = vi.fn()
+    const refs = [imageRef('unsent-image')]
+    const submission = await submitAccepted(session, { mode: 'queue', text: 'keep', attachments: [], onRetire })
+    const message = queuedItem(submission.requestId, refs)
+    const echo = session.getSnapshot().pendingSubmissions[0]
+    await pushEvent(mock, {
+      type: 'agent/inbox/spliced', seq: SessionSeq(0), time: 1,
+      data: { target: 'next-turn', start: 0, inserted: [message] },
+    })
+    await pushEvent(mock, {
+      type: 'agent/inbox/spliced', seq: SessionSeq(1), time: 2,
+      data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] },
+    })
+    await pushEvent(mock, {
+      type: 'turn/end', seq: SessionSeq(2), time: 3,
+      data: {
+        turn: 1,
+        reason: { kind: 'error', error: { code: 'ACCOUNT_REFRESH_FAILED', message: 'Renewal failed' } },
+        unsentInput: [message],
+      },
+    })
+    await settleFrames()
+
+    expect(session.getSnapshot().pendingSubmissions).toEqual([echo])
+    expect(onRetire).not.toHaveBeenCalled()
+    session.projections.apply('inbox', { 'next-turn': [], 'next-step': [] }, SessionSeq(1))
+    await settleFrames()
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'observed', attachments: refs })
+  })
+
   for (const { target, running, mode, placement } of [
     { target: 'next-step', running: true, mode: 'steer', placement: 'steering' },
     { target: 'next-turn', running: false, mode: 'steer', placement: 'transcript' },
