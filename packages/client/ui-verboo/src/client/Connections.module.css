@@ -61,7 +61,7 @@
 .heading .action {
   height: 32px;
   padding: 0 12px;
-  border-radius: 16px;
+  border-radius: var(--dsw-radius-lg);
   corner-shape: round;
   font-size: 13px;
   line-height: 20px;
@@ -74,13 +74,14 @@
 
 .tabs button,
 .summary button {
+  --connections-filter-height: 28px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
+  min-height: var(--connections-filter-height);
   padding: 0 10px;
   border: 0;
-  border-radius: 14px;
+  border-radius: calc(var(--connections-filter-height) / 2);
   corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
@@ -113,7 +114,7 @@
   padding: 0 10px;
   margin-bottom: 16px;
   border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-md);
   background: transparent;
   transition: border-color 0.15s;
 }
@@ -141,7 +142,7 @@
   .content .search { height: 44px; }
 
   .tabs button,
-  .summary button { min-height: 44px; }
+  .summary button { --connections-filter-height: 44px; }
 
   .search input { font-size: 16px; }
 }

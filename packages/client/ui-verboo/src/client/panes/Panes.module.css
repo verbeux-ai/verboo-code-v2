@@ -182,6 +182,8 @@
 .workspace[data-conversation-minimalist] :global([data-message-bubble]) {
   background: var(--dsw-alias-bg-layer-2);
   color: var(--verboo-ink);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 .header {
   display: flex;
@@ -232,8 +234,8 @@
 .iconButton:focus-visible,
 .newButton:focus-visible,
 .projectFilter select:focus-visible {
-  outline: 1px solid var(--dsw-focus-ring-color, var(--verboo-accent));
-  outline-offset: -1px;
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .divider {
   position: absolute;
@@ -408,8 +410,8 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .recent button:focus-visible {
-  outline: 1px solid var(--dsw-focus-ring-color, var(--verboo-accent));
-  outline-offset: -1px;
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .choiceRow {
   display: flex;
