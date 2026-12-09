@@ -574,13 +574,14 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         },
         toggleCommandMenu: inputTriggers === undefined
           ? undefined
-          : (selection) => {
+          : (selection, anchor) => {
             shell.dismissPopup()
             const snapshot = shell.snapshot
             inputTriggers.toggleSource('command', {
               trigger: '/',
               query: '',
               quoted: false,
+              ...(anchor === undefined ? {} : { anchor }),
               position: snapshot.draft.slice(0, selection.start).trim() === '' ? 'leading' : 'inline',
               span: { ...selection, draftRev: snapshot.draftRev },
             })

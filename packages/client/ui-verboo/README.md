@@ -18,6 +18,7 @@ ChatGPT uses `remote.openaiAccountLogin` and `remote.llmOpenaiAccount`. The sele
 ## Table of Contents
 
 - [Use this package](#use-this-package)
+  - [Desktop navigation](#desktop-navigation)
 - [Understand the implementation](#understand-the-implementation)
 - [Further Exploration](#further-exploration)
 - [Model Experience](#model-experience)
@@ -56,6 +57,22 @@ Offers show USD catalog prices and require explicit payment authorization. Saved
 The Plans page opens an inline card checkout and shows the original payment status after the app reopens. Lite is labeled as limited in the catalog and plan chooser. My subscription shows the current plan name, price and renewal or access date. Plan changes, card updates, cancellation, reactivation and invoices each open in a dialog. Payment entry and authentication open the provider’s secure page.
 
 <a id="understand-the-implementation"></a>
+
+<a id="desktop-navigation"></a>
+### Desktop navigation
+
+| Role | Typeface | Size / line height | Weight |
+| --- | --- | --- | --- |
+| Projects and Recents section headings | Nunito | 14 px / 20 px | 600 |
+| Project and conversation names, contextual navigation and list actions | Nunito | 14 px / 20 px | 400 |
+| Primary New Conversation action | Nunito | 14 px / 20 px | 600 |
+
+- **Default and selected.** A conversation row uses the product foreground. The selected row keeps the same typography and adds the Verboo accent wash with `aria-current="page"`. The row action keeps a separate column beside long titles.
+- **Keyboard focus.** Tab to the section control, project, conversation, or row action. `:focus-visible` uses the shared focus token and can appear on an already selected row.
+- **Expanded and collapsed.** Projects and Recents keep the same heading style in both states. The chevron and `aria-expanded` reflect each section independently. Collapse hides section contents. In the open sidebar, the two lists share a scroll area below the brand, Search and New Conversation. In the collapsed sidebar, the rail keeps navigation and account entries, and Search and New Conversation move to the window toolbar.
+- **Long names and narrow windows.** Project and conversation names stay on one line with ellipsis. The accessible name retains the full text. The narrow desktop drawer uses the same scale and scroll behavior. Escape closes it and returns focus to the sidebar toggle.
+
+Review normal and selected rows, visible focus, both section states and an overflowing title in both themes. Repeat at 390 px with the drawer open and closed. Reuse the foreground, muted text, accent wash and focus tokens in [Product.module.css](src/client/Product.module.css). See the [interface work](https://trello.com/c/RvzZWfhp) and the [Design System](https://chatgpt.com/space/page_9450fdf38a44819195fe8ca8c81249e8).
 
 ## Understand the implementation
 

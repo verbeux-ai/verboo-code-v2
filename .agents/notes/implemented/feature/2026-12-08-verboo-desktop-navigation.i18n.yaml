@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-08-verboo-desktop-navigation.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-08-verboo-desktop-navigation.md
+/agent-note-verboo-desktop-navigation:
+  en: a0130befc7febd62
+  zh: a4a421de34c1a046
+/agent-note-verboo-desktop-navigation/problem:
+  en: ab6cf688742dece3
+  zh: fc5715ba2ce6cc9a
+/agent-note-verboo-desktop-navigation/decision:
+  en: c4dc63404daf0af7
+  zh: fe3708e03c4b8fce
+/agent-note-verboo-desktop-navigation/alternatives-considered:
+  en: 62e1c96edb67b282
+  zh: e8b8589f563b57d9
+/agent-note-verboo-desktop-navigation/consequences:
+  en: 8506b1814a0dc297
+  zh: 005fc5d42f63a76b

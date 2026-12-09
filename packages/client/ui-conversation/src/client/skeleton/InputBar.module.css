@@ -536,3 +536,74 @@
 .activity { display: flex; align-items: center; flex: none; }
 .activity:empty { display: none; }
 .activityExpanded { flex: 1; min-width: 0; }
+
+.compact {
+  padding-bottom: 8px;
+}
+
+.compact .card {
+  gap: 5px;
+  padding-top: 6px;
+  border-radius: var(--dsw-radius-2xl, 18px);
+  background: color-mix(in srgb, var(--dsw-specific-input-major) 95%, var(--dsw-alias-brand-primary));
+  --dsw-elevation-stroke-color: color-mix(in srgb, var(--dsw-alias-border-l2) 83%, var(--dsw-alias-brand-primary));
+}
+
+.compact .input {
+  min-height: 30px;
+}
+
+.compact .row {
+  gap: 5px 8px;
+  padding: 0 10px 7px;
+  --dsh-composer-permission-text: block;
+}
+
+.compact .add {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--dsw-radius-md);
+}
+
+.shortcutHints {
+  display: none;
+}
+
+.compact .scroll {
+  container-type: inline-size;
+}
+
+@container (min-width: 410px) {
+  .compact .input:focus + .placeholder:has(.shortcutHints) {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .compact .input:focus + .placeholder .shortcutHints {
+    display: block;
+    flex: none;
+    padding-right: 2px;
+    font-size: 12px;
+  }
+}
+
+.compact .modes {
+  --dsh-composer-permission-max-width: 155px;
+}
+
+.compact .trailing {
+  --dsh-composer-model-max-width: 242px;
+  --dsh-composer-model-radius: var(--dsw-radius-md);
+  --dsh-composer-model-font-weight: 500;
+  --dsh-composer-model-background: var(--dsw-alias-bg-layer-2);
+  gap: 5px;
+}
+
+@container (max-width: 540px) {
+  .compact .trailing {
+    --dsh-composer-model-full-name: none;
+    --dsh-composer-model-short-name: inline;
+    --dsh-composer-model-max-width: clamp(100px, 34cqw, 160px);
+  }
+}

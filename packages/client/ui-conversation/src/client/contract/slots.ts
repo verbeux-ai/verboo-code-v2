@@ -68,6 +68,8 @@ export type DraftFileUploads = Readonly<Record<string, DraftFileUpload>>
 
 /** Input state handed to the optional attachment presentation plugin. */
 export interface ComposerAttachmentsOwnerProps {
+  /** Compact attachment rows in an open desktop conversation. */
+  compact?: boolean
   /** Browser-owned draft attachments in input order. */
   attachments: readonly ComposerAttachment[]
   /** Whether a document-level file drop may add attachments now. */
@@ -558,6 +560,8 @@ export interface ConversationSessionHeaderInjected {
 
 /** Owner share of the resident composer bar. */
 export interface ComposerBarOwnerProps {
+  /** Compact presentation of the active Verboo desktop conversation. */
+  compact?: boolean
   /** Hero uses centered placement; composer uses the active bottom placement. */
   variant: 'hero' | 'composer'
   /** A feature-owned reason that makes message input inert while leaving model selection live. */
@@ -588,7 +592,7 @@ export interface ComposerBarInjected {
   resolveDraftAttachments: ((ids: readonly DraftAttachmentId[]) => readonly ComposerAttachment[]) | undefined
   /** Restart one failed file upload; absent without a session. */
   retryFileUpload: ((id: DraftAttachmentId) => void) | undefined
-  toggleCommandMenu: ((selection: EditSelection) => void) | undefined
+  toggleCommandMenu: ((selection: EditSelection, anchor?: 'composer-add') => void) | undefined
   stop: (() => void) | undefined
   /** Move through this Session's sent text while preserving its draft. */
   promptHistory?: ((direction: 'up' | 'down') => boolean) | undefined
@@ -612,6 +616,8 @@ export interface ComposerBarInjected {
 
 /** Owner share of the named plan, permission, and model controls. */
 export interface InputControlOwnerProps {
+  /** Use the compact labels of an active desktop conversation if available. */
+  compactComposer?: boolean
   /** Whether the composer currently refuses interaction. */
   locked: boolean
 }

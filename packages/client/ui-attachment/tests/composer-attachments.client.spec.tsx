@@ -90,6 +90,25 @@ function props(overrides: Partial<ComposerAttachmentsOwnerProps> = {}): Paramete
 }
 
 describe('ComposerAttachments', () => {
+  it('shows compact attachment names and retains direct removal and retry', () => {
+    const image = attachment('screenshot')
+    const file = fileDraft('report')
+    const onRemoveAttachment = vi.fn()
+    const onRetryFile = vi.fn()
+    const view = render(<ComposerAttachments {...props({
+      compact: true,
+      attachments: [image, file],
+      uploads: { [file.id]: { status: 'error', message: 'retry' } },
+      onRemoveAttachment,
+      onRetryFile,
+    })} />)
+    expect(view.getByText('screenshot.png')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '移除图片 screenshot.png' }))
+    fireEvent.click(view.getByRole('button', { name: '重试上传 report.pdf' }))
+    expect(onRemoveAttachment).toHaveBeenCalledWith(image.id)
+    expect(onRetryFile).toHaveBeenCalledWith(file.id)
+  })
+
   it('accepts file drops anywhere on the document and keeps non-file drags native', () => {
     const onAddFiles = vi.fn()
     const view = render(<ComposerAttachments {...props({

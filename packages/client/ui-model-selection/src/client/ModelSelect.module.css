@@ -15,7 +15,7 @@
      space the other controls leave, so the cap must not shrink with the row.
      A row-relative cap would let the measured demand fall with the available
      width, and the expanded text would then always fit. */
-  max-width: 360px;
+  max-width: var(--dsh-composer-model-max-width, 360px);
   height: 28px;
   padding: 0 4px 0 8px;
   border: none;
@@ -33,9 +33,10 @@
 .compactTrigger {
   gap: 5px;
   padding-inline: 12px 9px;
-  border-radius: 999px;
+  border-radius: var(--dsh-composer-model-radius, 999px);
   corner-shape: round;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
+  background: var(--dsh-composer-model-background, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
+  font-weight: var(--dsh-composer-model-font-weight, 400);
 }
 
 .compactTrigger[aria-expanded='true'] {
@@ -63,6 +64,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.fullModelName { display: var(--dsh-composer-model-full-name, inline); }
+.shortModelName { display: var(--dsh-composer-model-short-name, none); }
 
 /* Effort value beside the model name (mock's 'High': same 13/20/400, caption
    tone). Adaptive priority: the huge shrink factor makes the effort absorb

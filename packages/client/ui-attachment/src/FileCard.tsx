@@ -20,9 +20,10 @@ export type FileCardState = 'uploading' | 'ready' | 'error'
 
 /** One pending file card: type glyph, name, size or upload status, remove, retry. */
 export function FileCard({
-  name, bytes, state, progress, labels, onRemove, onRetry,
+  name, bytes, state, progress, labels, onRemove, onRetry, compact = false,
 }: {
   name: string
+  compact?: boolean
   bytes: number
   state: FileCardState
   progress?: number
@@ -41,6 +42,8 @@ export function FileCard({
     <div
       className={`${css.card}${retryable ? ` ${css.failed}` : ''}`}
       title={name}
+      data-compact={compact || undefined}
+      data-state={state}
     >
       <span className={css.icon} aria-hidden>
         {state === 'uploading'

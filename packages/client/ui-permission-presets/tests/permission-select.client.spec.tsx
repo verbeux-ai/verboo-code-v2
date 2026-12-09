@@ -34,6 +34,7 @@ function setup(options: {
   selection?: PermissionSelection | undefined
   catalog?: PermissionCatalog | null
   locked?: boolean
+  compactComposer?: boolean
   select?: (preset: string) => Promise<boolean>
 } = {}) {
   const selection = createSnapshotStore<{ value: PermissionSelection | undefined }>({
@@ -47,6 +48,7 @@ function setup(options: {
   const select = vi.fn(options.select ?? (() => Promise.resolve(true)))
   const props = {
     locked: options.locked ?? false,
+    compactComposer: options.compactComposer,
     useProjection,
     usePermissionCatalog: bindSnapshotSelector(catalog),
     select,
@@ -102,13 +104,19 @@ describe('PermissionSelect', () => {
         { value: '__proto__', name: '__proto__' },
       ],
     }
-    const { select } = setup({ catalog })
+    const { select } = setup({ catalog, compactComposer: true })
     expect(trigger().textContent).toBe('Project Files')
     fireEvent.click(trigger())
     expect(screen.getAllByRole('menuitem').map(item => item.textContent))
       .toEqual(['Project Files', 'Operator Mode', 'Custom Mode', '__proto__'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Project Files' }))
     expect(select).not.toHaveBeenCalled()
+  })
+
+  it('shortens the standard editing label in the compact toolbar', () => {
+    setup({ compactComposer: true })
+    expect(trigger().textContent).toBe('编辑项目')
+    expect(trigger().getAttribute('aria-label')).toContain('工作区内修改')
   })
 
   it('closes an open menu on an outside pointer', () => {

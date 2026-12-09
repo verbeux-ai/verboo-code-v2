@@ -9,6 +9,8 @@ import type { InputTriggerCandidate, TriggerChar, TriggerGuard, TriggerPosition 
 
 /** A detected trigger token under the caret. */
 export interface TriggerHit {
+  /** Explicit toolbar origin; typed tokens use the composer-wide suggestion surface. */
+  readonly anchor?: 'composer-add'
   readonly trigger: TriggerChar
   /** Text between the trigger char and the caret, live-filtered. */
   readonly query: string

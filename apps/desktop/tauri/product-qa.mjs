@@ -53,6 +53,7 @@ const plans = [
 ]
 const requests = []
 const signInQa = process.env.VERBOO_QA_SIGNIN === '1'
+const navigationQa = process.env.VERBOO_QA_NAVIGATION === '1'
 const productEvents = []
 const signInCallback = Promise.withResolvers()
 const state = {
@@ -242,7 +243,7 @@ const server = createServer(async (req, res) => {
     }
     if (JSON.stringify(input).includes('connections_list')) {
       state.finishModel = () => { finish('Pronto. Podemos começar pelo seu projeto.'); state.finishModel = null }
-    } else finish(`Acesso ao MCP GitHub via Composio e revisão completa do projeto ${++state.titleSequence}`)
+    } else finish(navigationQa ? 'Revisar navegação' : `Acesso ao MCP GitHub via Composio e revisão completa do projeto ${++state.titleSequence}`)
     return
   }
   if (url.pathname === '/api/me/stamina') { res.end(JSON.stringify({ data: [{ groupId: other, groupName: 'Verboo Pro', remainingPercent: 75, nextOutputTps: 100, recovering: false, fullAt: null, accountingPending: false, asOf: '2026-11-25T12:00:00Z' }] })); return }
@@ -517,6 +518,92 @@ async function verifyNativeBilling() {
     await writeFile(join(dir, 'native-requests.json'), JSON.stringify(requests.slice(nativeRequestsStart), null, 2) + '\n')
   }
 }
+async function verifyDesktopNavigation() {
+  const toggle = page.locator('[data-sidebar-toggle]')
+  const shell = page.locator('[data-verboo-shell]')
+  const toolbar = page.locator('[data-verboo-window-bar]')
+  const search = page.getByRole('button', { name: 'Buscar', exact: true })
+  const composer = page.locator('[data-composer-card] [contenteditable=true]')
+  await toggle.waitFor()
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+
+  await composer.fill('Revisar a navegação do projeto.')
+  await composer.press('Enter')
+  await page.locator('[data-verboo-session][data-state=working]').first().waitFor({ timeout: 30000 })
+  const inferenceDeadline = Date.now() + 30000
+  while (state.finishModel === null && Date.now() < inferenceDeadline) await new Promise(resolve => setTimeout(resolve, 50))
+  if (!state.finishModel) throw new Error('Navigation fixture did not reach inference')
+  state.finishModel()
+  await page.getByText('Pronto. Podemos começar pelo seu projeto.', { exact: true }).waitFor()
+
+  const draft = 'Rascunho preservado ao trocar de área.'
+  await composer.fill(draft)
+  const current = await page.locator('[data-conversation-session]').getAttribute('data-conversation-session')
+  const recents = page.getByRole('button', { name: 'Recentes' })
+  await recents.click()
+  const scroll = shell.locator('[data-verboo-navigation-scroll]')
+  const previousScroll = await scroll.evaluate(el => {
+    el.style.maxHeight = '44px'
+    el.scrollTop = 24
+    return el.scrollTop
+  })
+  if (previousScroll === 0) throw new Error('Navigation fixture does not scroll')
+  await shell.getByRole('button', { name: 'Conexões', exact: true }).click()
+  await page.locator('[data-verboo-page=connections]').waitFor()
+  await shell.getByRole('button', { name: 'Plugins', exact: true }).waitFor()
+  await shell.getByRole('button', { name: 'Automações', exact: true }).click()
+  await page.getByTestId('task-manager-page').waitFor()
+  await shell.getByRole('button', { name: 'Nova tarefa de automação', exact: true }).waitFor()
+  await shell.getByRole('button', { name: 'Início', exact: true }).click()
+  if (await scroll.evaluate(el => el.scrollTop) !== previousScroll) throw new Error('Home scroll position was lost')
+  await scroll.evaluate(el => { el.style.removeProperty('max-height') })
+  if ((await composer.textContent()) !== draft || await recents.getAttribute('aria-expanded') !== 'false'
+    || await page.locator('[data-conversation-session]').getAttribute('data-conversation-session') !== current) {
+    throw new Error('Going Home did not restore the conversation, draft and Recent disclosure')
+  }
+  await recents.click()
+  await search.click()
+  const input = page.getByRole('combobox', { name: 'Buscar conversas, projetos ou ações' })
+  await input.fill('Nova conversa')
+  await page.getByRole('option', { name: 'Nova conversa', exact: true }).waitFor()
+  await capture('navigation-search.png')
+  await input.press('Escape')
+  if (!await search.evaluate(button => button === document.activeElement)) throw new Error('Search did not restore focus')
+  await composer.fill('')
+  const left = (await toggle.boundingBox()).x
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.mouse.move(360, 430)
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+    await capture(`navigation-open-${theme}.png`)
+    await toggle.click()
+    await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').getBoundingClientRect().width - 52) < 1)
+    if ((await toggle.boundingBox()).x !== left || !await toggle.evaluate(button => button === document.activeElement)) {
+      throw new Error('Collapsing moved the navigation control or its focus')
+    }
+    await toolbar.getByRole('button', { name: 'Nova conversa', exact: true }).waitFor()
+    await toolbar.getByRole('button', { name: 'Buscar', exact: true }).waitFor()
+    await page.mouse.move(360, 430)
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+    await capture(`navigation-collapsed-${theme}.png`)
+    await toggle.click()
+    await page.waitForFunction(() => document.querySelector('[data-verboo-shell]').getBoundingClientRect().width > 290)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('[data-desktop-rail][data-sidebar-drawer][data-sidebar-collapsed]').waitFor()
+  await shell.getByRole('button', { name: 'Início', exact: true }).waitFor()
+  await toolbar.getByRole('button', { name: 'Nova conversa', exact: true }).waitFor()
+  await capture('navigation-narrow.png')
+  await toggle.click()
+  await shell.getByRole('button', { name: 'Buscar', exact: true }).waitFor()
+  await capture('navigation-narrow-open.png')
+  if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desktop navigation overflows at 390px')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-desktop-rail][data-sidebar-drawer][data-sidebar-collapsed]').waitFor()
+  if (!await toggle.evaluate(button => button === document.activeElement)) throw new Error('Closing the narrow drawer lost the toggle focus')
+  if (errors.length) throw new Error('Browser runtime error: ' + errors[0])
+  console.log('Desktop navigation, mode switch, draft, search focus and narrow rail passed. Screenshots:', dir)
+}
 async function runQa() {
   const ready = await waitForQaHost(child)
   const useWebkit = process.env.VERBOO_QA_BROWSER === 'webkit'
@@ -536,12 +623,13 @@ async function runQa() {
     locale: 'pt-BR',
     colorScheme: 'light',
   })
-  if (signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript((signInQa) => {
+  if (navigationQa || signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript(({ signInQa, navigationQa }) => {
     // Native capabilities are the external boundary; the real product handles the gestures.
     let failNextOpen = signInQa
     let startupDiagnostic = signInQa ? 'timeout' : null
     Object.defineProperty(window, '__VERBOO_DESKTOP__', { value: Object.freeze({
       framework: 'tauri',
+      ...(navigationQa ? { titlebar: 'overlay' } : {}),
       takeStartupDiagnostic: async () => {
         const reason = startupDiagnostic
         startupDiagnostic = null
@@ -555,11 +643,11 @@ async function runQa() {
         document.documentElement.dataset.qaQuitCalls = String(Number(document.documentElement.dataset.qaQuitCalls ?? 0) + 1)
       },
     }) })
-  }, signInQa)
+  }, { signInQa, navigationQa })
   await context.route('**/favicon.ico', (route) =>
     route.fulfill({ status: 204, body: '' }),
   )
-  if ((process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1')) await context.route('**/open-in-app/icon/**', route =>
+  if (navigationQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.route('**/open-in-app/icon/**', route =>
     route.fulfill({ status: 204, body: '' }),
   )
   await context.route('https://connect.composio.dev/link/verboo-qa', route => route.fulfill({
@@ -655,6 +743,8 @@ async function runQa() {
     console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
     return
   }
+  const signInLabel = navigationQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1'
+    ? 'Entrar com Verboo' : 'Continuar com Verboo'
   await page.waitForTimeout(1000)
   await capture('onboarding-light.png')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -666,7 +756,7 @@ async function runQa() {
   await capture('onboarding-mobile.png')
   if (
     !(await page
-      .getByRole('button', { name: (process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') ? 'Entrar com Verboo' : 'Continuar com Verboo', exact: true })
+      .getByRole('button', { name: signInLabel, exact: true })
       .evaluate((el) => {
         const b = el.getBoundingClientRect()
         return el.contains(
@@ -677,12 +767,18 @@ async function runQa() {
     throw new Error('Mobile onboarding CTA is covered')
   await page.setViewportSize({ width: 1366, height: 900 })
   await page
-    .getByRole('button', { name: (process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') ? 'Entrar com Verboo' : 'Continuar com Verboo', exact: true })
+    .getByRole('button', { name: signInLabel, exact: true })
     .click()
   await page
     .locator('[data-verboo-onboarding]')
     .waitFor({ state: 'hidden', timeout: 20000 })
   if (state.refreshes !== 0) throw new Error('The QA login refreshed before the workspace was observed')
+  if (navigationQa) {
+    const dismissIntro = page.getByRole('button', { name: 'Agora não', exact: true })
+    if (await dismissIntro.isVisible()) await dismissIntro.click()
+    await verifyDesktopNavigation()
+    return
+  }
   // New Conversation keeps the user's sidebar choice and exposes both controls.
   if (await page.getByRole('button', { name: 'Abrir navegação', exact: true }).isVisible()) {
     await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click()

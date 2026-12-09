@@ -22,6 +22,7 @@ export interface DraftEditorProps {
   readonly onWorkspaceKeyDown: KeyboardEventHandler<HTMLDivElement>
   readonly hint: string | null
   readonly showPlaceholder: boolean
+  readonly shortcutHints?: string | undefined
 }
 
 /**
@@ -31,7 +32,7 @@ export interface DraftEditorProps {
  */
 export function DraftEditor({
   classNames: css, editor, scrollRef, editable, editorDisabled, phase, placeholderText, ariaLabel,
-  workspaceTrigger, workspacePickerOpen, onWorkspaceKeyDown, hint, showPlaceholder,
+  workspaceTrigger, workspacePickerOpen, onWorkspaceKeyDown, hint, showPlaceholder, shortcutHints,
 }: DraftEditorProps): ReactNode {
   return (
     <div ref={scrollRef} className={css.scroll} data-input-scroll>
@@ -54,7 +55,8 @@ export function DraftEditor({
         />
         {showPlaceholder && (
           <div aria-hidden className={css.placeholder} data-composer-placeholder>
-            {placeholderText}
+            <span>{placeholderText}</span>
+            {shortcutHints !== undefined && <span className={css.shortcutHints}>{shortcutHints}</span>}
           </div>
         )}
         <DecoratorPortals editor={workspaceTrigger ? null : editor} />

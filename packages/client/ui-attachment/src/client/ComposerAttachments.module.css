@@ -126,3 +126,65 @@
     animation: none;
   }
 }
+
+.rail[data-compact] {
+  --dsh-attachment-rail-item-height: auto;
+  margin-bottom: 0;
+  padding: 0 9px;
+}
+
+.rail[data-compact] .imageItem {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: 232px;
+  height: 30px;
+  padding-inline: 0 4px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.rail[data-compact] .thumbnail {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  width: auto;
+  height: 100%;
+  gap: 5px;
+  padding-inline: 7px 3px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.rail[data-compact] .thumbnail > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.imageName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail[data-compact] .failureGlyph {
+  position: static;
+  flex: none;
+}
+
+.rail[data-compact] .remove {
+  position: static;
+  flex: none;
+  opacity: 1;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+}
+
+.rail[data-compact] .progressTrack {
+  bottom: 2px;
+}

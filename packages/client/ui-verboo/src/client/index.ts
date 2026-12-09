@@ -118,10 +118,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     'Verboo: icon family',
   )
   ctx.effect(() => ctx.modelDirectories.enableCompactMenu(), 'Verboo: compact model menu')
+  const navigationSearch = createSnapshotStore(false)
+  const connectionsNavigation = createSnapshotStore<ConnectionsNavigation>({ tab: 'accounts' })
+  const showConnections = (target: ConnectionsNavigation) => {
+    connectionsNavigation.set(target)
+    ctx.layout.selectPanel('verboo.connections' as MainPanelId)
+  }
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
-  })
+  }, () => { navigationSearch.set(true) })
   const navigationEntries = createSnapshotStore<
     readonly { id: MainPanelId; label: string }[]
   >([])
@@ -1153,16 +1159,24 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'sidebar', locale: 'verboo',
         // The product footer seat: rows such as the desktop update indicator
         // sit above the plan shortcut.
-        children: { 'sidebar.footer.row': { kind: 'single', scope: 'root' } },
+        children: {
+          'sidebar.footer.row': { kind: 'single', scope: 'root' },
+          'sidebar.context': { kind: 'keyed', scope: 'root' },
+        },
         inject: () => {
           const product = face()
           return {
             ...product,
+            setNavigationSearch: (open: boolean) => { navigationSearch.set(open) },
+            showConnectionTab: (tab: ConnectionsNavigation['tab']) => {
+              const { projectId } = connectionsNavigation.getSnapshot()
+              showConnections(projectId === undefined ? { tab } : { tab, projectId })
+            },
             installDesktopUpdate: (confirmed: boolean) => desktopUpdate.install(confirmed),
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,
@@ -1302,11 +1316,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       SubscriptionUsage,
     ),
   )
-  const connectionsNavigation = createSnapshotStore<ConnectionsNavigation>({ tab: 'accounts' })
-  const showConnections = (target: ConnectionsNavigation) => {
-    connectionsNavigation.set(target)
-    ctx.layout.selectPanel('verboo.connections' as MainPanelId)
-  }
   const pluginsFace: PluginsInjected = {
     hooks: { connectionsNavigation, pluginWorkspaces: ctx.workspaces.list },
     showConnections,

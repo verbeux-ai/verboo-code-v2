@@ -283,3 +283,11 @@
   display: inline-flex;
   color: var(--dsw-alias-menu-icon);
 }
+
+.menu.anchored {
+  position: fixed;
+  inset: auto;
+  z-index: 1100;
+  width: min(350px, var(--dsh-anchored-max-width, calc(100vw - 16px)));
+  max-height: min(280px, var(--dsh-anchored-max-height, calc(100vh - 16px)));
+}

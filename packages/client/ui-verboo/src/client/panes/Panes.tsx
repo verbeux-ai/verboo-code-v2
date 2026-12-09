@@ -228,7 +228,10 @@ export function Panes(props: PanesProps) {
     <div className={css.workspace} data-verboo-panes="" data-pane-split={split || undefined}
       data-pane-window-header={hasWindowHeader || undefined}
       data-conversation-minimalist=""
-      style={{ '--verboo-conversation-max-width': `${CONVERSATION_WIDTHS[conversationWidth]}px` } as CSSProperties}
+      style={{
+        '--verboo-conversation-max-width': `${CONVERSATION_WIDTHS[conversationWidth]}px`,
+        '--verboo-open-conversation-max-width': `${conversationWidth === 'standard' ? 760 : CONVERSATION_WIDTHS[conversationWidth]}px`,
+      } as CSSProperties}
       aria-label={t('paneWorkspace')}>
       {saveError && (
         <div className={css.saveNotice} role="alert">

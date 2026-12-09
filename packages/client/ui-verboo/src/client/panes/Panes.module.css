@@ -105,6 +105,10 @@
   --dsh-chat-content-width: min(calc(100% - 32px), var(--verboo-conversation-max-width));
   --dsh-composer-card-max-width: min(calc(100% - 16px), calc(var(--verboo-conversation-max-width) + 32px));
 }
+.workspace .conversation :global([data-compact-composer]) {
+  --dsh-chat-content-width: var(--verboo-open-conversation-max-width);
+  --dsh-composer-card-max-width: var(--dsh-chat-content-width);
+}
 .workspace[data-pane-split] .pane {
   padding: 0;
 }

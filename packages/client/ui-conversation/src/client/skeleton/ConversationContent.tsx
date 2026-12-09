@@ -25,6 +25,8 @@ export function ConversationContent(props: ConversationContentProps) {
     useWorkspaces, useInput, useComposerBlock, renderSlot, renderSlotChain,
     selectWorkspace, t, useFactorySlot,
   } = props
+  const desktop = (globalThis as { __VERBOO_DESKTOP__?: { titlebar?: string } }).__VERBOO_DESKTOP__
+  const compactComposer = !hero && phase === 'active' && desktop?.titlebar !== undefined
   const session = useSession(snapshot => snapshot)
   const Views = useFactorySlot('views', ConversationSessionView)
   const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)
@@ -154,6 +156,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const blocked = !inert && composerBlock !== undefined
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
+    ...(compactComposer ? { compact: true } : {}),
     ...(inert
       ? {
         disabled: true,
@@ -202,6 +205,7 @@ export function ConversationContent(props: ConversationContentProps) {
       data-conversation-session={sessionId}
       data-conversation-region="chat"
       data-content-phase={phase}
+      data-compact-composer={compactComposer || undefined}
     >
       <div className={css.scrollBody} data-conversation-scroll="">
         {sessionId === undefined ? null : <Views />}

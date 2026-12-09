@@ -51,7 +51,7 @@ export const InputBar = memo(function InputBar({
   useAccess,
   useProjection, sessionId, variant, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
-  placeholder, accessory,
+  placeholder, accessory, compact = false,
 }: InputBarProps) {
   const input = useInput(s => s)
   const notice = useNotices(s => s)
@@ -369,7 +369,8 @@ export const InputBar = memo(function InputBar({
     // leaves focus on the button, and restoring it afterwards would re-track an
     // empty draft and close the menu again.
     if (editor !== null) focusDraftEditor(editor, revealSelection)
-    toggleCommandMenu?.(keyboard.caretSpan())
+    if (compact) toggleCommandMenu?.(keyboard.caretSpan(), 'composer-add')
+    else toggleCommandMenu?.(keyboard.caretSpan())
   }
 
   // The no-session Workspace trigger: the resident editable div acts as the
@@ -442,10 +443,11 @@ export const InputBar = memo(function InputBar({
   // (the gate never consults plan mode), so the actionable hint wins.
     : canSteerQueue
       ? t('placeholder.steerQueue')
-      : planActive ? t('placeholder.plan') : t('placeholder.default'))
+      : planActive ? t('placeholder.plan')
+        : compact ? t(running ? 'placeholder.compactRunning' : 'placeholder.compact') : t('placeholder.default'))
 
   return (
-    <div className={clsx(css.root, variant === 'hero' && css.hero)}>
+    <div className={clsx(css.root, variant === 'hero' && css.hero, compact && css.compact)}>
       {toast !== null && (
         <Toast
           key={toast.seq}
@@ -497,6 +499,7 @@ export const InputBar = memo(function InputBar({
         )}
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
+          ...(compact ? { compact: true } : {}),
           attachments,
           canAcceptDrop,
           onAddFiles: intakeFiles,
@@ -528,6 +531,8 @@ export const InputBar = memo(function InputBar({
           onWorkspaceKeyDown={onWorkspaceKeyDown}
           hint={hint}
           showPlaceholder={draft === '' && attachments.length === 0 && !claimActive}
+          shortcutHints={compact && editable && empty && !running && !planActive && !canSteerQueue && placeholder === undefined
+            ? t('placeholder.compactShortcuts') : undefined}
         />
         <div ref={rowRef} className={css.row} data-composer-toolbar="">
           <div className={css.tools} hidden={activity} data-composer-tools="">
@@ -535,6 +540,7 @@ export const InputBar = memo(function InputBar({
               <button
                 type="button"
                 className={css.add}
+                data-composer-add={compact || undefined}
                 aria-label={t('input.commands')}
                 aria-haspopup="listbox"
                 aria-expanded={commandMenuOpen}
@@ -554,7 +560,7 @@ export const InputBar = memo(function InputBar({
               onChange={onPickFiles}
             />
             <div className={css.modes}>
-              {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
+              {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked, ...(compact ? { compactComposer: true } : {}) })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
             </div>
             {input === undefined || sessionId === undefined
@@ -566,7 +572,7 @@ export const InputBar = memo(function InputBar({
               {input === undefined || sessionId === undefined
                 ? null
                 : renderSlot('conversation.input.right', {})}
-              {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
+              {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked, ...(compact ? { compactComposer: true } : {}) })}
             </div>
             {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>
               {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}

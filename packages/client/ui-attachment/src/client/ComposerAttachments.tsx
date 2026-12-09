@@ -3,7 +3,7 @@ import type {
   ComposerAttachment, ComposerAttachmentsProps, ComposerImageAttachment,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  IconCloseFillRegular, IconRefreshOutlineRegular, IconWarningOutlineRegular, Tooltip,
+  FileTypeIcon, IconCloseFillRegular, IconRefreshOutlineRegular, IconWarningOutlineRegular, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AttachmentRail } from '../AttachmentRail.tsx'
 import type { AttachmentRailItem } from '../AttachmentRail.tsx'
@@ -28,11 +28,12 @@ export interface ComposerAttachmentsInjected {
 /** The owner share and locale seat the attachment rail reads from its slot props. */
 type ComposerAttachmentsInput = Pick<ComposerAttachmentsProps,
   | 'attachments' | 'canAcceptDrop' | 'onAddFiles' | 'onRemoveAttachment' | 'uploads' | 'onRetryFile'
-  | 'uploadFailureText' | 'dropLimits' | 't'>
+  | 'uploadFailureText' | 'dropLimits' | 'compact' | 't'>
 
 /** Draft image previews, pending-file cards, drop target, and original-image preview. */
 export function ComposerAttachments({
-  attachments, canAcceptDrop, onAddFiles, onRemoveAttachment, uploads, onRetryFile, uploadFailureText, dropLimits, t, readFileDrag,
+  attachments, canAcceptDrop, onAddFiles, onRemoveAttachment, uploads, onRetryFile, uploadFailureText,
+  dropLimits, compact = false, t, readFileDrag,
 }: ComposerAttachmentsInput & InjectFace<ComposerAttachmentsInjected>) {
   const [preview, setPreview] = useState<ComposerImageAttachment | null>(null)
   const [dragActive, setDragActive] = useState(false)
@@ -60,7 +61,7 @@ export function ComposerAttachments({
         />
       )}
       {railItems.length > 0 && (
-        <div className={css.rail}>
+        <div className={css.rail} data-compact={compact || undefined}>
           <AttachmentRail
             items={railItems}
             labels={attachmentRailLabels(t)}
@@ -70,6 +71,7 @@ export function ComposerAttachments({
                 const upload = uploads[attachment.id]
                 return (
                   <FileCard
+                    compact={compact}
                     name={attachment.file.name || t('file.label')}
                     bytes={attachment.file.size}
                     state={upload === undefined || upload.status === 'uploading'
@@ -92,8 +94,12 @@ export function ComposerAttachments({
               const refusal = upload?.status === 'error' && upload.reason !== undefined
                 ? uploadFailureText(upload.reason)
                 : undefined
+              const imageContent = compact ? <>
+                <FileTypeIcon path={name} />
+                <span className={css.imageName}>{name}</span>
+              </> : <img src={attachment.previewUrl} alt={name} />
               return (
-                <div className={css.imageItem}>
+                <div className={css.imageItem} title={compact ? name : undefined}>
                   {refusal !== undefined
                     ? (
                       <Tooltip label={refusal} side="top" delayMs={300} portal openOnClick>
@@ -102,7 +108,7 @@ export function ComposerAttachments({
                           className={`${css.thumbnail} ${css.thumbnailFailed} ${css.thumbnailRefused}`}
                           aria-label={refusal}
                         >
-                          <img src={attachment.previewUrl} alt="" />
+                          {compact ? imageContent : <img src={attachment.previewUrl} alt="" />}
                           <span className={css.failureGlyph} aria-hidden><IconWarningOutlineRegular size={16} /></span>
                         </button>
                       </Tooltip>
@@ -116,7 +122,7 @@ export function ComposerAttachments({
                             aria-label={t('file.retry', { name })}
                             onClick={() => { onRetryFile(attachment.id) }}
                           >
-                            <img src={attachment.previewUrl} alt="" />
+                            {compact ? imageContent : <img src={attachment.previewUrl} alt="" />}
                             <span className={css.failureGlyph} aria-hidden><IconRefreshOutlineRegular size={16} /></span>
                           </button>
                         </Tooltip>
@@ -129,7 +135,7 @@ export function ComposerAttachments({
                           aria-busy={upload?.status === 'uploading'}
                           onClick={() => { setPreview(attachment) }}
                         >
-                          <img src={attachment.previewUrl} alt={name} />
+                          {imageContent}
                         </button>
                       )}
                   {upload?.status === 'uploading' && (

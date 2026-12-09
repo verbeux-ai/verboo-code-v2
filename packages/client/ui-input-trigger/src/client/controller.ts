@@ -546,6 +546,7 @@ export class InputTriggerController {
       void source
         .candidates(projection, {
           query: hit.query,
+          ...(hit.anchor === undefined ? {} : { anchor: hit.anchor }),
           quoted: hit.quoted,
           position: hit.position,
           drilled: this.drilled,
