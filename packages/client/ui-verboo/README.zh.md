@@ -18,6 +18,7 @@ ChatGPT 使用 `remote.openaiAccountLogin` 与 `remote.llmOpenaiAccount`。登�
 ## 目录
 
 - [使用此包](#use-this-package)
+  - [桌面导航](#desktop-navigation)
 - [了解实现](#understand-the-implementation)
 - [延伸阅读](#further-exploration)
 - [模型体验](#model-experience)
@@ -52,6 +53,22 @@ ChatGPT 使用 `remote.openaiAccountLogin` 与 `remote.llmOpenaiAccount`。登�
 网关因免费令牌余额不足而拒绝请求时，受影响的模型分组会显示空的余额指示器并暂停发送，草稿仍可编辑。该路由第一次收到此类拒绝时会打开 Boo 对话框。关闭对话框后，可以从输入框上方的提醒打开套餐比较。
 
 套餐目录以 USD 展示，并要求明确授权付款。已保存银行卡仅显示卡组织及末四位。此对话框推荐 Max，并将 Lite 标记为有限制。此处的新购买使用银行卡结账。浏览器负责银行卡设置、收款及额外身份验证；从浏览器返回不代表获得访问权限。重启后的恢复保留原账号及付款尝试。客户端发布前须部署后端试用状态、银行卡摘要和 migration0386。此提醒不改变模型提示、令牌预算或 KV 缓存。
+
+<a id="desktop-navigation"></a>
+### 桌面导航
+
+| 角色 | 字体 | 字号 / 行高 | 字重 |
+| --- | --- | --- | --- |
+| 项目与最近对话的分区标题 | Nunito | 14 px / 20 px | 600 |
+| 项目与对话名称、上下文导航和列表操作 | Nunito | 14 px / 20 px | 400 |
+| 新建对话主操作 | Nunito | 14 px / 20 px | 600 |
+
+- **默认与选中。** 对话行使用产品前景色。选中行沿用同一排版，增加 Verboo 强调色浅底并设置 `aria-current="page"`。行操作在长标题旁保留独立列。
+- **键盘焦点。** 使用 Tab 聚焦分区控件、项目、对话或行操作。`:focus-visible` 使用共享焦点令牌，也适用于已选中行。
+- **展开与收起。** 项目和最近对话在两种状态下保持相同标题样式，各自的箭头与 `aria-expanded` 反映状态。收起后隐藏分区内容。侧栏展开时，两组列表在品牌标识、搜索和新建对话下方共用滚动区。侧栏收起时，图标栏保留导航与账号入口，搜索和新建对话移到窗口工具栏。
+- **长名称与窄窗口。** 项目和对话名称保持单行，超出时使用省略号。无障碍名称保留完整文本。窄窗口抽屉沿用相同的排版比例和滚动规则。按 Escape 关闭抽屉并将焦点还给侧栏切换按钮。
+
+在浅色和深色主题中检查默认行、选中行、可见焦点、两种分区状态和溢出标题，并在 390 px 宽度下检查打开和关闭的抽屉。复用 [Product.module.css](src/client/Product.module.css) 中的产品前景色、弱化文字色、强调色浅底与焦点令牌。参见[界面任务](https://trello.com/c/RvzZWfhp)及[设计系统](https://chatgpt.com/space/page_9450fdf38a44819195fe8ca8c81249e8)。
 
 <a id="understand-the-implementation"></a>
 ## 了解实现

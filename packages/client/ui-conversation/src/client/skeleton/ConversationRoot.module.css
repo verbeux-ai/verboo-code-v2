@@ -463,6 +463,11 @@
   --dsh-composer-dock-inset: 8px;
 }
 
+.body[data-compact-composer] {
+  --dsh-composer-card-max-width: var(--dsh-chat-content-width);
+  --dsh-transcript-extra-clearance: 0px;
+}
+
 .scrollBody {
   display: flex;
   flex: 1;

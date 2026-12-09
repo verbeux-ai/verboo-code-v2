@@ -3,7 +3,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 220px;
+  max-width: var(--dsh-composer-permission-max-width, 220px);
   height: 28px;
   padding: 0 4px 0 8px;
   border: none;
@@ -93,7 +93,7 @@
    anonymous query because CSS modules hash container-names per module). */
 @container (max-width: 460px) {
   .trigger:has(.triggerIcon) .triggerLabel {
-    display: none;
+    display: var(--dsh-composer-permission-text, none);
   }
 }
 

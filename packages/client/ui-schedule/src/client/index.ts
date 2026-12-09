@@ -58,6 +58,7 @@ import { TaskTabBindings } from './task-tab-bindings.ts'
 import { createEditorStore } from './editor-store.ts'
 import { TaskManagerPage, type TaskManagerInjected } from './TaskManagerPage.tsx'
 import type { TaskDetailInjected } from './TaskDetail.tsx'
+import { ScheduleSidebarActions } from './ScheduleSidebarActions.tsx'
 import { TaskManagerIcon } from './TaskManagerIcon.tsx'
 import { sessionLinkState } from './session-link.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type ScheduleCatalogKey } from './locales.ts'
@@ -226,6 +227,11 @@ export function apply(ctx: ClientContext): void {
       locale: MANAGER_NS,
       inject: (): ScheduleTaskCatalogInjected & ScheduleTaskBindingInjected => ({ hooks: detail.hooks, taskBindings }),
     }, ScheduleTaskTabTitle))
+    const onNewTask = () => { ctx.uiWorkspace.startSession(undefined, { prompt: t('host.createPrompt'), whenDraftExists: 'append' }) }
+    yield ctx.slots.inject('sidebar.context', () => ctx.slots.register({
+      name: 'sidebar.context', key: PANEL_ID, locale: MANAGER_NS,
+      inject: () => ({ onNewTask }),
+    }, ScheduleSidebarActions))
     yield ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
@@ -233,7 +239,7 @@ export function apply(ctx: ClientContext): void {
       store: createEditorStore(),
       inject: (): TaskManagerInjected => ({
         ...detail,
-        onNewTask: () => { ctx.uiWorkspace.startSession(undefined, { prompt: t('host.createPrompt'), whenDraftExists: 'append' }) },
+        onNewTask,
         onClearEnded: async () => {
           const outcome = await clearEnded()
           deleteToast.reportClear(outcome)

@@ -411,6 +411,27 @@ describe('candidates', () => {
       expect(rows[8]).toEqual({ name: 'deploy', description: 'third-party command', section: 'command:section.commands' })
     })
 
+    it('puts Attach file first and keeps all available actions in the toolbar command group', async () => {
+      const { command, source } = await bench({ commands: () => Promise.resolve({ commands: SHIPPED }) })
+      command.register(fileContribution())
+      command.register(modelContribution())
+      const base = req('')
+      const rows = await source.candidates(proj('s1'), { ...base, anchor: 'composer-add' })
+      expect(rows[0]).toEqual({ name: 'file', label: 'command:label.attachFile', icon: Glyph })
+      expect(rows.slice(1).map(row => row.name)).toEqual([
+        'goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'export', 'deploy',
+      ])
+      expect(rows.slice(1).every(row => row.section === 'command:section.commands')).toBe(true)
+    })
+
+    it('still shows toolbar commands when there is no attachment contribution', async () => {
+      const { source } = await bench({ commands: () => Promise.resolve({ commands: SHIPPED }) })
+      const rows = await source.candidates(proj('s1'), { ...req(''), anchor: 'composer-add' })
+      expect(rows.some(row => row.name === 'file')).toBe(false)
+      expect(rows.length).toBeGreaterThan(0)
+      expect(rows.every(row => row.section === 'command:section.commands')).toBe(true)
+    })
+
     it('a same-name override keeps its own presentation even when it copies the first-party description', async () => {
       const commands: CommandDescriptor[] = [{ name: 'goal', description: en['description.goal'], input: { hint: 'x' } }]
       const { source } = await bench({ commands: () => Promise.resolve({ commands }) })

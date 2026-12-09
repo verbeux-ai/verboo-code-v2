@@ -66,8 +66,8 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, useModelMenuPresentation, directory, load, select, resolveText, t, renderSlot }:
-  InjectFace<ModelSelectInjected> & Pick<PropsRuntime<'conversation.input.model'>, 'locked'> & PropsLocale<'model'>
+  { locked, compactComposer = false, available, useModelMenuPresentation, directory, load, select, resolveText, t, renderSlot }:
+  InjectFace<ModelSelectInjected> & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'compactComposer'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options'>, 'SessionProvider'>,
 ) {
   const compact = useModelMenuPresentation(presentation => presentation.compact)
@@ -474,6 +474,7 @@ export function ModelSelect(
       : effortLabel === undefined
         ? t('trigger.aria', { model: modelLabel })
         : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
+  const abbreviatedModelLabel = compactComposer ? modelLabel.replace(/^DeepSeek\s+(?=V\d)/iu, '') : modelLabel
   const renderModelLabel = (
     provider: ModelLabelOwner['provider'], model: ModelLabelOwner['model'],
     placement: ModelLabelOwner['placement'], selected: boolean,
@@ -590,7 +591,12 @@ export function ModelSelect(
       >
         <IconDataOutlineRegular className={css.triggerIcon} size={16} />
         <span className={css.triggerLabel}>
-          {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
+          <span className={abbreviatedModelLabel === modelLabel ? undefined : css.fullModelName}>
+            {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.group.provider, currentChoice.model, 'trigger', true)}
+          </span>
+          {abbreviatedModelLabel !== modelLabel && (
+            <span className={css.shortModelName} aria-hidden>{abbreviatedModelLabel}</span>
+          )}
         </span>
         {!compact && effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {changingModel

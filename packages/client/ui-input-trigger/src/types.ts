@@ -112,6 +112,8 @@ export interface SubmitEnvelope {
 
 /** Candidate request passed to a source. The signal is superseded on query change / menu close. */
 export interface CandidateRequest {
+  /** Optional toolbar origin for source-specific presentation. */
+  readonly anchor?: 'composer-add'
   readonly query: string
   /** Whether the active @file token is an open quoted path. */
   readonly quoted?: boolean

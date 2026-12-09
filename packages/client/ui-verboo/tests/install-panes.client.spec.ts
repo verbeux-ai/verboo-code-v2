@@ -86,7 +86,7 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   let state: ReturnType<typeof installPanes> | undefined
   await ctx.plugin({
     inject: ['configForms', 'sessions', 'workspaces', 'uiWorkspace', 'layout', 'conversation', 'locale', 'shortcuts', 'slots'],
-    apply(scope) { state = installPanes(scope, Config({}), splitClick) },
+    apply(scope) { state = installPanes(scope, Config({}), splitClick, vi.fn()) },
   }).await()
   if (state === undefined) throw new Error('Pane installation did not run')
   const seat = slots.entries('main').find(entry => entry.options.key === 'conversation')?.inject?.() as PanesInjected | undefined

@@ -74,6 +74,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * the occupant authorizes it as a child and decides where it sits.
      */
     'sidebar.footer.row': { kind: 'single'; scope: 'root'; owner: SidebarFooterRowOwnerProps }
+    /** Optional actions for the selected main panel in the desktop sidebar. */
+    'sidebar.context': { kind: 'keyed'; scope: 'root'; owner: { afterNavigate: () => void } }
     /**
      * Central panel selected by sidebar entry id. The reserved `conversation`
      * key hosts the Conversation; other keys receive no Session binding.

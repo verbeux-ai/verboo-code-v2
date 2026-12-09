@@ -24,7 +24,7 @@
 
 .item {
   flex: none;
-  height: 64px;
+  height: var(--dsh-attachment-rail-item-height, 64px);
 }
 
 .thumbnail {

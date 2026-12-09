@@ -10,6 +10,7 @@ import { builtinCommandTokens } from '@deepseek-ai/dsh-commands/builtin'
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'section.add': '添加',
+  'label.attachFile': '附加文件',
   'section.commands': '指令',
   'label.goal': '目标',
   'label.plan': '计划',
@@ -45,6 +46,7 @@ export type CommandKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'section.add': 'Add',
+  'label.attachFile': 'Attach file',
   'section.commands': 'Commands',
   'label.goal': 'Goal',
   'label.plan': 'Plan',
@@ -77,6 +79,7 @@ export const en = {
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'section.add': '追加',
+  'label.attachFile': 'ファイルを添付',
   'section.commands': 'コマンド',
   'label.goal': '目標',
   'label.plan': '計画',
@@ -109,6 +112,7 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'section.add': 'Añadir',
+  'label.attachFile': 'Adjuntar archivo',
   'section.commands': 'Comandos',
   'label.goal': 'Objetivo',
   'label.plan': 'Planificar',
@@ -141,6 +145,7 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'section.add': 'Ajouter',
+  'label.attachFile': 'Joindre un fichier',
   'section.commands': 'Commandes',
   'label.goal': 'Objectif',
   'label.plan': 'Planifier',
@@ -173,6 +178,7 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'section.add': 'Hinzufügen',
+  'label.attachFile': 'Datei anhängen',
   'section.commands': 'Befehle',
   'label.goal': 'Ziel',
   'label.plan': 'Planen',
@@ -205,6 +211,7 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'section.add': 'Добавить',
+  'label.attachFile': 'Прикрепить файл',
   'section.commands': 'Команды',
   'label.goal': 'Цель',
   'label.plan': 'План',
@@ -237,6 +244,7 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'section.add': 'Adicionar',
+  'label.attachFile': 'Anexar arquivo',
   'section.commands': 'Comandos',
   'label.goal': 'Objetivo',
   'label.plan': 'Plano',

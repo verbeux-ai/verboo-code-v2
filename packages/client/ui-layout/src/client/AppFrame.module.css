@@ -196,7 +196,7 @@
    the frame's left edge — traffic lights to x 68, controls at x 88
    (28 + 8 + 28), then 8px of air. Main panels whose content reaches the
    top-left corner pad by this. */
-:global([data-platform='darwin']) .frame[data-sidebar-collapsed] {
+:global([data-platform='darwin']) .frame[data-sidebar-collapsed]:not([data-desktop-rail]) {
   --dsh-frame-leading-clearance: 160px;
 }
 
@@ -205,7 +205,7 @@
    only the controls (12 + 28 + 8 + 28 + 8). The 12px start matches the
    expanded sidebar strip's inline padding (ui-sidebar .topStrip), so
    collapsing never shifts the toggle. */
-:global([data-platform='darwin'][data-fullscreen]) .frame[data-sidebar-collapsed] {
+:global([data-platform='darwin'][data-fullscreen]) .frame[data-sidebar-collapsed]:not([data-desktop-rail]) {
   --dsh-frame-leading-clearance: 84px;
 }
 
@@ -335,6 +335,31 @@
   transition: none;
 }
 
+.frame[data-desktop-rail][data-sidebar-drawer][data-sidebar-collapsed] .sidebarCol {
+  transform: none;
+  visibility: visible;
+  transition: none;
+}
+
+.frame[data-desktop-rail] {
+  --dsh-frame-desktop-rail-width: 52px;
+  --dsh-frame-leading-clearance: 0px;
+}
+
+/* Only the rail extends into the toolbar. The rest of the sidebar starts
+   below the header, leaving its buttons clickable, including over a drawer. */
+:global(html:not([data-platform='darwin']:not([data-fullscreen]))) .frame[data-desktop-rail] .sidebarCol {
+  --dsh-rail-toolbar-overlap: var(--dsh-frame-rail-toolbar-height, 0px);
+  margin-block-start: calc(-1 * var(--dsh-rail-toolbar-overlap));
+  clip-path: polygon(0 0, var(--dsh-frame-desktop-rail-width) 0,
+    var(--dsh-frame-desktop-rail-width) var(--dsh-rail-toolbar-overlap),
+    100% var(--dsh-rail-toolbar-overlap), 100% 100%, 0 100%);
+}
+
+.frame[data-desktop-rail][data-sidebar-drawer] .mainPanel[data-global-panel] {
+  padding-top: 0;
+}
+
 .drawerMask {
   position: absolute;
   grid-area: 2 / 1 / -1 / -1;
@@ -357,7 +382,7 @@
   left: 12px;
 }
 
-:global([data-platform='darwin']) .frame[data-sidebar-drawer] {
+:global([data-platform='darwin']) .frame[data-sidebar-drawer]:not([data-desktop-rail]) {
   --dsh-frame-leading-clearance: 160px;
 }
 
@@ -365,7 +390,7 @@
   left: 88px;
 }
 
-:global([data-platform='darwin'][data-fullscreen]) .frame[data-sidebar-drawer] {
+:global([data-platform='darwin'][data-fullscreen]) .frame[data-sidebar-drawer]:not([data-desktop-rail]) {
   --dsh-frame-leading-clearance: 84px;
 }
 

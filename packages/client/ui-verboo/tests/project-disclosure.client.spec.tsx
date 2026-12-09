@@ -61,9 +61,12 @@ function navigation() {
   const sidebar: Pick<SidebarProps, 'collapsed' | 'drawer' | 'width' | 't' | 'useProduct' | 'useDesktopUpdate' | 'useNavigation'
   | 'usePanelInfo' | 'useWorkspaces' | 'useSessions' | 'useSessionStatus' | 'useExecutionConnection' | 'useWorkspaceAccess'
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
-  | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'> = {
+  | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'
+  | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'> = {
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
+    useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),
+    useConnectionsNavigation: select => select({ tab: 'accounts' }), showConnectionTab: vi.fn(),
     useNavigation: select => select([
       { id: 'schedules' as MainPanelId, label: 'Agenda' }, { id: 'jobs' as MainPanelId, label: 'Trabalhos' },
       { id: 'fixture-pane' as MainPanelId, label: 'Painel extra' },
@@ -340,4 +343,162 @@ describe('compact product sidebar', () => {
     expect(sidebar.toggleSidebar).toHaveBeenCalledOnce()
     expect(renderSlot).toHaveBeenCalledWith('sidebar.panellist', { size: 20, active: true }, { only: id })
   })
+})
+
+it('keeps the desktop rail mounted and restores Home disclosures after switching areas and collapsing', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  const { sidebar, state, active, other, previous } = navigation()
+  const view = render(<Sidebar {...sidebar} />)
+  const home = screen.getByRole('button', { name: pt.navHome })
+  const connections = screen.getByRole('button', { name: pt.connections })
+  const recents = screen.getByRole('button', { name: pt.navRecent })
+  const list = document.getElementById(recents.getAttribute('aria-controls')!)!
+  expect(within(list).getByRole('button', { name: active.displayTitle })).toBeDefined()
+  expect(within(list).getByRole('button', { name: other.displayTitle })).toBeDefined()
+  expect(within(list).queryByRole('button', { name: previous.displayTitle })).toBeNull()
+  expect(screen.getByRole('button', { name: pt.automations })).toBeDefined()
+  expect(screen.queryByRole('button', { name: pt.tasks })).toBeNull()
+
+  fireEvent.click(recents)
+  expect(screen.getByRole('button', { name: pt.projects }).getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(connections)
+  expect(sidebar.selectPanel).toHaveBeenCalledWith('verboo.connections')
+  state.selected = 'verboo.connections' as MainPanelId
+  view.rerender(<Sidebar {...sidebar} />)
+  expect(screen.queryByRole('button', { name: pt.navRecent })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: pt.connectionsAccountsMcp }))
+  expect(sidebar.showConnectionTab).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: pt.plugins }))
+  expect(sidebar.showConnectionTab).toHaveBeenCalledWith('plugins')
+
+  fireEvent.click(home)
+  state.selected = null
+  view.rerender(<Sidebar {...sidebar} collapsed />)
+  expect(screen.getByRole('button', { name: pt.navHome })).toBe(home)
+  expect(screen.getByRole('button', { name: pt.account })).toBeDefined()
+  view.rerender(<Sidebar {...sidebar} />)
+  expect(screen.getByRole('button', { name: pt.navRecent })).toBe(recents)
+  expect(recents.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('searches desktop conversations, projects and actions by keyboard and restores the trigger on Escape', async () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+  const { sidebar, active, previous, project } = navigation()
+  let isOpen = false
+  const props: SidebarProps = { ...sidebar, useNavigationSearch: <T,>(select: (open: boolean) => T): T => select(isOpen),
+    setNavigationSearch: (open: boolean) => { isOpen = open; view.rerender(<Sidebar {...props} />) } }
+  const view = render(<Sidebar {...props} />)
+  const trigger = screen.getByRole('button', { name: pt.searchShort })
+  fireEvent.click(trigger)
+  const input = screen.getByRole('combobox', { name: pt.navSearch })
+  expect(document.activeElement).toBe(input)
+  for (const title of [active.displayTitle, project.title, pt.addProject]) {
+    fireEvent.change(input, { target: { value: title } })
+    expect(screen.getByRole('option', { name: title })).toBeDefined()
+  }
+  fireEvent.change(input, { target: { value: previous.displayTitle } })
+  expect(screen.queryByRole('option')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(document.activeElement).toBe(trigger)
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  fireEvent.click(trigger)
+  const reopened = screen.getByRole('combobox')
+  fireEvent.change(reopened, { target: { value: active.displayTitle } })
+  const matched = screen.getByRole('option', { name: active.displayTitle })
+  Object.defineProperty(matched, 'scrollIntoView', { value: vi.fn() })
+  fireEvent.keyDown(reopened, { key: 'ArrowDown' })
+  fireEvent.keyDown(reopened, { key: 'Enter' })
+  expect(sidebar.openSession).toHaveBeenCalledExactlyOnceWith(active.id)
+  for (const [title, invoked, args] of [
+    [project.title, sidebar.openWorkspace, [project.workspaceId]],
+    [pt.newTask, sidebar.startSession, []],
+    [pt.addProject, sidebar.addProject, []],
+    [pt.automations, sidebar.selectPanel, ['schedules']],
+  ] as const) {
+    fireEvent.click(trigger)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: title } })
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: title })) })
+    expect(invoked).toHaveBeenCalledWith(...args)
+  }
+})
+
+
+it('prioritizes open overlays before closing the native navigation drawer', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  const { sidebar } = navigation()
+  const view = render(<Sidebar {...sidebar} drawer />)
+  for (const options of [{ key: 'Enter' }, { ctrlKey: true }, { altKey: true }, { metaKey: true },
+    { shiftKey: true }, { isComposing: true }]) {
+    fireEvent.keyDown(document, { key: 'Escape', ...options })
+  }
+  const prevented = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+  prevented.preventDefault()
+  fireEvent(document, prevented)
+  const menu = document.createElement('div')
+  menu.setAttribute('role', 'menu')
+  document.body.append(menu)
+  try {
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(sidebar.toggleSidebar).not.toHaveBeenCalled()
+  } finally {
+    menu.remove()
+  }
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(sidebar.toggleSidebar).toHaveBeenCalledOnce()
+
+  view.rerender(<><button data-sidebar-toggle>Toggle fixture</button><Sidebar {...sidebar} drawer /></>)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(2)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Toggle fixture' }))
+  view.rerender(<Sidebar {...sidebar} drawer collapsed />)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(2)
+  view.rerender(<Sidebar {...sidebar} drawer useNavigationSearch={select => select(true)} />)
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(2)
+})
+
+it('handles desktop projects, archived recents and scheduler context without moving the rail', async () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  const { sidebar, sessions, state, other } = navigation()
+  for (let count = 0; count < 11; count++) {
+    const entry = session(`Recent ${count}`, { updatedAt: count + 1 })
+    sessions.ids = [...sessions.ids, entry.id]
+    sessions.byId[entry.id] = entry
+  }
+  const addProject = vi.fn<SidebarProps['addProject']>().mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(undefined)
+  const view = render(<Sidebar {...sidebar} addProject={addProject} />)
+  const projectToggle = screen.getByRole('button', { name: pt.projects })
+  fireEvent.click(projectToggle)
+  expect(projectToggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(projectToggle)
+  const recents = screen.getByRole('button', { name: pt.navRecent })
+  const list = document.getElementById(recents.getAttribute('aria-controls')!)!
+  expect(within(list).queryByRole('button', { name: 'Recent 0' })).toBeNull()
+  fireEvent.click(within(list).getByRole('button', { name: pt.showMore }))
+  expect(within(list).getByRole('button', { name: 'Recent 0' })).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.addProject })) })
+  expect(screen.getByRole('alert').textContent).toBe(pt.actionFailed)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.addProject })) })
+  fireEvent.click(screen.getByRole('button', { name: pt.showArchived }))
+  expect(screen.queryByRole('button', { name: pt.conversations })).toBeNull()
+
+  state.workspaces = { ...state.workspaces, archivedSessionIds: [other.id] }
+  view.rerender(<Sidebar {...sidebar} />)
+  expect(screen.getByRole('button', { name: pt.conversations })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: pt.showActive }))
+  state.workspaces = { ...state.workspaces, items: [], state: 'error', phase: 'ready' }
+  view.rerender(<Sidebar {...sidebar} />)
+  expect(screen.getByRole('alert').textContent).toBe(pt.projectsUnavailable)
+  expect(screen.getByText(pt.projectsEmpty)).toBeTruthy()
+
+  state.selected = 'schedules' as MainPanelId
+  view.rerender(<Sidebar {...sidebar} drawer />)
+  const contextual = vi.mocked(sidebar.renderSlot).mock.calls.find(([slot]) => slot === 'sidebar.context')
+  expect(contextual?.[1]).toHaveProperty('afterNavigate')
+  expect(contextual?.[2]).toEqual({ entryKey: 'schedules' })
+  expect(screen.getByRole('button', { name: pt.automations })).toBeTruthy()
+  view.rerender(<Sidebar {...sidebar} useNavigation={select => select([])} />)
+  expect(screen.queryByRole('button', { name: pt.automations })).toBeNull()
 })

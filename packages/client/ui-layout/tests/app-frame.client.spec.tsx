@@ -804,3 +804,20 @@ describe('sidebar drawer', () => {
     expect(tracks(frame)).toEqual([0, 0])
   })
 })
+
+it('retains a 52 px desktop rail when collapsed and when context becomes a drawer', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+  const { frame, instance, sidebarOwner } = mountFrame()
+  expect(tracks(frame)[0]).toBe(304)
+  act(() => { instance.actions.toggleSidebar() })
+  expect(tracks(frame)[0]).toBe(52)
+  expect(sidebarOwner()).toEqual({ collapsed: true, drawer: false, width: 52 })
+  expect(frame.querySelector('[data-shell-leading]')).toBeNull()
+
+  resize(390)
+  expect(tracks(frame)[0]).toBe(52)
+  expect(sidebarOwner()).toEqual({ collapsed: true, drawer: true, width: 52 })
+  act(() => { instance.actions.toggleSidebar() })
+  expect(tracks(frame)[0]).toBe(52)
+  expect(sidebarOwner()).toEqual({ collapsed: false, drawer: true, width: 304 })
+})

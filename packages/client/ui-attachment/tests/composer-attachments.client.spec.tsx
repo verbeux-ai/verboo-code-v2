@@ -90,6 +90,25 @@ function props(overrides: Partial<ComposerAttachmentsOwnerProps> = {}): Paramete
 }
 
 describe('ComposerAttachments', () => {
+  it('shows compact attachment names and retains direct removal and retry', () => {
+    const image = attachment('screenshot')
+    const file = fileDraft('report')
+    const onRemoveAttachment = vi.fn()
+    const onRetryFile = vi.fn()
+    const view = render(<ComposerAttachments {...props({
+      compact: true,
+      attachments: [image, file],
+      uploads: { [file.id]: { status: 'error', message: 'retry' } },
+      onRemoveAttachment,
+      onRetryFile,
+    })} />)
+    expect(view.getByText('screenshot.png')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '移除图片 screenshot.png' }))
+    fireEvent.click(view.getByRole('button', { name: '重试上传 report.pdf' }))
+    expect(onRemoveAttachment).toHaveBeenCalledWith(image.id)
+    expect(onRetryFile).toHaveBeenCalledWith(file.id)
+  })
+
   it('accepts file drops anywhere on the document and keeps non-file drags native', () => {
     const onAddFiles = vi.fn()
     const view = render(<ComposerAttachments {...props({
@@ -258,6 +277,19 @@ describe('ComposerAttachments image uploads', () => {
     expect(view.queryByRole('button', { name: '重试上传 refused.png' })).toBeNull()
     expect(view.getByRole('button', { name: '移除图片 refused.png' })).toBeTruthy()
     expect(view.queryByRole('dialog', { name: '原图预览' })).toBeNull()
+  })
+
+  it('keeps refused and failed images identifiable in the compact rail', () => {
+    const view = render(<ComposerAttachments {...props({
+      compact: true,
+      attachments: [attachment('failed'), attachment('refused')],
+      uploads: {
+        failed: { status: 'error', message: 'boom' },
+        refused: { status: 'error', message: 'too wide', reason: 'IMAGE_DIMENSION_TOO_LARGE' },
+      },
+    })} />)
+    expect(view.getByRole('button', { name: '重试上传 failed.png' }).textContent).toContain('failed.png')
+    expect(view.getByRole('button', { name: 'refused:IMAGE_DIMENSION_TOO_LARGE' }).textContent).toContain('refused.png')
   })
 
   it('explains a failed image on hover and pins a refusal on tap', () => {

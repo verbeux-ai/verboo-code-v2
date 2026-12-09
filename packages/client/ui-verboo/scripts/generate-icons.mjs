@@ -10,7 +10,7 @@ const mapping = JSON.parse(await readFile(new URL('icon-map.json',root),'utf8'))
 const upstream = await readFile(new URL('../ui-primitives/src/icons/artwork.ts',root),'utf8')
 const names = [...upstream.matchAll(/^  '([^']+)':/gm)].map(m=>m[1])
 for (const name of names) if (!mapping[name]) throw new Error(`Map the new upstream glyph: ${name}`)
-const own = ['mail','calendar-days','kanban','figma','arrow-right','arrow-up-right','folder','folder-open','cable','credit-card','log-out','settings-2','panel-left-close','panel-left-open','plus','file-code-2','check','x','rotate-cw','loader-circle','external-link','sun','moon','monitor','search','circle-help','triangle-alert','fingerprint','layers','command','shield-check','circle-user-round','square-pen','chevron-right','git-branch','workflow','layout-grid']
+const own = ['mail','calendar-days','kanban','figma','arrow-right','arrow-up-right','folder','folder-open','cable','credit-card','log-out','settings-2','panel-left-close','panel-left-open','plus','file-code-2','check','x','rotate-cw','loader-circle','external-link','sun','moon','monitor','search','circle-help','triangle-alert','fingerprint','layers','command','shield-check','circle-user-round','square-pen','chevron-right','git-branch','workflow','layout-grid','house','message-square']
 const glyphs = {}
 for (const name of new Set([...Object.values(mapping), ...own])) {
  let icon = data.icons[name]
