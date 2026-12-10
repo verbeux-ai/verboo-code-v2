@@ -14,8 +14,10 @@ assert.equal(process.env.GITHUB_ACTIONS, 'true', 'requires a disposable Windows 
 const scenario = process.argv[2]
 assert.ok(['normal', 'interrupted-installer'].includes(scenario))
 const repo = 'verbeux-ai/verboo-code-v2'
-const baseline = '0.2.2-alpha.50'
-const target = '0.2.2-alpha.51'
+const buildConfig = JSON.parse(process.env.TAURI_CONFIG)
+const baseline = buildConfig.version
+const [feedUrl] = buildConfig.plugins.updater.endpoints
+const target = process.env.QA_TARGET_VERSION
 const installerName = `Verboo-Code-v2-${baseline}-Windows-x64-Setup.exe`
 const appDir = join(process.env.LOCALAPPDATA, 'Verboo Code')
 const app = join(appDir, 'verboo-code-desktop.exe')
@@ -200,10 +202,10 @@ const targetRelease = JSON.parse(targetMeta.stdout)
 assert.equal(targetRelease.isDraft, false)
 const targetAsset = targetRelease.assets.find(asset => asset.name === 'VerbooCodeSetup.exe')
 assert.match(targetAsset?.digest ?? '', /^sha256:[a-f0-9]{64}$/)
-const feedResponse = await fetch(`https://raw.githubusercontent.com/${repo}/update-feed/latest.json`, { signal: AbortSignal.timeout(20_000) })
+const feedResponse = await fetch(feedUrl, { signal: AbortSignal.timeout(20_000) })
 assert.equal(feedResponse.ok, true)
 const feed = await feedResponse.json()
-assert.equal(feed.version, target, 'live update feed target')
+assert.equal(feed.version, target, 'pinned update feed target')
 assert.equal(feed.platforms['windows-x86_64-nsis'].url, targetAsset.url)
 await execute('gh', ['release', 'download', `v${baseline}`, '--repo', repo, '--pattern', installerName, '--dir', work], { timeout: 180_000 })
 const installer = join(work, installerName)
@@ -249,7 +251,7 @@ try {
     const pid = await until('automatically reopened sign-in interface', () => findWindowText(signIn))
     assert.notEqual(pid, desktop.child.pid)
     await assert.rejects(stat(marker), { code: 'ENOENT' })
-    console.log(`PASS: official updater reopened alpha.51 automatically in ${Date.now() - requested} ms; the marker cleared.`)
+    console.log(`PASS: official updater reopened ${target} automatically in ${Date.now() - requested} ms; the marker cleared.`)
   } else {
     assert.equal(launched.Id, suspendedInstaller)
     assert.equal(await digest(app), baselineHash, 'installer is paused before replacing the old app')
@@ -271,7 +273,7 @@ try {
     await assert.rejects(stat(marker), { code: 'ENOENT' })
     await assert.rejects(stat(applied), { code: 'ENOENT' })
     await assert.rejects(stat(cache), { code: 'ENOENT' })
-    console.log('PASS: after NSIS stopped, the unchanged alpha.50 opened normally and discarded the failed update.')
+    console.log(`PASS: after NSIS stopped, the unchanged ${baseline} opened normally and discarded the failed update.`)
   }
   assert.equal(await readFile(userFile, 'utf8'), 'user data before updating')
 } catch (error) {

@@ -15,10 +15,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [interrupted-installer]
+        scenario: [normal, interrupted-installer]
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
+      QA_TARGET_VERSION: 0.2.2-alpha.52
+      TAURI_CONFIG: >-
+        {"version":"0.2.2-alpha.51","plugins":{"updater":{"endpoints":["https://raw.githubusercontent.com/verbeux-ai/verboo-code-v2/b439a786949dcf193cc18d86646e7b9c8633df9a/latest.json"]}}}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,15 +36,12 @@ jobs:
           key: updater-recovery-windows
       - name: Build the corrected updater as the installed baseline version
         shell: pwsh
-        env:
-          TAURI_CONFIG: '{"version":"0.2.2-alpha.50"}'
         run: |
           New-Item -ItemType Directory -Force apps/desktop/.desktop-build/tauri/runtime,apps/desktop/.desktop-build/tauri/native-host | Out-Null
           cargo build --locked --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Check installer identity against a real Windows process
+        if: matrix.scenario == 'interrupted-installer'
         shell: pwsh
-        env:
-          TAURI_CONFIG: '{"version":"0.2.2-alpha.50"}'
         run: |
           cargo test --locked --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml update::windows::tests::
       - name: Reproduce and verify with the corrected updater and official signed package
@@ -58,5 +58,5 @@ jobs:
           Write-Host "Installed version: $($product.DisplayVersion)"
           $marker = Join-Path $env:APPDATA 'ai.verbeux.verboo-code\update-recovery-failed'
           if (Test-Path -LiteralPath $marker) { Write-Host "Recovery target: $(Get-Content -LiteralPath $marker -Raw)" }
-          Get-Process -Name 'verboo-code-desktop','*alpha.51-installer' -ErrorAction SilentlyContinue |
+          Get-Process -Name 'verboo-code-desktop',("*$env:QA_TARGET_VERSION-installer") -ErrorAction SilentlyContinue |
             Format-Table Id,ProcessName,MainWindowTitle
