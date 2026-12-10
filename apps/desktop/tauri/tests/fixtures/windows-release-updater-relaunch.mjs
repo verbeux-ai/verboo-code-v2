@@ -3,8 +3,9 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -30,7 +31,7 @@ const psPrefix = ['-NoProfile', '-NonInteractive', '-Command']
 const powershell = (script, env = {}) => execute('pwsh.exe', [...psPrefix, script], {
   env: { ...appEnv, ...env }, timeout: 25_000,
 })
-const debugEndpoint = 'http://127.0.0.1:9222/json/list'
+const triggerText = 'Start native update QA'
 
 async function until(label, check, timeout = 150_000) {
   const deadline = Date.now() + timeout
@@ -114,46 +115,73 @@ async function lockExecutable() {
   }
 }
 
-async function evaluate(socket, expression) {
-  const id = 1
-  const response = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      socket.removeEventListener('message', onMessage)
-      reject(new Error('WebView evaluation timed out'))
-    }, 8000)
-    function onMessage(event) {
-      const message = JSON.parse(event.data)
-      if (message.id !== id) return
-      clearTimeout(timer)
-      socket.removeEventListener('message', onMessage)
-      if (message.error || message.result.exceptionDetails) reject(new Error('WebView evaluation failed'))
-      else resolve(message.result.result.value)
-    }
-    socket.addEventListener('message', onMessage)
-  })
-  socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
-  return response
+async function addTestButton() {
+  const cliManifest = join(appDir, 'runtime', 'application', 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  const webApp = createRequire(cliManifest).resolve('@deepseek-ai/dsh-web-app/package.json')
+  const frontend = createRequire(webApp).resolve('@deepseek-ai/dsh-web-frontend/package.json')
+  const dist = join(dirname(frontend), 'dist')
+  const assetName = 'verboo-relaunch-qa.js'
+  const asset = join(dist, assetName)
+  const index = join(dist, 'index.html')
+  const original = await readFile(index, 'utf8')
+  assert.ok(original.includes('</body>'))
+  await writeFile(asset, `
+    const timer = setInterval(async () => {
+      const updater = window.__VERBOO_UPDATE__;
+      if ((await updater?.getState())?.phase !== 'ready') return;
+      clearInterval(timer);
+      const button = document.createElement('button');
+      button.textContent = ${JSON.stringify(triggerText)};
+      button.style.cssText = 'position:fixed;left:30px;top:80px;z-index:2147483647';
+      button.onclick = async () => {
+        button.disabled = true;
+        try { await updater.install(false); }
+        catch (error) { button.textContent = 'QA restart failed: ' + error; }
+      };
+      document.body.append(button);
+    }, 300);
+  `, { flag: 'wx' })
+  try {
+    await writeFile(index, original.replace('</body>', `<script type="module" src="/${assetName}"></script></body>`))
+  } catch (error) {
+    await rm(asset, { force: true })
+    throw error
+  }
+  return async () => {
+    if (await version() === baseline) await writeFile(index, original)
+    await rm(asset, { force: true })
+  }
 }
 
-async function findWindowText(pattern, pid = '') {
+async function findWindowText(pattern, pid = '', invoke = false) {
   const script = `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $enabled = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsEnabledProperty, $true)
+    $root = [Windows.Automation.AutomationElement]::RootElement
     Get-Process -Name verboo-code-desktop -ErrorAction SilentlyContinue | ForEach-Object {
-      if ($_.MainWindowHandle -and (!$env:QA_PID -or $_.Id -eq [int]$env:QA_PID)) {
-        $window = [Windows.Automation.AutomationElement]::FromHandle($_.MainWindowHandle)
+      $process = $_
+      if ($env:QA_PID -and $process.Id -ne [int]$env:QA_PID) { return }
+      $owner = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+      foreach ($window in $root.FindAll([Windows.Automation.TreeScope]::Children, $owner)) {
         $elements = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $enabled)
         foreach ($item in $elements) {
-          if ($item.Current.Name -match $env:QA_PATTERN) { Write-Output $_.Id; break }
+          if ($item.Current.Name -match $env:QA_PATTERN) {
+            if ($env:QA_INVOKE -eq '1') {
+              $action = $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+              $action.Invoke()
+            }
+            Write-Output $process.Id
+            return
+          }
         }
       }
     }
   `
-  const env = { ...appEnv, QA_PATTERN: pattern, QA_PID: String(pid) }
+  const env = { ...appEnv, QA_PATTERN: pattern, QA_PID: String(pid), QA_INVOKE: invoke ? '1' : '0' }
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key]
   const { stdout } = await execute('powershell.exe', [...psPrefix, script], { env, timeout: 15_000 })
-  return Number(stdout.trim())
+  return Number(stdout.trim().split(/\s+/)[0])
 }
 
 const windows = await powershell("(Get-CimInstance Win32_OperatingSystem).Caption")
@@ -184,36 +212,19 @@ const userFile = join(profile, 'home', 'qa-updater-profile.txt')
 
 let observer
 let unlock
-let socket
 let desktop
+let restoreFrontend
 try {
-  desktop = start(app, [], {
-    cwd: appDir,
-    env: { ...appEnv, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' },
-  })
-  const debugUrl = await until('Verboo WebView debugger', async () => {
-    const connection = await fetch(debugEndpoint, { signal: AbortSignal.timeout(3000) })
-    const pages = await connection.json()
-    return pages.find(page => page.type === 'page')?.webSocketDebuggerUrl
-  }, 90_000)
-  socket = new WebSocket(debugUrl)
-  await once(socket, 'open', { signal: AbortSignal.timeout(10_000) })
-  let previousPhase
-  await until('ready update in original Verboo app', async () => {
-    const state = await evaluate(socket, 'window.__VERBOO_UPDATE__?.getState()')
-    if (state?.phase && state.phase !== previousPhase) {
-      previousPhase = state.phase
-      console.log('Updater phase:', state.phase)
-    }
-    return state?.phase === 'ready'
-  }, 180_000)
+  restoreFrontend = await addTestButton()
+  desktop = start(app, [], { cwd: appDir })
+  await until('ready update in original Verboo app', () => findWindowText(triggerText, desktop.child.pid), 180_000)
+  console.log('Official package staged and native Restart action is ready')
   await writeFile(userFile, 'user data before updating')
   assert.equal(`sha256:${await digest(cache)}`, targetAsset.digest, 'package downloaded by the app')
   observer = await observeInstaller()
   if (scenario === 'locked-executable') unlock = await lockExecutable()
   const requested = Date.now()
-  await evaluate(socket, `(() => { setTimeout(() => window.__VERBOO_UPDATE__.install(false)
-    .catch(error => { window.updaterTestError = String(error) }), 0); return true; })()`)
+  assert.equal(await findWindowText(triggerText, desktop.child.pid, true), desktop.child.pid, 'native restart invoked')
   const installerExit = await until('actual NSIS installer exit', async () => JSON.parse(await readFile(observer.result, 'utf8')), 180_000)
   console.log('Started installer and observed its exit:', installerExit)
   const desktopExit = await desktop.finished
@@ -225,7 +236,7 @@ try {
     assert.equal(installerExit.code, 0)
     assert.equal(await version(), target)
     assert.notEqual(await digest(app), baselineHash)
-    const pid = await until('automatically reopened sign-in interface', () => findWindowText('(Sign in|Continue) with Verboo'))
+    const pid = await until('automatically reopened sign-in interface', () => findWindowText('(Sign in|Continue) with Verboo|(Entrar|Continuar) com Verboo'))
     assert.notEqual(pid, desktop.child.pid)
     await assert.rejects(stat(marker), { code: 'ENOENT' })
     console.log(`PASS: official updater reopened alpha.51 automatically in ${Date.now() - requested} ms; the marker cleared.`)
@@ -242,7 +253,6 @@ try {
     console.log('PASS: after NSIS exited, manually opening the unchanged alpha.50 displayed the update-in-progress dialog and kept the marker.')
   }
 } finally {
-  socket?.close()
   try {
     if (unlock) await unlock()
   } finally {
@@ -252,5 +262,6 @@ try {
     }
     await powershell("Get-Process -Name 'verboo-code-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force")
     if (desktop) await desktop.finished
+    if (restoreFrontend) await restoreFrontend()
   }
 }
