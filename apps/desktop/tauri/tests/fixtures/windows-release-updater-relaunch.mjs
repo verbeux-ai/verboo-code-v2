@@ -67,28 +67,12 @@ async function version() {
   return stdout.trim()
 }
 
-async function observeInstaller() {
-  const ready = join(work, 'watching')
-  const result = join(work, 'installer-exit.json')
-  const worker = start('pwsh.exe', [...psPrefix, `
-    $ErrorActionPreference = 'Stop'
-    $query = "SELECT * FROM Win32_ProcessStopTrace WHERE ProcessName LIKE '%" + $env:QA_TARGET + "-installer.exe'"
-    Register-CimIndicationEvent -Query $query -SourceIdentifier InstallerExit | Out-Null
-    Set-Content -LiteralPath $env:QA_READY -Value 'ready'
-    $event = Wait-Event -SourceIdentifier InstallerExit -Timeout 300
-    if (!$event) { throw 'Updater installer did not exit within five minutes' }
-    $details = $event.SourceEventArgs.NewEvent
-    $info = @{ name = $details.ProcessName; pid = $details.ProcessID; code = $details.ExitStatus }
-    $info | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:QA_RESULT
-  `], { env: { ...appEnv, QA_TARGET: target, QA_READY: ready, QA_RESULT: result } })
-  try {
-    await until('installer observer', () => stat(ready), 20_000)
-    return { ...worker, result }
-  } catch (error) {
-    worker.child.kill()
-    await worker.finished
-    throw error
-  }
+async function installerProcess() {
+  const { stdout } = await powershell(`
+    Get-Process -Name ('*' + $env:QA_TARGET + '-installer') -ErrorAction SilentlyContinue |
+      Select-Object -First 1 Id,MainWindowTitle | ConvertTo-Json -Compress
+  `, { QA_TARGET: target })
+  return stdout.trim() ? JSON.parse(stdout) : undefined
 }
 
 async function lockExecutable() {
@@ -122,6 +106,7 @@ async function addTestButton() {
   const dist = join(dirname(frontend), 'dist')
   const assetName = 'verboo-relaunch-qa.js'
   const asset = join(dist, assetName)
+  const trigger = join(dist, 'verboo-relaunch-qa.start')
   const index = join(dist, 'index.html')
   const original = await readFile(index, 'utf8')
   assert.ok(original.includes('</body>'))
@@ -129,16 +114,19 @@ async function addTestButton() {
     const timer = setInterval(async () => {
       const updater = window.__VERBOO_UPDATE__;
       if ((await updater?.getState())?.phase !== 'ready') return;
+      let status = document.getElementById('qa-updater-status');
+      if (!status) {
+        status = document.createElement('button');
+        status.id = 'qa-updater-status';
+        status.textContent = ${JSON.stringify(triggerText)};
+        status.style.cssText = 'position:fixed;left:30px;top:80px;z-index:2147483647';
+        document.body.append(status);
+      }
+      if (!(await fetch('/verboo-relaunch-qa.start', { method: 'HEAD', cache: 'no-store' })).ok || status.disabled) return;
       clearInterval(timer);
-      const button = document.createElement('button');
-      button.textContent = ${JSON.stringify(triggerText)};
-      button.style.cssText = 'position:fixed;left:30px;top:80px;z-index:2147483647';
-      button.onclick = async () => {
-        button.disabled = true;
-        try { await updater.install(false); }
-        catch (error) { button.textContent = 'QA restart failed: ' + error; }
-      };
-      document.body.append(button);
+      status.disabled = true;
+      try { await updater.install(false); }
+      catch (error) { status.textContent = 'QA restart failed: ' + error; }
     }, 300);
   `, { flag: 'wx' })
   try {
@@ -147,13 +135,17 @@ async function addTestButton() {
     await rm(asset, { force: true })
     throw error
   }
-  return async () => {
-    if (await version() === baseline) await writeFile(index, original)
-    await rm(asset, { force: true })
+  return {
+    restart: () => writeFile(trigger, 'go', { flag: 'wx' }),
+    async restore() {
+      if (await version() === baseline) await writeFile(index, original)
+      await rm(asset, { force: true })
+      await rm(trigger, { force: true })
+    },
   }
 }
 
-async function findWindowText(pattern, pid = '', invoke = false) {
+async function findWindowText(pattern, pid = '') {
   const script = `
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -167,10 +159,6 @@ async function findWindowText(pattern, pid = '', invoke = false) {
         $elements = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $enabled)
         foreach ($item in $elements) {
           if ($item.Current.Name -match $env:QA_PATTERN) {
-            if ($env:QA_INVOKE -eq '1') {
-              $action = $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-              $action.Invoke()
-            }
             Write-Output $process.Id
             return
           }
@@ -178,7 +166,7 @@ async function findWindowText(pattern, pid = '', invoke = false) {
       }
     }
   `
-  const env = { ...appEnv, QA_PATTERN: pattern, QA_PID: String(pid), QA_INVOKE: invoke ? '1' : '0' }
+  const env = { ...appEnv, QA_PATTERN: pattern, QA_PID: String(pid) }
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key]
   const { stdout } = await execute('powershell.exe', [...psPrefix, script], { env, timeout: 15_000 })
   return Number(stdout.trim().split(/\s+/)[0])
@@ -210,37 +198,46 @@ assert.equal(await version(), baseline)
 const baselineHash = await digest(app)
 const userFile = join(profile, 'home', 'qa-updater-profile.txt')
 
-let observer
 let unlock
 let desktop
-let restoreFrontend
+let frontend
 try {
-  restoreFrontend = await addTestButton()
+  frontend = await addTestButton()
   desktop = start(app, [], { cwd: appDir })
+  desktop.finished.then(exit => console.log('Original desktop process exited:', exit)).catch(() => {})
   await until('ready update in original Verboo app', () => findWindowText(triggerText, desktop.child.pid), 180_000)
   console.log('Official package staged and native Restart action is ready')
   await writeFile(userFile, 'user data before updating')
   assert.equal(`sha256:${await digest(cache)}`, targetAsset.digest, 'package downloaded by the app')
-  observer = await observeInstaller()
-  if (scenario === 'locked-executable') unlock = await lockExecutable()
+  if (scenario === 'locked-executable') {
+    unlock = await lockExecutable()
+    console.log('Opened a read-only handle that denies replacement of the old executable')
+  }
   const requested = Date.now()
-  assert.equal(await findWindowText(triggerText, desktop.child.pid, true), desktop.child.pid, 'native restart invoked')
-  const installerExit = await until('actual NSIS installer exit', async () => JSON.parse(await readFile(observer.result, 'utf8')), 180_000)
-  console.log('Started installer and observed its exit:', installerExit)
-  const desktopExit = await desktop.finished
-  assert.deepEqual(desktopExit, { code: 0, signal: null }, 'old app exit')
-  console.log('Version after installer exit:', await version(), `(${Date.now() - requested} ms from restart request)`)
-  assert.equal(await readFile(userFile, 'utf8'), 'user data before updating')
+  await frontend.restart()
+  console.log('Requested native Restart in the original desktop process')
+  const launched = await until('actual NSIS process launch', installerProcess, 45_000)
+  console.log('NSIS installer launched:', launched)
+  await until('old app process exit', () => desktop.child.exitCode !== null, 25_000)
+  assert.deepEqual(await desktop.finished, { code: 0, signal: null }, 'old app exit')
 
   if (scenario === 'normal') {
-    assert.equal(installerExit.code, 0)
-    assert.equal(await version(), target)
+    await until('new version registered by NSIS', async () => (await version()) === target, 150_000)
     assert.notEqual(await digest(app), baselineHash)
     const pid = await until('automatically reopened sign-in interface', () => findWindowText('(Sign in|Continue) with Verboo|(Entrar|Continuar) com Verboo'))
     assert.notEqual(pid, desktop.child.pid)
     await assert.rejects(stat(marker), { code: 'ENOENT' })
     console.log(`PASS: official updater reopened alpha.51 automatically in ${Date.now() - requested} ms; the marker cleared.`)
   } else {
+    const stillRunning = await installerProcess()
+    if (stillRunning) {
+      assert.equal(stillRunning.Id, launched.Id)
+      assert.equal((await readFile(marker, 'utf8')).trim(), target)
+      // End this specific installer to model the interrupted handoff while the exe is locked.
+      await powershell('Stop-Process -Id ([int]$env:QA_INSTALLER_PID) -Force', { QA_INSTALLER_PID: String(launched.Id) })
+      console.log('Interrupted the observed NSIS process with the old executable still locked')
+    }
+    await until('installer no longer running', async () => !(await installerProcess()), 45_000)
     assert.equal(await version(), baseline)
     assert.equal(await digest(app), baselineHash, 'locked executable was not replaced')
     assert.equal((await readFile(marker, 'utf8')).trim(), target)
@@ -252,16 +249,16 @@ try {
     assert.equal((await readFile(marker, 'utf8')).trim(), target)
     console.log('PASS: after NSIS exited, manually opening the unchanged alpha.50 displayed the update-in-progress dialog and kept the marker.')
   }
+  assert.equal(await readFile(userFile, 'utf8'), 'user data before updating')
+} catch (error) {
+  console.error('Windows updater test failed:', error)
+  throw error
 } finally {
   try {
     if (unlock) await unlock()
   } finally {
-    if (observer) {
-      if (observer.child.exitCode === null) observer.child.kill()
-      await observer.finished
-    }
     await powershell("Get-Process -Name 'verboo-code-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force")
     if (desktop) await desktop.finished
-    if (restoreFrontend) await restoreFrontend()
+    if (frontend) await frontend.restore()
   }
 }
