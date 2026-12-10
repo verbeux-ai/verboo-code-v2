@@ -98,7 +98,9 @@ The Tauri updater checks its feed once per launch after the Host starts and down
 
 `bundle.createUpdaterArtifacts` makes the bundler emit the bundle and its signature, and the release workflow signs the RPM with the product version because its package metadata uses a normalized prerelease version. The public key in `plugins.updater.pubkey` is the only trust anchor, and the updater refuses any bundle another key signed; losing the private key means shipping installers that can never update.
 
-The feed is `latest.json` on the `update-feed` branch rather than a release asset, because `releases/latest` never resolves to a prerelease. `verify-release.mjs` writes it from the verified manifests and `publish-feed.mjs` commits it after the release is public; a re-run of an older release cannot move the feed backwards.
+Production downloads the `latest.json` manifest from the release marked **Latest** on GitHub. **Preferences → General → I want to receive Beta updates** is off by default and stored on this device. After reopening the app with Beta enabled, the updater considers published GitHub prereleases with an updater manifest alongside production and chooses the newer compatible version. Turning Beta off withdraws a staged Beta offer. The updater installs only versions newer than the running app.
+
+The release workflow attaches the manifest generated from the verified installers. Manual publication starts as a prerelease. Promote a verified release by clearing its prerelease flag and setting it as **Latest**. The promotion also syncs the compatibility feed on the `update-feed` branch for older installations. The separate private Dev installers have a different application identity and stay outside these channels.
 
 ## Release pipeline
 

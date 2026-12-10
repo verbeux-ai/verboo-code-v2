@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
@@ -10,8 +10,12 @@ const source = 'a'.repeat(40)
 const repository = 'verbeux-ai/verboo-code-v2'
 const spec = releaseSpec({ eventName: 'workflow_dispatch', event: {}, version: '0.2.2-alpha.3', source, repository })
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'verboo-publish-'))
-  t.after(() => rm(directory, { force: true, recursive: true }))
+  const root = await mkdtemp(join(tmpdir(), 'verboo-publish-'))
+  t.after(() => rm(root, { force: true, recursive: true }))
+  const directory = join(root, 'installers')
+  const manifest = join(root, 'latest.json')
+  await mkdir(directory)
+  await writeFile(manifest, JSON.stringify({ version: spec.version, platforms: {} }))
   for (const name of ['RELEASE.md', 'SHA256SUMS', 'installer.dmg']) await writeFile(join(directory, name), `verified:${name}`)
   const state = { release: null, tag: null, writes: [], uploads: [], failUpload: false, deferTag: false, annotatedTag: false }
   const github = async (method, path, body) => {
@@ -36,7 +40,7 @@ async function fixture(t) {
       if (state.failUpload) throw new Error('upload result unconfirmed')
     }
   }
-  const publish = (input = spec) => publishRelease({ spec: input, directory, github, upload })
+  const publish = (input = spec) => publishRelease({ spec: input, directory, manifest, github, upload })
   return { state, publish, directory }
 }
 test('accepts published releases and rejects an unrelated tag, source or repository before a build', () => {
@@ -55,6 +59,9 @@ test('a manual build makes a draft public only after every digest is confirmed',
   assert.equal(result.url, `https://github.com/${repository}/releases/tag/${spec.tag}`)
   assert.equal(f.state.release.draft, false)
   assert.deepEqual(f.state.writes.map(write => write.method), ['POST', 'PATCH'])
+  assert.equal(f.state.writes[0].body.prerelease, true)
+  assert.equal(f.state.writes[0].body.make_latest, 'false')
+  assert.ok(result.assets.includes('latest.json'))
   assert.equal(f.state.uploads.length, 1)
   await f.publish()
   assert.equal(f.state.writes.length, 2)
