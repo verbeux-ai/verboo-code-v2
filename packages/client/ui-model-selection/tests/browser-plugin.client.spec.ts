@@ -11,6 +11,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -143,7 +144,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     sessionId: SessionId
     session: {
       sessionId: SessionId
-      getSnapshot: () => { blank: boolean }
+      getSnapshot: () => Pick<SessionSnapshot, 'blank' | 'promptError'>
+      subscribe: (listener: () => void) => () => void
       projections: { faceOf: () => SnapshotStore<ModelSelectionProjection | undefined> }
     }
     ctx: Context
@@ -170,16 +172,17 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       next: null,
     })
     projections.set(id, projection)
+    const snapshot = createSnapshotStore<Pick<SessionSnapshot, 'blank' | 'promptError'>>({ blank, promptError: null })
     const binding = {
       sessionId: id,
-      session: { sessionId: id, getSnapshot: () => ({ blank }), projections: { faceOf: () => projection } },
+      session: { sessionId: id, ...snapshot, projections: { faceOf: () => projection } },
       ctx: handle.ctx,
     }
     bindings.set(id, binding)
     handle.ctx.effect(() => () => {
       if (bindings.get(id) === binding) bindings.delete(id)
     })
-    return { ...handle, projection }
+    return { ...handle, projection, snapshot }
   }
   return {
     ctx, fiber, mint, calls, remote, track,
@@ -612,6 +615,30 @@ describe('ui-model-selection dual entry', () => {
     expect(face.directory.getSnapshot().current).toEqual(intended)
     expect(b.blockOf('s1')).toBeUndefined()
     expect(b.calls.select).toBe(0)
+  })
+
+  it('refreshes the shared catalog once when a prompt rejects a model still offered by it', async () => {
+    const b = await bench()
+    try {
+      const first = b.mint('s1')
+      const second = b.mint('s2')
+      const models = b.ctx.modelDirectories
+      await models.directoryFor(sid('s1')).load()
+      const otherDirectory = models.directoryFor(sid('s2'))
+      const selection = b.hostCurrent()
+      expect(otherDirectory.store.getSnapshot().routable).toBe(true)
+      b.setGroups(GROUPS.filter(group => group.id !== selection.provider))
+
+      const rejected = { op: 'send' as const, error: new RemoteError('session/model-unavailable', 'model unavailable', selection) }
+      first.snapshot.set({ blank: false, promptError: rejected })
+      second.snapshot.set({ blank: false, promptError: rejected })
+      await vi.waitFor(() => { expect(otherDirectory.store.getSnapshot().routable).toBe(false) })
+      first.snapshot.set({ blank: false, promptError: { ...rejected } })
+      expect(b.calls.models).toBe(2)
+      expect(b.calls.select).toBe(0)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
   })
 
   it('an unknown session fails loud at the seat inject', async () => {

@@ -8,6 +8,13 @@
   background: var(--dsw-alias-bg-base);
 }
 
+/* Keep WebView scrolling inside the desktop frame's own scrollports. */
+:global(html[data-verboo-desktop='tauri']),
+:global(html[data-verboo-desktop='tauri'] body) {
+  overflow: clip;
+  overscroll-behavior: none;
+}
+
 /* Only discrete collapse/expand and fold changes ease the tracks (the TSX holds
    data-animating across the toggle on the deepsuite sider curve). Steady-state
    tracks move only with the viewport, and those updates must land instantly:
@@ -344,6 +351,14 @@
 .frame[data-desktop-rail] {
   --dsh-frame-desktop-rail-width: 52px;
   --dsh-frame-leading-clearance: 0px;
+  background: var(--dsh-frame-chrome-background, var(--dsw-specific-sidebar-fill));
+}
+
+.frame[data-desktop-rail] .centerCol {
+  background: var(--dsw-alias-bg-base);
+  border-start-start-radius: var(--dsw-radius-lg);
+  border-end-start-radius: var(--dsw-radius-lg);
+  corner-shape: round;
 }
 
 /* Only the rail extends into the toolbar. The rest of the sidebar starts

@@ -59,15 +59,17 @@ export function DesktopUpdate({ state, t, install, setPaused, cancel, retry }: {
       <div className={css.desktopUpdateRow}>
         <div className={css.desktopUpdateStatus} role={transferring ? 'progressbar' : 'status'}
           aria-label={label} aria-valuenow={transferring ? percent ?? undefined : undefined}>
-          {failed ? <Glyph name="circle-x" size={18} /> : (
-            <svg viewBox="0 0 36 36" className={css.desktopUpdateProgress} aria-hidden="true">
-              <circle className={css.desktopUpdateTrack} cx="18" cy="18" r="15" />
-              <circle className={css.desktopUpdateRing} cx="18" cy="18" r="15"
-                pathLength="100" strokeDasharray="100" strokeDashoffset={100 - (percent ?? 25)} />
-            </svg>
-          )}
+          <span className={css.desktopUpdateMeter} aria-hidden="true">
+            {failed ? <Glyph name="circle-x" size={18} /> : (
+              <svg viewBox="0 0 36 36" className={css.desktopUpdateProgress}>
+                <circle className={css.desktopUpdateTrack} cx="18" cy="18" r="15" />
+                <circle className={css.desktopUpdateRing} cx="18" cy="18" r="15"
+                  pathLength="100" strokeDasharray="100" strokeDashoffset={100 - (percent ?? 25)} />
+              </svg>
+            )}
+            {transferring && percent !== null && <span className={css.desktopUpdatePercent}>{percent}%</span>}
+          </span>
           <span className={css.desktopUpdateText}>{label}</span>
-          {transferring && percent !== null && <span className={css.desktopUpdatePercent}>{percent}%</span>}
         </div>
         {(transferring || failed) && <div className={css.desktopUpdateControls}>
           {transferring ? <>

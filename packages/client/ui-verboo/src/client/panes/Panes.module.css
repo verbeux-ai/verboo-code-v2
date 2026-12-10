@@ -101,6 +101,9 @@
 .conversation:has(.loading) :global([data-chat-history-loading]) {
   display: none;
 }
+.workspace[data-pane-window-header] :global([data-conversation-scroll]) {
+  overscroll-behavior-y: contain;
+}
 .workspace .conversation :global([data-conversation-content]) {
   --dsh-chat-content-width: min(calc(100% - 32px), var(--verboo-conversation-max-width));
   --dsh-composer-card-max-width: min(calc(100% - 16px), calc(var(--verboo-conversation-max-width) + 32px));
@@ -108,6 +111,10 @@
 .workspace .conversation :global([data-compact-composer]) {
   --dsh-chat-content-width: var(--verboo-open-conversation-max-width);
   --dsh-composer-card-max-width: var(--dsh-chat-content-width);
+  --dsh-composer-side-clearance: clamp(16px, 2.5vw, 24px);
+}
+.workspace[data-pane-split] .conversation :global([data-compact-composer]) {
+  --dsh-composer-side-clearance: 16px;
 }
 .workspace[data-pane-split] .pane {
   padding: 0;

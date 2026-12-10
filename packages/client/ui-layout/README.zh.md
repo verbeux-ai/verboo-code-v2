@@ -40,7 +40,7 @@ root 作用域的单一 `shell.bottom` slot 横跨三列下方的整行。占用
 <a id="window-chrome-seat"></a>
 ### 窗口 chrome 座
 
-可选的根作用域 `shell.header` 座位于三列上方并横跨整个框架。列宽拖拽手柄从其下方开始。空顶栏不占空间。工具栏可以声明 `shell.header.rightbar` 来承载右侧栏切换按钮。框架通过 `--dsh-frame-sidebar-width` 发布侧栏轨道宽度，供顶栏对齐。主题可通过 `--dsh-frame-sidebar-divider` 设置侧栏与中央列之间的分隔线颜色。
+可选的根作用域 `shell.header` 座位于三列上方并横跨整个框架。列宽拖拽手柄从其下方开始。空顶栏不占空间。工具栏可以声明 `shell.header.rightbar` 来承载右侧栏切换按钮。框架通过 `--dsh-frame-sidebar-width` 发布侧栏轨道宽度，供顶栏对齐。桌面图标栏布局中，中央列靠侧栏的上下两角采用圆角。Tauri 页面保持固定，各面板在自己的视口内滚动。主题可通过 `--dsh-frame-chrome-background` 设置圆角露出的背景，并通过 `--dsh-frame-sidebar-divider` 设置分隔线颜色。
 
 在 macOS 桌面（`html[data-platform='darwin']`，仅由桌面 preload 设置）下，收起的侧边栏整列隐藏而非保留控制栏，框架在左上角挂载 root 作用域的单一 `shell.leading` 座——位于 hiddenInset 红绿灯旁，覆盖所有主面板；ui-sidebar 以重新打开与 New Session 控件占据该座。座挂载期间框架发布 `--dsh-frame-leading-clearance`：窗口 chrome 占据的行内带宽，自框架左边缘起量；内容抵达左上角的主面板以它做内边距，避免落在红绿灯或控件之下。框架还始终在根元素上发布 `--dsh-frame-top-clearance`（48px）：窗口顶带之下的固定下沉量；主面板中的入口型页面（插件管理器等类似页面，非对话）以它做顶部内边距。框架自己不声明任何 darwin drag：每个 chrome 行给自身打上 `data-window-drag`，ui-web base.css 把该标记变成唯一那条 darwin drag 规则，于是行自己的盒子就是窗口的可拖几何——行的空白段可拖，控件保持可点。框架仅剩的那条 drag 规则属于 Windows 标题栏行。
 

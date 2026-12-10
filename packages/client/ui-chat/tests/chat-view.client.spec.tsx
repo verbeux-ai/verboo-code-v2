@@ -2714,6 +2714,15 @@ describe('ChatView', () => {
     expect(view.getByRole('status').textContent).toContain('ACCOUNT_REFRESH_FAILED')
   })
 
+  it('localizes a stored unknown-model failure without exposing the route or error code', () => {
+    const h = makeHarness({ nodes: [user(1, 'try'), {
+      ...turnError(2, 'UNKNOWN_MODEL'),
+      message: 'pi-ai provider "account" has no configured model "retired-plan/model"',
+    }] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByRole('status').textContent).toBe('本轮运行失败当时所选模型不可用。请选择其他模型以继续。')
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

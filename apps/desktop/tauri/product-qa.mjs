@@ -73,6 +73,7 @@ const state = {
   ],
   purchased: false,
   modelRequests: [],
+  retiredModel: null,
   finishModel: null,
   titleSequence: 0,
   rejectDisconnect: true,
@@ -213,8 +214,9 @@ const server = createServer(async (req, res) => {
             display_name: 'DeepSeek V4.1 Flash',
             context_length: 262144,
             max_output_tokens: 8192,
+            ...(navigationQa ? { reasoning: { effort_levels: ['off', 'medium', 'high'] } } : {}),
           },
-        ],
+        ].filter(model => model.id !== state.retiredModel),
       }),
     )
     return
@@ -242,7 +244,9 @@ const server = createServer(async (req, res) => {
       return
     }
     if (JSON.stringify(input).includes('connections_list')) {
-      state.finishModel = () => { finish('Pronto. Podemos começar pelo seu projeto.'); state.finishModel = null }
+      const reply = 'Pronto. Podemos começar pelo seu projeto.'
+      const history = navigationQa ? Array.from({ length: 24 }, (_, index) => `\n\nLinha de revisão ${index + 1}.`).join('') : ''
+      state.finishModel = () => { finish(reply + history); state.finishModel = null }
     } else finish(navigationQa ? 'Revisar navegação' : `Acesso ao MCP GitHub via Composio e revisão completa do projeto ${++state.titleSequence}`)
     return
   }
@@ -522,11 +526,60 @@ async function verifyDesktopNavigation() {
   const toggle = page.locator('[data-sidebar-toggle]')
   const shell = page.locator('[data-verboo-shell]')
   const toolbar = page.locator('[data-verboo-window-bar]')
+  const home = shell.getByRole('button', { name: 'Início', exact: true })
   const search = page.getByRole('button', { name: 'Buscar', exact: true })
-  const composer = page.locator('[data-composer-card] [contenteditable=true]')
+  const composerCard = page.locator('[data-composer-card]')
+  const composer = composerCard.locator('[contenteditable=true]')
+  const composerColors = () => composerCard.evaluate(el => {
+    const styles = getComputedStyle(el)
+    return [styles.backgroundColor, styles.getPropertyValue('--dsw-elevation-stroke-color')]
+  })
+  const sidebarSurface = () => shell.evaluate(el => getComputedStyle(el).backgroundColor)
+  const verifyRailClearance = async () => {
+    await home.waitFor()
+    const [header, firstButton] = await Promise.all([toolbar.boundingBox(), home.boundingBox()])
+    if (!header || !firstButton || firstButton.y < header.y + header.height - 0.5) {
+      throw new Error('The navigation rail overlaps the macOS window toolbar')
+    }
+    const { dividerInToolbar, dividerBelowToolbar, uniformToolbar, roundedPanel } = await toolbar.evaluate(el => {
+      const frame = el.closest('[data-desktop-rail]')
+      const sidebar = frame.querySelector('[data-verboo-shell]')
+      const panel = getComputedStyle(frame.querySelector('[data-center-col]'))
+      const sidebarFill = getComputedStyle(sidebar).backgroundColor
+      const divider = getComputedStyle(el, '::before')
+      const hasDivider = divider.content !== 'none'
+      return {
+        dividerInToolbar: hasDivider && Number.parseFloat(divider.borderInlineEndWidth) > 0,
+        dividerBelowToolbar: Number.parseFloat(getComputedStyle(el).borderBlockEndWidth) > 0,
+        uniformToolbar: getComputedStyle(el).backgroundColor === sidebarFill
+          && (!hasDivider || divider.backgroundColor === 'rgba(0, 0, 0, 0)'),
+        roundedPanel: Number.parseFloat(panel.borderStartStartRadius) > 0
+          && Number.parseFloat(panel.borderEndStartRadius) > 0
+          && getComputedStyle(frame).backgroundColor === sidebarFill,
+      }
+    })
+    if (dividerInToolbar) throw new Error('The sidebar divider extends into the desktop toolbar')
+    if (dividerBelowToolbar) throw new Error('The desktop toolbar draws a line above the sidebar')
+    if (!uniformToolbar) throw new Error('The desktop toolbar should share one surface with the sidebar')
+    if (!roundedPanel) throw new Error('The conversation corners should round into the sidebar surface')
+  }
+  const verifyConversationGutters = minimum => page.locator('[data-conversation-scroll]').evaluate((scroll, minimum) => {
+    const transcript = scroll.querySelector('[data-chat-flow]').getBoundingClientRect()
+    const card = scroll.querySelector('[data-composer-card]').getBoundingClientRect()
+    const start = scroll.getBoundingClientRect().left + scroll.clientLeft
+    const left = card.left - start
+    const right = start + scroll.clientWidth - card.right
+    if (Math.min(left, right) < minimum - 0.5 || Math.abs(left - right) > 1
+      || Math.abs(transcript.left - card.left) > 1 || Math.abs(transcript.right - card.right) > 1) {
+      throw new Error(`Unexpected conversation gutters: ${left}px left, ${right}px right`)
+    }
+  }, minimum)
   await toggle.waitFor()
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  await page.locator('[data-verboo-panes]').waitFor()
+  await verifyRailClearance()
 
+  const [heroFill, heroStroke] = await composerColors()
   await composer.fill('Revisar a navegação do projeto.')
   await composer.press('Enter')
   await page.locator('[data-verboo-session][data-state=working]').first().waitFor({ timeout: 30000 })
@@ -535,9 +588,37 @@ async function verifyDesktopNavigation() {
   if (!state.finishModel) throw new Error('Navigation fixture did not reach inference')
   state.finishModel()
   await page.getByText('Pronto. Podemos começar pelo seu projeto.', { exact: true }).waitFor()
+  const usedModel = state.modelRequests.find(input => JSON.stringify(input.messages).includes('Revisar a navegação do projeto.'))?.model
+  if (!usedModel) throw new Error('The navigation conversation has no model to retire')
+  await verifyConversationGutters(24)
+
+  const circularAdd = await composerCard.locator('[data-composer-add]').evaluate(button => {
+    const { width, height } = button.getBoundingClientRect()
+    return width === 28 && height === width && Number.parseFloat(getComputedStyle(button).borderTopLeftRadius) >= width / 2
+  })
+  if (!circularAdd) throw new Error('The compact composer should use the circular Add button')
+
+  const shortcuts = composerCard.getByText('/ comandos · @ referências', { exact: true })
+  await page.mouse.move(360, 430)
+  await composer.focus()
+  await shortcuts.waitFor({ state: 'hidden' })
+  await composer.hover()
+  await shortcuts.waitFor()
+  await page.mouse.move(360, 430)
+  await shortcuts.waitFor({ state: 'hidden' })
+
+  const modelTrigger = composerCard.locator('[data-model-selection-trigger]')
+  await modelTrigger.click()
+  await page.getByRole('slider', { name: 'Nível de raciocínio' }).press('End')
+  await modelTrigger.getByText('Alto', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
 
   const draft = 'Rascunho preservado ao trocar de área.'
   await composer.fill(draft)
+  const [activeFill, activeStroke] = await composerColors()
+  if (activeFill !== heroFill || activeStroke !== heroStroke) {
+    throw new Error('The compact composer changed the input surface or border')
+  }
   const current = await page.locator('[data-conversation-session]').getAttribute('data-conversation-session')
   const recents = page.getByRole('button', { name: 'Recentes' })
   await recents.click()
@@ -575,9 +656,19 @@ async function verifyDesktopNavigation() {
     await page.emulateMedia({ colorScheme: theme })
     await page.mouse.move(360, 430)
     await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+    const [sidebar, conversation] = await Promise.all([
+      shell.boundingBox(), toolbar.locator('[data-verboo-window-conversation]').boundingBox(),
+    ])
+    if (!sidebar || !conversation || conversation.x < sidebar.x + sidebar.width - 0.5) {
+      throw new Error('The conversation toolbar overlaps the docked sidebar')
+    }
+    await verifyRailClearance()
+    const sidebarFill = await sidebarSurface()
     await capture(`navigation-open-${theme}.png`)
     await toggle.click()
     await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').getBoundingClientRect().width - 52) < 1)
+    await verifyRailClearance()
+    if (await sidebarSurface() !== sidebarFill) throw new Error('Collapsing changed the sidebar surface')
     if ((await toggle.boundingBox()).x !== left || !await toggle.evaluate(button => button === document.activeElement)) {
       throw new Error('Collapsing moved the navigation control or its focus')
     }
@@ -591,18 +682,162 @@ async function verifyDesktopNavigation() {
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('[data-desktop-rail][data-sidebar-drawer][data-sidebar-collapsed]').waitFor()
-  await shell.getByRole('button', { name: 'Início', exact: true }).waitFor()
+  await verifyRailClearance()
+  await verifyConversationGutters(16)
   await toolbar.getByRole('button', { name: 'Nova conversa', exact: true }).waitFor()
   await capture('navigation-narrow.png')
   await toggle.click()
   await shell.getByRole('button', { name: 'Buscar', exact: true }).waitFor()
+  await verifyRailClearance()
   await capture('navigation-narrow-open.png')
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desktop navigation overflows at 390px')
   await page.keyboard.press('Escape')
   await page.locator('[data-desktop-rail][data-sidebar-drawer][data-sidebar-collapsed]').waitFor()
   if (!await toggle.evaluate(button => button === document.activeElement)) throw new Error('Closing the narrow drawer lost the toggle focus')
+
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await toolbar.getByRole('button', { name: 'Dividir para a direita', exact: true }).click()
+  await page.locator('[data-verboo-panes][data-pane-split]').waitFor()
+  await verifyRailClearance()
+  await verifyConversationGutters(16)
+  await capture('navigation-split.png')
+  await verifySplitScroll(toolbar)
   if (errors.length) throw new Error('Browser runtime error: ' + errors[0])
-  console.log('Desktop navigation, mode switch, draft, search focus and narrow rail passed. Screenshots:', dir)
+  console.log('Desktop navigation, toolbar, conversation gutters and split panes passed. Screenshots:', dir)
+  return { sessionId: current, usedModel }
+}
+async function verifySplitScroll(toolbar) {
+  const scroll = page.locator('[data-conversation-scroll]').filter({ has: page.locator('[data-chat-flow]') })
+  const toolbarTop = (await toolbar.boundingBox()).y
+  const containment = await scroll.evaluate(el => {
+    el.scrollTop = 0
+    return [getComputedStyle(el).overscrollBehaviorY, getComputedStyle(document.documentElement).overflowY]
+  })
+  if (containment[0] !== 'contain' || containment[1] !== 'clip') {
+    throw new Error(`Desktop conversation scrolling should stay inside the panes (${containment.join(', ')})`)
+  }
+  await scroll.hover({ position: { x: 120, y: 180 } })
+  await page.mouse.wheel(0, 350)
+  await page.waitForFunction(() => document.querySelector('[data-conversation-scroll]').scrollTop > 0)
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.mouse.wheel(0, 900)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  if (await page.evaluate(() => window.scrollY !== 0) || (await toolbar.boundingBox()).y !== toolbarTop) {
+    throw new Error('Scrolling a split conversation moved the desktop frame')
+  }
+}
+async function verifyProjectDisclosurePersistence() {
+  const toggle = page.locator('[data-sidebar-toggle]')
+  const project = page.getByRole('button', { name: 'Área de trabalho', exact: true })
+    .and(page.locator('button[aria-controls]'))
+  const showProject = async () => {
+    await toggle.waitFor()
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+    await project.waitFor()
+  }
+  await showProject()
+  for (const expanded of [false, true]) {
+    const saved = page.waitForResponse(response => response.ok()
+      && response.request().postData()?.includes('collapsedProjectFolders'))
+    await project.click()
+    await saved
+    await page.goto(await restartQaHost())
+    await showProject()
+    if (await project.getAttribute('aria-expanded') !== String(expanded)) {
+      throw new Error('The project disclosure did not survive a desktop Host restart')
+    }
+  }
+  console.log('Project folder collapse and expansion persisted across desktop Host restarts.')
+}
+async function verifyUnavailableModel({ sessionId, usedModel }) {
+  state.retiredModel = usedModel
+  await page.goto(await restartQaHost())
+  const toggle = page.locator('[data-sidebar-toggle]')
+  await toggle.waitFor()
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  await page.locator(`[data-verboo-session="${sessionId}"] button`).first().click()
+
+  const panel = page.locator(`[data-conversation-session="${sessionId}"]`)
+  const modelTrigger = panel.locator('[data-model-selection-trigger]')
+  const composer = panel.locator('[data-composer-card] [contenteditable=true]')
+  const draft = 'Rascunho para reenviar após a troca de modelo.'
+  const includesDraft = input => JSON.stringify(input.messages).includes(draft)
+  await modelTrigger.getByText('Selecione o modelo', { exact: true }).waitFor()
+  await composer.fill(draft)
+  await composer.press('Enter')
+  await page.getByText('Este modelo não está mais disponível. Selecione outro para enviar a mensagem.', { exact: true }).waitFor()
+  if (await composer.textContent() !== draft || state.modelRequests.some(includesDraft)) {
+    throw new Error('An unavailable model consumed or dispatched the draft')
+  }
+  await capture('unavailable-model.png')
+
+  await modelTrigger.click()
+  await page.getByText('Qwen Code', { exact: true }).click()
+  await modelTrigger.getByText('Qwen Code', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  state.agentFixture = (input, _chunk, finish) => {
+    if (!includesDraft(input)) return false
+    finish('QA resposta pelo modelo disponível')
+    return true
+  }
+  await composer.press('Enter')
+  await panel.getByText('QA resposta pelo modelo disponível', { exact: true }).waitFor()
+  const sent = state.modelRequests.filter(includesDraft).map(input => input.model)
+  if (sent.length !== 1 || sent[0] !== 'max/qwen3.6-27b') {
+    throw new Error('The preserved draft did not reach the selected model exactly once')
+  }
+  console.log('A removed saved model left the draft editable and sent it once after model selection.')
+}
+async function verifyDesktopUpdater() {
+  const toggle = page.locator('[data-sidebar-toggle]')
+  const update = page.locator('[data-verboo-update]')
+  const progress = update.getByRole('progressbar', { name: 'Baixando atualização' })
+  const pause = update.getByRole('button', { name: 'Pausar download' })
+  const resume = update.getByRole('button', { name: 'Retomar download' })
+  const cancel = update.getByRole('button', { name: 'Cancelar download' })
+  const restart = update.getByRole('button', { name: 'Reiniciar agora' })
+  const publish = (phase, percent = null) => page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('verboo-qa-update', { detail }))
+  }, { phase, percent })
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  await publish('downloading', 46)
+  await progress.getByText('46%', { exact: true }).waitFor()
+  await capture('update-downloading-open.png')
+
+  await toggle.click()
+  await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').getBoundingClientRect().width - 52) < 1)
+  await publish('downloading', 32)
+  await progress.getByText('32%', { exact: true }).waitFor()
+  const [meter, pauseTarget, cancelTarget] = await Promise.all([
+    progress.boundingBox(), pause.boundingBox(), cancel.boundingBox(),
+  ])
+  if (!meter || !pauseTarget || !cancelTarget || pauseTarget.y < meter.y + meter.height
+    || cancelTarget.y < pauseTarget.y + pauseTarget.height || cancelTarget.height < 32
+    || Math.abs((meter.x + meter.width / 2) - (cancelTarget.x + cancelTarget.width / 2)) > 1) {
+    throw new Error('Collapsed update controls must fit on one axis with separate hit areas')
+  }
+  await page.mouse.move(400, 400)
+  await capture('update-downloading-collapsed.png')
+
+  await pause.click()
+  if (await update.getByRole('progressbar', { name: 'Download pausado' }).getAttribute('aria-valuenow') !== '32') {
+    throw new Error('Pausing lost update progress')
+  }
+  await resume.click()
+  await pause.waitFor()
+  await cancel.click()
+  await update.waitFor({ state: 'hidden' })
+
+  await toggle.click()
+  await publish('ready', 100)
+  await restart.getByText('Reiniciar agora', { exact: true }).waitFor()
+  await page.mouse.move(400, 400)
+  await capture('update-ready-open.png')
+  await restart.click()
+  await update.getByRole('status', { name: 'Instalando atualização' }).waitFor()
+  console.log('Desktop updater layout, pause, resume, cancel and restart passed. Screenshots:', dir)
 }
 async function runQa() {
   const ready = await waitForQaHost(child)
@@ -643,6 +878,26 @@ async function runQa() {
         document.documentElement.dataset.qaQuitCalls = String(Number(document.documentElement.dataset.qaQuitCalls ?? 0) + 1)
       },
     }) })
+    if (navigationQa) {
+      let update = { phase: 'idle', percent: null }
+      const listeners = new Set()
+      const publish = next => {
+        update = next
+        for (const listener of listeners) listener(update)
+      }
+      window.addEventListener('verboo-qa-update', event => { publish(event.detail) })
+      window.__VERBOO_UPDATE__ = {
+        getState: async () => update,
+        subscribe: listener => {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        setPaused: async paused => { publish({ ...update, phase: paused ? 'paused' : 'downloading' }) },
+        cancel: async () => { publish({ phase: 'cancelled', percent: null }) },
+        install: async () => { publish({ phase: 'installing', percent: null }) },
+        retry: async () => { publish({ phase: 'downloading', percent: null }) },
+      }
+    }
   }, { signInQa, navigationQa })
   await context.route('**/favicon.ico', (route) =>
     route.fulfill({ status: 204, body: '' }),
@@ -774,9 +1029,12 @@ async function runQa() {
     .waitFor({ state: 'hidden', timeout: 20000 })
   if (state.refreshes !== 0) throw new Error('The QA login refreshed before the workspace was observed')
   if (navigationQa) {
-    const dismissIntro = page.getByRole('button', { name: 'Agora não', exact: true })
-    if (await dismissIntro.isVisible()) await dismissIntro.click()
-    await verifyDesktopNavigation()
+    await page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
+      .getByRole('button', { name: 'Agora não', exact: true }).click()
+    const conversation = await verifyDesktopNavigation()
+    await verifyDesktopUpdater()
+    await verifyProjectDisclosurePersistence()
+    await verifyUnavailableModel(conversation)
     return
   }
   // New Conversation keeps the user's sidebar choice and exposes both controls.

@@ -55,7 +55,7 @@ Import this package's `/client` declarations type-only, then register through `c
 
 ### Unroutable sessions
 
-Catalog availability does not block sending with a saved selection; request execution reports missing credentials or unavailable models. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
+The Host checks the saved model at submission and leaves the draft editable if the model is unavailable. A refusal for a model still offered by the picker refreshes the shared catalog. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
 
 ### Selection failures
 
@@ -77,7 +77,7 @@ The composer `ModelSelect` and `/model` option builder share [provider ordering]
 
 `ModelDirectoryResolver` (`ctx.modelDirectories`) shares one `session.modelCatalog` response across conversations. The first read after ten minutes refreshes the catalog. Provider, model credential and non-UI settings changes also refresh it. Changes to stored model grants and Host resets discard the previous catalog. `/model` and the composer share a `ModelDirectory` per session and submit through `session.selectModel`. Each directory sends one write at a time and submits only the newest queued choice next. It shows the Host-confirmed selection while the Session projection catches up. A connection reset clears pending writes. Directories live with their session scopes. Addressed subagents expose neither entry.
 
-A product can enable the compact selector through `modelDirectories.enableCompactMenu`. The first panel displays the model and current effort in one line with the slider below. The catalog opens at the same width and provides a back button when a model is selected. Choosing a model returns to the controls with the dialog open. Escape from the controls or a click outside dismisses it. The composer trigger displays the model name. The compact selector and `/model` list Verboo account models by their public names. When several routes share a public name, the menu prefers the conversation's current route, then a route on its current plan, then the first available route.
+A product can enable the compact selector through `modelDirectories.enableCompactMenu`. The first panel displays the model and current effort in one line with the slider below. The catalog opens at the same width and provides a back button when a model is selected. Choosing a model returns to the controls with the dialog open. Escape from the controls or a click outside dismisses it. The composer trigger displays the model name and its current reasoning effort when available. The compact selector and `/model` list Verboo account models by their public names. When several routes share a public name, the menu prefers the conversation's current route, then a route on its current plan, then the first available route.
 
 </details>
 

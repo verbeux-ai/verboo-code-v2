@@ -6,8 +6,8 @@
   --verboo-toolbar-height: calc(46px / var(--verboo-window-zoom, 1));
 }
 
-/* Windowed macOS reserves the top of the rail for the traffic lights. */
-:global(html:not([data-platform='darwin']:not([data-fullscreen]))) :global([data-desktop-rail]) {
+/* With a separate system titlebar, the rail shares the app toolbar row. */
+:global([data-desktop-rail]):has(.bar[data-verboo-window-bar='native']) {
   --dsh-frame-rail-toolbar-height: var(--verboo-toolbar-height);
 }
 
@@ -22,7 +22,7 @@
   display: grid;
   grid-template-columns: subgrid;
   min-height: var(--verboo-toolbar-height);
-  background: linear-gradient(to right, color-mix(in srgb, var(--verboo-bg) 92%, var(--verboo-accent-solid)) var(--dsh-frame-desktop-rail-width), var(--dsw-alias-bg-base) var(--dsh-frame-desktop-rail-width));
+  background: var(--verboo-surface);
   color: var(--verboo-ink);
 }
 
@@ -33,21 +33,6 @@
 .bar[data-verboo-window-bar='overlay'] {
   /* The window controls use points. Keep their clearance independent of WebView zoom. */
   --verboo-toolbar-start: max(calc(var(--dsh-frame-desktop-rail-width) + var(--verboo-toolbar-inset)), calc(86px / var(--verboo-window-zoom, 1)));
-}
-
-:global([data-desktop-rail]:has([data-pane-split]))
-  .bar:has(> .conversation > .paneTools > :global([data-verboo-tour-split])) {
-  border-block-end: 0.5px solid var(--dsh-frame-sidebar-divider);
-}
-
-/* The separator follows the sidebar track at its expanded and rail widths. */
-.bar::before {
-  content: '';
-  grid-area: 1 / 1;
-  justify-self: end;
-  inline-size: min(0.5px, 100%);
-  background: var(--dsh-frame-sidebar-divider);
-  pointer-events: none;
 }
 
 .navigation {
@@ -69,7 +54,7 @@
   align-items: center;
   gap: var(--verboo-toolbar-gap);
   min-width: 0;
-  margin-inline-start: calc(var(--verboo-toolbar-navigation-end) + var(--verboo-toolbar-inset));
+  margin-inline-start: calc(max(var(--dsh-frame-sidebar-width), var(--verboo-toolbar-navigation-end)) + var(--verboo-toolbar-inset));
   margin-inline-end: var(--verboo-toolbar-inset);
 }
 

@@ -100,16 +100,20 @@ it('keeps the effort caption in sync with the compact slider', () => {
     t={t}
   />)
   const trigger = screen.getByRole('button', { name: /选择模型，当前 DeepSeek-V4-Flash/ })
-  expect(trigger.textContent).toBe('DeepSeek-V4-Flash')
+  expect(trigger.textContent).toBe('DeepSeek-V4-Flash高')
+  expect(trigger.getAttribute('title')).toBe('DeepSeek-V4-Flash · 高')
   fireEvent.click(trigger)
   const slider = screen.getByRole('slider')
   expect(slider.getAttribute('aria-valuetext')).toBe('高')
   fireEvent.change(slider, { target: { value: '2' } })
   expect(screen.getByRole('button', { name: /DeepSeek-V4-Flash\s*最高/ })).toBeTruthy()
   fireEvent.pointerUp(slider)
-  expect(select).toHaveBeenCalledWith({
+  const selected = {
     provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'max',
-  }, 'effort_selected')
+  }
+  expect(select).toHaveBeenCalledWith(selected, 'effort_selected')
+  act(() => { directory.set(state({ current: selected })) })
+  expect(trigger.textContent).toBe('DeepSeek-V4-Flash最高')
   fireEvent.click(screen.getByRole('button', { name: /^DeepSeek-V4-Flash/ }))
   expect(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' })).toBeTruthy()
 })

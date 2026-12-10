@@ -576,7 +576,7 @@ export function ModelSelect(
         aria-haspopup={compact ? 'dialog' : 'menu'}
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
-        title={compact ? modelLabel : triggerLabel}
+        title={triggerLabel}
         aria-busy={busy}
         data-selection-focus={selectionFocus ? '' : undefined}
         onBlur={() => { setSelectionFocus(false) }}
@@ -598,7 +598,7 @@ export function ModelSelect(
             <span className={css.shortModelName} aria-hidden>{abbreviatedModelLabel}</span>
           )}
         </span>
-        {!compact && effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+        {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {changingModel
           ? <StateDot state="ongoing" />
           : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}

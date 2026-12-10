@@ -69,7 +69,7 @@ it('releases the blob and uses the native API when policy rejects construction',
 })
 
 it('relays worker frames and closes only the owned transport', () => {
-  workerFixture()
+  const { revoke } = workerFixture()
   const socket = openBrowserSocket(url)
   const [worker] = workers
   const opened = vi.fn()
@@ -79,8 +79,10 @@ it('relays worker frames and closes only the owned transport', () => {
   socket.addEventListener('message', message)
   socket.addEventListener('close', closed)
   expect(() => { socket.send('premature') }).toThrow('still connecting')
+  expect(revoke).not.toHaveBeenCalled()
   worker!.notice({ type: 'worker-ready' })
   worker!.notice({ type: 'worker-ready' })
+  expect(revoke).toHaveBeenCalledOnce()
   expect(worker!.postMessage.mock.calls).toEqual([[{ type: 'connect', url }]])
   worker!.notice({ type: 'open' })
   worker!.notice({ type: 'worker-ready' })
@@ -106,7 +108,7 @@ it('relays worker frames and closes only the owned transport', () => {
 })
 
 it('ends an unstarted worker without opening a WebSocket', async () => {
-  workerFixture()
+  const { revoke } = workerFixture()
   const socket = openBrowserSocket(url)
   const [worker] = workers
   socket.close()
@@ -115,18 +117,20 @@ it('ends an unstarted worker without opening a WebSocket', async () => {
   await Promise.resolve()
   expect(worker!.postMessage).not.toHaveBeenCalled()
   expect(worker!.terminate).toHaveBeenCalledOnce()
+  expect(revoke).toHaveBeenCalledOnce()
   expect(socket.readyState).toBe(FakeWebSocket.CLOSED)
   expect(natives).toHaveLength(0)
 })
 
 it('falls back before the worker starts a socket and relays native events', () => {
-  workerFixture()
+  const { revoke } = workerFixture()
   const socket = openBrowserSocket(url)
   const [worker] = workers
   const listener = vi.fn()
   socket.addEventListener('message', listener)
   socket.addEventListener('error', listener)
   worker!.dispatchEvent(new Event('error'))
+  expect(revoke).toHaveBeenCalledOnce()
   worker!.notice({ type: 'open' })
   const [native] = natives
   native!.open()

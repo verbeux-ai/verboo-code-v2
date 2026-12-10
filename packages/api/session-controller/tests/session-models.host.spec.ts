@@ -13,7 +13,7 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AttachmentStore from '@deepseek-ai/dsh-attachment'
-import LlmRuntime, { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { LlmAdapter, LlmError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmCallConfigAdapterDefaults, LlmModelInfo,
   LlmModelReasoningInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk,
@@ -748,20 +748,35 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
-  it('admits a removed model without changing its saved selection', async () => {
-    const { ctx, sessionId, agent } = await harness({ provider: 'deepseek-official', model: 'removed-model' })
+  it.each(['queue', 'steer'] as const)('refuses a removed saved model before %s and accepts the same prompt after selection', async (mode) => {
+    const selection = { provider: 'deepseek-official', model: 'retired-plan/removed-model' }
+    const { ctx, sessionId, agent } = await harness(selection)
+    onTestFinished(() => ctx.fiber.dispose())
     const remote = await createSessionTestRemote(ctx, {
       defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }), cwd: '/tmp',
     })
     const events = [...agent.session.snapshotEvents()]
-    const followup = vi.fn()
-    Object.assign(agent, { followup })
-    expect(await remote.prompt(promptRequest({ sessionId, mode: 'queue', content: [{ type: 'text', text: 'hi' }] })))
-      .toMatchObject({ ok: true, value: { accepted: true } })
-    expect(followup).toHaveBeenCalledOnce()
+    const resolveModelInfo = ctx.llm.resolveModelInfo.bind(ctx.llm)
+    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation((provider, model, signal) =>
+      model === selection.model
+        ? Promise.reject(new LlmError(`No configured model ${provider}/${model}`, 'UNKNOWN_MODEL'))
+        : resolveModelInfo(provider, model, signal))
+    onTestFinished(() => { resolve.mockRestore() })
+    const prompt = promptRequest({ sessionId, mode, content: [{ type: 'text', text: 'hi' }] })
+
+    expect(await remote.prompt(prompt)).toMatchObject({ ok: false, error: {
+      code: 'session/model-unavailable', message: 'Choose an available model to send this message.',
+    } })
+    expect(agent.followup).not.toHaveBeenCalled()
+    expect(agent.steer).not.toHaveBeenCalled()
     expect(agent.session.snapshotEvents()).toEqual(events)
-    expect(currentSelection(ctx, sessionId)).toMatchObject({ provider: 'deepseek-official', model: 'removed-model' })
-    await ctx.fiber.dispose()
+    expect(currentSelection(ctx, sessionId)).toEqual(selection)
+
+    expectValue(await remote.selectModel({ sessionId, provider: selection.provider, model: 'deepseek-chat' }))
+    expectValue(await remote.prompt(prompt))
+    expect(mode === 'queue' ? agent.followup : agent.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: prompt.content, source: { kind: 'user', rpcId: prompt.requestId },
+    }))
   })
 
   it('admits Markdown blockquote text without source metadata', async () => {

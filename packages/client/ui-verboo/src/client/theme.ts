@@ -23,6 +23,7 @@ export const tokens: ThemeTokenOverrides = {
   '--dsw-alias-label-primary-foreground': pair('#FFFFFF'),
   '--verboo-border': pair('#E4E4E7', '#282828'),
   '--verboo-ink': pair('#18181B', '#FAFAFA'),
+  '--dsh-frame-chrome-background': pair('var(--verboo-surface)'),
   '--dsh-frame-sidebar-divider': pair('color-mix(in srgb, var(--verboo-ink) 8%, transparent)'),
   '--verboo-muted': pair('#71717A', '#A1A1A1'),
   '--verboo-faint': pair('#929292', '#828282'),

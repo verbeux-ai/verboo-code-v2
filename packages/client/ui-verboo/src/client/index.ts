@@ -46,6 +46,7 @@ import { createUsageWindowsResource } from './usage-windows-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { StaminaModelState } from './stamina-selection.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
@@ -1154,6 +1155,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       if (!reader.ended) model.failAccount()
     })
   })
+  const projectDisclosure = ctx.configForms.get<Pick<Config, 'collapsedProjectFolders'>>('ui-verboo')
   ctx.slots.inject('sidebar', () =>
     ctx.slots.register(
       { name: 'sidebar', locale: 'verboo',
@@ -1167,6 +1169,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
+            setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
+              const path = ['collapsedProjectFolders', workspaceId]
+              return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])
+            },
             setNavigationSearch: (open: boolean) => { navigationSearch.set(open) },
             showConnectionTab: (tab: ConnectionsNavigation['tab']) => {
               const { projectId } = connectionsNavigation.getSnapshot()
@@ -1176,7 +1182,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,

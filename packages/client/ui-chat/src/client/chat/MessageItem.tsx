@@ -63,6 +63,7 @@ function failureMessage(
   if (code === 'AUTH_FORBIDDEN') return t('message.failure.permission')
   if (code === 'ACCOUNT_REFRESH_FAILED') return t('message.failure.accountRefresh')
   if (code === 'TIMEOUT') return t('message.failure.timeout')
+  if (code === 'UNKNOWN_MODEL') return t('message.failure.modelUnavailable')
   // A plan that does not serve the model is fixed by choosing another one, not
   // by waiting, so it gets its own sentence.
   if (code === 'UNSUPPORTED_MODEL') return t('message.failure.unsupportedModel')
@@ -142,7 +143,8 @@ function TurnErrorItem({ node, t }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
 }) {
-  const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && !node.code.startsWith('VERBOO_TRIAL_')
+  const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
+    && !node.code.startsWith('VERBOO_TRIAL_')
   return (
     <div className={css.turnErrorRow} role="status">
       <StateDot state="error" className={css.turnErrorDot} />

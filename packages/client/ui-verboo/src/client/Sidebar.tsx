@@ -168,16 +168,28 @@ export function ProjectGroup({
   close: () => void
 }) {
   const [menu, setMenu] = useState(false)
-  const [expanded, setExpanded] = useState(true)
-  const expandedRef = useRef(true)
+  const savedExpanded = props.useProjectDisclosure(s => s.value?.collapsedProjectFolders?.[workspace.workspaceId] !== true)
+  const [pendingExpanded, setPendingExpanded] = useState<boolean | null>(null)
+  const [disclosureFailed, setDisclosureFailed] = useState(false)
+  const expanded = pendingExpanded ?? savedExpanded
+  const write = useRef(0)
   const listId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const toggle = () => {
-    const next = !expandedRef.current
-    expandedRef.current = next
+  useEffect(() => {
+    if (pendingExpanded === savedExpanded) setPendingExpanded(null)
+  }, [pendingExpanded, savedExpanded])
+  const toggle = async () => {
+    const next = !expanded
+    const revision = ++write.current
     if (!next && listRef.current?.contains(document.activeElement)) toggleRef.current?.focus()
-    setExpanded(next)
+    setPendingExpanded(next)
+    setDisclosureFailed(false)
+    const saved = await props.setProjectExpanded(workspace.workspaceId, next).catch(() => false)
+    if (!saved && revision === write.current) {
+      setPendingExpanded(null)
+      setDisclosureFailed(true)
+    }
   }
   const [action, setAction] = useState<'rename' | 'remove' | null>(null)
   const [title, setTitle] = useState(workspace.title)
@@ -201,7 +213,7 @@ export function ProjectGroup({
     <div className={css.projectGroup}>
       <div className={css.projectHeader}>
         <button type="button" className={css.projectToggle} ref={toggleRef}
-          aria-expanded={expanded} aria-controls={listId} onClick={toggle}>
+          aria-expanded={expanded} aria-controls={listId} onClick={() => { void toggle() }}>
           <Glyph name="folder" size={16} />
           <span>{workspaceDisplayTitle(workspace.title,props.t('workspace'))}</span>
         </button>
@@ -248,6 +260,7 @@ export function ProjectGroup({
           }}
         />
       </div>
+      {disclosureFailed && <p className={css.error} role="alert">{props.t('actionFailed')}</p>}
       <div className={css.projectDisclosure} data-expanded={expanded}>
         <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}
           {...{ inert: expanded ? undefined : '' }}>

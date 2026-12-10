@@ -6,7 +6,7 @@ import { ConfigFields, type Config as BrowserConfig, type ConversationWidth } fr
 /** Host diagnostics can change without restarting the product or agent. */
 export interface Config extends Omit<
   BrowserConfig,
-  'staminaDebug' | 'paneLayout' | 'minimalist' | 'conversationWidth' | 'firstUseTourSeen'
+  'staminaDebug' | 'paneLayout' | 'minimalist' | 'conversationWidth' | 'firstUseTourSeen' | 'collapsedProjectFolders'
 > {
   /** Changing conversation appearance preserves mounted editors and running work. */
   minimalist: Volatile<boolean>
@@ -14,6 +14,8 @@ export interface Config extends Omit<
   conversationWidth: Volatile<ConversationWidth>
   /** Pane persistence never reloads the product or its Session views. */
   paneLayout: Volatile<string>
+  /** Persist folder disclosure independently of pane layout. */
+  collapsedProjectFolders: Volatile<BrowserConfig['collapsedProjectFolders']>
   firstUseTourSeen: Volatile<boolean>
   /** Opt-in diagnostics exposed through the shared configuration form. */
   staminaDebug: Volatile<boolean>
@@ -26,6 +28,7 @@ export const Config = Schema.object({
   conversationWidth: ConfigFields.conversationWidth.volatile(),
   staminaDebug: ConfigFields.staminaDebug.volatile(),
   paneLayout: ConfigFields.paneLayout.volatile(),
+  collapsedProjectFolders: ConfigFields.collapsedProjectFolders.volatile(),
   firstUseTourSeen: ConfigFields.firstUseTourSeen.volatile(),
 })
 export function apply(): void {}

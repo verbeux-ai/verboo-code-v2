@@ -52,14 +52,18 @@ export function runSocketWorker(): void {
  */
 export function openBrowserSocket(url: string): ConnectionWebSocket {
   if (typeof document === 'undefined' || typeof Worker !== 'function') return new WebSocket(url)
-  const source = URL.createObjectURL(new Blob([`(${runSocketWorker.toString()})()`], { type: 'text/javascript' }))
+  let source: string | undefined = URL.createObjectURL(new Blob([`(${runSocketWorker.toString()})()`], { type: 'text/javascript' }))
+  const releaseSource = () => {
+    if (source === undefined) return
+    URL.revokeObjectURL(source)
+    source = undefined
+  }
   let worker: Worker
   try {
     worker = new Worker(source, { name: 'dsh-connection' })
   } catch {
+    releaseSource()
     return new WebSocket(url)
-  } finally {
-    URL.revokeObjectURL(source)
   }
 
   const events = new EventTarget()
@@ -69,6 +73,7 @@ export function openBrowserSocket(url: string): ConnectionWebSocket {
   function finish() {
     if (state === WebSocket.CLOSED) return
     state = WebSocket.CLOSED
+    releaseSource()
     worker.terminate()
     events.dispatchEvent(new Event('close'))
   }
@@ -76,6 +81,8 @@ export function openBrowserSocket(url: string): ConnectionWebSocket {
     if (state === WebSocket.CLOSED) return
     if (data.type === 'worker-ready') {
       if (state !== WebSocket.CONNECTING || workerConnecting) return
+      // WebKit can still be loading the blob after Worker construction returns.
+      releaseSource()
       workerConnecting = true
       post({ type: 'connect', url })
       return
@@ -99,6 +106,7 @@ export function openBrowserSocket(url: string): ConnectionWebSocket {
       // A policy can reject the script asynchronously. No transport was
       // started in the Worker before its handshake.
       worker.terminate()
+      releaseSource()
       native = new WebSocket(url)
       native.addEventListener('open', () => { notice({ type: 'open' }) })
       native.addEventListener('error', () => { notice({ type: 'error' }) })

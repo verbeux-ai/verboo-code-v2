@@ -136,9 +136,26 @@ export class ModelDirectoryResolver extends Service {
       selection => this.choiceObserver?.begin(selection),
     )
     live.directories.set(binding, directory)
-    actx.effect(() => () => {
-      directory.dispose()
-      live.directories.delete(binding)
+    actx.effect(() => {
+      const session = binding.session
+      let promptError = session.getSnapshot().promptError
+      const unsubscribe = session.subscribe(() => {
+        const next = session.getSnapshot().promptError
+        if (next === promptError) return
+        promptError = next
+        if (next?.error.code !== 'session/model-unavailable') return
+        const { provider, model } = next.error.details
+        // A Host refusal invalidates an offer still visible in the shared catalog.
+        const groups = this.catalog.store.getSnapshot().value?.groups
+        if (groups?.some(group => group.id === provider && group.models.some(entry => entry.id === model))) {
+          void this.catalog.load(true).catch(() => { /* selectors expose the shared error */ })
+        }
+      })
+      return () => {
+        unsubscribe()
+        directory.dispose()
+        live.directories.delete(binding)
+      }
     }, 'ui-model-selection: session directory')
     return directory
   }

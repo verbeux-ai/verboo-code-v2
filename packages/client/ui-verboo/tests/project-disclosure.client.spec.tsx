@@ -18,7 +18,13 @@ const workspace: WorkspaceView = {
   workspaceId: 'project' as WorkspaceView['workspaceId'], path: '/projects/example',
   title: 'Exemplo', sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 }
+const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded'> = {
+  useProjectDisclosure: select => select({ status: 'ready', value: { collapsedProjectFolders: {} },
+    base: undefined, user: undefined, revision: 0, writable: true }),
+  setProjectExpanded: vi.fn().mockResolvedValue(true),
+}
 const props = {
+  ...disclosure,
   t: (key: keyof typeof pt) => pt[key],
   useWorkspaceAccess: () => true,
   openWorkspace: vi.fn(),
@@ -62,7 +68,9 @@ function navigation() {
   | 'usePanelInfo' | 'useWorkspaces' | 'useSessions' | 'useSessionStatus' | 'useExecutionConnection' | 'useWorkspaceAccess'
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
   | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'
-  | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'> = {
+  | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'
+  | 'useProjectDisclosure' | 'setProjectExpanded'> = {
+    ...disclosure,
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
     useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),

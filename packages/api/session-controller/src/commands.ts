@@ -12,9 +12,9 @@ import type {
 import type { FileUploadReceiptId, StagedAttachment } from '@deepseek-ai/dsh-client-file-upload/types'
 import type {} from '@deepseek-ai/dsh-client-file-upload'
 import {
-  ReasoningEffortId, createUserMessage, freezeMessage,
+  LlmError, ReasoningEffortId, createUserMessage, freezeMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { LlmResolvedModelInfo, MessageSource } from '@deepseek-ai/dsh-llm'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
@@ -148,7 +148,7 @@ export class SessionCommandController {
    */
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     const agent = await this.resolveAgent(request.sessionId)
-    return this.agents.serializeImageAdmission(agent, async () => {
+    return this.agents.serializeModelAdmission(agent, async () => {
       try {
         await this.requireModel(request)
         const selected: AgentModelSelection = {
@@ -299,33 +299,24 @@ export class SessionCommandController {
    * has already validated the content and built the durable message source.
    * @param request - Session identity, prompt content, and delivery mode.
    * @param source - the `user-rpc` source recorded on the accepted message.
+   * @param signal - optional caller cancellation before committing the prompt.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
-  async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
+  async prompt(request: SessionPromptRequest, source: MessageSource, signal?: AbortSignal): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
-    if (hasPromptRequest(agent, request.requestId)) return { accepted: true }
-    const admission = resolvePromptFileReceipts(
-      request.content,
-      receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
-    )
-    // Encoded images and image upload receipts both make an image prompt.
-    const hasImage = admission.content.some(part => part.type === 'image')
-    const admit = async (): Promise<SessionPromptValue> => {
+    return this.agents.serializeModelAdmission(agent, async () => {
+      signal?.throwIfAborted()
+      if (hasPromptRequest(agent, request.requestId)) return { accepted: true }
+      const admission = resolvePromptFileReceipts(
+        request.content,
+        receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
+      )
+      const hasImage = admission.content.some(part => part.type === 'image')
       try {
-        if (hasImage) {
-          const current = agent.model.current()
-          if (current !== undefined) {
-            const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-            if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
-              throw new RemoteError(
-                'session/attachment-invalid',
-                `Model "${current.model}" does not support image input.`,
-                { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
-              )
-            }
-          }
-        }
+        await this.validatePromptModel(agent.model.current(), hasImage, signal)
+        signal?.throwIfAborted()
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
+        signal?.throwIfAborted()
         const message: UserMessage = createUserMessage({ content, source })
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
@@ -339,6 +330,7 @@ export class SessionCommandController {
         else agent.followup(message)
         binding.commit()
       } catch (error) {
+        signal?.throwIfAborted()
         if (remoteErrorOf(error) !== undefined) throw error
         if (error instanceof AttachmentError) {
           throw new RemoteError('session/attachment-invalid', error.message, { reason: error.code })
@@ -346,8 +338,32 @@ export class SessionCommandController {
         throw new RemoteError('session/agent-busy', 'prompt rejected', { reason: String(error) })
       }
       return { accepted: true }
+    })
+  }
+
+  private async validatePromptModel(
+    selection: Readonly<AgentModelSelection> | undefined,
+    hasImage: boolean,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (selection === undefined) return
+    const { provider, model } = selection
+    let info: LlmResolvedModelInfo
+    try {
+      info = await this.ctx.llm.resolveModelInfo(provider, model, signal)
+    } catch (error) {
+      if (error instanceof LlmError && (error.code === 'UNKNOWN_MODEL' || error.code === 'UNSUPPORTED_MODEL')) {
+        throw new RemoteError('session/model-unavailable', 'Choose an available model to send this message.', { provider, model })
+      }
+      // Images require capability metadata. Text can still be served through
+      // stream middleware or recover from a temporary metadata failure at dispatch.
+      if (hasImage) throw error
+      return
     }
-    return hasImage ? this.agents.serializeImageAdmission(agent, admit) : admit()
+    if (hasImage && info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
+      throw new RemoteError('session/attachment-invalid', 'The selected model does not support images.',
+        { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' })
+    }
   }
 
   private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {

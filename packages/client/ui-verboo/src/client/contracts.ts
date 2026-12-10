@@ -7,6 +7,7 @@ import type {
   PropsRuntime,
 } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { BillingState, CardSetupLabels, LifecycleAction } from './billing-model.ts'
 import type { ProductSnapshot } from './model.ts'
@@ -26,7 +27,7 @@ import type { McpServerInput } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { Key } from './locales.ts'
-import type { ConversationWidth } from '../config.ts'
+import type { Config, ConversationWidth } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-openai-account/remote'
 import type { SubscriptionUsage } from './subscription-usage-resource.ts'
 import type { ConnectionStateSource } from '@deepseek-ai/dsh-client-connection/client'
@@ -143,7 +144,13 @@ export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
 export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row' | 'sidebar.context'>
   & InjectFace<ExecutionInjected & {
-    hooks: { desktopUpdate: HostObservable<DesktopUpdateState>; navigationSearch: HostObservable<boolean>; connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation> }
+    hooks: {
+      desktopUpdate: HostObservable<DesktopUpdateState>
+      navigationSearch: HostObservable<boolean>
+      connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation>
+      projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
+    }
+    setProjectExpanded(workspaceId: WorkspaceId, expanded: boolean): Promise<boolean>
     setNavigationSearch(open: boolean): void
     showConnectionTab(tab: 'accounts' | 'plugins'): void
     installDesktopUpdate(confirmed: boolean): Promise<void>

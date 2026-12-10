@@ -285,6 +285,9 @@ describe('PiAiAdapter provider routing', () => {
   it('reports unknown catalog models before network I/O', async () => {
     const server = await mockServer([])
     const ctx = await harness(server.url)
+    await expect(ctx.llm.prepareCall({ provider: 'deepseek', model: 'not-in-the-catalog' })).rejects.toMatchObject({
+      code: 'UNKNOWN_MODEL', retainUnsentInput: true,
+    })
     const result = await assemble(ctx, { model: 'not-in-the-catalog', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'UNKNOWN_MODEL' } })
     expect(server.requests).toEqual([])

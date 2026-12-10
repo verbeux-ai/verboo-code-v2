@@ -12,6 +12,8 @@ export interface Config {
   conversationWidth: ConversationWidth
   /** Serialized pane arrangement, persisted in the Host profile across local-origin changes. */
   paneLayout: string
+  /** Project folders explicitly collapsed in this Host profile, keyed by Workspace ID. */
+  collapsedProjectFolders: Record<string, boolean>
   /** Whether the desktop welcome was dismissed or completed on this profile. */
   firstUseTourSeen: boolean
   /** Minimum width in CSS pixels of a split conversation pane. */
@@ -34,6 +36,7 @@ export const ConfigFields = {
   minimalist: Schema.boolean().default(true),
   conversationWidth: Schema.union(['narrow', 'standard', 'wide']).default('standard'),
   paneLayout: Schema.string().default(''),
+  collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),
   minimumPaneWidth: Schema.number().min(320).max(800).default(360),
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),

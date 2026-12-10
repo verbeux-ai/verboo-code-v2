@@ -81,6 +81,11 @@
   color: var(--dsw-alias-label-caption);
 }
 
+.compactTrigger .triggerEffort {
+  font-size: 12px;
+  font-weight: 400;
+}
+
 /* The Models glyph replaces the text when the composer row cannot fit it. */
 .triggerIcon {
   display: var(--dsh-composer-model-icon-display, none);
