@@ -1,32 +1,10 @@
-name: Release Verboo Code desktop
+name: Release Verboo Code desktop ARM recovery
 
 on:
-  release:
-    types: [published, edited, released]
   workflow_dispatch:
-    inputs:
-      verify_only:
-        description: Build and verify installers without publishing a release or updating the feed.
-        type: boolean
-        required: false
-        default: false
-      verify_windows_only:
-        description: In verify-only mode, build just the Windows installer for clean-system QA.
-        type: boolean
-        required: false
-        default: false
-      omit_macos_arm64:
-        description: Skip Apple Silicon when its hosted runner is unavailable; ARM users will not receive this release.
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: verboo-desktop-release-${{ github.event.release.tag_name || github.ref }}
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -34,12 +12,16 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+      matrix:
+        include:
+          - runner: macos-26
+            target: aarch64-apple-darwin
+            label: macOS-Apple-Silicon
+            bundles: app
     runs-on: ${{ matrix.runner }}
-    environment: ${{ matrix.label == 'Windows-x64' && 'windows-signing' || 'desktop-build' }}
+    environment: desktop-build
     permissions:
       contents: read
-      id-token: write
     timeout-minutes: 120
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
@@ -52,6 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: bef433b2022f5f52cb458c8ed5aa314350baecbc
           persist-credentials: false
       - name: Use a short Windows source path for NSIS
         if: runner.os == 'Windows'
@@ -92,7 +75,7 @@ jobs:
           cargo --version
           rustup show active-toolchain
       - name: Validate the release tag and committed product version
-        run: node apps/desktop/tauri/publish-release.mjs --check
+        run: GITHUB_SHA=bef433b2022f5f52cb458c8ed5aa314350baecbc node apps/desktop/tauri/publish-release.mjs --check
       - name: Validate the Chrome Web Store extension ID when configured
         run: |
           node --input-type=module -e "const id = process.env.VERBOO_CHROME_EXTENSION_ID; if (id && !/^[a-p]{32}$/u.test(id)) throw new Error('Set the repository variable VERBOO_CHROME_EXTENSION_ID to the published Chrome Web Store extension ID')"
@@ -304,7 +287,7 @@ jobs:
         env:
           RELEASE_LABEL: ${{ matrix.label }}
           RELEASE_TARGET: ${{ matrix.target }}
-        run: node apps/desktop/tauri/collect-release.mjs
+        run: GITHUB_SHA=bef433b2022f5f52cb458c8ed5aa314350baecbc node apps/desktop/tauri/collect-release.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.label }}
@@ -313,56 +296,64 @@ jobs:
           retention-days: 14
 
   publish:
-    if: github.event_name != 'workflow_dispatch' || !inputs.verify_only || !inputs.verify_windows_only
     needs: build
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
+    env:
+      RELEASE_SOURCE: bef433b2022f5f52cb458c8ed5aa314350baecbc
+      BUILD_RUN: '48410732769'
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: bef433b2022f5f52cb458c8ed5aa314350baecbc
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - name: Confirm the three signed builds from the original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERBOO_RELEASE_OMIT_MACOS_ARM64: 'true'
+        run: |
+          test "$(gh run view "$BUILD_RUN" --json status --jq .status)" = completed
+          node apps/desktop/tauri/verify-build-run.mjs
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
-          merge-multiple: true
+          run-id: '48410732769'
+          github-token: ${{ github.token }}
+          name: desktop-Windows-x64
           path: release-assets
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 26.4.0
-      - name: Verify the complete installer set without publishing
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_only
-        env:
-          VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ inputs.omit_macos_arm64 || false }}
-          VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true'
-        run: node apps/desktop/tauri/verify-release.mjs release-assets
-      - name: Verify the selected installer set and attach it to the release
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
-        id: release
+          run-id: '48410732769'
+          github-token: ${{ github.token }}
+          name: desktop-Linux-x64
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: '48410732769'
+          github-token: ${{ github.token }}
+          name: desktop-macOS-Intel
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macOS-Apple-Silicon
+          path: release-assets
+      - name: Verify all four platform manifests and publish the existing draft
         env:
           GH_TOKEN: ${{ github.token }}
-          VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
-        run: node apps/desktop/tauri/publish-release.mjs release-assets
-      - name: Sync the production feed for older installations
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node apps/desktop/tauri/publish-feed.mjs
-
-  sync-promoted-release:
-    if: github.event_name == 'release' && github.event.action != 'published' && !github.event.release.draft && !github.event.release.prerelease
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.4.0
-      - name: Sync the newly selected GitHub Latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node apps/desktop/tauri/publish-feed.mjs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+          test "$(gh release view v0.2.2-alpha.52 --json isDraft,isPrerelease --jq '.isDraft and (.isPrerelease|not)')" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.2.2-alpha.51
+          GITHUB_SHA="$RELEASE_SOURCE" node apps/desktop/tauri/publish-release.mjs release-assets
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          case "$latest" in
+            v0.2.2-alpha.52) ;;
+            v0.2.2-alpha.51) gh release edit v0.2.2-alpha.52 --latest --prerelease=false ;;
+            *) exit 1 ;;
+          esac
+          node apps/desktop/tauri/publish-feed.mjs
