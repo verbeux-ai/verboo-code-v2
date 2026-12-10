@@ -12,7 +12,7 @@ import { promisify } from 'node:util'
 assert.equal(process.platform, 'win32')
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'requires a disposable Windows runner')
 const scenario = process.argv[2]
-assert.ok(['normal', 'locked-executable'].includes(scenario))
+assert.ok(['normal', 'interrupted-installer'].includes(scenario))
 const repo = 'verbeux-ai/verboo-code-v2'
 const baseline = '0.2.2-alpha.50'
 const target = '0.2.2-alpha.51'
@@ -78,8 +78,11 @@ async function installerProcess() {
   return stdout.trim() ? JSON.parse(stdout) : undefined
 }
 
-async function suspendInstaller(pid) {
-  await powershell(`
+async function watchForInstaller() {
+  const ready = join(work, 'installer-watcher-ready')
+  const result = join(work, 'suspended-installer')
+  const worker = start('pwsh.exe', [...psPrefix, `
+    $ErrorActionPreference = 'Stop'
     Add-Type -TypeDefinition @'
     using System;
     using System.Runtime.InteropServices;
@@ -88,28 +91,22 @@ async function suspendInstaller(pid) {
       public static extern int NtSuspendProcess(IntPtr processHandle);
     }
 '@
-    $process = Get-Process -Id ([int]$env:QA_INSTALLER_PID) -ErrorAction Stop
-    if ([UpdateQa]::NtSuspendProcess($process.Handle) -ne 0) { throw 'Could not suspend the installer' }
-  `, { QA_INSTALLER_PID: String(pid) })
-}
-
-async function lockExecutable() {
-  const flag = join(work, 'unlock')
-  const ready = join(work, 'locked')
-  const worker = start('pwsh.exe', [...psPrefix, `
-    $ErrorActionPreference = 'Stop'
-    $handle = [IO.File]::Open($env:QA_APP, 'Open', 'Read', 'Read')
-    try {
-      Set-Content -LiteralPath $env:QA_READY -Value 'ready'
-      while (!(Test-Path -LiteralPath $env:QA_UNLOCK)) { Start-Sleep -Milliseconds 150 }
-    } finally { $handle.Dispose() }
-  `], { env: { ...appEnv, QA_APP: app, QA_READY: ready, QA_UNLOCK: flag } })
-  try {
-    await until('read-only handle on installed executable', () => stat(ready), 15_000)
-    return async () => {
-      await writeFile(flag, '')
-      assert.deepEqual(await worker.finished, { code: 0, signal: null }, 'executable unlocked')
+    Set-Content -LiteralPath $env:QA_READY -Value 'ready'
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    while ($deadline.Elapsed.TotalSeconds -lt 75) {
+      $process = Get-Process -Name ('*' + $env:QA_TARGET + '-installer') -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($process) {
+        if ([UpdateQa]::NtSuspendProcess($process.Handle) -ne 0) { throw 'Could not suspend the installer' }
+        Set-Content -LiteralPath $env:QA_RESULT -Value $process.Id
+        exit 0
+      }
+      Start-Sleep -Milliseconds 10
     }
+    throw 'The real updater process was not observed'
+  `], { env: { ...appEnv, QA_TARGET: target, QA_READY: ready, QA_RESULT: result } })
+  try {
+    await until('installer watcher ready', () => stat(ready), 25_000)
+    return { ...worker, result }
   } catch (error) {
     worker.child.kill()
     await worker.finished
@@ -218,9 +215,9 @@ await copyFile(built, app)
 const baselineHash = await digest(app)
 const userFile = join(profile, 'home', 'qa-updater-profile.txt')
 
-let unlock
 let desktop
 let frontend
+let watcher
 let suspendedInstaller
 try {
   frontend = await addTestButton()
@@ -230,19 +227,19 @@ try {
   console.log('Official package staged and native Restart action is ready')
   await writeFile(userFile, 'user data before updating')
   assert.equal(`sha256:${await digest(cache)}`, targetAsset.digest, 'package downloaded by the app')
-  if (scenario === 'locked-executable') {
-    unlock = await lockExecutable()
-    console.log('Opened a read-only handle that denies replacement of the old executable')
-  }
+  if (scenario === 'interrupted-installer') watcher = await watchForInstaller()
   const requested = Date.now()
   await frontend.restart()
   console.log('Requested native Restart in the original desktop process')
+  if (watcher) {
+    const pid = await until('real NSIS is suspended before it replaces files', async () =>
+      Number((await readFile(watcher.result, 'utf8')).trim()), 45_000)
+    suspendedInstaller = pid
+    assert.deepEqual(await watcher.finished, { code: 0, signal: null })
+    console.log('Suspended the actual NSIS installer:', pid)
+  }
   const launched = await until('actual NSIS process launch', installerProcess, 45_000)
   console.log('NSIS installer launched:', launched)
-  if (scenario === 'locked-executable') {
-    await suspendInstaller(launched.Id)
-    suspendedInstaller = launched.Id
-  }
   await until('old app process exit', () => desktop.child.exitCode !== null, 25_000)
   assert.deepEqual(await desktop.finished, { code: 0, signal: null }, 'old app exit')
 
@@ -254,8 +251,8 @@ try {
     await assert.rejects(stat(marker), { code: 'ENOENT' })
     console.log(`PASS: official updater reopened alpha.51 automatically in ${Date.now() - requested} ms; the marker cleared.`)
   } else {
-    await unlock()
-    unlock = undefined
+    assert.equal(launched.Id, suspendedInstaller)
+    assert.equal(await digest(app), baselineHash, 'installer is paused before replacing the old app')
     desktop = start(app, [], { cwd: appDir })
     await until('startup waits while the installer is alive', () => findWindowText(waitNotice, desktop.child.pid))
     assert.equal((await readFile(marker, 'utf8')).trim(), target)
@@ -267,7 +264,7 @@ try {
     suspendedInstaller = undefined
     await until('installer no longer running', async () => !(await installerProcess()), 45_000)
     assert.equal(await version(), baseline)
-    assert.equal(await digest(app), baselineHash, 'locked executable was not replaced')
+    assert.equal(await digest(app), baselineHash, 'old executable was not replaced')
     assert.equal((await readFile(marker, 'utf8')).trim(), target)
     desktop = start(app, [], { cwd: appDir })
     await until('old app opens with a working interface', () => findWindowText(signIn, desktop.child.pid))
@@ -285,7 +282,10 @@ try {
     if (suspendedInstaller) {
       await powershell('Stop-Process -Id ([int]$env:QA_INSTALLER_PID) -Force', { QA_INSTALLER_PID: String(suspendedInstaller) })
     }
-    if (unlock) await unlock()
+    if (watcher) {
+      if (watcher.child.exitCode === null && watcher.child.signalCode === null) watcher.child.kill()
+      await watcher.finished
+    }
   } finally {
     await powershell("Get-Process -Name 'verboo-code-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force")
     if (desktop) await desktop.finished

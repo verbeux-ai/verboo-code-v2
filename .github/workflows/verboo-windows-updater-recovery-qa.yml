@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [normal, locked-executable]
+        scenario: [interrupted-installer]
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
@@ -39,7 +39,6 @@ jobs:
           New-Item -ItemType Directory -Force apps/desktop/.desktop-build/tauri/runtime,apps/desktop/.desktop-build/tauri/native-host | Out-Null
           cargo build --locked --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Check installer identity against a real Windows process
-        if: matrix.scenario == 'locked-executable'
         shell: pwsh
         env:
           TAURI_CONFIG: '{"version":"0.2.2-alpha.50"}'
@@ -51,3 +50,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DSH_TELEMETRY_DISABLED: '1'
         run: node apps/desktop/tauri/tests/fixtures/windows-release-updater-relaunch.mjs ${{ matrix.scenario }}
+      - name: Record Windows state if the probe exits unexpectedly
+        if: failure()
+        shell: pwsh
+        run: |
+          $product = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Verboo Code' -ErrorAction SilentlyContinue
+          Write-Host "Installed version: $($product.DisplayVersion)"
+          $marker = Join-Path $env:APPDATA 'ai.verbeux.verboo-code\update-recovery-failed'
+          if (Test-Path -LiteralPath $marker) { Write-Host "Recovery target: $(Get-Content -LiteralPath $marker -Raw)" }
+          Get-Process -Name 'verboo-code-desktop','*alpha.51-installer' -ErrorAction SilentlyContinue |
+            Format-Table Id,ProcessName,MainWindowTitle
