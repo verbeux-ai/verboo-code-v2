@@ -1,0 +1,53 @@
+name: Verify Windows update recovery
+
+on:
+  push:
+    branches: [test/windows-update-recovery-20261210]
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    name: ${{ matrix.scenario }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [normal, locked-executable]
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.4.0'
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> ../.desktop-build/tauri/target
+          key: updater-recovery-windows
+      - name: Build the corrected updater as the installed baseline version
+        shell: pwsh
+        env:
+          TAURI_CONFIG: '{"version":"0.2.2-alpha.50"}'
+        run: |
+          New-Item -ItemType Directory -Force apps/desktop/.desktop-build/tauri/runtime,apps/desktop/.desktop-build/tauri/native-host | Out-Null
+          cargo build --locked --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Check installer identity against a real Windows process
+        if: matrix.scenario == 'locked-executable'
+        shell: pwsh
+        env:
+          TAURI_CONFIG: '{"version":"0.2.2-alpha.50"}'
+        run: |
+          cargo test --locked --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml update::windows::tests::
+      - name: Reproduce and verify with the corrected updater and official signed package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DSH_TELEMETRY_DISABLED: '1'
+        run: node apps/desktop/tauri/tests/fixtures/windows-release-updater-relaunch.mjs ${{ matrix.scenario }}
