@@ -5,8 +5,8 @@
  * The ID token is a JWT whose payload names the ChatGPT plan and the end of its
  * paid window, so a successful login reports the subscription without a second
  * request. The access token is renewed through the refresh grant, which rotates
- * the refresh token: the new grant is persisted before it is used, so a crash
- * between the exchange and the write cannot leave a spent token stored.
+ * the refresh token. The grant file serializes refreshes across Hosts and is
+ * replaced atomically before any caller receives the new access token.
  *
  * No token, and no provider response body, ever reaches a log or an error
  * message. Every failure becomes a fixed code from `types.ts`.
@@ -15,13 +15,14 @@
  */
 
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { AccountHttp, AccountRequestError } from './http.ts'
+import { AccountHttp, AccountRequestError, type JsonResponse } from './http.ts'
 import { Config, deploymentOf, type Deployment } from './config.ts'
 import type { OpenAiAccountStatus } from './types.ts'
 import { GrantVault } from './vault.ts'
@@ -45,6 +46,11 @@ const EXTRA_AUTHORIZE_PARAMS: Readonly<Record<string, string>> = {
 
 /** Claims namespace the ChatGPT plan facts live under. */
 const AUTH_CLAIMS = 'https://api.openai.com/auth'
+
+/** Token endpoint codes that prove the current refresh grant cannot be used again. */
+const REJECTED_REFRESH_CODES = new Set([
+  'invalid_grant', 'refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated',
+])
 
 /** One stored grant: the tokens and the plan facts read out of the ID token. */
 interface StoredGrant {
@@ -76,17 +82,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
 }
 
+/** Require a definitive grant error before clearing the stored session. */
+function refreshRejected(response: JsonResponse): boolean {
+  if (response.status !== 400 && response.status !== 401) return false
+  const error = asRecord(response.body)?.error
+  const code = typeof error === 'string' ? error : asRecord(error)?.code
+  return typeof code === 'string' && REJECTED_REFRESH_CODES.has(code.toLowerCase())
+}
+
 /**
- * Read the plan facts out of an ID token.
+ * Read the expiration and any plan facts carried by a JWT.
  *
  * The payload is the middle segment of the JWT and is base64url encoded. A token
  * this build cannot decode reports no facts rather than failing the login: the
  * plan is display data, while the tokens are what the route needs.
- * @param idToken - the JWT the token endpoint returned.
- * @returns the plan facts the payload names, or an empty record when it cannot be read.
+ * @param token - the JWT the token endpoint returned.
+ * @returns the claims the payload supplies, or an empty record when it cannot be read.
  */
-export function claimsOf(idToken: string): IdTokenClaims {
-  const segments = idToken.split('.')
+export function claimsOf(token: string): IdTokenClaims {
+  const segments = token.split('.')
   if (segments.length < 2 || segments[1] === undefined) return {}
   let payload: unknown
   try {
@@ -99,7 +113,8 @@ export function claimsOf(idToken: string): IdTokenClaims {
   const root = asRecord(payload)
   if (root === undefined) return {}
   const auth = asRecord(root[AUTH_CLAIMS])
-  const expiresAt = typeof root.exp === 'number' ? root.exp * 1000 : undefined
+  const expiration = typeof root.exp === 'number' ? root.exp * 1000 : NaN
+  const expiresAt = Number.isFinite(expiration) ? expiration : undefined
   const accountId = auth === undefined ? undefined : stringField(auth, 'chatgpt_account_id')
   const planType = auth === undefined ? undefined : stringField(auth, 'chatgpt_plan_type')
   const activeUntil = auth === undefined ? undefined : stringField(auth, 'chatgpt_subscription_active_until')
@@ -139,8 +154,8 @@ export class OpenAiAccount extends Service {
   private readonly deployment: Deployment
   private readonly http: AccountHttp
   private readonly vault: GrantVault
-  private grant: StoredGrant | undefined
-  private reading: Promise<StoredGrant | undefined> | undefined
+  private cachedGrant: { raw: string; grant: StoredGrant } | undefined
+  private renewal: Promise<StoredGrant | undefined> | undefined
   private readonly grantFile: string
   /** Whether the OS credential store is expected to answer. */
   private readonly vaultUsable: boolean
@@ -162,24 +177,26 @@ export class OpenAiAccount extends Service {
     this.vaultUsable = vault !== undefined || process.env.DSH_DISABLE_OS_KEYRING !== '1'
   }
 
-  /** Persist one grant as a sealed envelope readable only by this issuer. */
+  /** Serialize token exchanges and grant removal for this installation. */
+  private async withGrantLock<T>(mutate: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    await mkdir(dirname(this.grantFile), { recursive: true, mode: 0o700 })
+    return withFileLock(this.grantFile, mutate, {
+      waitMs: Math.max(30_000, this.deployment.requestTimeoutMs * 2),
+      ...signal === undefined ? {} : { signal },
+    })
+  }
+
+  /** Replace the sealed envelope while holding the grant file lock. */
   private async writeGrant(grant: StoredGrant): Promise<void> {
-    let sealed
     try {
-      // The vault creates its key only here; sealing reads an existing key, so a
-      // fresh installation would fail every first login without this.
       await this.vault.prepare()
-      sealed = await this.vault.seal(grant)
+      const sealed = await this.vault.seal(grant)
+      const raw = `${JSON.stringify(sealed)}\n`
+      await writeFileAtomic(this.grantFile, raw, { mode: 0o600, dirMode: 0o700 })
+      this.cachedGrant = { raw, grant }
     } catch (cause) {
       throw new AccountRequestError('credential_store_unavailable', { cause })
     }
-    // The key lives in the OS credential store, so the file holds ciphertext
-    // only; the mode keeps another local account from reading even that.
-    // A first login on a fresh installation has no home directory yet, so it is
-    // created here rather than assumed: the credential is the first thing this
-    // package ever writes.
-    await mkdir(dirname(this.grantFile), { recursive: true, mode: 0o700 })
-    await writeFile(this.grantFile, `${JSON.stringify(sealed)}\n`, { mode: 0o600 })
   }
 
   /** Read the stored envelope, treating an absent or unreadable record as no session. */
@@ -191,8 +208,11 @@ export class OpenAiAccount extends Service {
       // No stored session is the ordinary first-run state, not a failure.
       return undefined
     }
+    if (this.cachedGrant?.raw === raw) return this.cachedGrant.grant
     try {
-      return await this.vault.open(JSON.parse(raw)) as StoredGrant
+      const grant = await this.vault.open(JSON.parse(raw)) as StoredGrant
+      this.cachedGrant = { raw, grant }
+      return grant
     } catch {
       // A record sealed for a different issuer belongs to that deployment, not
       // to this one. Reporting no session is right; deleting would destroy a
@@ -252,19 +272,21 @@ export class OpenAiAccount extends Service {
    * @throws AccountRequestError when the exchange fails.
    */
   async complete(code: string, verifier: string, redirectUri: string, signal: AbortSignal): Promise<OpenAiAccountStatus> {
-    const response = await this.http.json(this.deployment.tokenUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: redirectUri,
-        client_id: this.deployment.clientId,
-        code_verifier: verifier,
-      }),
-    }, { signal })
-    this.grant = await this.persist(response.status, response.body, signal)
-    return this.statusOf()
+    const grant = await this.withGrantLock(async () => {
+      const response = await this.http.json(this.deployment.tokenUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+          client_id: this.deployment.clientId,
+          code_verifier: verifier,
+        }),
+      }, { signal })
+      return this.persist(response)
+    }, signal)
+    return this.statusOf(grant)
   }
 
   /**
@@ -273,42 +295,52 @@ export class OpenAiAccount extends Service {
    */
   async status(): Promise<OpenAiAccountStatus> {
     if (!this.vaultUsable) return { signedIn: false }
-    const grant = await this.stored()
-    return this.statusOf(grant)
+    return this.statusOf(await this.readGrant())
   }
 
   /**
    * Produce a token the route may send, renewing an expired one.
-   * @param signal - caller's cancellation signal.
-   * @returns a usable access token, or `undefined` when no session is stored.
+   * @param signal - optional cancellation of the consumer. A started renewal owns its deadline and commit.
+   * @returns the access token, or `undefined` when renewal cannot supply one or no grant is stored.
+   * @throws AccountRequestError when the caller cancels.
    */
-  async accessToken(signal: AbortSignal): Promise<string | undefined> {
+  async accessToken(signal?: AbortSignal): Promise<string | undefined> {
     if (!this.vaultUsable) return undefined
-    const grant = await this.stored()
+    if (signal?.aborted) throw new AccountRequestError('request_cancelled')
+    const grant = await this.readGrant()
+    if (signal?.aborted) throw new AccountRequestError('request_cancelled')
     if (grant === undefined) return undefined
-    if (grant.expiresAt - this.deployment.refreshLeewayMs > Date.now()) return grant.accessToken
-    return (await this.renew(grant, signal))?.accessToken
+    if (!this.needsRenewal(grant)) return grant.accessToken
+    this.renewal ??= this.withGrantLock(async () => {
+      const current = await this.readGrant()
+      if (current === undefined || !this.needsRenewal(current)) return current
+      return this.renew(current)
+    }).finally(() => { this.renewal = undefined })
+    const renewed = await this.renewal
+    if (signal?.aborted) throw new AccountRequestError('request_cancelled')
+    return renewed?.accessToken
   }
 
   /** Remove the stored grant and tell the tree no session remains. */
   async signOut(): Promise<void> {
-    this.grant = undefined
-    this.reading = undefined
-    await rm(this.grantFile, { force: true })
+    await this.withGrantLock(() => this.removeGrant())
     this.ctx.emit('openai-account/signed-out')
   }
 
-  /** Read the grant once per process, from the vault. */
-  private async stored(): Promise<StoredGrant | undefined> {
-    if (this.grant !== undefined) return this.grant
-    this.reading ??= this.readGrant()
-    this.grant = await this.reading
-    return this.grant
+  /** Remove the grant while holding its file lock. */
+  private async removeGrant(): Promise<void> {
+    await rm(this.grantFile, { force: true })
+    this.cachedGrant = undefined
+  }
+
+  /** Check the access token deadline against the provider refresh leeway. */
+  private needsRenewal(grant: StoredGrant): boolean {
+    const accessExpiry = claimsOf(grant.accessToken).expiresAt ?? Infinity
+    return Math.min(grant.expiresAt, accessExpiry) - this.deployment.refreshLeewayMs <= Date.now()
   }
 
   /** The status one grant reports; absent fields stay absent rather than defaulted. */
-  private statusOf(stored?: StoredGrant): OpenAiAccountStatus {
-    const grant = stored ?? this.grant
+  private statusOf(grant: StoredGrant | undefined): OpenAiAccountStatus {
     if (grant === undefined) return { signedIn: false }
     return {
       signedIn: true,
@@ -319,27 +351,31 @@ export class OpenAiAccount extends Service {
   }
 
   /** Validate one token response and persist it before it is used. */
-  private async persist(status: number, body: unknown, signal: AbortSignal): Promise<StoredGrant> {
+  private async persist({ status, body }: JsonResponse, previous?: StoredGrant): Promise<StoredGrant> {
     if (status === 400 || status === 401) throw new AccountRequestError('session_expired')
     if (status >= 400) throw new AccountRequestError('invalid_response')
     const record = asRecord(body)
     if (record === undefined) throw new AccountRequestError('invalid_response')
     const accessToken = stringField(record, 'access_token')
-    const refreshToken = stringField(record, 'refresh_token')
+    const refreshToken = record.refresh_token === undefined ? previous?.refreshToken : stringField(record, 'refresh_token')
     const idToken = stringField(record, 'id_token')
-    if (accessToken === undefined || refreshToken === undefined || idToken === undefined)
+    if (accessToken === undefined || refreshToken === undefined || (idToken === undefined && previous === undefined))
       throw new AccountRequestError('invalid_response')
-    const claims = claimsOf(idToken)
+    const claims = idToken === undefined ? previous ?? {} : claimsOf(idToken)
+    const now = Date.now()
+    const lifetime = record.expires_in
+    const deadline = typeof lifetime === 'number' && lifetime >= 0
+      ? now + lifetime * 1000
+      : NaN
     const grant: StoredGrant = {
       accessToken,
       refreshToken,
-      expiresAt: claims.expiresAt ?? Date.now() + 3_600_000,
+      expiresAt: Number.isFinite(deadline) ? deadline : claimsOf(accessToken).expiresAt ?? now + 3_600_000,
       ...claims.accountId === undefined ? {} : { accountId: claims.accountId },
       ...claims.planType === undefined ? {} : { planType: claims.planType },
       ...claims.activeUntil === undefined ? {} : { activeUntil: claims.activeUntil },
     }
     await this.writeGrant(grant)
-    void signal
     return grant
   }
 
@@ -350,7 +386,7 @@ export class OpenAiAccount extends Service {
    * no longer produce a token; the tree is told once so the Client can ask for a
    * new sign-in instead of retrying a dead grant.
    */
-  private async renew(grant: StoredGrant, signal: AbortSignal): Promise<StoredGrant | undefined> {
+  private async renew(grant: StoredGrant): Promise<StoredGrant | undefined> {
     let response
     try {
       response = await this.http.json(this.deployment.tokenUrl, {
@@ -361,22 +397,21 @@ export class OpenAiAccount extends Service {
           refresh_token: grant.refreshToken,
           client_id: this.deployment.clientId,
         }),
-      }, { signal })
-    } catch (error) {
-      if (error instanceof AccountRequestError && error.code === 'request_cancelled') throw error
+      }, {})
+    } catch (_error) {
+      // An interrupted exchange does not prove the provider rejected the grant.
       return undefined
     }
-    if (response.status === 400 || response.status === 401) {
-      await this.signOut()
+    if (refreshRejected(response)) {
+      await this.removeGrant()
+      this.ctx.emit('openai-account/signed-out')
       this.ctx.emit('openai-account/sign-in-required')
       return undefined
     }
     try {
-      // Rotation: the exchange spent the presented refresh token, so the
-      // replacement becomes the stored grant before it is used again.
-      this.grant = await this.persist(response.status, response.body, signal)
-      return this.grant
-    } catch {
+      return await this.persist(response, grant)
+    } catch (_error) {
+      // An uncommitted replacement cannot supply a token to the caller.
       return undefined
     }
   }

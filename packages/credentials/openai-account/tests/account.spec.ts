@@ -31,6 +31,7 @@ function tokenResponse(overrides: Record<string, unknown> = {}): Record<string, 
   return {
     access_token: 'access-token-value',
     refresh_token: 'refresh-token-value',
+    expires_in: 3600,
     id_token: jwt({
       exp,
       [AUTH_CLAIMS]: {
@@ -65,7 +66,7 @@ afterEach(async () => {
 
 /** Mount the account service with a stubbed transport and an in-memory vault. */
 async function harness(
-  handler: (url: string, init: RequestInit) => Response,
+  handler: (url: string, init: RequestInit) => Response | Promise<Response>,
   options: { home?: string; keyStore?: SecretKeyStore } = {},
 ): Promise<OpenAiAccount> {
   const ctx = new Context()
@@ -319,7 +320,15 @@ describe('token renewal', () => {
     expect(calls.length).toBe(before)
   })
 
-  it('renews an expired token and presents the rotated refresh token next time', async () => {
+  it('keeps the bearer token usable after the ID token expires', async () => {
+    const service = await harness(() => Response.json(tokenResponse({ id_token: jwt({ exp: 1 }) })))
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+
+    await expect(service.accessToken()).resolves.toBe('access-token-value')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('renews an expired token without a caller signal and presents the rotated grant next time', async () => {
     let exchange = 0
     const bodies: string[] = []
     // Every issued token is already expired, so each read must renew and each
@@ -327,7 +336,7 @@ describe('token renewal', () => {
     const expired = (access: string, refresh: string): Record<string, unknown> => tokenResponse({
       access_token: access,
       refresh_token: refresh,
-      id_token: jwt({ exp: Math.floor(Date.now() / 1000) - 10, [AUTH_CLAIMS]: { chatgpt_plan_type: 'team' } }),
+      expires_in: 0,
     })
     const service = await harness((_url, init) => {
       exchange += 1
@@ -335,24 +344,55 @@ describe('token renewal', () => {
       return new Response(JSON.stringify(expired(`access-${exchange}`, `refresh-${exchange}`)), { status: 200 })
     })
     await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
-    await expect(service.accessToken(new AbortController().signal)).resolves.toBe('access-2')
+    await expect(service.accessToken()).resolves.toBe('access-2')
     expect(bodies[1]).toContain('grant_type=refresh_token')
     expect(bodies[1]).toContain('refresh_token=refresh-1')
     // Rotation: the exchange spent `refresh-1`, so the next renewal presents
     // the replacement the provider issued, never the spent one.
-    await expect(service.accessToken(new AbortController().signal)).resolves.toBe('access-3')
+    await expect(service.accessToken()).resolves.toBe('access-3')
     expect(bodies.at(-1)).toContain('refresh_token=refresh-2')
   })
 
-  it('clears the session when the provider rejects the refresh grant', async () => {
+  it('shares a rotation across readers of the same account home', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'openai-account-shared-'))
+    homes.push(home)
+    const keyStore = memoryStore()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const handler = vi.fn(async (_url: string, init: RequestInit) => {
+      if (!(init.body instanceof URLSearchParams)) throw new Error('missing token form')
+      if (init.body.get('grant_type') === 'authorization_code') return Response.json(tokenResponse({ expires_in: 0 }))
+      entered.resolve(undefined)
+      await release.promise
+      return Response.json({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 })
+    })
+    const first = await harness(handler, { home, keyStore })
+    const second = await harness(handler, { home, keyStore })
+    await first.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+    await expect(second.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
+
+    const requests = [first.accessToken(), first.accessToken(), second.accessToken()]
+    await entered.promise
+    release.resolve(undefined)
+    await expect(Promise.all(requests)).resolves.toEqual(['new-access', 'new-access', 'new-access'])
+    expect(handler).toHaveBeenCalledTimes(2)
+
+    const reopened = await harness(handler, { home, keyStore })
+    await expect(reopened.accessToken()).resolves.toBe('new-access')
+    await expect(reopened.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
+    expect(handler).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { error: 'invalid_grant' },
+    { error: { code: 'refresh_token_expired' } },
+    { error: { code: 'refresh_token_reused' } },
+    { error: { code: 'refresh_token_invalidated' } },
+  ])('clears the session when the provider rejects the refresh grant with %j', async (body) => {
     let exchange = 0
     const service = await harness(() => {
       exchange += 1
-      if (exchange === 1)
-        return new Response(JSON.stringify(tokenResponse({
-          id_token: jwt({ exp: Math.floor(Date.now() / 1000) - 10, [AUTH_CLAIMS]: { chatgpt_plan_type: 'team' } }),
-        })), { status: 200 })
-      return new Response('{"error":"invalid_grant"}', { status: 401 })
+      return exchange === 1 ? Response.json(tokenResponse({ expires_in: 0 })) : Response.json(body, { status: 401 })
     })
     await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
     await expect(service.accessToken(new AbortController().signal)).resolves.toBeUndefined()
@@ -363,10 +403,7 @@ describe('token renewal', () => {
     let exchange = 0
     const service = await harness(() => {
       exchange += 1
-      if (exchange === 1)
-        return new Response(JSON.stringify(tokenResponse({
-          id_token: jwt({ exp: Math.floor(Date.now() / 1000) - 10, [AUTH_CLAIMS]: { chatgpt_plan_type: 'team' } }),
-        })), { status: 200 })
+      if (exchange === 1) return Response.json(tokenResponse({ expires_in: 0 }))
       throw new TypeError('fetch failed')
     })
     await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
@@ -375,25 +412,36 @@ describe('token renewal', () => {
     await expect(service.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
   })
 
-  it('preserves the grant on a cancelled read and a malformed renewal response', async () => {
-    const options = tokenResponse({ id_token: jwt({ exp: Math.floor(Date.now() / 1000) - 10 }) })
+  it('commits a renewal when its consumer cancels', async () => {
     const controller = new AbortController()
     let exchange = 0
-    const service = await harness(() => {
+    const service = await harness((_url, init) => {
       exchange += 1
-      if (exchange === 1) return Response.json(options)
-      if (exchange === 2) {
-        controller.abort()
-        throw new TypeError('transport cancelled')
-      }
-      return Response.json({ access_token: 'partial' })
+      if (exchange === 1) return Response.json(tokenResponse({ expires_in: 0 }))
+      controller.abort()
+      expect(init.signal?.aborted).toBe(false)
+      return Response.json({ access_token: 'new-access', expires_in: 3600 })
     })
     const signal = new AbortController().signal
     await service.complete('code', 'verifier', 'http://127.0.0.1/cb', signal)
     await expect(service.accessToken(controller.signal)).rejects.toMatchObject({ code: 'request_cancelled' })
-    await expect(service.accessToken(signal)).resolves.toBeUndefined()
-    await expect(service.status()).resolves.toEqual({ signedIn: true })
-    expect(exchange).toBe(3)
+    await expect(service.accessToken(signal)).resolves.toBe('new-access')
+    expect(exchange).toBe(2)
+  })
+
+  it.each([
+    [400, { error: 'temporarily_unavailable' }],
+    [200, { refresh_token: 'partial' }],
+  ] as const)('keeps the session after an inconclusive HTTP %s response', async (status, body) => {
+    let exchange = 0
+    const service = await harness(() => {
+      exchange += 1
+      return exchange === 1 ? Response.json(tokenResponse({ expires_in: 0 })) : Response.json(body, { status })
+    })
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+    await expect(service.accessToken()).resolves.toBeUndefined()
+    await expect(service.status()).resolves.toMatchObject({ signedIn: true, planType: 'team' })
+    expect(exchange).toBe(2)
   })
 })
 

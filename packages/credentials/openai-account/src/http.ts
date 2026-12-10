@@ -26,8 +26,8 @@ export class AccountRequestError extends Error {
 
 /** One request's timing facts, collected so a failure can be classified without the response. */
 export interface Operation {
-  /** Abort signal that cancels the request when the caller gives up. */
-  readonly signal: AbortSignal
+  /** Optional caller cancellation in addition to the request deadline. */
+  readonly signal?: AbortSignal
 }
 
 /**
@@ -74,14 +74,14 @@ export class AccountHttp {
    */
   async json(url: string, init: RequestInit, operation: Operation): Promise<JsonResponse> {
     const timeout = AbortSignal.timeout(this.timeoutMs)
-    const signal = AbortSignal.any([operation.signal, timeout])
+    const signal = operation.signal === undefined ? timeout : AbortSignal.any([operation.signal, timeout])
     let response: Response
     let text: string
     try {
       response = await fetch(url, { ...init, signal, redirect: 'error' })
       text = await response.text()
     } catch (cause) {
-      if (operation.signal.aborted) throw new AccountRequestError('request_cancelled', { cause })
+      if (operation.signal?.aborted) throw new AccountRequestError('request_cancelled', { cause })
       if (timeout.aborted) throw new AccountRequestError('request_timeout', { cause })
       throw new AccountRequestError('network_error', { cause })
     }
@@ -89,8 +89,9 @@ export class AccountHttp {
     try {
       const body: unknown = JSON.parse(text)
       return { status: response.status, body }
-    } catch (cause) {
-      throw new AccountRequestError('invalid_response', { cause })
+    } catch (_error) {
+      // JSON parser errors can include excerpts of the provider response.
+      throw new AccountRequestError('invalid_response')
     }
   }
 }

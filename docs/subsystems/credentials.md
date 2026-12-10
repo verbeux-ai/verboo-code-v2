@@ -415,10 +415,11 @@ async status(): Promise<OpenAiAccountStatus>
 
 /**
  * Produce a token the route may send, renewing an expired one.
- * @param signal - caller's cancellation signal.
- * @returns a usable access token, or `undefined` when no session is stored.
+ * @param signal - optional cancellation of the consumer. A started renewal owns its deadline and commit.
+ * @returns the access token, or `undefined` when renewal cannot supply one or no grant is stored.
+ * @throws AccountRequestError when the caller cancels.
  */
-async accessToken(signal: AbortSignal): Promise<string | undefined>
+async accessToken(signal?: AbortSignal): Promise<string | undefined>
 
 /** Remove the stored grant and tell the tree no session remains. */
 async signOut(): Promise<void>

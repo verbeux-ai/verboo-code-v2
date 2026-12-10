@@ -2225,10 +2225,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the status; presence means a grant is stored, not that it is still accepted.',
       },
       {
-        signature: 'async accessToken(signal: AbortSignal): Promise<string | undefined>',
+        signature: 'async accessToken(signal?: AbortSignal): Promise<string | undefined>',
         description: 'Produce a token the route may send, renewing an expired one.',
-        parameters: [{ name: 'signal', description: 'caller\'s cancellation signal.' }],
-        returns: 'a usable access token, or `undefined` when no session is stored.',
+        parameters: [{ name: 'signal', description: 'optional cancellation of the consumer. A started renewal owns its deadline and commit.' }],
+        returns: 'the access token, or `undefined` when renewal cannot supply one or no grant is stored.',
+        throws: ['AccountRequestError when the caller cancels.'],
       },
       {
         signature: 'async signOut(): Promise<void>',
