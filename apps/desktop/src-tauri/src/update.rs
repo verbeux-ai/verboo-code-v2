@@ -20,6 +20,10 @@ use tokio::sync::watch;
 mod download;
 use download::DownloadControl;
 
+#[cfg(windows)]
+#[path = "update_windows.rs"]
+mod windows;
+
 use logic::{APPLIED_FILE, DECLINED_FILE, UPDATED_WINDOW, UPDATE_WINDOW};
 
 fn config_file(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
@@ -419,13 +423,17 @@ fn write_recovery_marker(app: &tauri::AppHandle, version: &str) -> Result<(), &'
     write_recovery_marker_path(&path, version)
 }
 
-/// A stale or unreadable marker is not evidence that the requested update was installed.
-fn recovery_target_is_running(marker: &Path, running: &str) -> bool {
+fn recovery_target(marker: &Path) -> Option<String> {
     read_bounded(marker, 256)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map(|target| !running.is_empty() && target.trim() == running)
-        .unwrap_or(false)
+        .map(|target| target.trim().to_owned())
+        .filter(|target| !target.is_empty())
+}
+
+/// A stale or unreadable marker is not evidence that the requested update was installed.
+fn recovery_target_is_running(marker: &Path, running: &str) -> bool {
+    recovery_target(marker).as_deref() == Some(running)
 }
 
 /// A present but unreadable or different target cannot prove this process is current.
@@ -680,17 +688,31 @@ pub async fn update_restart(
             Ok(())
         }
         Err(error) => {
+            let code = update_failure_code(&error);
+            eprintln!("Verboo Code: staged_update_failed {code}");
+            #[cfg(windows)]
+            {
+                // The updater returns an error only if no Windows installer was launched.
+                // Retire the staging before restarting so startup cannot repeat the failed launch.
+                let cleanup = cache_root(&app).and_then(|root| {
+                    let marker = config_file(&app, RECOVERY_MARKER).ok_or("update_recovery_unavailable")?;
+                    retire_failed_cache(&root, Some(&marker))
+                });
+                if let Err(code) = cleanup {
+                    set_snapshot(&app, "error", None);
+                    crate::startup_failure(&app, &host, code);
+                    return Err(code.into());
+                }
+            }
             if let Some(path) = config_file(&app, APPLIED_FILE) {
                 let _ = fs::remove_file(path);
             }
-            let code = update_failure_code(&error);
-            eprintln!("Verboo Code: staged_update_failed {code}");
             if requires_manual_recovery(&error) {
                 set_snapshot(&app, "error", None);
                 show_rollback_failure(&app, &host);
                 return Err(code.into());
             }
-            // The prewritten marker suppresses another installation on recovery.
+            // On other platforms the prewritten marker still suppresses another installation.
             host.exit_ready.store(true, Ordering::SeqCst);
             app.request_restart();
             Ok(())
@@ -716,6 +738,30 @@ fn retire_failed_cache(root: &Path, marker: Option<&Path>) -> Result<(), &'stati
     Ok(())
 }
 
+/// Called with the installation gate and an exclusive lifetime lock held.
+#[cfg(windows)]
+fn recover_interrupted_install(app: &tauri::AppHandle, marker: &Path) -> Result<bool, &'static str> {
+    let applied = config_file(app, APPLIED_FILE).ok_or("update_recovery_unavailable")?;
+    let Some(target) = recovery_target(marker) else { return Ok(false); };
+    // The handoff marker is written only after the Host stops, or before a cached install on startup.
+    if !recovery_target_is_running(&applied, &target) {
+        return Ok(false);
+    }
+    let root = cache_root(app)?;
+    let package = root.join(CACHE_DIR).join("package");
+    match windows::installer_has_exited(&package, &app.package_info().name, &target) {
+        Ok(true) => (),
+        // Missing evidence and an active installer both keep the startup guard in place.
+        Ok(false) | Err(_) => return Ok(false),
+    }
+    acquire_cache(app)?;
+    retire_failed_cache(&root, Some(marker))?;
+    let _ = remove_recovery_marker(&applied);
+    set_snapshot(app, "error", None);
+    eprintln!("Verboo Code: interrupted_windows_update_recovered");
+    Ok(true)
+}
+
 /// Register this process before it may start a Host, and install only with exclusive ownership.
 /// Returns an error rather than allowing an untracked Host to run.
 pub fn install_pending(
@@ -729,13 +775,20 @@ pub fn install_pending(
         return Ok(true);
     }
     let marker = config_file(app, RECOVERY_MARKER).ok_or("update_recovery_unavailable")?;
-    if must_wait_for_update(&marker, &app.package_info().version.to_string()) {
+    let waiting = must_wait_for_update(&marker, &app.package_info().version.to_string());
+    #[cfg(not(windows))]
+    if waiting {
         show_update_wait(app, &app.state::<Arc<crate::HostState>>());
         return Ok(true);
     }
     let lifetime = open_coordination_lock(&root, LIFETIME_LOCK)?;
     let exclusive = lifetime.try_lock().is_ok();
-    if exclusive && install_pending_inner(app) {
+    #[cfg(windows)]
+    if waiting && !(exclusive && recover_interrupted_install(app, &marker)?) {
+        show_update_wait(app, &app.state::<Arc<crate::HostState>>());
+        return Ok(true);
+    }
+    if !waiting && exclusive && install_pending_inner(app) {
         return Ok(true);
     }
     // No Host can start until the shared lock is acquired. The gate prevents
