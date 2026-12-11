@@ -343,6 +343,19 @@
   background: var(--dsw-alias-label-primary);
 }
 
+.radioIndicator::before {
+  border-radius: 50%;
+}
+
+.radioIndicator.checkboxChecked::after {
+  content: '';
+  grid-area: 1 / 1;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .optionCopy {
   display: flex;
   flex: 1;

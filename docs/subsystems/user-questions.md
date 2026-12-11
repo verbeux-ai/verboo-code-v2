@@ -126,7 +126,7 @@ Timed answerers receive `wait: { callId, timed: true }`. The call id identifies 
 /** Client-safe payload declared for the user-question answerer waterfall. */
 interface AskUserQuestionRequestEvent {
   /** Questions to display. */
-  questions: AskUserQuestionItem[]
+  questions: PresentedQuestionItem[]
   /** Agent identity projected to the corresponding Client Context in transit. */
   agent?: Agent
   /** Cancellation lifetime of the pending request. */

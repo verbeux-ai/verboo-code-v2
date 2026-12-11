@@ -32,6 +32,8 @@ A question may carry a presentation `intent`. `plan-review` names the approve op
 
 When a request carries an agent, `ask()` authenticates its exact identity through the live `AgentRegistry` and rejects Sessions whose `origin` is `subagent`. Historical ordinary forks with `parentSession` remain eligible. An agentless programmatic request remains available to unscoped local waterfall listeners and fails with `NO_PROVIDER` when none accepts it.
 
+Blocking programmatic requests can pass `answerRequired` to demand an answer or cancellation. `choiceOnly` limits the answer to supplied options. `recommended` marks a suggestion without selecting it. Display text can follow the client's locale while answers retain their original labels. Callers validate answers before acting on them.
+
 While the tool call is open, the only answer path is that request; a browser that reconnects receives it again and can still complete it. Once the call has returned pending, or the process that owned it ended, the question is `continued`: the `answer` Remote method steers the reply into the agent as a `user-question-reply` message. No Remote method abandons a question — a Client that puts its panel away sends nothing, so the call stays answerable until an answer arrives. Answering a closed Session resumes its root agent first. Neither path fabricates a result for the finished tool call.
 
 <a id="role"></a>

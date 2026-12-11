@@ -4,7 +4,7 @@ import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStor
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
-  AskUserQuestionAnswer, AskUserQuestionAnswerItem, AskUserQuestionItem, UserQuestionState,
+  AskUserQuestionAnswer, AskUserQuestionAnswerItem, PresentedQuestionItem, QuestionText, UserQuestionState,
 } from '@deepseek-ai/dsh-user-questions/types'
 import type { createQuestionDraftStore } from '../draft-store.ts'
 
@@ -26,7 +26,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export type QuestionAnswer = AskUserQuestionAnswer
 
 /** One question of the request. */
-type QuestionItem = AskUserQuestionItem
+type QuestionItem = PresentedQuestionItem
 
 /** One option the asker offered on a question. */
 type QuestionOption = NonNullable<QuestionItem['options']>[number]
@@ -231,7 +231,7 @@ export class PendingQuestion {
   /** Agent/Session identity owning the request. */
   readonly sessionId: SessionId
   /** The request's question list. */
-  readonly questions: readonly AskUserQuestionItem[]
+  readonly questions: readonly QuestionItem[]
   /** Tool call identity; absent for a blocking request that carried no `wait`. */
   readonly callId: ToolCallId | undefined
   /**
@@ -274,7 +274,7 @@ export class PendingQuestion {
    */
   constructor(
     sessionId: SessionId,
-    questions: readonly AskUserQuestionItem[],
+    questions: readonly QuestionItem[],
     callId?: ToolCallId,
     siblings?: () => readonly string[],
     review?: readonly AskUserQuestionAnswerItem[],
@@ -569,6 +569,9 @@ export type QuestionComposerProps =
   PropsRuntime<'conversation.composer'>
   & PropsStore<ReturnType<typeof createQuestionDraftStore>>
   & PropsRenderSlots<'conversation.plan-review.actions'>
-  & InjectFace<{ keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined } }>
+  & InjectFace<{
+    keyedHooks: { questionCard: (key: string) => PendingQuestion | undefined }
+    resolveText?: (text: QuestionText) => string
+  }>
   & { matched: QuestionWait }
   & PropsLocale<'question'>

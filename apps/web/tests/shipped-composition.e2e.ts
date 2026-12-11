@@ -489,6 +489,7 @@ const EXPECTED_TOOLS = [
   'present',
   'read',
   'read_image',
+  'schedule_clarify',
   'schedule_create',
   'schedule_edit',
   'schedule_list',

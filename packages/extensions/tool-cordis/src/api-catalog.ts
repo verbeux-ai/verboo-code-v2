@@ -6232,7 +6232,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AskUserQuestionRequestEvent',
-    declaration: 'export interface AskUserQuestionRequestEvent {\n    questions: AskUserQuestionItem[];\n    agent?: Agent;\n    signal?: AbortSignal;\n    wait?: {\n        callId: ToolCallId;\n        timed?: boolean;\n    };\n}',
+    declaration: 'export interface AskUserQuestionRequestEvent {\n    questions: PresentedQuestionItem[];\n    agent?: Agent;\n    signal?: AbortSignal;\n    wait?: {\n        callId: ToolCallId;\n        timed?: boolean;\n    };\n}',
   },
   {
     name: 'AssembleContext',
@@ -8367,6 +8367,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PrepareSessionOptions = (CreateSessionOptions & {\n    readonly eventState?: undefined;\n}) | RestoredSessionOptions;',
   },
   {
+    name: 'PresentedQuestionItem',
+    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    options?: PresentedQuestionOption[];\n}',
+  },
+  {
+    name: 'PresentedQuestionOption',
+    declaration: 'export interface PresentedQuestionOption extends AskUserQuestionOption {\n    display?: {\n        label: QuestionText;\n        description?: QuestionText;\n    };\n    recommended?: true;\n}',
+  },
+  {
     name: 'PresetDefinition',
     declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
   },
@@ -8593,6 +8601,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PurchaseRecommendation',
     declaration: 'export interface PurchaseRecommendation {\n    action: \'checkout\' | \'choose\' | \'change\' | \'manage\' | \'convert\' | \'resume\' | \'recover\' | \'support\';\n    subscriptions: {\n        subscriptionId: BillingSubscriptionId;\n        action: PurchaseRecommendation[\'action\'];\n        attemptId?: PurchaseAttemptId;\n    }[];\n}',
+  },
+  {
+    name: 'QuestionText',
+    declaration: 'export interface QuestionText {\n    en: string;\n    [locale: string]: string;\n}',
   },
   {
     name: 'QueueAction',

@@ -37,7 +37,7 @@ kind: "package-reference"
 
 ### 四个工具
 
-- `schedule_create(title, prompt, rrule, target)` —— 创建一个任务，四项输入均为必填。`title` 不超过 120 个字符，使用用户的语言命名动作与对象；时间、状态和 id 保留在各自字段中。`prompt` 是每个发生时点投递的指令，`rrule` 是 [Schedule 所支持的 RFC 5545 子集](../../../docs/subsystems/schedule.zh.md#rrule-input)中的一行 `DTSTART` 与一行 `RRULE`。返回任务及其生成的 id。
+- `schedule_create(title, prompt, rrule, target)` —— 创建一个任务。`title` 不超过 120 个字符，使用用户的语言命名动作与对象。`prompt` 是每个发生时点投递的指令。`rrule` 提供 [Schedule 所支持的 RFC 5545 子集](../../../docs/subsystems/schedule.zh.md#rrule-input)中的一行 `DTSTART` 与一行 `RRULE`。返回任务及其生成的 id。关闭目的地确认时，`target` 为必填项。
 - `schedule_list(active?, limit?, offset?)` —— 列出宿主全部任务中的一页，包括其他 Session 创建的任务。活动任务按下一个发生时点排在前面，暂停与已结束的任务随后，按最新时间在前。`active: true` 只保留活动任务，`active: false` 只保留暂停与已结束的任务；`limit` 取 1 到 500，默认 100。
 - `schedule_view(id)` —— 按 id 读取一个任务。未知 id 返回 `{ id, code: 'schedule_not_found' }`。
 - `schedule_edit(id, action, ...)` —— `update` 至少改变 `title`、`prompt`、`rrule`、`target` 与 `active` 中的一项；`active: false` 暂停任务，`active: true` 恢复任务。恢复需要未来发生时点；旧规则耗尽时须提供新的 `rrule`。带有 `expectedUpdatedAt` 时，如果任务在那次读取之后发生过改变，更新或删除返回 `schedule_conflict` 且不做任何改变。`delete` 不接受任何补丁字段，并移除任务及其已保存的投递。
@@ -50,7 +50,9 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-schedule'
 ```
 
-本包不声明任何 `Config` 字段。它注入 `ctx.tools` 和 `ctx.systemPrompt`，并在作用域解析到宿主 `ctx.schedule` 服务后注册这四个工具及其共享指导，因此保持该服务关闭的组合不会挂载任何 Schedule 工具。每次调用都代表派发该调用的 Agent 执行。
+`confirmCreation` 默认为 false。挂载此工具的内置 Web 预设均启用了该选项。启用后，`schedule_clarify` 会询问尚未确定的决策，例如范围、来源、频率、时间、时区和预期输出，并且只返回已确认的答案。每个问题均有建议，开放式决策可以允许手动输入。
+
+启用确认后，`schedule_create` 通过[问答服务](../../interaction/user-questions/README.zh.md)在发起会话中展示任务、首次运行时间和三种固定目的地。推荐选项不会预选。关闭任一表单会返回 `creation_cancelled`。收到有效的目的地选择后才保存任务。
 
 -----
 
@@ -67,6 +69,7 @@ kind: "package-reference"
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：四个工具、共享指导、输出 schema、目标解析，以及 render/present 辅助函数 |
+| [`src/clarify.ts`](src/clarify.ts) | 尚未确定的自动化决策及其经验证的答案 |
 
 </details>
 

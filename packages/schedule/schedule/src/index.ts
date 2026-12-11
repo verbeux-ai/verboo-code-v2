@@ -43,6 +43,7 @@ export {
   createDailyScheduleRecord,
   createWeeklyScheduleRecord,
   createCronScheduleRecord,
+  createRRuleScheduleRecord,
   decodeScheduleRecord,
   isRecurringScheduleRecord,
   normalizeWeekdays,

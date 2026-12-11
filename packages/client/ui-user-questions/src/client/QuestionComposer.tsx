@@ -159,6 +159,7 @@ export function QuestionComposer(props: QuestionComposerProps) {
         key={question.key}
         pending={question}
         t={props.t}
+        {...props.resolveText === undefined ? {} : { resolveText: props.resolveText }}
         useStore={props.useStore}
         useQuestionCard={props.useQuestionCard}
         actions={props.actions}
@@ -168,9 +169,9 @@ export function QuestionComposer(props: QuestionComposerProps) {
 }
 
 type QuestionFlowProps =
-  { pending: PendingQuestion } & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions'>
+  { pending: PendingQuestion } & Pick<QuestionComposerProps, 't' | 'useStore' | 'useQuestionCard' | 'actions' | 'resolveText'>
 
-function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: QuestionFlowProps) {
+function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveText = text => text.en }: QuestionFlowProps) {
   const descriptionIdPrefix = useId()
   const questions = pending.questions
   // A read-only card built from a settled call's transcript: the same panel
@@ -187,7 +188,8 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
       const answer = recorded.get(item.id)
       const custom = answer?.custom ?? ''
       return {
-        selected: answer !== undefined ? [...answer.selected] : review === undefined ? recommendedOptions(item) : [],
+        selected: answer !== undefined ? [...answer.selected]
+          : review === undefined && item.answerRequired !== true && item.choiceOnly !== true ? recommendedOptions(item) : [],
         custom,
         // A recorded answer with no selection and no custom text was skipped.
         skipped: answer !== undefined && answer.selected.length === 0 && custom === '',
@@ -255,6 +257,10 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const draft = drafts[index]!
   const hasOptions = (question.options?.length ?? 0) > 0
+  const choiceOnly = question.choiceOnly === true && hasOptions
+  const answerRequired = choiceOnly || question.answerRequired === true
+  const questionText = question.display === undefined ? question.question : resolveText(question.display)
+  const detail = question.detailDisplay === undefined ? question.detail : resolveText(question.detailDisplay)
   // CSS decides which copy is clipped; only the user's expansions are state,
   // and they apply only while their question is the one shown.
   const [expandedCopy, setExpandedCopy] = useState<ExpandedCopy>({ index, copies: NOTHING_EXPANDED })
@@ -472,7 +478,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
               {question.header !== undefined && <div className={css.eyebrow}>{question.header}</div>}
               {minimized && (
                 <h2 className={css.title} id={`question-${pending.key}-${String(index)}`}>
-                  {question.question}
+                  {questionText}
                 </h2>
               )}
             </div>
@@ -507,14 +513,14 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
             >
               {minimized ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
             </button>
-            <button
+            {(!answerRequired || minimized) && <button
               type="button" className={css.iconButton}
               aria-label={t(pending.dismissal === 'hide' ? 'nav.close' : 'nav.cancel')}
               title={t(pending.dismissal === 'hide' ? 'nav.close' : 'nav.cancel')}
               disabled={busy !== null} onClick={dismissFlow}
             >
               <IconCloseOutlineRegular />
-            </button>
+            </button>}
           </div>
         </header>
 
@@ -532,7 +538,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                   className={clsx(css.title, css.titlePreview)}
                   id={`question-${pending.key}-${String(index)}`}
                 >
-                  {question.question}
+                  {questionText}
                 </h2>
                 <Tooltip label={questionToggleLabel} side="top" portal>
                   <button
@@ -548,14 +554,16 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                   </button>
                 </Tooltip>
               </div>
-              {question.detail !== undefined && (
-                <div className={css.detail}><MarkdownText text={question.detail} labels={markdownLabels} /></div>
+              {detail !== undefined && (
+                <div className={css.detail}><MarkdownText text={detail} labels={markdownLabels} /></div>
               )}
               <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
                 {(question.options ?? []).map((option, optionIndex) => {
                   const selected = draft.selected.includes(option.label)
-                  const display = parseRecommendedLabel(option.label)
-                  const hasDescription = option.description !== undefined && option.description.trim() !== ''
+                  const display = parseRecommendedLabel(option.display === undefined ? option.label : resolveText(option.display.label))
+                  const description = option.display?.description === undefined
+                    ? option.description : resolveText(option.display.description)
+                  const hasDescription = description !== undefined && description.trim() !== ''
                   const descriptionExpanded = expanded.has(optionIndex)
                   const descriptionToggleLabel = t(descriptionExpanded ? 'text.collapse' : 'text.expand')
                   const descriptionId = `${descriptionIdPrefix}-question-${String(index)}-option-${String(optionIndex)}-description`
@@ -585,23 +593,24 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                           submitDrafts(drafts)
                         }}
                       >
-                        {question.multiSelect === true
+                        {question.multiSelect === true || answerRequired
                           ? (
-                            <span className={clsx(css.checkbox, selected && css.checkboxChecked)} aria-hidden="true">
-                              {selected && <IconCheckOutlineRegular size={12} />}
+                            <span className={clsx(css.checkbox, selected && css.checkboxChecked,
+                              question.multiSelect !== true && css.radioIndicator)} aria-hidden="true">
+                              {selected && question.multiSelect === true && <IconCheckOutlineRegular size={12} />}
                             </span>
                           )
                           : <span className={css.number}>{optionIndex + 1}</span>}
                         <span className={css.optionCopy}>
                           <span className={css.optionLine} data-option-line>
                             <span className={css.optionLabel}>{display.label}</span>
-                            {display.recommended && (
+                            {(option.recommended === true || (!answerRequired && display.recommended)) && (
                               <span className={css.badge}>{t('option.recommended')}</span>
                             )}
                           </span>
                           {hasDescription && (
                             <span id={descriptionId} className={css.description} data-option-description>
-                              {option.description}
+                              {description}
                             </span>
                           )}
                         </span>
@@ -632,7 +641,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                 {/* A review card keeps the free-text field only when the
                     recorded answer used it; an empty disabled box with a
                     placeholder would read as somewhere to type. */}
-                {(review === undefined || draft.custom !== '') && (hasOptions
+                {!choiceOnly && (review === undefined || draft.custom !== '') && (hasOptions
                   ? (
                     <div
                       className={clsx(
@@ -683,7 +692,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
             </div>
 
             <footer className={css.footer}>
-              <div className={css.pager}>
+              {(!answerRequired || questions.length > 1) && <div className={css.pager}>
                 <button
                   type="button" className={css.iconButton} aria-label={t('nav.prev')}
                   disabled={index === 0 || busy !== null}
@@ -699,15 +708,15 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions }: Questi
                 >
                   <IconChevronRightOutlineRegular />
                 </button>
-              </div>
+              </div>}
               <div className={css.feedback} role="status">
                 {error === null ? null : 'key' in error ? t(error.key) : error.text}
               </div>
               {/* A review card has nothing to send: the pager alone walks the record. */}
               {review === undefined && (
                 <div className={css.footerActions}>
-                  <Button variant="outline" disabled={busy !== null} onClick={skipQuestion}>
-                    {t('action.skip')}
+                  <Button variant="outline" disabled={busy !== null} onClick={answerRequired ? dismissFlow : skipQuestion}>
+                    {t(answerRequired ? 'cancel' : 'action.skip')}
                   </Button>
                   <Button
                     variant="primary"

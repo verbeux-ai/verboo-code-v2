@@ -1,9 +1,102 @@
 /** Schedule creation, prompt prefill, and editing through the shipped Web composition. */
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
 import type { ScheduleTiming } from '@deepseek-ai/dsh-schedule/client'
 import { launchWebScaffold, watchConsole } from './scaffold.ts'
 import { writeComposerDraft } from './support.ts'
+
+it('asks the user in chat to choose a destination before an agent can create a task', async () => {
+  const scaffold = await launchWebScaffold({ firstUse: true })
+  const controller = new AbortController()
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+  try {
+    browser = await chromium.launch()
+    const page = await browser.newPage({ locale: 'pt-BR', viewport: { width: 960, height: 720 } })
+    page.setDefaultTimeout(18_000)
+    await page.addInitScript(() => { localStorage.setItem('dsh.locale', 'pt') })
+    const tripwire = watchConsole(page)
+    await page.goto(scaffold.authenticatedUrl)
+    await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor()
+    await expect.poll(() => scaffold.ctx.agents.list().length).toBe(1)
+    const [agent] = scaffold.ctx.agents.list()
+    if (agent === undefined) throw new Error('the chat did not activate its Agent')
+    const choices = [
+      { label: 'Esta conversa', description: 'Todas as rodadas ficam aqui.', kind: 'session' },
+      { label: 'Uma conversa dedicada', description: 'A primeira rodada abre a conversa. As próximas usam a mesma.', kind: 'new_once' },
+      { label: 'Nova conversa a cada rodada', description: 'Cada rodada fica em uma conversa separada.', kind: 'new' },
+    ] as const
+    const card = page.getByRole('region', { name: 'Onde a automação deve rodar?' })
+    const submit = card.getByRole('button', { name: 'Enviar', exact: true })
+    const request = (title: string) => executeToolFixture(scaffold.ctx, {
+      callId: ToolCallId(title), signal: controller.signal, name: 'schedule_create', agent,
+      arguments: { title, prompt: 'Revise o projeto e só avise quando houver mudanças.',
+        rrule: 'DTSTART:20990101T103000Z\nRRULE:FREQ=DAILY', target: 'new' },
+    })
+    const clarification = executeToolFixture(scaffold.ctx, {
+      callId: ToolCallId('schedule-clarify-e2e'), signal: controller.signal, name: 'schedule_clarify', agent,
+      arguments: {
+        title: 'Resumo diário',
+        questions: [
+          { id: 'time', question: 'Em que horário devo rodar o resumo?',
+            recommendation: { label: '09:00', description: 'Para começar o dia com as novidades.' },
+            alternatives: [{ label: '17:00' }], allow_manual: true },
+          { id: 'empty', question: 'Avisar quando nada mudar?',
+            recommendation: { label: 'Só quando houver mudanças', description: 'Evita avisos repetidos.' },
+            alternatives: [{ label: 'Enviar em todas as rodadas' }], allow_manual: false },
+        ],
+      },
+    })
+    const time = page.getByRole('region', { name: 'Em que horário devo rodar o resumo?' })
+    await time.getByRole('radio', { name: '09:00' }).getByText('Recomendado').waitFor()
+    expect(await time.getByRole('radio', { name: '09:00' }).getAttribute('aria-checked')).toBe('false')
+    await time.getByRole('textbox').fill('10:30')
+    await time.getByRole('button', { name: 'Próximo', exact: true }).click()
+    const empty = page.getByRole('region', { name: 'Avisar quando nada mudar?' })
+    const recommended = empty.getByRole('radio', { name: 'Só quando houver mudanças' })
+    await recommended.getByText('Recomendado').waitFor()
+    expect(await empty.getByRole('textbox').count()).toBe(0)
+    await recommended.click()
+    await empty.getByRole('button', { name: 'Enviar', exact: true }).click()
+    expect((await clarification).value).toEqual({
+      answers: [{ id: 'time', value: '10:30' }, { id: 'empty', value: 'Só quando houver mudanças' }],
+    })
+    expect(await scaffold.ctx.schedule.catalog()).toEqual([])
+
+    const cancelled = request('Tarefa cancelada')
+    await card.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    expect((await cancelled).value).toMatchObject({ code: 'creation_cancelled' })
+    expect(await scaffold.ctx.schedule.catalog()).toEqual([])
+
+    for (const [index, choice] of choices.entries()) {
+      const title = `Tarefa ${index + 1}`
+      const pending = request(title)
+      await card.getByText(title, { exact: true }).waitFor()
+      expect(await card.getByRole('radio').count()).toBe(3)
+      expect(await card.getByRole('textbox').count()).toBe(0)
+      await card.getByRole('radio', { name: 'Esta conversa', exact: true }).getByText('Recomendado').waitFor()
+      await card.getByText('2099-01-01 10:30 UTC+00:00', { exact: false }).waitFor()
+      expect(await submit.isDisabled()).toBe(true)
+      const option = card.getByRole('radio', { name: choice.label, exact: true })
+      expect(await option.getAttribute('aria-checked')).toBe('false')
+      await card.getByText(choice.description, { exact: true }).waitFor()
+      await option.click()
+      expect((await scaffold.ctx.schedule.catalog()).some(task => task.title === title)).toBe(false)
+      await submit.click()
+      const result = await pending
+      expect(result.isError).toBe(false)
+      const stored = (await scaffold.ctx.schedule.catalog()).find(task => task.title === title)
+      expect(stored?.target).toMatchObject(choice.kind === 'session'
+        ? { kind: 'session', sessionId: agent.id } : { kind: choice.kind })
+      await card.waitFor({ state: 'hidden' })
+    }
+    expect(tripwire.pageErrors).toEqual([])
+  } finally {
+    controller.abort()
+    try { await browser?.close() } finally { await scaffold.close() }
+  }
+}, 70_000)
 
 it.each([
   { locale: 'en', panel: 'Automation tasks', create: 'New', menu: 'Choose a creation method', chat: 'Create in a session',

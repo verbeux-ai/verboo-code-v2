@@ -28,6 +28,8 @@ create_goal may infer goal intent from a direct human request in any language. A
 
 Only create or modify scheduled tasks at the user's explicit request; prior explicit user authorization for the running scheduled task remains valid.
 
+Before creating a task, identify material decisions the user already supplied or the conversation, workspace, or browser time zone establishes. Use schedule_clarify for the rest. Cover the goal, inputs or sources, scope, cadence, date or local time, time zone, output, and any consequential actions when relevant. For example, "every day" establishes frequency, but not the hour. Recommend an option without treating it as an answer. Offer manual input for open decisions and keep product-defined choices closed. Ask only about unresolved decisions. Use the answers as given, follow up if they remain ambiguous, and stop creation after cancellation or if no answers were confirmed.
+
 Start independent delegations with `subagent` or `subagent_fork` together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn. Collect the subagent results required to complete the task before giving the user a final answer.
 
 Agents may use different working directories; changes to shared files affect other agents. Split parallel write work into disjoint file or directory scopes. Bash, formatters, code generators, and scripts can overwrite concurrent edits without conflict detection; coordinate their changes explicitly. The agent integrating the work must review the final diff and run relevant tests.
@@ -185,7 +187,35 @@ interface ToolArgsMap {
     /** Path to the image file, resolved by the filesystem backend. */
     file_path: string;
   } & Record<string, JsonValue>;
-  /** Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC and scheduledAtLocal in the zone of rrule. After downtime, only the latest missed occurrence is delivered. Delivery can repeat after a crash. */
+  /** Ask the user about missing or ambiguous automation details with concise choices and a recommendation. Returns the confirmed answers. This call does not create a task. */
+  schedule_clarify: {
+    /** Short automation name in the user’s language. */
+    title: string;
+    /** One to four independent questions. Ask about missing decisions only. Destination is chosen during creation. */
+    questions: {
+      /** Distinct key, such as time, sources, frequency, or output. */
+      id: string;
+      /** One concise question in the user’s language. */
+      question: string;
+      /** The suggested answer, with a brief reason. It needs the user’s confirmation. */
+      recommendation: {
+        /** Short answer in the user’s language. */
+        label: string;
+        /** A brief reason or practical consequence. */
+        description: string;
+      };
+      /** Up to two distinct, feasible alternatives. */
+      alternatives: {
+        /** Short answer in the user’s language. */
+        label: string;
+        /** A brief reason or practical consequence. */
+        description?: string;
+      }[];
+      /** True for open inputs such as a clock time or a project path. False for a complete set of supported choices. */
+      allow_manual: boolean;
+    }[];
+  } & Record<string, JsonValue>;
+  /** Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC and scheduledAtLocal in the zone of rrule. After downtime, only the latest missed occurrence is delivered. Delivery can repeat after a crash. Call only after the scope and timing are known. Use schedule_clarify for missing decisions. This call shows a preview and a destination picker before saving. Respect cancellation and wait for a new request before retrying. */
   schedule_create: {
     /** Task name of at most 120 characters in the user's language: action plus object. Omit timing, status, ids, and bracketed suffixes. */
     title: string;
@@ -193,8 +223,8 @@ interface ToolArgsMap {
     prompt: string;
     /** Supported RFC 5545 subset: one DTSTART line, a newline, and one RRULE line. DTSTART ends in Z for UTC or carries TZID with an IANA time zone; a fixed offset such as UTC+5 is Etc/GMT-5, with the sign reversed. DTSTART must name an existing local time. A TZID rule keeps local clock time across daylight-saving changes; generated nonexistent local times are skipped, and repeated ones occur once, at the earlier instant. DTSTART may be in the past; delivery starts with the first occurrence after creation. A one-time delivery is RRULE:FREQ=DAILY;COUNT=1. No SECONDLY; BYSECOND takes one value. COUNT is at most 1000; use UNTIL for longer rules. MINUTELY and HOURLY accept no BY parts, so select clock times with DAILY or WEEKLY plus BYHOUR and BYMINUTE. BYMONTHDAY and ordinal BYDAY require MONTHLY or YEARLY; BYYEARDAY and BYWEEKNO require YEARLY. Ordinal BYDAY cannot combine with BYWEEKNO. Each FREQ period allows at most 10080 candidates before BYSETPOS, which accepts at most 31 values. UNTIL is a UTC instant ending in Z. Example: "DTSTART;TZID=Asia/Singapore:20260901T080000\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" */
     rrule: string;
-    /** this_session delivers to this session; new_once delivers to the same new session every time, opened at the first delivery; new opens a different new session for every delivery. New sessions use this session's working directory and preset. With this_session or new_once, a delivery waits until the previous one finishes, and only the latest occurrence that passed meanwhile is delivered. Use this_session for reminders and for follow-ups to this conversation; use new_once or new for independent work, such as a recurring report, and whenever the user asks for a new conversation. */
-    target: "this_session" | "new_once" | "new";
+    /** Optional destination recommendation. Defaults to this_session. The user still chooses the actual destination. */
+    recommended_destination?: "this_session" | "new_once" | "new";
   } & Record<string, JsonValue>;
   /** Update, pause, resume, or delete one scheduled task by id. Deleting does not retract queued messages. */
   schedule_edit: {
@@ -523,6 +553,15 @@ interface ToolOutputMap {
       };
     };
   };
+  schedule_clarify: {
+    answers: {
+      id: string;
+      value: string;
+    }[];
+  } | {
+    code: "invalid_questions" | "details_required" | "creation_cancelled" | "subagent_session" | "internal_error";
+    message: string;
+  };
   schedule_create: {
     id: string;
     title: string;
@@ -751,7 +790,7 @@ interface ToolOutputMap {
     timeZone: string;
     weekdays: number[];
   } | {
-    code: "invalid_prompt" | "invalid_rule" | "invalid_time_zone" | "not_future" | "frequency_too_high" | "subagent_session" | "internal_error";
+    code: "invalid_prompt" | "invalid_rule" | "invalid_time_zone" | "not_future" | "frequency_too_high" | "subagent_session" | "internal_error" | "creation_cancelled" | "destination_required" | "confirmation_expired";
     message: string;
   };
   schedule_edit: {

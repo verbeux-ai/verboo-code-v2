@@ -218,7 +218,7 @@ class BrowserZoneAtAdapter extends LlmAdapter {
       const target = Math.ceil((Date.now() + 5_000) / 1_000) * 1_000
       this.selectedAt = localAt(target, AT_BROWSER_ZONE)
       this.scheduledAt = new Date(target).toISOString()
-      const argumentsJson = JSON.stringify({ prompt: AT_PROMPT, title: AT_PROMPT, rrule: oneOccurrence(this.selectedAt), target: 'this_session' })
+      const argumentsJson = JSON.stringify({ prompt: AT_PROMPT, title: AT_PROMPT, rrule: oneOccurrence(this.selectedAt) })
       const callId = ToolCallId('schedule-at-browser-zone')
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
       yield {
@@ -305,6 +305,12 @@ async function liveAgent(scaffold: WebScaffold, sessionId: SessionId): Promise<A
   return resolved.agent
 }
 
+async function chooseCurrentDestination(page: Page) {
+  const card = page.getByRole('region', { name: 'Where should this automation run?' })
+  await card.getByRole('radio', { name: 'This conversation', exact: true }).click()
+  await card.getByRole('button', { name: 'Submit', exact: true }).click()
+}
+
 describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
   let scaffold: WebScaffold
   let afterHandle: AgentHandle
@@ -373,23 +379,14 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
       source: { kind: 'user' },
     })
     await workspace.attachSession(afterHandle.agent.id)
-    const afterCreated = await executeToolFixture(scaffold.ctx, {
-      signal: AbortSignal.timeout(10_000),
-      callId: ToolCallId('schedule-after-create'),
-      name: 'schedule_create',
-      arguments: { prompt: AFTER_PROMPT, title: AFTER_PROMPT,
-        rrule: oneOccurrence(localAt(Math.ceil((Date.now() + 5_000) / 1_000) * 1_000, 'UTC')), target: 'this_session' },
-      agent: afterHandle.agent,
-    })
-    if (afterCreated.isError) {
-      throw new Error(`Schedule After create failed: ${JSON.stringify(afterCreated.value)}`)
-    }
-    const createdView: unknown = afterCreated.value
-    if (typeof createdView !== 'object' || createdView === null || !('id' in createdView) || typeof createdView.id !== 'string') {
-      throw new Error(`Schedule After create returned no task id: ${JSON.stringify(createdView)}`)
-    }
-    expect(createdView.id).toMatch(/^schedule-/)
-    expect(createdView).toMatchObject({
+    const afterCreated = await scaffold.ctx.schedule.create({
+      prompt: AFTER_PROMPT,
+      title: AFTER_PROMPT,
+      timing: { kind: 'rrule', rrule: oneOccurrence(localAt(Math.ceil((Date.now() + 5_000) / 1_000) * 1_000, 'UTC')) },
+      target: { kind: 'session', sessionId: afterHandle.agent.id },
+    }, afterHandle.agent.id)
+    expect(afterCreated.id).toMatch(/^schedule-/)
+    expect(afterCreated).toMatchObject({
       prompt: AFTER_PROMPT,
       target: { kind: 'session', sessionId: afterHandle.agent.id }, status: 'active',
     })
@@ -486,6 +483,7 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
     const composer = page.locator('[data-composer-input][contenteditable="true"]').last()
     await composer.fill(AT_USER_PROMPT)
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
+    await chooseCurrentDestination(page)
     await waitForReply(atHandle, AT_ACK, 60_000)
     await page.getByText(AT_ACK, { exact: true }).waitFor({ timeout: 15_000 })
     atAssistantReply = await waitForReply(atHandle, AT_REPLY, 20_000)
@@ -725,7 +723,7 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
       event.type === 'tool/call' && event.data.name === 'schedule_create'
     ))
     if (toolCall?.type !== 'tool/call') throw new Error('missing schedule_create tool call')
-    expect(JSON.parse(toolCall.data.arguments)).toEqual({ prompt: AT_PROMPT, title: AT_PROMPT, rrule: oneOccurrence(selectedAt), target: 'this_session' })
+    expect(JSON.parse(toolCall.data.arguments)).toEqual({ prompt: AT_PROMPT, title: AT_PROMPT, rrule: oneOccurrence(selectedAt) })
     const result = atHandle.agent.session.snapshotEvents().find(event => (
       event.type === 'tool/result' && event.data.message.toolCallId === toolCall.data.callId
     ))
@@ -1206,9 +1204,8 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     }
   }, 60_000)
 
-  it('shows a tool-created daily rule as repeating with its original time zone', async () => {
+  it('shows a stored daily rule as repeating with its original time zone', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-schedule-daily'))
-    const agent = await liveAgent(scaffold, CATALOG_SESSION_ID)
     const timeZone = 'America/New_York'
     const clock = new Intl.DateTimeFormat('en-GB-u-nu-latn', {
       timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -1217,17 +1214,13 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     const time = at.time
     const rrule = `DTSTART;TZID=${timeZone}:${at.date.replaceAll('-', '')}T${time.replaceAll(':', '')}\nRRULE:FREQ=DAILY`
     const prompt = 'Inspect the daily calendar rule'
-    const result = await executeToolFixture(scaffold.ctx, {
-      signal: AbortSignal.timeout(10_000), callId: ToolCallId('schedule-daily-catalog-create'),
-      name: 'schedule_create', arguments: { prompt, title: prompt, rrule, target: 'this_session' }, agent,
-    })
-    const created = (await scaffold.ctx.schedule.catalog()).find(task => (
-      task.target.kind === 'session' && task.target.sessionId === CATALOG_SESSION_ID && task.prompt === prompt
-    ))
-    if (created === undefined) throw new Error('daily tool did not create a stored task')
+    const created = await scaffold.ctx.schedule.create({
+      prompt,
+      title: prompt,
+      timing: { kind: 'rrule', rrule },
+      target: { kind: 'session', sessionId: CATALOG_SESSION_ID },
+    }, CATALOG_SESSION_ID)
     try {
-      expect(result.isError).toBe(false)
-      expect(result.value).toMatchObject({ rrule, target: { kind: 'session', sessionId: CATALOG_SESSION_ID } })
       expect(created).toMatchObject({ rrule, status: 'active' })
       expect(clock.format(new Date(created.scheduledAt))).toBe(time)
       await page.clock.setFixedTime(new Date())

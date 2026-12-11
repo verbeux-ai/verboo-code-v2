@@ -17,14 +17,18 @@ import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
+import type { PresentedQuestionOption } from '@deepseek-ai/dsh-user-questions/types'
+import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_TITLE_LENGTH, MIN_EVERY_INTERVAL_SECONDS, ScheduleId, ScheduleInputError,
-  formatScheduleLocalTime,
+  createRRuleScheduleRecord, formatScheduleLocalTime,
 } from '@deepseek-ai/dsh-schedule'
 import type {
   InternalScheduleError, ScheduleEditRequest, ScheduleTargetRequest, ScheduleToolError,
   ScheduleCatalogEntry, ScheduleDeliveryReceipt, ScheduleRecord, SubagentSessionError,
 } from '@deepseek-ai/dsh-schedule'
+import { clarificationOutput, clarificationParameters, clarifySchedule } from './clarify.ts'
 
 /** Plugin name registered with the Loader. */
 export const name = 'tool-schedule'
@@ -33,6 +37,17 @@ export const name = 'tool-schedule'
  * scope, so a preset that declares this plugin stays inert while the shipped
  * composition keeps that service off. */
 export const inject = ['tools', 'systemPrompt']
+
+/** Select whether automation creation waits for a user-selected destination. */
+export interface Config {
+  /** Require the user to choose a destination for each new task. */
+  confirmCreation?: boolean
+}
+
+export const Config: z<Config> = z.object({
+  confirmCreation: z.boolean().default(false)
+    .description('Require the user to choose the destination before an agent-created task is saved.'),
+})
 
 const SESSION_CREATE_SCHEMA = {
   type: 'object',
@@ -171,7 +186,7 @@ interface DeclaredError<C extends ScheduleToolError['code']> {
 }
 
 /** Build the exact two-field error schema of one tool from the codes it can return. */
-function errorSchema<const C extends ScheduleToolError['code']>(codes: readonly C[]) {
+function errorSchema<const C extends string>(codes: readonly C[]) {
   return {
     type: 'object',
     additionalProperties: false,
@@ -183,6 +198,9 @@ function errorSchema<const C extends ScheduleToolError['code']>(codes: readonly 
 }
 
 const CREATE_OUTPUT_SCHEMA = { oneOf: [TASK_SCHEMA, errorSchema(CREATE_ERRORS)] } as const
+const CONFIRMED_CREATE_OUTPUT_SCHEMA = {
+  oneOf: [TASK_SCHEMA, errorSchema([...CREATE_ERRORS, 'creation_cancelled', 'destination_required', 'confirmation_expired'])],
+} as const
 const LIST_OUTPUT_SCHEMA = { oneOf: [LIST_PAGE_SCHEMA, errorSchema(LIST_ERRORS)] } as const
 const VIEW_OUTPUT_SCHEMA = { oneOf: [TASK_SCHEMA, NOT_FOUND_SCHEMA, errorSchema(CALLER_ERRORS)] } as const
 const EDIT_OUTPUT_SCHEMA = {
@@ -192,6 +210,15 @@ const EDIT_OUTPUT_SCHEMA = {
 const MANAGEMENT_AUTHORIZATION =
   'Only create or modify scheduled tasks at the user\'s explicit request; '
   + 'prior explicit user authorization for the running scheduled task remains valid.'
+
+const INTERACTIVE_GUIDANCE =
+  'Before creating a task, identify material decisions the user already supplied or the conversation, workspace, '
+  + 'or browser time zone establishes. Use schedule_clarify for the rest. Cover the goal, inputs or sources, '
+  + 'scope, cadence, date or local time, time zone, output, and any consequential actions when relevant. '
+  + 'For example, "every day" establishes frequency, but not the hour. '
+  + 'Recommend an option without treating it as an answer. Offer manual input for open decisions and keep '
+  + 'product-defined choices closed. Ask only about unresolved decisions. Use the answers as given, follow up '
+  + 'if they remain ambiguous, and stop creation after cancellation or if no answers were confirmed.'
 
 const CREATE_DESCRIPTION =
   'Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session '
@@ -226,6 +253,68 @@ const RRULE_HELP =
   + 'Example: "DTSTART;TZID=Asia/Singapore:20260901T080000\\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"'
 
 const TARGET_CHOICES = ['this_session', 'new_once', 'new'] as const
+type TargetChoice = typeof TARGET_CHOICES[number]
+
+const DESTINATION_OPTIONS: Record<TargetChoice, PresentedQuestionOption> = {
+  this_session: {
+    label: 'This conversation',
+    description: 'All runs appear here.',
+    display: {
+      label: { en: 'This conversation', pt: 'Esta conversa' },
+      description: { en: 'All runs appear here.', pt: 'Todas as rodadas ficam aqui.' },
+    },
+  },
+  new_once: {
+    label: 'One dedicated conversation',
+    description: 'The first run opens it. Later runs use it too.',
+    display: {
+      label: { en: 'One dedicated conversation', pt: 'Uma conversa dedicada' },
+      description: { en: 'The first run opens it. Later runs use it too.', pt: 'A primeira rodada abre a conversa. As próximas usam a mesma.' },
+    },
+  },
+  new: {
+    label: 'New conversation each time',
+    description: 'Every run opens its own conversation.',
+    display: {
+      label: { en: 'New conversation each time', pt: 'Nova conversa a cada rodada' },
+      description: { en: 'Every run opens its own conversation.', pt: 'Cada rodada fica em uma conversa separada.' },
+    },
+  },
+}
+
+const DESTINATION_QUESTION = { en: 'Where should this automation run?', pt: 'Onde a automação deve rodar?' }
+
+async function chooseDestination(
+  agent: Agent, record: ReturnType<typeof createRRuleScheduleRecord>, recommended: TargetChoice, signal: AbortSignal,
+): Promise<TargetChoice | undefined> {
+  const firstRun = formatScheduleLocalTime(record, record.scheduledAt).replace('T', ' ').replace(/(:00)?([+-]\d{2}:\d{2})$/, ' UTC$2')
+  const instruction = record.prompt.replace(/[\\`*_{}\[\]()#+\-.!|>]/g, '\\$&')
+  const detail = {
+    en: `**First run:** ${firstRun}\n\n**Task:** ${instruction}`,
+    pt: `**Primeira execução:** ${firstRun}\n\n**Tarefa:** ${instruction}`,
+  }
+  const result = await agent.ctx.get('userQuestions')?.ask({
+    agent,
+    signal,
+    questions: [{
+      id: 'destination',
+      header: record.title,
+      question: DESTINATION_QUESTION.en,
+      display: DESTINATION_QUESTION,
+      detail: detail.en,
+      detailDisplay: detail,
+      choiceOnly: true,
+      options: TARGET_CHOICES.map(target => ({
+        ...DESTINATION_OPTIONS[target],
+        ...target === recommended ? { recommended: true } : {},
+      })),
+    }],
+  })
+  const [answer] = result?.answers ?? []
+  if (result?.answers.length !== 1 || answer?.id !== 'destination'
+    || answer.custom !== undefined || answer.selected.length !== 1) return undefined
+  return TARGET_CHOICES.find(target => DESTINATION_OPTIONS[target].label === answer.selected[0])
+}
 
 /**
  * Describe the target choices, naming the configured spacing of `new` deliveries when it exceeds the one-minute
@@ -326,7 +415,7 @@ async function runForCaller<T, const C extends ScheduleToolError['code']>(
  * @param target - Model target choice.
  * @returns Destination request for the Schedule service.
  */
-function targetFor(agent: Agent, target: typeof TARGET_CHOICES[number]): ScheduleTargetRequest {
+function targetFor(agent: Agent, target: TargetChoice): ScheduleTargetRequest {
   if (target === 'this_session') return { kind: 'session', sessionId: agent.session.id }
   const cwd = agent.session.header.cwd
   const agentPreset = agent.ctx.get('agentPresets')?.composedPreset(agent.ctx)
@@ -340,37 +429,57 @@ function targetFor(agent: Agent, target: typeof TARGET_CHOICES[number]): Schedul
 }
 
 /**
- * Register the four Schedule tools and shared guidance in the mounting scope.
+ * Register the Schedule tools and shared guidance in the mounting scope.
  *
  * Each call acts for the Agent that dispatched it, so a mount outside an
  * agent scope still registers the tools but every call without a caller Agent
  * is refused as an internal failure.
  * @param ctx - Context owning the tool and system-prompt registries and the Host Schedule service.
+ * @param config - Whether an interactive client chooses the delivery destination.
  */
-export function apply(ctx: Context): void {
-  ctx.inject(['schedule'], registerScheduleTools)
+export function apply(ctx: Context, { confirmCreation = false }: Config = {}): void {
+  ctx.inject(['schedule'], (scope) => { registerScheduleTools(scope, confirmCreation) })
 }
 
 /**
  * Register the tools and shared guidance in the scope that resolved Schedule.
  * @param ctx - Scope whose `schedule` service the tools act through.
+ * @param confirmCreation - Require a destination chosen through the user-questions service.
  */
-function registerScheduleTools(ctx: Context): void {
+function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
   ctx.systemPrompt.section({
     name: 'tool:schedule',
     order: ctx.systemPrompt.getSectionOrder('TOOL_SCHEDULE'),
-    text: ({ scope }) => ctx.tools.get('schedule_create', scope) !== undefined
-      || ctx.tools.get('schedule_edit', scope) !== undefined
-      ? MANAGEMENT_AUTHORIZATION
-      : '',
+    text: ({ scope }) => {
+      const canCreate = ctx.tools.get('schedule_create', scope) !== undefined
+      if (!canCreate && ctx.tools.get('schedule_edit', scope) === undefined) return ''
+      return canCreate && confirmCreation
+        ? `${MANAGEMENT_AUTHORIZATION}\n\n${INTERACTIVE_GUIDANCE}` : MANAGEMENT_AUTHORIZATION
+    },
   })
+
+  if (confirmCreation) {
+    ctx.tools.register(defineTool({
+      name: 'schedule_clarify',
+      description: 'Ask the user about missing or ambiguous automation details with concise choices and a recommendation. '
+        + 'Returns the confirmed answers. This call does not create a task.',
+      parameters: clarificationParameters,
+      output: { schema: clarificationOutput, render: renderValue },
+      execute(args, exec) {
+        return runForCaller(exec, CALLER_ERRORS, agent => clarifySchedule(agent, args.title, args.questions, exec.signal))
+      },
+      presentCall: args => present('Confirm automation details', 'other', args.title),
+    }))
+  }
 
   // Plugin configuration is fixed for the life of the Host service, so the description is read once.
   const targetDescription = targetHelp(ctx.schedule.deliveryLimits().newSessionIntervalSeconds)
 
   ctx.tools.register(defineTool({
     name: 'schedule_create',
-    description: CREATE_DESCRIPTION,
+    description: confirmCreation
+      ? `${CREATE_DESCRIPTION} Call only after the scope and timing are known. Use schedule_clarify for missing decisions. This call shows a preview and a destination picker before saving. Respect cancellation and wait for a new request before retrying.`
+      : CREATE_DESCRIPTION,
     parameters: {
       title: {
         type: 'string',
@@ -379,13 +488,47 @@ function registerScheduleTools(ctx: Context): void {
       },
       prompt: { type: 'string', required: true, description: 'Instruction delivered at each occurrence.' },
       rrule: { type: 'string', required: true, description: RRULE_HELP },
-      target: { type: 'string', required: true, enum: TARGET_CHOICES, description: targetDescription },
+      ...confirmCreation ? {
+        recommended_destination: {
+          type: 'string', enum: TARGET_CHOICES,
+          description: 'Optional destination recommendation. Defaults to this_session. The user still chooses the actual destination.',
+        } as const,
+      } : { target: { type: 'string', required: true, enum: TARGET_CHOICES, description: targetDescription } as const },
     },
-    output: { schema: CREATE_OUTPUT_SCHEMA, render: renderValue },
+    output: { schema: confirmCreation ? CONFIRMED_CREATE_OUTPUT_SCHEMA : CREATE_OUTPUT_SCHEMA, render: renderValue },
     execute(args, exec) {
-      return runForCaller(exec, CREATE_ERRORS, agent => ctx.schedule.create({
-        title: args.title, prompt: args.prompt, timing: { kind: 'rrule', rrule: args.rrule }, target: targetFor(agent, args.target),
-      }, agent.session.id, exec.signal).then(modelTask))
+      return runForCaller(exec, CREATE_ERRORS, async (agent) => {
+        let target: TargetChoice | undefined
+        if (confirmCreation) {
+          const draft = createRRuleScheduleRecord(ScheduleId('draft'), args.title, args.prompt, args.rrule, Date.now())
+          const recommended = TARGET_CHOICES.find(candidate =>
+            'recommended_destination' in args && args.recommended_destination === candidate) ?? 'this_session'
+          try {
+            target = await chooseDestination(agent, draft, recommended, exec.signal)
+          } catch (error: unknown) {
+            if (!(error instanceof UserQuestionError)) throw error
+            if (error.code === 'ASK_CANCELLED') {
+              return { code: 'creation_cancelled' as const, message: 'The user cancelled creation of the scheduled task.' }
+            }
+            if (error.code !== 'NO_PROVIDER') throw error
+          }
+          if (target === undefined) {
+            return { code: 'destination_required' as const, message: 'The destination was not confirmed. No task was created.' }
+          }
+          if (Date.now() >= Date.parse(draft.scheduledAt)) {
+            return {
+              code: 'confirmation_expired' as const,
+              message: 'The displayed first run has passed. Confirm a new first run before creating the task.',
+            }
+          }
+        } else {
+          // The non-interactive parameter schema requires a value from TARGET_CHOICES.
+          target = (args as typeof args & { target: TargetChoice }).target
+        }
+        return modelTask(await ctx.schedule.create({
+          title: args.title, prompt: args.prompt, timing: { kind: 'rrule', rrule: args.rrule }, target: targetFor(agent, target),
+        }, agent.session.id, exec.signal))
+      })
     },
     presentCall: args => present('Create scheduled task', 'other', args.title),
   }))

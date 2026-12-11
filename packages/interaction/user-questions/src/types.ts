@@ -6,6 +6,12 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type {} from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
 
+/** English fallback with optional translations by locale. */
+export interface QuestionText {
+  en: string
+  [locale: string]: string
+}
+
 /** One selectable answer offered to the user. */
 export interface AskUserQuestionOption {
   /** User-facing label. */
@@ -67,6 +73,26 @@ export interface AskUserQuestionItem {
   multiSelect?: boolean
   /** Optional presentation intent for capable UIs; absent asks for the generic option list. */
   intent?: AskUserQuestionIntent
+}
+
+/** One live option with localized copy. Responses return the original label. */
+export interface PresentedQuestionOption extends AskUserQuestionOption {
+  display?: { label: QuestionText; description?: QuestionText }
+  /** Mark an option as recommended without preselecting it. */
+  recommended?: true
+}
+
+/** One live question, including display preferences for a capable client. */
+export interface PresentedQuestionItem extends AskUserQuestionItem {
+  /** Localized question text for clients with a language preference. */
+  display?: QuestionText
+  /** Localized markdown context for the decision. */
+  detailDisplay?: QuestionText
+  /** Require an answer or cancel the request. Manual answers remain available. */
+  answerRequired?: true
+  /** Present only the supplied options and cancellation. The caller validates the answer. */
+  choiceOnly?: true
+  options?: PresentedQuestionOption[]
 }
 
 /** Answer to one question. */
@@ -145,7 +171,7 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
 /** Client-safe payload declared for the user-question answerer waterfall. */
 export interface AskUserQuestionRequestEvent {
   /** Questions to display. */
-  questions: AskUserQuestionItem[]
+  questions: PresentedQuestionItem[]
   /** Agent identity projected to the corresponding Client Context in transit. */
   agent?: Agent
   /** Cancellation lifetime of the pending request. */

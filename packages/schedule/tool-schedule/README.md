@@ -37,7 +37,7 @@ One shared `tool:schedule` system-prompt section requires explicit user authoriz
 
 ### The four tools
 
-- `schedule_create(title, prompt, rrule, target)` — Create one task; all four inputs are required. `title` has at most 120 characters and names the action and object in the user's language; keep timing, status, and ids in their fields. `prompt` is the instruction delivered at each occurrence, and `rrule` is one `DTSTART` line and one `RRULE` line in the [RFC 5545 subset of Schedule](../../../docs/subsystems/schedule.md#rrule-input). Returns the task with its generated id.
+- `schedule_create(title, prompt, rrule, target)` — Create one task. `title` has at most 120 characters and names the action and object in the user's language. `prompt` holds the instruction for each occurrence. `rrule` supplies one `DTSTART` line and one `RRULE` line in the [RFC 5545 subset of Schedule](../../../docs/subsystems/schedule.md#rrule-input). Returns the task with its generated id. The `target` input is required when destination confirmation is disabled.
 - `schedule_list(active?, limit?, offset?)` — List one page of every Host task, including tasks that other Sessions created. Active tasks come first by next occurrence, and paused and ended tasks follow, newest first. `active: true` keeps only active tasks and `active: false` only paused and ended tasks; `limit` is 1 through 500 and defaults to 100.
 - `schedule_view(id)` — Read one task by id. An unknown id returns `{ id, code: 'schedule_not_found' }`.
 - `schedule_edit(id, action, ...)` — An `update` changes at least one of `title`, `prompt`, `rrule`, `target`, and `active`; `active: false` pauses the task and `active: true` resumes it. Resume needs a future occurrence; supply a new `rrule` if the old rule is exhausted. With `expectedUpdatedAt`, an update or delete of a task that changed after that read returns `schedule_conflict` and changes nothing. A `delete` accepts no patch field and removes the task with its saved deliveries.
@@ -50,7 +50,9 @@ One shared `tool:schedule` system-prompt section requires explicit user authoriz
 - name: '@deepseek-ai/dsh-tool-schedule'
 ```
 
-The package declares no `Config` fields. It injects `ctx.tools` and `ctx.systemPrompt` and registers the four tools and their shared guidance once the scope resolves the Host `ctx.schedule` service, so a composition that keeps that service off mounts no Schedule tool. Each call acts for the Agent that dispatched it.
+`confirmCreation` defaults to false. The shipped Web presets that mount this tool enable it. When enabled, `schedule_clarify` asks about unresolved decisions such as scope, sources, recurrence, time, zone, and expected output. It returns only confirmed answers. Each question offers a recommendation and can allow manual input for open decisions.
+
+With confirmation enabled, `schedule_create` uses the [question service](../../interaction/user-questions/README.md) to show the task, its first occurrence, and three fixed destinations in the calling conversation. A recommendation never preselects a destination. Closing either form returns `creation_cancelled`. Creation saves only after a valid destination choice.
 
 -----
 
@@ -67,6 +69,7 @@ The plugin registers four `defineTool` definitions and one `tool:schedule` syste
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: the four tools, their shared guidance, output schemas, target resolution, and render/present helpers |
+| [`src/clarify.ts`](src/clarify.ts) | Questions and validated answers for unresolved automation decisions |
 
 </details>
 
