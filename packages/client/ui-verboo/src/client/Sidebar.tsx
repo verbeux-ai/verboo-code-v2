@@ -168,7 +168,7 @@ export function ProjectGroup({
   close: () => void
 }) {
   const [menu, setMenu] = useState(false)
-  const savedExpanded = props.useProjectDisclosure(s => s.value?.collapsedProjectFolders?.[workspace.workspaceId] !== true)
+  const savedExpanded = props.useProjectDisclosure(s => s.value?.collapsedProjectFolders[workspace.workspaceId] !== true)
   const [pendingExpanded, setPendingExpanded] = useState<boolean | null>(null)
   const [disclosureFailed, setDisclosureFailed] = useState(false)
   const expanded = pendingExpanded ?? savedExpanded
