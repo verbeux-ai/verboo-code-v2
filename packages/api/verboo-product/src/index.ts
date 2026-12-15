@@ -73,6 +73,9 @@ export interface Config {
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
 }
+const SUPPORT_IDENTITY_PATH = '/api/quackback/identity'
+const supportIdentity = z.object({ ssoToken: z.string().min(1).max(4096) })
+
 const id = z
   .uuid()
   .transform(value => value as PlanId)
@@ -468,6 +471,8 @@ export class VerbooProduct extends TypertRemoteService {
           ...(signal ? { signal } : {}),
           headers: {
             authorization: `Bearer ${token}`,
+            // Match the first-party origin required by the shared web widget signer.
+            ...(path === SUPPORT_IDENTITY_PATH ? { origin: new URL(this.deployment.apiOrigin).origin } : {}),
             ...(body === undefined
               ? {}
               : { 'content-type': 'application/json' }),
@@ -1625,6 +1630,18 @@ export class VerbooProduct extends TypertRemoteService {
     if (saved && progress.status === 'confirmed') await table.delete(key)
     else if (saved && known !== data.operationId) await table.put(key, { ...saved, cancellation: data })
     return progress
+  }
+
+  /**
+   * Issue a short-lived Quackback widget identity for the current Verboo account.
+   * @param signal - lifetime of the current desktop chat request.
+   * @returns the signed widget token or an account request error.
+   */
+  @Remote
+  getSupportIdentity(signal: AbortSignal): Promise<Result<{ ssoToken: string }>> {
+    return this.result(async () => supportIdentity.parse(await this.request(
+      SUPPORT_IDENTITY_PATH, 'POST', undefined, signal, undefined, 8000,
+    )))
   }
 
   /** Read invoices scoped to the selected subscription.

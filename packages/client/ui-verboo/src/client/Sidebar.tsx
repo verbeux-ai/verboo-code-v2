@@ -18,6 +18,7 @@ import { Brand, BrandMark } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
+import { SupportChatShortcut } from './SupportChatShortcut.tsx'
 import { sidebarConversationOrder, sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
 import { NavigationSearch, type NavigationResult } from './NavigationSearch.tsx'
 import css from './Product.module.css'
@@ -536,6 +537,10 @@ export function Sidebar(props: SidebarProps) {
           ))}
         </nav>
         <footer className={css.railFoot}>
+          {globalThis.__VERBOO_DESKTOP__?.openSupportChat && state.view?.status === 'credential-stored' && state.profile && (
+            <SupportChatShortcut key={`${state.profile.id}:${state.view.credentialRevision}`}
+              t={t} getSupportIdentity={props.getSupportIdentity} />
+          )}
           {props.renderSlot('sidebar.footer.row', { wide: false })}
           {account(false)}
         </footer>

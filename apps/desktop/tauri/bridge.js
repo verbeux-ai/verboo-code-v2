@@ -181,6 +181,8 @@
       quit: () => invoke('quit_after_hold'),
       openCardSetup: setup => invoke('open_card_setup', { setup }),
       closeCardSetup: operation => invoke('close_card_setup', { operation }),
+      openSupportChat: presentation => invoke('open_support_chat', { presentation }),
+      closeSupportChat: operation => invoke('close_support_chat', { operation }),
       openExternal(url) {
         const target = new URL(url)
         // Same allowlist the native navigation hook applies: a browsable page on

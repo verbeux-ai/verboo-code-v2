@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-15-desktop-support-chat.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-15-desktop-support-chat.md
+/agent-note-isolated-desktop-support-chat:
+  en: 8c022adfcc97ecdf
+  zh: e557cb20d2a11bd7
+/agent-note-isolated-desktop-support-chat/problem:
+  en: 0b94fd36cf9d8d2b
+  zh: 389f34fcf9f40f2a
+/agent-note-isolated-desktop-support-chat/decision:
+  en: c820dc23f62f6b26
+  zh: bdbaa70c896cb1ee
+/agent-note-isolated-desktop-support-chat/alternatives-considered:
+  en: 56a6e9e0b4e2ebeb
+  zh: 81a0a7e3bfd11fb7
+/agent-note-isolated-desktop-support-chat/consequences:
+  en: 04ae33e12a1d2c36
+  zh: 95acf6d199f0f848
