@@ -124,15 +124,8 @@ const platformNote = omitted.length
   ? `\n\nEsta versão não inclui ${omitted.join(' e ')}; esses sistemas não receberão a atualização nesta versão.`
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
-const highlights = [
-  'A janela principal no Linux abre com dados de navegação isolados, inclusive após atualizar de versões anteriores.',
-  'O Desktop registra o provedor de Computer Use instalado junto ao aplicativo.',
-  'O pipeline verifica a abertura dos aplicativos empacotados em Linux, Windows e macOS antes da publicação.',
-]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,
-  '',
-  ...highlights.map(highlight => '- ' + highlight),
   '',
   'Instaladores para ' + availablePlatforms + '.' + platformNote,
   '',

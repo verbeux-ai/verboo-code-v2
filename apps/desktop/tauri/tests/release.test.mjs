@@ -88,7 +88,9 @@ test('publishes checksums only for the complete exact-source installer set', asy
   assert.equal(JSON.parse(result.stdout).installers, 6)
   const checksums = (await readFile(join(f.directory, 'SHA256SUMS'), 'utf8')).trim().split('\n')
   assert.equal(checksums.length, 19)
-  assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), new RegExp(source))
+  const notes = await readFile(join(f.directory, 'RELEASE.md'), 'utf8')
+  assert.match(notes, /^Verboo Code v2 [^\n]+\n\nInstaladores para /)
+  assert.match(notes, new RegExp(source))
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
     'darwin-aarch64', 'darwin-aarch64-app', 'darwin-x86_64', 'darwin-x86_64-app',

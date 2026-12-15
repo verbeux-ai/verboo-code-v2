@@ -108,6 +108,8 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 每个平台记录精确的源代码 SHA、安装包大小和 SHA-256。发布前会检查完整文件集，将轻量标签或附注标签解析到该 SHA，并确认 GitHub 上传的摘要。已有 release 会被复用；相同文件会跳过，缺失文件可继续上传，已发布但字节不同的文件绝不覆盖。手动构建仅在校验后将草稿公开；release 触发的构建会附加到已有发布。下载保留在 GitHub Releases，校验值包含在 `SHA256SUMS` 中。
 
+每个标签都应在 GitHub 发布说明中写明该版本的改动，包括 Beta。手动发布时，在启动工作流之前先填写草稿说明。发布流程会保留这段说明。生成的 `RELEASE.md` 记录支持的平台、签名状态和源码提交。
+
 经操作者批准，不包含一个或两个 macOS 目标的发布使用 [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml)。提供已完成的桌面构建运行、精确源提交 SHA 和显式省略标志；两个标志均默认为 false。工作流要求所选任务来自可信桌面发布工作流且已成功，并在发布前检查产品版本一致性、安装包哈希及更新器元数据。省略的平台不会出现在此版本的更新 feed 中。
 
 ### Windows 分发签名
