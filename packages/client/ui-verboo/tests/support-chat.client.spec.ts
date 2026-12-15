@@ -1,0 +1,84 @@
+/* @vitest-environment jsdom */
+import { createElement } from 'react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { SupportChatShortcut } from '../src/client/SupportChatShortcut.tsx'
+import { SupportChat } from '../src/client/support-chat.ts'
+import type { SidebarProps } from '../src/client/contracts.ts'
+
+const native = {
+  framework: 'tauri' as const,
+  protocolVersion: 1,
+  openExternal: vi.fn(async () => {}),
+  openSupportChat: vi.fn<NonNullable<NonNullable<typeof globalThis.__VERBOO_DESKTOP__>['openSupportChat']>>(async () => {}),
+  closeSupportChat: vi.fn<(operation: string) => Promise<void>>(async () => {}),
+}
+const labels = { title: 'Support chat', loading: 'Opening chat', unavailable: 'Chat unavailable' }
+const t = ((key: string) => key) as SidebarProps['t']
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubGlobal('__VERBOO_DESKTOP__', native)
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+it('opens the isolated support window for a signed identity and closes it when the account is removed', async () => {
+  const getSupportIdentity = vi.fn(async () => 'header.payload.signature')
+  const { unmount } = render(createElement(SupportChatShortcut, { t, getSupportIdentity }))
+  const button = screen.getByRole('button', { name: 'supportChat' })
+  await act(async () => { fireEvent.click(button) })
+  expect(getSupportIdentity).toHaveBeenCalledOnce()
+  expect(native.openSupportChat).toHaveBeenCalledWith(expect.objectContaining({
+    ssoToken: 'header.payload.signature', title: 'supportChat', loading: 'supportChatLoading',
+  }))
+  const [presentation] = native.openSupportChat.mock.lastCall!
+  unmount()
+  expect(native.closeSupportChat).toHaveBeenCalledWith(presentation.operation)
+})
+
+it('reports an unavailable support identity and allows retry', async () => {
+  const getSupportIdentity = vi.fn<SidebarProps['getSupportIdentity']>()
+    .mockResolvedValueOnce(undefined).mockResolvedValueOnce('header.payload.signature')
+  const { unmount } = render(createElement(SupportChatShortcut, { t, getSupportIdentity }))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'supportChat' })) })
+  expect(native.openSupportChat).not.toHaveBeenCalled()
+  expect(screen.getByRole('dialog', { name: 'supportChat' }).textContent).toContain('supportChatUnavailable')
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'close' })[0]!)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'supportChat' })) })
+  expect(native.openSupportChat).toHaveBeenCalledOnce()
+  unmount()
+})
+
+it('discards a token that returns after its account was removed', async () => {
+  const chat = new SupportChat(native)
+  let complete!: (token: string) => void
+  const getIdentity = vi.fn(() => new Promise<string>((resolve) => { complete = resolve }))
+  const opening = chat.open(getIdentity, labels)
+  expect(chat.open(getIdentity, labels)).toBe(opening)
+  chat.dispose()
+  complete('header.payload.signature')
+  await expect(opening).resolves.toBe(false)
+  await expect(chat.open(getIdentity, labels)).resolves.toBe(false)
+  expect(native.openSupportChat).not.toHaveBeenCalled()
+})
+
+it('closes again if the native window opens just after the account is removed', async () => {
+  let finishOpening!: () => void
+  native.openSupportChat.mockImplementationOnce(() => new Promise<void>((resolve) => { finishOpening = resolve }))
+  const chat = new SupportChat(native)
+  const opening = chat.open(async () => 'header.payload.signature', labels)
+  await vi.waitFor(() => { expect(native.openSupportChat).toHaveBeenCalledOnce() })
+  chat.dispose()
+  finishOpening()
+  await expect(opening).resolves.toBe(false)
+  expect(native.closeSupportChat).toHaveBeenCalledTimes(2)
+})
+
+it('fails safely when support is unavailable in the native bridge or its request fails', async () => {
+  const chat = new SupportChat({ framework: 'tauri', protocolVersion: 1, openExternal: native.openExternal })
+  await expect(chat.open(async () => 'header.payload.signature', labels)).resolves.toBe(false)
+  const withNative = new SupportChat(native)
+  await expect(withNative.open(async () => { throw new Error('fixture transport failure') }, labels)).resolves.toBe(false)
+  expect(native.openSupportChat).not.toHaveBeenCalled()
+})

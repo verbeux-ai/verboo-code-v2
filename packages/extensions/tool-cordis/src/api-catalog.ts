@@ -4706,6 +4706,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'authoritative progress or null if nothing is being reconciled.',
       },
       {
+        signature: '@Remote getSupportIdentity(signal: AbortSignal): Promise<Result<{ ssoToken: string }>>',
+        description: 'Issue a short-lived Quackback widget identity for the current Verboo account.',
+        parameters: [{ name: 'signal', description: 'lifetime of the current desktop chat request.' }],
+        returns: 'the signed widget token or an account request error.',
+      },
+      {
         signature: '@Remote billingInvoices(subscription: BillingSubscriptionId): Promise<Result<SubscriptionInvoice[]>>',
         description: 'Read invoices scoped to the selected subscription.',
         parameters: [{ name: 'subscription', description: 'exact subscription whose invoices are requested.' }],

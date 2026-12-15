@@ -1169,6 +1169,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
+            getSupportIdentity: async (signal: AbortSignal) => {
+              const result = await ctx.remote.verboo.getSupportIdentity(signal)
+              return result.ok && result.value.ok ? result.value.data.ssoToken : undefined
+            },
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]
               return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])

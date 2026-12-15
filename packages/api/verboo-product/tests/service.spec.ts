@@ -78,6 +78,33 @@ function configured(config: Record<string, unknown>, ...responses: Response[]) {
   return { ctx, product, fetch, account, signal: new AbortController().signal }
 }
 
+it('requests only a signed support identity using the authenticated first-party session', async () => {
+  const f = fixture(Response.json({ ssoToken: 'fixture-signed-token', extra: 'discarded' }))
+  await expect(f.product.getSupportIdentity(f.signal)).resolves.toEqual({
+    ok: true, data: { ssoToken: 'fixture-signed-token' },
+  })
+  const [url, init] = f.fetch.mock.calls[0]!
+  expect(url).toBe('https://code.verboo.ai/api/quackback/identity')
+  expect(init?.method).toBe('POST')
+  const headers = new Headers(init?.headers)
+  expect(headers.get('origin')).toBe('https://code.verboo.ai')
+  expect(headers.get('authorization')).toBe('Bearer fixture-token')
+  expect(init?.body).toBeUndefined()
+})
+
+it('rejects malformed support identities and requests without an authenticated account', async () => {
+  const malformed = fixture(Response.json({ ssoToken: '' }))
+  await expect(malformed.product.getSupportIdentity(malformed.signal)).resolves.toEqual({
+    ok: false, code: 'contract_error',
+  })
+  const signedOut = fixture()
+  signedOut.account.getPlatformSession.mockResolvedValue(null)
+  await expect(signedOut.product.getSupportIdentity(signedOut.signal)).resolves.toEqual({
+    ok: false, code: 'signed_out',
+  })
+  expect(signedOut.fetch).not.toHaveBeenCalled()
+})
+
 async function mountBillingStorage(ctx: Context) {
   const root = await mkdtemp(join(tmpdir(), 'verboo-agent-billing-test-'))
   roots.push(root)
