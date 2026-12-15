@@ -60,6 +60,24 @@ test('a manual build makes a draft public only after every digest is confirmed',
   assert.equal(f.state.writes.length, 2)
   assert.equal(f.state.uploads.length, 1)
 })
+test('a manual build preserves the notes written for its existing draft', async t => {
+  const f = await fixture(t)
+  const body = 'Corrige a abertura do chat de suporte no macOS.'
+  f.state.tag = source
+  f.state.release = {
+    id: 1,
+    tag_name: spec.tag,
+    draft: true,
+    body,
+    assets: [],
+    html_url: `https://github.com/${repository}/releases/tag/${spec.tag}`,
+  }
+  await f.publish()
+  assert.equal(f.state.release.body, body)
+  assert.deepEqual(f.state.writes.map(write => [write.method, write.body]), [
+    ['PATCH', { draft: false }],
+  ])
+})
 test('a release event attaches to the existing public release without creating another one', async t => {
   const f = await fixture(t)
   await f.publish()
