@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use url::Url;
 
-const SHELL_PATH: &str = "/support-chat.html";
+use crate::support_shell::{SupportShell, SHELL_PATH};
+
 const EVENT_PATH: &str = "/support-chat/event/";
 const WINDOW_PREFIX: &str = "support-chat-";
 
@@ -30,12 +31,8 @@ fn window_label(operation: &str) -> Result<String, String> {
     Ok(format!("{WINDOW_PREFIX}{operation}"))
 }
 
-fn local_path(url: &Url, path: &str, dev_origin: Option<&Url>) -> bool {
-    ((url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none())
-        || (matches!(url.scheme(), "https" | "http")
-            && url.host_str() == Some("tauri.localhost")
-            && url.port().is_none())
-        || dev_origin.is_some_and(|origin| url.origin() == origin.origin()))
+fn local_path(url: &Url, path: &str, origin: &Url) -> bool {
+    url.origin() == origin.origin()
         && url.username().is_empty()
         && url.password().is_none()
         && url.path() == path
@@ -67,9 +64,9 @@ enum SupportEvent {
     Activity { unread: Option<u32>, reply: bool },
 }
 
-fn shell_event(url: &Url, operation: &str, dev_origin: Option<&Url>) -> Option<SupportEvent> {
+fn shell_event(url: &Url, operation: &str, origin: &Url) -> Option<SupportEvent> {
     let path = url.path();
-    if !local_path(url, path, dev_origin) {
+    if !local_path(url, path, origin) {
         return None;
     }
     let (sender, event) = path.strip_prefix(EVENT_PATH)?.split_once('/')?;
@@ -126,6 +123,7 @@ pub(crate) async fn open_support_chat(
     app: AppHandle,
     window: WebviewWindow,
     state: tauri::State<'_, Arc<crate::HostState>>,
+    shell: tauri::State<'_, SupportShell>,
     presentation: SupportPresentation,
 ) -> Result<(), String> {
     crate::owned_window(&window, &state)?;
@@ -133,10 +131,11 @@ pub(crate) async fn open_support_chat(
     if !valid_token(&presentation.sso_token) {
         return Err("support_chat_invalid".into());
     }
+    let origin = shell.origin().await?;
     let (send, mut result) = tauri::async_runtime::channel(1);
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = send.try_send(build_dialog(&handle, &window, label, presentation));
+        let _ = send.try_send(build_dialog(&handle, &window, label, presentation, origin));
     })
     .map_err(|_| "support_chat_unavailable")?;
     result
@@ -150,6 +149,7 @@ fn build_dialog(
     parent: &WebviewWindow,
     label: String,
     presentation: SupportPresentation,
+    origin: Url,
 ) -> Result<(), String> {
     if let Some(dialog) = app.get_webview_window(&label) {
         if !presentation.show {
@@ -181,71 +181,63 @@ fn build_dialog(
     let navigation_app = app.clone();
     let navigation_label = label.clone();
     let popup_app = app.clone();
-    // Tauri's development launcher serves frontendDist on its configured loopback port.
-    let dev_origin = if cfg!(debug_assertions) {
-        app.config().build.dev_url.clone().filter(|url| {
-            url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-        })
-    } else {
-        None
-    };
-    let load_origin = dev_origin.clone();
+    let shell_url = origin
+        .join(SHELL_PATH)
+        .map_err(|_| "support_chat_unavailable")?;
+    let load_origin = origin.clone();
 
-    let dialog =
-        WebviewWindowBuilder::new(app, &label, WebviewUrl::App("support-chat.html".into()))
-            .parent(parent)
-            .map_err(|_| "support_chat_unavailable")?
-            .title(title)
-            .visible(show)
-            .focused(show)
-            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-            .inner_size(472.0, 640.0)
-            .background_color(tauri::window::Color(21, 21, 23, 255))
-            .resizable(false)
-            .center()
-            .skip_taskbar(true)
-            .incognito(true)
-            .on_new_window(move |url, _| {
-                if url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-                {
-                    crate::open_externally(&popup_app, &url);
+    let dialog = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(shell_url))
+        .parent(parent)
+        .map_err(|_| "support_chat_unavailable")?
+        .title(title)
+        .visible(show)
+        .focused(show)
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .inner_size(472.0, 640.0)
+        .background_color(tauri::window::Color(21, 21, 23, 255))
+        .resizable(false)
+        .center()
+        .skip_taskbar(true)
+        .incognito(true)
+        .on_new_window(move |url, _| {
+            if url.scheme() == "https" && url.username().is_empty() && url.password().is_none() {
+                crate::open_externally(&popup_app, &url);
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_navigation(move |url| {
+            if let Some(event) = shell_event(url, &operation, &origin) {
+                let app = navigation_app.clone();
+                let label = navigation_label.clone();
+                let sender = operation.clone();
+                let _ = navigation_app.run_on_main_thread(move || {
+                    apply_event(&app, &label, &sender, event);
+                });
+                return false;
+            }
+            local_path(url, SHELL_PATH, &origin)
+                || widget_frame(url)
+                || url.as_str() == "about:blank"
+        })
+        .on_page_load(move |dialog, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            if !local_path(payload.url(), SHELL_PATH, &load_origin) {
+                if payload.url().as_str() != "about:blank" {
+                    let _ = dialog.destroy();
                 }
-                tauri::webview::NewWindowResponse::Deny
-            })
-            .on_navigation(move |url| {
-                if let Some(event) = shell_event(url, &operation, dev_origin.as_ref()) {
-                    let app = navigation_app.clone();
-                    let label = navigation_label.clone();
-                    let sender = operation.clone();
-                    let _ = navigation_app.run_on_main_thread(move || {
-                        apply_event(&app, &label, &sender, event);
-                    });
-                    return false;
-                }
-                local_path(url, SHELL_PATH, dev_origin.as_ref())
-                    || widget_frame(url)
-                    || url.as_str() == "about:blank"
-            })
-            .on_page_load(move |dialog, payload| {
-                if payload.event() != tauri::webview::PageLoadEvent::Finished {
-                    return;
-                }
-                if !local_path(payload.url(), SHELL_PATH, load_origin.as_ref()) {
-                    if payload.url().as_str() != "about:blank" {
-                        let _ = dialog.destroy();
-                    }
-                    return;
-                }
-                if let Some(bootstrap) = init.lock().ok().and_then(|mut script| script.take()) {
-                    let shown = dialog.is_visible().unwrap_or(false);
-                    let _ = dialog.eval(format!(
-                        "window.startVerbooSupportChat?.({bootstrap}, {shown});"
-                    ));
-                }
-            })
-            .build()
-            .map_err(|_| "support_chat_unavailable")?;
+                return;
+            }
+            if let Some(bootstrap) = init.lock().ok().and_then(|mut script| script.take()) {
+                let shown = dialog.is_visible().unwrap_or(false);
+                let _ = dialog.eval(format!(
+                    "window.startVerbooSupportChat?.({bootstrap}, {shown});"
+                ));
+            }
+        })
+        .build()
+        .map_err(|_| "support_chat_unavailable")?;
     let child = dialog.clone();
     dialog.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
@@ -280,16 +272,11 @@ mod tests {
 
     #[test]
     fn only_admits_the_support_shell_and_its_widget_frame() {
-        let shell = Url::parse("tauri://localhost/support-chat.html").unwrap();
-        let windows_shell = Url::parse("http://tauri.localhost/support-chat.html").unwrap();
+        let origin = Url::parse("http://127.0.0.1:48925").unwrap();
+        let shell = origin.join(SHELL_PATH).unwrap();
         let frame = Url::parse("https://verboo.quackback.io/widget?locale=en").unwrap();
-        assert!(local_path(&shell, SHELL_PATH, None));
-        assert!(local_path(&windows_shell, SHELL_PATH, None));
+        assert!(local_path(&shell, SHELL_PATH, &origin));
         assert!(widget_frame(&frame));
-        let dev_origin = Url::parse("http://127.0.0.1:1430").unwrap();
-        let dev_shell = dev_origin.join(SHELL_PATH).unwrap();
-        assert!(local_path(&dev_shell, SHELL_PATH, Some(&dev_origin)));
-        assert!(!local_path(&dev_shell, SHELL_PATH, None));
         for url in [
             "https://verboo.quackback.io/admin",
             "https://verboo.quackback.io.invalid/widget",
@@ -301,10 +288,11 @@ mod tests {
         }
         for url in [
             "https://example.com/support-chat.html",
-            "http://tauri.localhost:8080/support-chat.html",
-            "http://tauri.localhost/support-chat.html?token=fixture",
+            "tauri://localhost/support-chat.html",
+            "http://127.0.0.1:1430/support-chat.html",
+            "http://127.0.0.1:48925/support-chat.html?token=fixture",
         ] {
-            assert!(!local_path(&Url::parse(url).unwrap(), SHELL_PATH, None));
+            assert!(!local_path(&Url::parse(url).unwrap(), SHELL_PATH, &origin));
         }
     }
 
@@ -314,32 +302,33 @@ mod tests {
         let shell = |source: &str, suffix: &str| {
             Url::parse(&format!("{source}{EVENT_PATH}{operation}/{suffix}")).unwrap()
         };
-        let app = "tauri://localhost";
+        let app = "http://127.0.0.1:48925";
+        let origin = Url::parse(app).unwrap();
         assert_eq!(
-            shell_event(&shell(app, "activity/2/1"), operation, None),
+            shell_event(&shell(app, "activity/2/1"), operation, &origin),
             Some(SupportEvent::Activity {
                 unread: Some(2),
                 reply: true
             })
         );
         assert_eq!(
-            shell_event(&shell(app, "activity/1000/1"), operation, None),
+            shell_event(&shell(app, "activity/1000/1"), operation, &origin),
             None
         );
         assert_eq!(
-            shell_event(&shell(app, "activity/-/1"), "another-operation", None),
+            shell_event(&shell(app, "activity/-/1"), "another-operation", &origin),
             None
         );
         assert_eq!(
             shell_event(
                 &shell("https://verboo.quackback.io", "activity/-/1"),
                 operation,
-                None
+                &origin
             ),
             None
         );
         assert_eq!(
-            shell_event(&shell(app, "hide?token=fixture"), operation, None),
+            shell_event(&shell(app, "hide?token=fixture"), operation, &origin),
             None
         );
     }

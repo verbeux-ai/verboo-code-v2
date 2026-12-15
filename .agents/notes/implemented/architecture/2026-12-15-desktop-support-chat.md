@@ -12,7 +12,7 @@ Desktop customers need the same support inbox as the signed-in website. The main
 
 The signed-in sidebar opens an ephemeral native child with the bundled support shell. The Host uses the account's existing grant to obtain a short-lived widget identity from the first-party signer. It clears pending requests on account changes and closes that account's child window. The Remote operation is owner-only.
 
-The support shell loads the workspace SDK and opens Messages after the identity is confirmed. Native permissions stay scoped to the main window. The child receives only a support token and localized copy. Navigation admits the local shell and the workspace's widget frame.
+The support shell loads the workspace SDK and opens Messages after the identity is confirmed. Native permissions stay scoped to the main window. The child receives only a support token and localized copy. A dedicated loopback HTTP origin serves the two bundled support assets. This gives the workspace widget an HTTP ancestor in packaged WebViews and keeps the support origin separate from the authenticated Host. Navigation admits the local shell and the workspace's widget frame.
 
 ## Alternatives considered
 
