@@ -26,12 +26,21 @@ export class SupportChat {
     return this.opening
   }
 
-  /** Keep the authenticated support session alive while its window is hidden. */
+  /**
+   * Keep the authenticated support session alive while its window is hidden.
+   * @param getIdentity - request a short-lived widget token through the authenticated Host.
+   * @param labels - native window labels in the user's locale.
+   * @returns whether the native window accepted the request.
+   */
   prepare(getIdentity: ReadSupportIdentity, labels: SupportLabels): Promise<boolean> {
     return this.show(getIdentity, labels, false)
   }
 
-  /** Ignore queued window events from a previous account or from a disposed renderer. */
+  /**
+   * Observe support updates scoped to the current window and account.
+   * @param listener - receive the unread count and new-reply flag.
+   * @returns a function that unsubscribes from native updates, when supported.
+   */
   subscribe(listener: SupportListener): (() => void) | undefined {
     return this.native.watchSupportChat?.((event) => {
       if (!this.lifetime.signal.aborted && event.operation === this.operation) listener(event)
