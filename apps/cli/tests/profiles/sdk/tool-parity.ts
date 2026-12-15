@@ -7,13 +7,18 @@ interface Exception {
   reason: string
 }
 
+const desktopOnlyTools: readonly Exception[] = [
+  { tool: 'list_subagent_models', side: 'desktop',
+    reason: 'Desktop enables subagent model discovery; SDK delegation inherits the caller model by default.' },
+  { tool: 'schedule_clarify', side: 'desktop',
+    reason: 'Desktop enables interactive schedule confirmation in the Web presets. The SDK accepts schedule decisions from the caller.' },
+]
+
 /** Intentional product differences; obsolete entries fail alongside undeclared differences. */
 export const toolParityExceptions: Record<ToolMode, readonly Exception[]> = {
-  standard: [{ tool: 'list_subagent_models', side: 'desktop',
-    reason: 'Desktop enables subagent model discovery; SDK delegation inherits the caller model by default.' }],
+  standard: desktopOnlyTools,
   ptc: [
-    { tool: 'list_subagent_models', side: 'desktop',
-      reason: 'Desktop enables subagent model discovery; SDK delegation inherits the caller model by default.' },
+    ...desktopOnlyTools,
     { tool: 'plugin_manager', side: 'sdk',
       reason: 'SDK PTC changes are persisted for restart without replacing active bindings because HMR is disabled; Desktop PTC excludes management in its HMR-enabled preset.' },
     { tool: 'workflow', side: 'sdk',
