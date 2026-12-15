@@ -274,6 +274,20 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
+  it('rejects an image prompt when model capability lookup fails and still admits text', async () => {
+    const { controller, uploads, followup, saveImages, resolveModelInfo } = await uploadHarness()
+    saveImages.mockResolvedValueOnce([STAGED_IMAGE])
+    const receipt = await uploads.uploadImageStream({ sessionId: SESSION, data: chunks([1]), mediaType: 'image/png' })
+    resolveModelInfo.mockRejectedValue(new Error('Fixture model metadata unavailable'))
+    await expect(controller.prompt(promptRequest([{ type: 'file', receiptId: receipt.receiptId }]), USER_SOURCE))
+      .rejects.toMatchObject({ code: 'session/agent-busy', details: { reason: 'Error: Fixture model metadata unavailable' } })
+    expect(followup).not.toHaveBeenCalled()
+
+    await expect(controller.prompt(promptRequest([{ type: 'text', text: 'continue' }]), USER_SOURCE))
+      .resolves.toEqual({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+  })
+
   it('refuses image receipts whose uploads together exceed the message image-byte limit', async () => {
     const { controller, uploads, followup, saveImages } = await uploadHarness(undefined, {
       ...IMAGE_LIMITS, maxMessageImageBytes: 5,

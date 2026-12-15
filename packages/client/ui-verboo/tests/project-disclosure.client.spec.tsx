@@ -114,6 +114,28 @@ describe('project conversation disclosure', () => {
     expect(screen.getByRole('button', { name: 'Nova conversa' })).toBeTruthy()
   })
 
+  it('restores the saved disclosure when the preference write fails', async () => {
+    const write = Promise.withResolvers<boolean>()
+    const setProjectExpanded = vi.fn<SidebarProps['setProjectExpanded']>()
+      .mockReturnValueOnce(write.promise)
+      .mockResolvedValueOnce(true)
+    render(<ProjectGroup workspace={workspace} sessions={[]} current={undefined}
+      props={{ ...props, setProjectExpanded }} query="" close={vi.fn()} />)
+    const toggle = screen.getByRole('button', { name: workspace.title })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(setProjectExpanded).toHaveBeenCalledExactlyOnceWith(workspace.workspaceId, false)
+
+    await act(async () => { write.reject(new Error('Fixture settings unavailable')) })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('alert').textContent).toBe(pt.actionFailed)
+
+    fireEvent.click(toggle)
+    await act(async () => {})
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('opens project actions without toggling the conversations', () => {
     renderProject()
     const toggle = screen.getByRole('button', { name: 'Exemplo' })

@@ -188,7 +188,9 @@ function registerAgentTools(
   ctx: Context, scoped: Context, bridge: BrowserExtensionBridge, available?: () => boolean,
 ): void {
   const admission = available === undefined ? undefined : { when: available }
-  const registerChromeTool = (definition: ToolDefinition) => registerTool(scoped, definition, admission)
+  const registerChromeTool = (definition: ToolDefinition) => {
+    registerTool(scoped, definition, admission)
+  }
   const ownedTasks = new Set<string>()
   const pendingStartArgs = new Map<string, Record<string, JsonValue>>()
   scoped.systemPrompt.section({

@@ -87,7 +87,9 @@ function object(value: JsonValue): Record<string, JsonValue> {
  */
 export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: string, available?: () => boolean): void {
   const admission = available === undefined ? undefined : { when: available }
-  const registerSidebarTool = (definition: ToolDefinition) => registerTool(scoped, definition, admission)
+  const registerSidebarTool = (definition: ToolDefinition) => {
+    registerTool(scoped, definition, admission)
+  }
   let handle: string | undefined
   let attaching = false
   let needsFreshObservation = true

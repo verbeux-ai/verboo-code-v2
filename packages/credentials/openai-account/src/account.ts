@@ -359,9 +359,9 @@ export class OpenAiAccount extends Service {
     const accessToken = stringField(record, 'access_token')
     const refreshToken = record.refresh_token === undefined ? previous?.refreshToken : stringField(record, 'refresh_token')
     const idToken = stringField(record, 'id_token')
-    if (accessToken === undefined || refreshToken === undefined || (idToken === undefined && previous === undefined))
+    const claims = idToken === undefined ? previous : claimsOf(idToken)
+    if (accessToken === undefined || refreshToken === undefined || claims === undefined)
       throw new AccountRequestError('invalid_response')
-    const claims = idToken === undefined ? previous ?? {} : claimsOf(idToken)
     const now = Date.now()
     const lifetime = record.expires_in
     const deadline = typeof lifetime === 'number' && lifetime >= 0
