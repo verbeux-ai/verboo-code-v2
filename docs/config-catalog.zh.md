@@ -539,7 +539,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-browser-use-verboo-extension`
 
 - `inject`: `browserUse` · `agents` · `attachments` · `llm`
-- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:27`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
+- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:28`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
 
 ```ts config-catalog
 /** Browser bridge connection and bounded recovery settings. */

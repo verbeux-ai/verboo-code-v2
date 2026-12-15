@@ -320,6 +320,38 @@ describe('token renewal', () => {
     expect(calls.length).toBe(before)
   })
 
+  it('honors cancellation before and during a stored token read', async () => {
+    const service = await harness(() => Response.json(tokenResponse()))
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+    await expect(service.accessToken(AbortSignal.abort())).rejects.toMatchObject({ code: 'request_cancelled' })
+
+    const cancellation = new AbortController()
+    const access = service.accessToken(cancellation.signal)
+    cancellation.abort()
+    await expect(access).rejects.toMatchObject({ code: 'request_cancelled' })
+    await expect(service.accessToken()).resolves.toBe('access-token-value')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { kind: 'JWT with its own expiry', token: jwt({ exp: 1_800_000_090 }), advance: 120_000 },
+    { kind: 'opaque token with the fallback lifetime', token: 'opaque-access', advance: 3_660_000 },
+  ])('refreshes a $kind when the response omits expires_in', async ({ token, advance }) => {
+    const start = 1_800_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const handler = vi.fn()
+      .mockImplementationOnce(() => Response.json(tokenResponse({ access_token: token, expires_in: undefined })))
+      .mockImplementationOnce(() => Response.json(tokenResponse({ access_token: 'renewed' })))
+    const service = await harness(handler)
+    await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
+    await expect(service.accessToken()).resolves.toBe(token)
+    expect(handler).toHaveBeenCalledOnce()
+
+    clock.mockReturnValue(start + advance)
+    await expect(service.accessToken()).resolves.toBe('renewed')
+    expect(handler).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the bearer token usable after the ID token expires', async () => {
     const service = await harness(() => Response.json(tokenResponse({ id_token: jwt({ exp: 1 }) })))
     await service.complete('code', 'verifier', 'http://127.0.0.1/cb', new AbortController().signal)
