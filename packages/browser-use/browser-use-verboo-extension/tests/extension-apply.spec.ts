@@ -40,6 +40,7 @@ async function fixture(options: { sidebar?: boolean; empty?: boolean } = {}) {
   vi.stubEnv('VERBOO_TAURI_SIDEBAR_AGENT', options.sidebar ? '1' : '')
   const start = vi.spyOn(BrowserExtensionBridge.prototype, 'start').mockResolvedValue(undefined)
   const dispose = vi.spyOn(BrowserExtensionBridge.prototype, 'dispose').mockResolvedValue(undefined)
+  vi.spyOn(BrowserExtensionBridge.prototype, 'profiles').mockResolvedValue([{ instanceId: 'fixture-extension-profile' }])
   const startTask = vi.spyOn(BrowserExtensionBridge.prototype, 'startTask').mockImplementation(async taskId => ({ taskId, tabRef }))
   const finishTask = vi.spyOn(BrowserExtensionBridge.prototype, 'finishTask').mockResolvedValue({ status: 'finished' })
   const cleanupTask = vi.spyOn(BrowserExtensionBridge.prototype, 'cleanupTask').mockResolvedValue(undefined)
@@ -255,7 +256,7 @@ it('validates starting fields and derives only the requested safe initial locati
     const { taskId } = await f.begin({ objective: config.objective, ...manual })
     const url = config.startUrl ?? config.inferred
     expect(f.startTask).toHaveBeenLastCalledWith(taskId, { objective: config.objective, groupTitle: config.groupTitle,
-      ...(url === undefined ? {} : { startUrl: url }) }, signal)
+      ...(url === undefined ? {} : { startUrl: url }) }, signal, 'fixture-extension-profile')
   }
 })
 

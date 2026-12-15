@@ -13,6 +13,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PAGE_ACTION_SCHEMA, VISUAL_ACTION_SCHEMA } from './action-schemas.ts'
 import { requestedBrowserSurface } from './browser-surface.ts'
+import { selectChromeProfile } from './chrome-profile-selection.ts'
 import { BrowserCommandError, BrowserExtensionBridge } from './native-bridge.ts'
 import { registerSidebarTools } from './sidebar-tools.ts'
 import { requireVisionInput } from './vision.ts'
@@ -192,7 +193,7 @@ function registerAgentTools(
     registerTool(scoped, definition, admission)
   }
   const ownedTasks = new Set<string>()
-  const pendingStartArgs = new Map<string, Record<string, JsonValue>>()
+  const pendingStartArgs = new Map<string, { args: Record<string, JsonValue>; profile: string }>()
   scoped.systemPrompt.section({
     name: `browser-use:${name}`,
     order: scoped.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
@@ -237,9 +238,10 @@ function registerAgentTools(
         objective: args.objective,
         ...startUrl === undefined ? {} : { startUrl },
       }
+      const selectedProfile = await selectChromeProfile(ctx, bridge, exec.agent, exec.signal)
       ownedTasks.add(taskId)
       try {
-        return await bridge.startTask(taskId, startArgs, exec.signal)
+        return await bridge.startTask(taskId, startArgs, exec.signal, selectedProfile)
       } catch (error) {
         if (error instanceof BrowserCommandError && error.outcomeUnknown) {
           if (error.code === 'TASK_START_RECOVERY_UNAVAILABLE') {
@@ -251,7 +253,7 @@ function registerAgentTools(
               nextAction: 'Stop; inspect existing Chrome task groups and report the uncertain start without creating a duplicate.',
             }
           }
-          pendingStartArgs.set(taskId, startArgs)
+          pendingStartArgs.set(taskId, { args: startArgs, profile: selectedProfile })
           return {
             taskId,
             status: 'outcome_unknown',
@@ -272,10 +274,10 @@ function registerAgentTools(
     output: JSON_OUTPUT,
     async execute(args, exec) {
       requireOwnedTask(ownedTasks, args.taskId)
-      const startArgs = pendingStartArgs.get(args.taskId)
-      if (startArgs === undefined) throw new Error('browser task has no pending start recovery')
+      const pending = pendingStartArgs.get(args.taskId)
+      if (pending === undefined) throw new Error('browser task has no pending start recovery')
       try {
-        const result = await bridge.startTask(args.taskId, startArgs, exec.signal)
+        const result = await bridge.startTask(args.taskId, pending.args, exec.signal, pending.profile)
         pendingStartArgs.delete(args.taskId)
         return result
       } catch (error) {

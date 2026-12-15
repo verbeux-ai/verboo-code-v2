@@ -281,6 +281,27 @@ describe('QuestionComposer', () => {
     }
   })
 
+  it.each([false, true])('returns the Chrome profile and only saves an explicit checkbox selection (%s)', (remember) => {
+    const { carrier, answer } = wait([{
+      id: 'chrome-profile',
+      question: 'Qual perfil do Chrome esta tarefa deve usar?',
+      options: [{ label: 'Pessoal' }, { label: 'Trabalho' }],
+      choiceOnly: true,
+      checkbox: { answerId: 'remember-chrome-profile', label: { en: 'Remember choice for this project', pt: 'Lembrar escolha para esse projeto' } },
+    }])
+    render(<QuestionComposer matched={carrier} {...kit} resolveText={text => text.pt ?? text.en} />)
+    const checkbox = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Lembrar escolha para esse projeto' })
+    expect(checkbox.checked).toBe(false)
+    fireEvent.click(screen.getByRole('radio', { name: 'Trabalho' }))
+    if (remember) fireEvent.click(checkbox)
+    expect(checkbox.checked).toBe(remember)
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    expect(answer).toHaveBeenCalledWith({
+      answers: [{ id: 'chrome-profile', selected: ['Trabalho'] },
+        ...(remember ? [{ id: 'remember-chrome-profile', selected: ['remember-chrome-profile'] }] : [])],
+    })
+  })
+
   it('starts only a recommended first choice of a single-select question selected', () => {
     const { carrier } = wait([
       { id: 'first', question: 'First?', options: [{ label: 'A (Recommended)' }, { label: 'B (Recommended)' }] },
