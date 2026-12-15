@@ -1,38 +1,102 @@
-window.startVerbooSupportChat = ({ ssoToken, loading, unavailable }) => {
+window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable }, show) => {
   delete window.startVerbooSupportChat
   const status = document.getElementById('status')
-  status.textContent = loading
-  const script = document.createElement('script')
-  script.src = 'https://verboo.quackback.io/api/widget/sdk.js'
+  const address = '/support-chat/event/' + operation + '/'
+  let sdk
+  let script
+  let deadline
+  let identified = false
+  let wantsChat = show
+  let failed = false
+  let pendingUnread = '-'
+  let pendingReply = false
+  let latestConversation
+  let reportTimer
 
-  let finished = false
+  const report = () => {
+    clearTimeout(reportTimer)
+    reportTimer = setTimeout(() => {
+      const path = 'activity/' + pendingUnread + '/' + (pendingReply ? '1' : '0')
+      pendingUnread = '-'
+      pendingReply = false
+      window.location.assign(address + path)
+    }, 25)
+  }
+
   const fail = () => {
-    if (finished) return
-    finished = true
     clearTimeout(deadline)
+    failed = true
     status.textContent = unavailable
   }
-  const deadline = setTimeout(fail, 15000)
-  script.addEventListener('error', fail, { once: true })
-  script.addEventListener('load', () => {
-    const sdk = window.Quackback
-    if (finished || typeof sdk !== 'function') {
+
+  const open = () => {
+    sdk('open', latestConversation ? { view: 'messages', conversationId: latestConversation } : { view: 'chat' })
+    latestConversation = undefined
+  }
+  const onIdentity = ({ success, anonymous, user }) => {
+    if (!success || anonymous || !user) {
+      identified = false
       fail()
       return
     }
-    sdk('on', 'identify', ({ success, anonymous, user }) => {
-      if (finished) return
-      if (!success || anonymous || !user) {
+    identified = true
+    failed = false
+    clearTimeout(deadline)
+    status.hidden = true
+    if (wantsChat) open()
+  }
+
+  function connect(token) {
+    failed = false
+    status.hidden = false
+    status.textContent = loading
+    clearTimeout(deadline)
+    deadline = setTimeout(fail, 15000)
+    if (sdk) {
+      sdk('identify', { ssoToken: token })
+      return
+    }
+
+    script?.remove()
+    script = document.createElement('script')
+    script.src = 'https://verboo.quackback.io/api/widget/sdk.js'
+    script.addEventListener('error', fail, { once: true })
+    script.addEventListener('load', () => {
+      if (failed || typeof window.Quackback !== 'function') {
         fail()
         return
       }
-      finished = true
-      clearTimeout(deadline)
-      status.hidden = true
-      sdk('open', { view: 'chat' })
-    })
-    sdk('on', 'close', () => { window.location.assign('/support-chat/close') })
-    sdk('init', { identity: { ssoToken }, launcher: false, locale: 'en', tracking: false, whatsNew: false })
-  }, { once: true })
-  document.head.append(script)
+      sdk = window.Quackback
+      sdk('on', 'identify', onIdentity)
+      sdk('on', 'unread', ({ messages }) => {
+        if (!identified || !Number.isSafeInteger(messages) || messages < 0) return
+        pendingUnread = Math.min(999, messages)
+        if (messages === 0) latestConversation = undefined
+        report()
+      })
+      sdk('on', 'message', ({ conversationId }) => {
+        if (!identified) return
+        if (typeof conversationId === 'string') latestConversation = conversationId
+        pendingReply = true
+        report()
+      })
+      sdk('on', 'close', () => {
+        wantsChat = false
+        window.location.assign(address + 'hide')
+      })
+      sdk('init', { identity: { ssoToken: token }, launcher: false, locale: 'en', tracking: false, whatsNew: false })
+    }, { once: true })
+    document.head.append(script)
+  }
+
+  window.showVerbooSupportChat = token => {
+    wantsChat = true
+    if (identified) open()
+    else if (failed) connect(token)
+  }
+  window.hideVerbooSupportChat = () => {
+    wantsChat = false
+    if (identified && sdk('isOpen')) sdk('close')
+  }
+  connect(ssoToken)
 }

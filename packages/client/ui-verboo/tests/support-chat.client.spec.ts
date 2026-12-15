@@ -12,12 +12,14 @@ const native = {
   openExternal: vi.fn(async () => {}),
   openSupportChat: vi.fn<NonNullable<NonNullable<typeof globalThis.__VERBOO_DESKTOP__>['openSupportChat']>>(async () => {}),
   closeSupportChat: vi.fn<(operation: string) => Promise<void>>(async () => {}),
+  watchSupportChat: vi.fn<NonNullable<NonNullable<typeof globalThis.__VERBOO_DESKTOP__>['watchSupportChat']>>(),
 }
 const labels = { title: 'Support chat', loading: 'Opening chat', unavailable: 'Chat unavailable' }
 const t = ((key: string) => key) as SidebarProps['t']
 
 beforeEach(() => {
   vi.resetAllMocks()
+  native.watchSupportChat.mockReturnValue(() => {})
   vi.stubGlobal('__VERBOO_DESKTOP__', native)
 })
 afterEach(() => { vi.unstubAllGlobals() })
@@ -26,10 +28,13 @@ it('opens the isolated support window for a signed identity and closes it when t
   const getSupportIdentity = vi.fn(async () => 'header.payload.signature')
   const { unmount } = render(createElement(SupportChatShortcut, { t, getSupportIdentity }))
   const button = screen.getByRole('button', { name: 'supportChat' })
+  await vi.waitFor(() => {
+    expect(native.openSupportChat).toHaveBeenCalledWith(expect.objectContaining({ show: false }))
+  })
   await act(async () => { fireEvent.click(button) })
-  expect(getSupportIdentity).toHaveBeenCalledOnce()
-  expect(native.openSupportChat).toHaveBeenCalledWith(expect.objectContaining({
-    ssoToken: 'header.payload.signature', title: 'supportChat', loading: 'supportChatLoading',
+  expect(getSupportIdentity).toHaveBeenCalledTimes(2)
+  expect(native.openSupportChat).toHaveBeenLastCalledWith(expect.objectContaining({
+    ssoToken: 'header.payload.signature', title: 'supportChat', loading: 'supportChatLoading', show: true,
   }))
   const [presentation] = native.openSupportChat.mock.lastCall!
   unmount()
@@ -38,7 +43,7 @@ it('opens the isolated support window for a signed identity and closes it when t
 
 it('reports an unavailable support identity and allows retry', async () => {
   const getSupportIdentity = vi.fn<SidebarProps['getSupportIdentity']>()
-    .mockResolvedValueOnce(undefined).mockResolvedValueOnce('header.payload.signature')
+    .mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockResolvedValueOnce('header.payload.signature')
   const { unmount } = render(createElement(SupportChatShortcut, { t, getSupportIdentity }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'supportChat' })) })
   expect(native.openSupportChat).not.toHaveBeenCalled()
@@ -81,4 +86,27 @@ it('fails safely when support is unavailable in the native bridge or its request
   const withNative = new SupportChat(native)
   await expect(withNative.open(async () => { throw new Error('fixture transport failure') }, labels)).resolves.toBe(false)
   expect(native.openSupportChat).not.toHaveBeenCalled()
+})
+
+
+it('shows the current account’s unread replies while the window is hidden', async () => {
+  const getSupportIdentity = vi.fn(async () => 'header.payload.signature')
+  const { unmount } = render(createElement(SupportChatShortcut, { t, getSupportIdentity }))
+  await vi.waitFor(() => { expect(native.openSupportChat).toHaveBeenCalledOnce() })
+  const [presentation] = native.openSupportChat.mock.lastCall!
+  const [receive] = native.watchSupportChat.mock.lastCall!
+  expect(presentation.show).toBe(false)
+
+  act(() => { receive({ operation: 'old-account', unread: 8, reply: true }) })
+  expect(screen.queryByText('supportNewReply')).toBeNull()
+  act(() => { receive({ operation: presentation.operation, unread: 2, reply: true }) })
+  expect(screen.getByRole('status').textContent).toBe('supportNewReply')
+  expect(screen.getByRole('button', { name: 'supportUnread' }).textContent).toBe('2')
+
+  fireEvent.click(screen.getByRole('button', { name: 'supportDismissNotice' }))
+  expect(screen.queryByText('supportNewReply')).toBeNull()
+  expect(screen.getByRole('button', { name: 'supportUnread' }).textContent).toBe('2')
+  act(() => { receive({ operation: presentation.operation, unread: 0, reply: false }) })
+  expect(screen.getByRole('button', { name: 'supportChat' })).toBeTruthy()
+  unmount()
 })

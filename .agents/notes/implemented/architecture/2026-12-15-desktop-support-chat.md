@@ -20,6 +20,8 @@ The support shell loads the workspace SDK and opens Messages after the identity 
 
 **Open the web dashboard in the system browser.** That delegates account continuity to the browser session. The child can use the active desktop account and keeps support inside the app.
 
+After sign-in, the main window prepares the child without showing it. The SDK listens for new replies and unread message counts even while the support window is hidden. Its bundled shell reports the count and a new-reply flag through navigation intercepted by Rust and scoped to the active operation. The main window shows a badge and an alert when the support window lacks focus. Signing out destroys the child and clears those indicators.
+
 ## Consequences
 
 The same Quackback inbox receives web and desktop conversations. The SDK can update independently, and the child has no Host session or desktop capability. It shows localized feedback when the SDK fails to load or the workspace rejects identity.
