@@ -72,6 +72,7 @@ async function fixture(
     refreshDelayMs?: number
     catalogMaxAgeMs?: number
     trialAccountingRetryMs?: number
+    trialAccountingResumeWindowMs?: number
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-account-'))
@@ -88,10 +89,13 @@ async function fixture(
     exchanges: 0,
     refreshes: 0,
     inferences: 0,
+    dispatchedInferences: 0,
     inferenceMalformed: false,
+    inferenceContextOverflow: false,
     inferenceStatus: 200,
     inferenceStatuses: [] as number[],
     inferenceRetryVeto: false,
+    inferenceRetryAfter: undefined as string | undefined,
     inferenceTrialCode: undefined as string | undefined,
     profileStatus: 200,
     profileAvatar: undefined as string | undefined,
@@ -188,6 +192,8 @@ async function fixture(
       state.inferences++
       const status = state.inferenceStatuses.shift() ?? state.inferenceStatus
       if (status !== 200) {
+        if (state.inferenceRetryAfter !== undefined)
+          res.setHeader('Retry-After', state.inferenceRetryAfter)
         if (state.inferenceRetryVeto)
           res.setHeader('x-should-retry', 'false')
         const error = {
@@ -199,8 +205,13 @@ async function fixture(
           .end(JSON.stringify({ error }))
         return
       }
+      state.dispatchedInferences++
       res.setHeader('content-type', 'text/event-stream')
-      for (const chunk of state.inferenceMalformed ? [
+      const overflowChunks = [{
+        choices: [{ index: 0, delta: {}, finish_reason: 'length' }],
+        usage: { prompt_tokens: 70_000, completion_tokens: 0, total_tokens: 70_000 },
+      }]
+      const responseChunks = state.inferenceContextOverflow ? overflowChunks : state.inferenceMalformed ? [
         { choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [
           { index: 0, id: 'duplicate', type: 'function', function: { name: 'count', arguments: '{}' } },
           { index: 1, id: 'duplicate', type: 'function', function: { name: 'count', arguments: '{}' } },
@@ -220,7 +231,8 @@ async function fixture(
           choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
           usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
         },
-      ])
+      ]
+      for (const chunk of responseChunks)
         res.write(
           `data: ${JSON.stringify({ id: 'fixture-completion', object: 'chat.completion.chunk', created: 1, model: 'max/qwen3.6-27b', ...chunk })}\n\n`,
         )
@@ -309,6 +321,9 @@ async function fixture(
       ...(options.trialAccountingRetryMs === undefined ? [] : [
         `    trialAccountingFirstRetryMs: ${options.trialAccountingRetryMs}`,
         `    trialAccountingFinalRetryMs: ${options.trialAccountingRetryMs}`,
+      ]),
+      ...(options.trialAccountingResumeWindowMs === undefined ? [] : [
+        `    trialAccountingResumeWindowMs: ${options.trialAccountingResumeWindowMs}`,
       ]),
       '',
     ].join('\n'),
@@ -1481,6 +1496,121 @@ it('stops after two retries when trial usage is still pending', async () => {
   }])
 })
 
+it('resumes the same chat payload after the two standard trial retries with one provider dispatch', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 1_000 })
+  await app.login()
+  app.state.inferenceStatuses.push(503, 503, 503)
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  const observeRetry = vi.fn()
+  app.ctx.on('verboo-account/trial-retry-started', observeRetry)
+  const sessionId = 'resume-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({
+    ...prepared.config,
+    sessionId,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Resume this message' }] }],
+  })) chunks.push(chunk)
+
+  const sent = app.requests.filter(request => request.path === '/router/v1/chat/completions')
+  expect(sent).toHaveLength(4)
+  expect(new Set(sent.map(request => request.body)).size).toBe(1)
+  expect(sent[0]?.body).toContain('Resume this message')
+  expect(app.state.dispatchedInferences).toBe(1)
+  expect(observeRetry).toHaveBeenCalledExactlyOnceWith(sessionId)
+  expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'Olá Verboo' }))
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])
+})
+
+it.each([
+  { scenario: 'a malformed admitted stream', status: 200, mode: 'malformed', dispatched: 1 },
+  { scenario: 'an ambiguous gateway failure', status: 502, mode: 'gateway', dispatched: 0 },
+  { scenario: 'a context overflow in the admitted stream', status: 200, mode: 'context-overflow', dispatched: 1 },
+])('keeps $scenario after trial resume terminal without offering an agent retry', async ({ status, mode, dispatched }) => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 1_000 })
+  await app.login()
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceMalformed = mode === 'malformed'
+  app.state.inferenceContextOverflow = mode === 'context-overflow'
+  const sessionId = 'resume-malformed-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const collect = async () => {
+    const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+    const chunks: StreamChunk[] = []
+    for await (const chunk of prepared.stream({ ...prepared.config, messages: [], sessionId })) chunks.push(chunk)
+    return { terminal: chunks.at(-1), policy: prepared.retryPolicy }
+  }
+
+  if (mode === 'context-overflow') {
+    expect((await collect()).terminal).toMatchObject({
+      type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } },
+    })
+  }
+  const before = { requests: app.state.inferences, dispatched: app.state.dispatchedInferences }
+  app.state.inferenceStatuses.push(503, status)
+  const { terminal, policy } = await collect()
+  if (terminal?.type !== 'finish' || terminal.reason.kind !== 'error')
+    throw new Error('Expected a terminal error after the resumed request')
+  if (policy.mode !== 'normal') throw new Error('Expected the account route to use bounded retries')
+  expect(terminal.reason.failure.code).toBe('VERBOO_TRIAL_RESUME_UNCONFIRMED')
+  expect(policy.retryableCodes).not.toContain(terminal.reason.failure.code)
+  expect(app.state.inferences - before.requests).toBe(2)
+  expect(app.state.dispatchedInferences - before.dispatched).toBe(dispatched)
+})
+
+it('honors the Router retry delay without exceeding the chat wait window', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 2_000 })
+  await app.login()
+  app.state.inferenceStatuses.push(503)
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  app.state.inferenceRetryAfter = '1'
+  const sessionId = 'trial-retry-after' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const collect = async () => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream({
+      provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [], sessionId,
+    })) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+
+  const start = performance.now()
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(performance.now() - start).toBeGreaterThanOrEqual(950)
+  expect(app.state.inferences).toBe(2)
+
+  app.state.inferenceStatus = 503
+  app.state.inferenceRetryAfter = '60'
+  expect(await collect()).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
+  })
+  expect(app.state.inferences).toBe(3)
+  expect(app.state.dispatchedInferences).toBe(1)
+})
+
+it.each([
+  { interactive: true, attempts: 6 },
+  { interactive: false, attempts: 3 },
+])('bounds persistent accounting refusals to $attempts requests for interactive=$interactive', async ({ interactive, attempts }) => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 1_000 })
+  await app.login()
+  app.state.inferenceStatus = 503
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  const sessionId = 'bounded-resume-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({
+    ...prepared.config, messages: [], ...(interactive ? { sessionId } : {}),
+  })) chunks.push(chunk)
+
+  expect(app.state.inferences).toBe(attempts)
+  expect(app.state.dispatchedInferences).toBe(0)
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
+  }])
+})
+
 it('cancels the wait after an accounting refusal without a second inference', async () => {
   const app = await fixture()
   await app.login()
@@ -1500,6 +1630,89 @@ it('cancels the wait after an accounting refusal without a second inference', as
   cancellation.abort()
   expect(await outcome).toMatchObject({ type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } })
   expect(app.state.inferences).toBe(1)
+})
+
+it('cancels the extended trial wait before dispatching the queued retry', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 100, trialAccountingResumeWindowMs: 2_000 })
+  await app.login()
+  app.state.inferenceStatus = 503
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  const sessionId = 'cancel-resume-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const cancellation = new AbortController()
+  const work = async () => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream({
+      provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [], sessionId, signal: cancellation.signal,
+    })) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+  const outcome = work()
+  await until(async () => app.state.inferences >= 3)
+  cancellation.abort()
+  expect(await outcome).toMatchObject({ type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED' } } })
+  expect(app.state.inferences).toBe(3)
+  expect(app.state.dispatchedInferences).toBe(0)
+})
+
+it('stops a queued trial retry when the initiating login ends', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 2_000 })
+  await app.login()
+  app.state.inferenceStatuses.push(503)
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  const account = app.ctx.deepseekAccount
+  const getPlatformSession = account.getPlatformSession.bind(account)
+  let loginEnded = false
+  vi.spyOn(account, 'getPlatformSession').mockImplementation(() => loginEnded ? Promise.resolve(null) : getPlatformSession())
+  app.ctx.on('verboo-account/trial-retry-started', () => { loginEnded = true })
+  const sessionId = 'sign-out-resume-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  let terminal: StreamChunk | undefined
+  for await (const chunk of app.ctx.llm.stream({
+    provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [], sessionId,
+  })) terminal = chunk
+  expect(terminal).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } },
+  })
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
+})
+
+it('rechecks the trial login after authenticating a queued retry and before its HTTP request', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 2_000 })
+  await app.login()
+  app.state.inferenceStatuses.push(503)
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  const sessionId = 'dispatch-guard-resume-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const account = app.ctx.deepseekAccount
+  const resolveToken = account.resolveToken.bind(account)
+  const getPlatformSession = account.getPlatformSession.bind(account)
+  let retryStarted = false
+  let retryTokenRead = false
+  let sessionReadsAfterToken = 0
+  app.ctx.on('verboo-account/trial-retry-started', () => { retryStarted = true })
+  vi.spyOn(account, 'resolveToken').mockImplementation(async (url) => {
+    const token = await resolveToken(url)
+    if (retryStarted) retryTokenRead = true
+    return token
+  })
+  vi.spyOn(account, 'getPlatformSession').mockImplementation(async () => {
+    // The first session read after resolving the token validates it. Sign out
+    // during the next read so only the final dispatch check can stop this POST.
+    if (retryTokenRead && ++sessionReadsAfterToken === 2) await account.signOut(metadata)
+    return getPlatformSession()
+  })
+
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [], sessionId })) chunks.push(chunk)
+  expect(sessionReadsAfterToken).toBe(2)
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_SIGN_IN_REQUIRED' } },
+  })
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
 })
 
 it('authenticates ciphertext and keeps issuer or installation keys separate', async () => {

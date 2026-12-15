@@ -109,6 +109,7 @@ const responseErrorCategories = new Map([
   ['SERVER', 'service'],
   ['INVALID_RESPONSE', 'service'],
   ['MALFORMED_RESPONSE', 'service'],
+  ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'],
   ['INVALID_REQUEST', 'request'],
   ['CONTEXT_WINDOW_EXCEEDED', 'request'],
   ['MODEL_UNSUPPORTED', 'request'],
