@@ -27,9 +27,11 @@ export class SupportChat {
   private async show(getIdentity: (signal: AbortSignal) => Promise<string | undefined>, labels: SupportLabels): Promise<boolean> {
     const signal = this.lifetime.signal
     try {
-      if (signal.aborted || !this.native.openSupportChat) return false
+      if (!this.native.openSupportChat) return false
+      signal.throwIfAborted()
       const ssoToken = await getIdentity(signal)
-      if (!ssoToken || signal.aborted) return false
+      signal.throwIfAborted()
+      if (!ssoToken) return false
       this.presented = true
       await this.native.openSupportChat({ ...labels, ssoToken, operation: this.operation })
       if (signal.aborted) {
