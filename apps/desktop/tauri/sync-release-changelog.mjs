@@ -74,11 +74,11 @@ async function connect(key, fetcher) {
   }
 }
 
-async function alreadyImported(call, tag, title, url) {
+async function alreadyImported(call, title, url) {
   const cursors = new Set()
   let cursor
   for (;;) {
-    const result = await call('search', { entity: 'changelogs', status: 'all', query: tag, limit: 50, cursor })
+    const result = await call('search', { entity: 'changelogs', status: 'all', limit: 50, cursor })
     if (!Array.isArray(result.changelogs) || typeof result.hasMore !== 'boolean') throw new Error('Quackback changelog search returned an invalid page')
     if (result.changelogs.some(entry => entry.title === title
       || entry.title === title + ' · Beta'
@@ -107,14 +107,15 @@ export async function syncReleaseChangelog({ release, tag, key }, fetcher = fetc
   if (!key) throw new Error('Missing QUACKBACK_CHANGELOG_MCP_KEY')
   const call = await connect(key, fetcher)
   const title = 'Verboo Code ' + tag
-  if (await alreadyImported(call, tag, title, url)) return 'existing'
+  if (await alreadyImported(call, title, url)) return 'existing'
 
   const body = typeof release.body === 'string' ? release.body.trim() : ''
-  await call('create_changelog', {
+  const draft = await call('create_changelog', {
     title: title + (release.prerelease ? ' · Beta' : ''),
     content: ['[GitHub release](' + url + ')', body].filter(Boolean).join('\n\n'),
     publish: false,
   })
+  if (draft.status !== 'draft' || typeof draft.id !== 'string') throw new Error('Quackback MCP did not confirm a changelog draft')
   return 'created'
 }
 

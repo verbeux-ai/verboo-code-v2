@@ -7,7 +7,7 @@ const url = 'https://github.com/verbeux-ai/verboo-code-v2/releases/tag/' + tag
 const release = { tag_name: tag, html_url: url, published_at: '2026-12-15T18:26:07Z', draft: false, prerelease: true, body: 'Adds chat and release notices.', assets: ['SHA256SUMS', 'latest.json'].map(name => ({ name, state: 'uploaded' })) }
 const key = 'qb_test_only'
 
-function fakeMcp({ pages = [], failSearch = false } = {}) {
+function fakeMcp({ pages = [], failSearch = false, draftStatus = 'draft' } = {}) {
   const tools = []
   const created = []
   async function fetcher(endpoint, init) {
@@ -37,7 +37,7 @@ function fakeMcp({ pages = [], failSearch = false } = {}) {
     }
     assert.equal(name, 'create_changelog')
     created.push(args)
-    return json({ structuredContent: { id: 'changelog_fixture' } })
+    return json({ structuredContent: { id: 'changelog_fixture', status: draftStatus } })
   }
   return { fetcher, tools, created }
 }
@@ -83,4 +83,10 @@ test('a failed duplicate check blocks the write', async () => {
   const mcp = fakeMcp({ failSearch: true })
   await assert.rejects(syncReleaseChangelog({ release, tag, key }, mcp.fetcher), /did not confirm search/)
   assert.equal(mcp.created.length, 0)
+})
+
+test('requires the returned entry to be a draft', async () => {
+  const mcp = fakeMcp({ draftStatus: 'published' })
+  await assert.rejects(syncReleaseChangelog({ release, tag, key }, mcp.fetcher), /did not confirm a changelog draft/)
+  assert.equal(mcp.created.length, 1)
 })
