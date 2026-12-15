@@ -106,7 +106,14 @@ declare global {
       title: string
       loading: string
       unavailable: string
+      show: boolean
     }): Promise<void>
+    /** Subscribe to support badge counts and new replies from the local support shell. */
+    watchSupportChat?(listener: (update: {
+      operation: string
+      unread: number | null
+      reply: boolean
+    }) => void): () => void
     /** Close the support window for an invalidated account. */
     closeSupportChat?(operation: string): Promise<void>
     /**

@@ -2,6 +2,8 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 
 type NativeSupport = NonNullable<typeof globalThis.__VERBOO_DESKTOP__>
 type SupportPresentation = Parameters<NonNullable<NativeSupport['openSupportChat']>>[0]
+type ReadSupportIdentity = (signal: AbortSignal) => Promise<string | undefined>
+type SupportListener = Parameters<NonNullable<NativeSupport['watchSupportChat']>>[0]
 type SupportLabels = Pick<SupportPresentation, 'title' | 'loading' | 'unavailable'>
 
 /** Owns the lifetime of one signed-in account's isolated native support window. */
@@ -19,19 +21,31 @@ export class SupportChat {
    * @param labels - native window labels in the user's locale.
    * @returns whether the native window accepted the request.
    */
-  open(getIdentity: (signal: AbortSignal) => Promise<string | undefined>, labels: SupportLabels): Promise<boolean> {
-    this.opening ??= this.show(getIdentity, labels).finally(() => { this.opening = undefined })
+  open(getIdentity: ReadSupportIdentity, labels: SupportLabels): Promise<boolean> {
+    this.opening ??= this.show(getIdentity, labels, true).finally(() => { this.opening = undefined })
     return this.opening
   }
 
-  private async show(getIdentity: (signal: AbortSignal) => Promise<string | undefined>, labels: SupportLabels): Promise<boolean> {
+  /** Keep the authenticated support session alive while its window is hidden. */
+  prepare(getIdentity: ReadSupportIdentity, labels: SupportLabels): Promise<boolean> {
+    return this.show(getIdentity, labels, false)
+  }
+
+  /** Ignore queued window events from a previous account or from a disposed renderer. */
+  subscribe(listener: SupportListener): (() => void) | undefined {
+    return this.native.watchSupportChat?.((event) => {
+      if (!this.lifetime.signal.aborted && event.operation === this.operation) listener(event)
+    })
+  }
+
+  private async show(getIdentity: ReadSupportIdentity, labels: SupportLabels, show: boolean): Promise<boolean> {
     const signal = this.lifetime.signal
     try {
       if (signal.aborted || !this.native.openSupportChat) return false
       const ssoToken = await getIdentity(signal)
       if (!ssoToken || signal.aborted) return false
       this.presented = true
-      await this.native.openSupportChat({ ...labels, ssoToken, operation: this.operation })
+      await this.native.openSupportChat({ ...labels, ssoToken, operation: this.operation, show })
       if (signal.aborted) {
         await this.native.closeSupportChat?.(this.operation)
         return false
