@@ -2,6 +2,7 @@
 
 mod card_setup;
 mod support_chat;
+mod support_shell;
 mod host;
 mod locale;
 mod layout_storage;
@@ -445,6 +446,7 @@ fn main() {
         .manage(sidebar_browser::BrowserGuests::default())
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
+        .manage(support_shell::SupportShell::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,
