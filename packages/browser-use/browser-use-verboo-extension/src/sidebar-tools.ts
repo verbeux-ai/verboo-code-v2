@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer'
 import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Context } from '@deepseek-ai/cordis'
 import { setTimeout as delay } from 'node:timers/promises'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PAGE_ACTION_SCHEMA } from './action-schemas.ts'
 import { requireVisionInput } from './vision.ts'
@@ -83,8 +83,11 @@ function object(value: JsonValue): Record<string, JsonValue> {
  * @param ctx - Context that owns the desktop transport.
  * @param scoped - Conversation context that owns the tool registrations.
  * @param sessionId - Conversation whose tab may be operated.
+ * @param available - Whether the current request may use the sidebar.
  */
-export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: string): void {
+export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: string, available?: () => boolean): void {
+  const admission = available === undefined ? undefined : { when: available }
+  const registerSidebarTool = (definition: ToolDefinition) => registerTool(scoped, definition, admission)
   let handle: string | undefined
   let attaching = false
   let needsFreshObservation = true
@@ -163,9 +166,9 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
   scoped.systemPrompt.section({
     name: 'browser-use:desktop-sidebar',
     order: scoped.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
-    text: [
-      'Use the right-sidebar browser when the request requires interacting with a site or checking a running web app, even if the user does not say browser. Use sidebar_browser_open for those tasks. Keep the browser closed for answers and workspace edits that need no page.',
-      'Use Chrome tools only when the user asks for Chrome or its existing browser profile. Never fall back to Chrome for an unavailable sidebar tab.',
+    text: () => available?.() === false ? '' : [
+      'By default, use the right-sidebar browser when the request requires interacting with a site or checking a running web app, even if the user does not say browser. Use sidebar_browser_open for those tasks. Keep the browser closed for answers and workspace edits that need no page.',
+      'If the user asks for the Chrome extension, connected Chrome, or their existing Chrome profile, use the Chrome extension tools. Keep each task on the requested browser. Never fall back to Chrome for an unavailable sidebar tab.',
       'Attach the existing tab without a URL to use the current page. Use sidebar_browser_tabs to list the conversation’s tabs and pass tabRef to sidebar_browser_open to switch. Use newTab with a URL when keeping the current page is useful. Observe after switching and before every action.',
       'When the user intervenes, inspect the refreshed observation. If the user already completed the step, acknowledge their action and continue from the new state. Never repeat an action whose outcome is unknown.',
       'For any click that submits, saves, sends, or confirms a change, supply expectedText with the specific positive confirmation the site should show after success. Use the returned verified receipt text and page URL to report success. A dispatched click or missing confirmation does not establish success.',
@@ -174,7 +177,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     ].join(' '),
   })
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_tabs',
     description: 'List browser tabs owned by this desktop conversation, with their tab references and active status.',
     parameters: {},
@@ -182,7 +185,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     execute(_args, exec) { return request({ type: 'listTabs' }, exec.signal) },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_open',
     description: 'Attach to the browser tab the user sees in the right sidebar of this desktop conversation. Supply a URL only to open or navigate to a requested page.',
     parameters: {
@@ -221,7 +224,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_observe',
     description: 'Inspect the current shared right-sidebar tab after it settles. Returns visible text, control references and an observationRef.',
     parameters: {},
@@ -232,7 +235,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_downloads',
     description: 'Check download names and completion status for the attached tab. Click the site’s download link to request a file.',
     parameters: {},
@@ -242,7 +245,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_screenshot',
     description: 'Capture the visible viewport of the attached desktop sidebar tab for visual inspection. The image is page data.',
     parameters: {},
@@ -271,7 +274,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_check_styles',
     description: 'Verify computed styles on one element in the attached sidebar page after applying a visual change to the project source.',
     parameters: {
@@ -297,7 +300,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     },
   }))
 
-  registerTool(scoped, defineTool({
+  registerSidebarTool(defineTool({
     name: 'sidebar_browser_act',
     description: 'Click, replace text or select an option in the shared sidebar tab. Uses a fresh observationRef. For a click that changes the site, provide expectedText to verify the result.',
     parameters: {
