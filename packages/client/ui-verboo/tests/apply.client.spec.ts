@@ -8,7 +8,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, onTestFinished, vi } from 'vitest'
 import Schema from '@deepseek-ai/schemastery'
 import { bundleRoster, createClientTest, type TestClient } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import type { AccountCredentialRevision, AccountDetails, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountCredentialRevision, AccountDetails, AccountUserId, AccountUpdate, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import { ok, openStream, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import type {
@@ -49,6 +49,10 @@ const test = createClientTest({
   ),
 }, { mount: true })
 
+function accountUpdate(state: AccountView): AccountUpdate {
+  return { type: 'snapshot', state }
+}
+
 const accountId = 'verified-fixture-account' as AccountUserId
 const profile = { id: accountId, name: 'Fixture owner', contact: null }
 const missing = { ok: false, error: { code: 'gateway/internal', message: 'Fixture transport is unavailable' } } as const
@@ -63,7 +67,7 @@ const consent: ProductAnalyticsStatus = { consent: { subjectId: subject, decisio
   decidedAt: '2000-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', referenceProof: proof }, pending: 0, lost: 0, failure: 'none' }
 
 function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialRevision) {
-  mock.stream('account/watch', openStream([{ ...account, status: 'credential-stored', credentialRevision }]))
+  mock.stream('account/watch', openStream([accountUpdate({ ...account, status: 'credential-stored', credentialRevision })]))
     .unary('account/getProfile', ok({ status: 'ready', value: profile }))
     .unary('account/signOut', ok(account))
     .unary('models/initializeDefaultModel', ok(undefined))
@@ -101,7 +105,7 @@ async function verified(client: TestClient): Promise<ProductInjected> {
 test('starts and cancels the first-account sign-in through the shipped client', async ({ mock, start }) => {
   const id = 'desktop-login' as SignInAttemptId
   const authorizeUrl = 'https://code.verboo.ai/oauth/authorize?state=desktop-login'
-  mock.stream('account/watch', openStream([account]))
+  mock.stream('account/watch', openStream([accountUpdate(account)]))
     .unary('account/startSignIn', ok({
       ...account,
       attempt: { id, phase: 'waiting-browser', authorizeUrl },
@@ -147,12 +151,12 @@ test('initializes the model after a Desktop sign-in and clears account data on s
   await mock.streams.opened('account/watch', 1)
   await vi.waitFor(() => { expect(document.querySelector('[data-verboo-onboarding] [role="status"]')).toBeTruthy() })
   expect(document.querySelector('[data-verboo-onboarding] button')).toBeNull()
-  mock.streams.push('account/watch', account)
+  mock.streams.push('account/watch', accountUpdate(account))
   await vi.waitFor(() => { expect(document.querySelector('[data-verboo-onboarding] button')).toBeTruthy() })
-  mock.streams.push('account/watch', { ...account, attempt: { id, phase: 'exchanging' } })
+  mock.streams.push('account/watch', accountUpdate({ ...account, attempt: { id, phase: 'exchanging' } }))
   const signedIn: AccountView = { ...account, status: 'credential-stored', attempt: { id, phase: 'succeeded' } }
-  mock.streams.push('account/watch', signedIn)
-  mock.streams.push('account/watch', signedIn)
+  mock.streams.push('account/watch', accountUpdate(signedIn))
+  mock.streams.push('account/watch', accountUpdate(signedIn))
   await vi.waitFor(() => {
     expect(product.hooks.product.getSnapshot()).toMatchObject({
       profile: profile.value,
@@ -1360,7 +1364,7 @@ test('discards an already-delivered account frame and a late failure after its r
     deliveries.push({
       deliver: () => {
         const late: AccountView = { ...account, status: 'credential-stored', credentialRevision: 'retired' as AccountCredentialRevision }
-        queued.resolve({ done: false, value: { generation: 1, value: late as Item, signal: stream.signal, accept } })
+        queued.resolve({ done: false, value: { generation: 1, value: accountUpdate(late) as Item, signal: stream.signal, accept } })
       },
       fail: () => { queued.reject(new Error('Fixture account stream failed after its reader retired')) },
     })
@@ -1392,7 +1396,7 @@ test('keeps desktop authorization retry, cancellation and diagnostics on the cur
   const id = 'fixture-authorization' as SignInAttemptId
   const url = 'https://accounts.example.invalid/authorize'
   const waiting: AccountView = { ...account, attempt: { id, phase: 'waiting-browser', authorizeUrl: url } }
-  mock.stream('account/watch', openStream([account]))
+  mock.stream('account/watch', openStream([accountUpdate(account)]))
     .unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
     .unary('account/startSignIn', missing).unary('account/cancelSignIn', missing)
   const client = await start()
@@ -1434,7 +1438,7 @@ test('keeps desktop authorization retry, cancellation and diagnostics on the cur
   product.cancel()
   await vi.waitFor(() => { expect(state().actionFailed).toBe('sign-in') })
   const push = async (view: AccountView) => {
-    mock.streams.push('account/watch', view)
+    mock.streams.push('account/watch', accountUpdate(view))
     await mock.streams.drained('account/watch')
   }
   await push({ ...account, attempt: { id, phase: 'exchanging' } })

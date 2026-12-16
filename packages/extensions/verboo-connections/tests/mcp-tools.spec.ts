@@ -4,8 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { installMcpTools } from '../src/mcp-tools.ts'
 
 const contexts: Context[] = []
@@ -33,8 +32,7 @@ async function mount(options: {
 } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountAgentLoopTestDependencies(ctx)
   const saved = vi.fn(async () => options.save ?? {
     ok: true,
     data: { ...summary, status: { state: 'connected', toolCount: 2, lastError: '', missing: [] } },

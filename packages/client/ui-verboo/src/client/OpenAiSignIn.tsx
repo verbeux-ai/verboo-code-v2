@@ -4,7 +4,7 @@
  * The dialog opens the provider's authorization page and uses the callback
  * handle to finish the exchange. Closing the dialog discards that handle.
  */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, IconLoadingOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpenAiStatus } from './contracts.ts'
@@ -43,7 +43,7 @@ function SignInView({ status, actions, t }: SignInViewProps) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  const run = async (action: () => Promise<boolean>): Promise<void> => {
+  const run = useCallback(async (action: () => Promise<boolean>): Promise<void> => {
     setBusy(true)
     setFailed(false)
     try {
@@ -53,8 +53,25 @@ function SignInView({ status, actions, t }: SignInViewProps) {
     } finally {
       setBusy(false)
     }
-  }
+  }, [])
 
+  const disconnect = useCallback(() => { void run(async () => {
+    await actions.signOut()
+    actions.close()
+    return true
+  }) }, [run, actions])
+  const openBrowser = useCallback(() => { void run(async () => {
+    const started = await actions.begin()
+    if (started === undefined) return false
+    setHandle(started.handle)
+    return true
+  }) }, [run, actions])
+  const finishSignIn = useCallback(() => { void run(async () => {
+    if (handle === null) return false
+    const done = await actions.complete(handle)
+    if (done) actions.close()
+    return done
+  }) }, [run, actions, handle])
   if (status.signedIn) {
     const plan = status.planType === undefined ? t('openAiPlan') : t('openAiPlanNamed').replace('{plan}', status.planType)
     return <Modal open onClose={actions.close} title={t('openAiSignedInTitle')} closeLabel={t('close')}>
@@ -65,11 +82,7 @@ function SignInView({ status, actions, t }: SignInViewProps) {
         </p>}
         <div className={css.actions}>
           <Button variant="outline" onClick={actions.close}>{t('close')}</Button>
-          <Button variant="ghost" disabled={busy} onClick={() => { void run(async () => {
-            await actions.signOut()
-            actions.close()
-            return true
-          }) }}>{t('openAiSignOut')}</Button>
+          <Button variant="ghost" disabled={busy} onClick={disconnect}>{t('openAiSignOut')}</Button>
         </div>
       </div>
     </Modal>
@@ -79,23 +92,14 @@ function SignInView({ status, actions, t }: SignInViewProps) {
     <div className={css.body}>
       <p className={css.description}>{t('openAiSignInDescription')}</p>
       {handle === null
-        ? <Button variant="primary" disabled={busy} onClick={() => { void run(async () => {
-          const started = await actions.begin()
-          if (started === undefined) return false
-          setHandle(started.handle)
-          return true
-        }) }}>
+        ? <Button variant="primary" disabled={busy} onClick={openBrowser}>
           {busy && <IconLoadingOutlineRegular size={14} />}{t('openAiSignInOpen')}
         </Button>
         : <>
           <p className={css.step}>{t('openAiWaiting')}</p>
           <div className={css.actions}>
             <Button variant="outline" onClick={actions.close}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={busy} onClick={() => { void run(async () => {
-              const done = await actions.complete(handle)
-              if (done) actions.close()
-              return done
-            }) }}>{busy && <IconLoadingOutlineRegular size={14} />}{t('openAiFinish')}</Button>
+            <Button variant="primary" disabled={busy} onClick={finishSignIn}>{busy && <IconLoadingOutlineRegular size={14} />}{t('openAiFinish')}</Button>
           </div>
         </>}
       {failed && <p className={css.failure} role="alert">{t('openAiSignInFailed')}</p>}

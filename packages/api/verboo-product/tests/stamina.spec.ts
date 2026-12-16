@@ -1,25 +1,10 @@
+import { AccountFixture as FixtureAccount } from '../../../account/deepseek-account/tests/account-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { VerbooProduct } from '../src/index.ts'
 
-class FixtureAccount extends DeepSeekAccount {
-  getState = vi.fn<DeepSeekAccount['getState']>()
-  getProfile = vi.fn<DeepSeekAccount['getProfile']>()
-  getBalance = vi.fn<DeepSeekAccount['getBalance']>()
-  getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
-  ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
-  startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
-  cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
-  signOut = vi.fn<DeepSeekAccount['signOut']>()
-  watch = vi.fn<DeepSeekAccount['watch']>()
-  resolveToken = vi.fn<DeepSeekAccount['resolveToken']>()
-  rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
-  getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>()
-  getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
-}
 const reading = {
   groupId: '00000000-0000-4000-8000-000000000001', groupName: 'Unlimited',
   remainingPercent: 50, nextOutputTps: 67, recovering: false,

@@ -1,5 +1,5 @@
 /** Trial offers live beside the composer and in one dismissible, accessible app modal. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Modal, Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   HostObservable,
@@ -72,18 +72,19 @@ export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice
     setTrialPromptBlock(owner, reason)
     return () => { setTrialPromptBlock(owner) }
   }, [owner, reason, setTrialPromptBlock])
+  const openTrial = useCallback(() => {
+    if (notice === undefined) {
+      props.selectPanel('verboo.plan' as MainPanelId)
+      return
+    }
+    props.selectTrialGroup(notice.groupId, slug)
+    props.showTrial(true)
+  }, [notice, props.selectPanel, props.selectTrialGroup, slug, props.showTrial])
   if (block?.reason !== 'balance') return null
   return (
     <aside className={css.promptNotice} data-verboo-trial-prompt-notice>
       <span role="status">{props.t('trialBalancePaused')}</span>
-      <Button variant="primary" onClick={() => {
-        if (notice === undefined) {
-          props.selectPanel('verboo.plan' as MainPanelId)
-          return
-        }
-        props.selectTrialGroup(notice.groupId, slug)
-        props.showTrial(true)
-      }}>{props.t('trialUpgrade')}</Button>
+      <Button variant="primary" onClick={openTrial}>{props.t('trialUpgrade')}</Button>
     </aside>
   )
 }
@@ -249,6 +250,20 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
     }
   }, [intro])
 
+  const viewPlans = useCallback(() => {
+    trackTrialModalShown(true)
+    props.trackTrialModalPlansClicked()
+    if (state.notices.length === 0) {
+      props.closeTrial()
+      props.selectPanel('verboo.plan' as MainPanelId)
+      return
+    }
+    focusPlans.current = true
+    setChoosing(true)
+  }, [trackTrialModalShown, props.trackTrialModalPlansClicked, state, props.closeTrial, props.selectPanel])
+  const confirmCard = useCallback(() => {
+    props.confirmTrial('card')
+  }, [props.confirmTrial])
   if (intro) return (
     <Modal
       headless
@@ -267,17 +282,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
       <Button
         variant="primary"
         className={css.choosePlan}
-        onClick={() => {
-          trackTrialModalShown(true)
-          props.trackTrialModalPlansClicked()
-          if (state.notices.length === 0) {
-            props.closeTrial()
-            props.selectPanel('verboo.plan' as MainPanelId)
-            return
-          }
-          focusPlans.current = true
-          setChoosing(true)
-        }}
+        onClick={viewPlans}
       >
         {props.t('trialUpgrade')}
         <Glyph name="arrow-right" size={16} />
@@ -389,9 +394,7 @@ function OpenTrialModal({ state, product, ...props }: TrialProps & {
                   state.quoting ||
                   Date.parse(offer.expiresAt) <= Date.now()
                 }
-                onClick={() => {
-                  props.confirmTrial('card')
-                }}
+                onClick={confirmCard}
               >
                 {state.paying
                   ? props.t('trialProcessing')

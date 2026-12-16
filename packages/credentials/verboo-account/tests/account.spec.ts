@@ -16,7 +16,8 @@ import * as Connection from '@deepseek-ai/dsh-client-connection'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
-import type { AccountBonusOrderId, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { AccountNotificationId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { VerbooAccount } from '../src/account.ts'
@@ -503,8 +504,8 @@ it('reports installation and profile identities without exposing bonus or wallet
   expect(Object.keys(signedOut)).toEqual(['osVersion'])
   expect(signedOut.osVersion).toBeTruthy()
   expect(await account.getProfile(metadata)).toBeNull()
-  expect(await account.getUnnotifiedBonuses(metadata)).toBeNull()
-  expect(await account.ackBonusNotified('fixture-user' as AccountUserId, 'fixture-order' as AccountBonusOrderId, metadata))
+  expect(await account.getNotifications(metadata)).toBeNull()
+  expect(await account.reportNotificationEvent(brandString<AccountNotificationId>('fixture-notification'), 'dismissed', metadata))
     .toBe(false)
   await app.login({ ...metadata, locale: 'en' })
   app.state.profileAvatar = 'https://images.example.invalid/avatar'

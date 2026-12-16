@@ -1,6 +1,6 @@
+import { AccountFixture as FixtureAccount } from '../../../account/deepseek-account/tests/account-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId, AccountUserId, AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { BillingQuoteId, BillingSubscriptionId, ConnectionId, PlanChangeId, PlanId, PurchaseAttemptId, TrialAttemptId, TrialId } from '../src/types.ts'
@@ -17,21 +17,6 @@ vi.mock('ws', () => ({ default: function mockSocket(url: string, options: unknow
   return Reflect.construct(globalThis.WebSocket, [url, options]) as object
 } }))
 
-class FixtureAccount extends DeepSeekAccount {
-  getState = vi.fn<DeepSeekAccount['getState']>()
-  getProfile = vi.fn<DeepSeekAccount['getProfile']>()
-  getBalance = vi.fn<DeepSeekAccount['getBalance']>()
-  getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
-  ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
-  startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
-  cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
-  signOut = vi.fn<DeepSeekAccount['signOut']>()
-  watch = vi.fn<DeepSeekAccount['watch']>()
-  resolveToken = vi.fn<DeepSeekAccount['resolveToken']>()
-  rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
-  getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>()
-  getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
-}
 
 const session = (id: string): PlatformSession => ({
   origin: 'https://code.verboo.ai', token: 'fixture-token', userId: null,
@@ -896,11 +881,11 @@ describe('subscription billing', () => {
     if (!bound.ok) throw new Error(bound.code)
     const view: AccountView = { status: 'credential-stored', attempt: null, links: { usageUrl: '/usage', topUpUrl: '/top-up' } }
     f.account.watch.mockImplementation(async function* () {
-      yield view
+      yield { type: 'snapshot', state: view }
       if (mode === 'aborted') controller.abort()
       if (mode === 'replaced') f.account.getPlatformSession.mockResolvedValue({ ...ownerSession, sessionId: 'replacement' as AccountSessionId })
       if (mode === 'unavailable') f.account.getPlatformSession.mockRejectedValue(new Error('Account provider unavailable'))
-      if (mode !== 'exhausted') yield view
+      if (mode !== 'exhausted') yield { type: 'credentials-changed', state: view }
     })
     expect(await bound.data.watchOwner(controller.signal)).toBe(mode === 'replaced' || mode === 'unavailable')
     expect(f.account.watch).toHaveBeenCalledExactlyOnceWith(controller.signal, true)

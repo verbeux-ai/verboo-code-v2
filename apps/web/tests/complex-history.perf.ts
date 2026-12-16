@@ -1567,7 +1567,7 @@ describe('manual web performance: complex workspace and history', () => {
         startingTurns: LONG_HISTORY_TURNS,
         turnCount: 1,
         turnSpec: comparisonTurn,
-        expectedSessionId: SessionId(LONG_SESSION_ID),
+        expectedSessionId: brandString<SessionId>(LONG_SESSION_ID),
         preservesLoadedHistory: false,
         streamTimeoutMs: 120_000,
         settleTimeoutMs: 180_000,

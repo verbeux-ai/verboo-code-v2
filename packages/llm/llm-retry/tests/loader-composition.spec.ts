@@ -159,7 +159,7 @@ describe('real Loader composition', () => {
     ])
     const adapter = new CodeLimitedAdapter()
     loaded.llm.registerAdapter(['mock'], adapter)
-    const agent = await loaded.agentLoop.create(SessionId('code-limited-retry'), { provider: 'mock', model: 'mock' })
+    const agent = await loaded.agentLoop.create(brandString<SessionId>('code-limited-retry'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'retry once' }], source: { kind: 'user' } }))
     await agent.whenIdle()
 

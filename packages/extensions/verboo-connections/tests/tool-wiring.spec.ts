@@ -6,14 +6,10 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as VerbooConnections from '../src/index.ts'
 
 const contexts: Context[] = []
@@ -55,13 +51,7 @@ function provideProductStubs(ctx: Context): void {
 async function harness() {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, { personaPrefix: '', personaSuffix: '' })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
-  await ctx.plugin(AgentRegistry)
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
   provideProductStubs(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(VerbooConnections, {})
@@ -71,11 +61,11 @@ async function harness() {
 describe('product tool wiring for a real Agent', () => {
   it('gives a newly created Agent the connection and MCP tools', async () => {
     const ctx = await harness()
-    const agent = await ctx.agentLoop.create(SessionId('tool-wiring'), {
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('tool-wiring'), {
       provider: 'mock',
       model: 'mock',
     })
-    const names = ctx.tools.schemas(agent).map(tool => tool.name)
+    const names = ctx.tools.getAll(agent).map(tool => tool.name)
     expect(names).toEqual(expect.arrayContaining([
       'connections_list',
       'connections_search',
@@ -91,21 +81,15 @@ describe('product tool wiring for a real Agent', () => {
   it('gives an Agent that already exists when the extension mounts the same tools', async () => {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, { personaPrefix: '', personaSuffix: '' })
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
-    await ctx.plugin(AgentRegistry)
+    await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
     provideProductStubs(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
-    const agent = await ctx.agentLoop.create(SessionId('tool-wiring-late'), {
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('tool-wiring-late'), {
       provider: 'mock',
       model: 'mock',
     })
     await ctx.plugin(VerbooConnections, {})
-    const names = ctx.tools.schemas(agent).map(tool => tool.name)
+    const names = ctx.tools.getAll(agent).map(tool => tool.name)
     expect(names).toEqual(expect.arrayContaining([
       'connections_search',
       'mcp_servers_list',
@@ -117,18 +101,12 @@ describe('product tool wiring for a real Agent', () => {
   it('withdraws the tools a search discovered when the extension unloads', async () => {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, { personaPrefix: '', personaSuffix: '' })
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
-    await ctx.plugin(AgentRegistry)
+    await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
     provideProductStubs(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     const fiber = ctx.plugin(VerbooConnections, {})
     await fiber.await()
-    const agent = await ctx.agentLoop.create(SessionId('tool-wiring-dispose'), {
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('tool-wiring-dispose'), {
       provider: 'mock',
       model: 'mock',
     })
@@ -142,11 +120,11 @@ describe('product tool wiring for a real Agent', () => {
       signal: new AbortController().signal,
       deferContext: () => undefined,
     } as never)
-    expect(ctx.tools.schemas(agent).map(tool => tool.name))
+    expect(ctx.tools.getAll(agent).map(tool => tool.name))
       .toContain('connection__gmail__GMAIL_SEARCH_EMAILS')
 
     await fiber.dispose()
-    expect(ctx.tools.schemas(agent).map(tool => tool.name))
+    expect(ctx.tools.getAll(agent).map(tool => tool.name))
       .not.toContain('connection__gmail__GMAIL_SEARCH_EMAILS')
   })
 })

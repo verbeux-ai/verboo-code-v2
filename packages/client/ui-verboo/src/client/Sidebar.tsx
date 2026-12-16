@@ -1,5 +1,5 @@
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, type ComponentProps, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Menu,
   MenuItemButton,
@@ -51,14 +51,24 @@ export function AccountMenu({ name, wide, selected, go, help, signOut, busy = fa
   const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
     .map(word => Array.from(word ?? '')[0] ?? '').join('').toLocaleUpperCase()
   const avatar = <span className={css.avatar} aria-hidden="true">{initials || <Glyph name="circle-user-round" size={18} />}</span>
-  const entries = [
+  const entries = useMemo(() => ([
     { id: 'preferences', icon: 'settings-2' },
     { id: 'analytics', icon: 'chart-no-axes-combined' },
     { id: 'plan', icon: 'credit-card' },
-  ] as const
+  ] as const).map(entry => ({
+    ...entry,
+    select: () => {
+      setOpen(false)
+      go(panels[entry.id])
+    },
+  })), [go])
   const active = entries.some(({ id }) => panels[id] === selected)
+  const closeMenu = useCallback(() => { setOpen(false) }, [])
+  const openHelp = useCallback(() => { setOpen(false); help?.() }, [help])
+  const askSignOut = useCallback(() => { setOpen(false); setConfirmSignOut(true) }, [])
+  const closeSignOut = useCallback(() => { setConfirmSignOut(false) }, [])
   return <>
-    <Menu open={open} onClose={() => { setOpen(false) }} side={wide ? 'top' : 'right'}
+    <Menu open={open} onClose={closeMenu} side={wide ? 'top' : 'right'}
       portal align={wide ? 'start' : 'end'} autoFocus
       className={css.profileMenu} listClassName={css.profileMenuList}
       anchor={<Tooltip portal label={t('account')} disabled={wide}>
@@ -72,19 +82,19 @@ export function AccountMenu({ name, wide, selected, go, help, signOut, busy = fa
         {avatar}
         <span>{displayName}</span>
       </div>
-      {entries.map(({ id, icon }) => <MenuItemButton key={id} icon={<Glyph name={icon} size={16} />}
-        current={selected === panels[id]} onSelect={() => { setOpen(false); go(panels[id]) }}>
+      {entries.map(({ id, icon, select }) => <MenuItemButton key={id} icon={<Glyph name={icon} size={16} />}
+        current={selected === panels[id]} onSelect={select}>
         {t(id)}
       </MenuItemButton>)}
       {help !== undefined && <MenuItemButton icon={<Glyph name="circle-help" size={16} />}
-        separatorBefore onSelect={() => { setOpen(false); help() }}>{t('help')}</MenuItemButton>}
+        separatorBefore onSelect={openHelp}>{t('help')}</MenuItemButton>}
       {signOut !== undefined && <MenuItemButton icon={<Glyph name="log-out" size={16} />}
-        separatorBefore={help === undefined} onSelect={() => { setOpen(false); setConfirmSignOut(true) }}>
+        separatorBefore={help === undefined} onSelect={askSignOut}>
         {t('signOut')}
       </MenuItemButton>}
     </Menu>
     {signOut !== undefined && <SignOutDialog open={confirmSignOut} busy={busy} failed={signOutFailed}
-      onClose={() => { setConfirmSignOut(false) }} signOut={signOut} t={t} />}
+      onClose={closeSignOut} signOut={signOut} t={t} />}
   </>
 }
 
@@ -209,6 +219,16 @@ export function ProjectGroup({
       setBusy(false)
     }
   }
+  const closeMenu = useCallback(() =>{  setMenu(false) }, [])
+  const selectWorkspaceAction = useCallback<NonNullable<ComponentProps<typeof Menu>['onSelect']>>((id) => {
+    setMenu(false)
+    setFailed(false)
+    setTitle(workspace.title)
+    setAction(id === 'rename' ? 'rename' : 'remove')
+  }, [workspace])
+  const closeAction = useCallback(() => {
+    if (!busy) setAction(null)
+  }, [busy])
   return (
     <div className={css.projectGroup}>
       <div className={css.projectHeader}>
@@ -219,7 +239,7 @@ export function ProjectGroup({
         </button>
         <Menu
           open={menu}
-          onClose={() =>{  setMenu(false) }}
+          onClose={closeMenu}
           portal
           align="end"
           anchor={
@@ -252,12 +272,7 @@ export function ProjectGroup({
               ),
             },
           ]}
-          onSelect={(id) => {
-            setMenu(false)
-            setFailed(false)
-            setTitle(workspace.title)
-            setAction(id === 'rename' ? 'rename' : 'remove')
-          }}
+          onSelect={selectWorkspaceAction}
         />
       </div>
       {disclosureFailed && <p className={css.error} role="alert">{props.t('actionFailed')}</p>}
@@ -291,9 +306,7 @@ export function ProjectGroup({
       </div>
       <Modal
         open={action !== null}
-        onClose={() => {
-          if (!busy) setAction(null)
-        }}
+        onClose={closeAction}
         title={props.t(action === 'rename' ? 'renameProject' : 'removeProject')}
         description={props.t(
           action === 'rename'
@@ -415,13 +428,13 @@ export function Sidebar(props: SidebarProps) {
       setAdding(false)
     }
   }
-  const closeDrawer = () => {
+  const closeDrawer = useCallback(() => {
     if (drawer && !collapsed) toggleSidebar()
-  }
-  const go = (id: MainPanelId | null) => {
+  }, [drawer, collapsed, toggleSidebar])
+  const go = useCallback((id: MainPanelId | null) => {
     props.selectPanel(id)
     closeDrawer()
-  }
+  }, [props.selectPanel, closeDrawer])
   const needle = query.trim().toLocaleLowerCase()
   const rows = (ids: readonly SessionId[]) =>
     sidebarConversationRows(ids, sessions, workspaces, current, archived)
@@ -431,7 +444,7 @@ export function Sidebar(props: SidebarProps) {
   const update = <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
     setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
   const account = (full: boolean) => <AccountMenu name={state.profile?.name} wide={full} selected={selected} go={go} t={t}
-    help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
+    help={props.help} signOut={state.view?.status === 'credential-stored' ? props.signOut : undefined}
     busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
   const projectTools = (
     <div className={css.sectionActions}>
@@ -520,6 +533,9 @@ export function Sidebar(props: SidebarProps) {
     { id: 'project', title: t('addProject'), icon: 'folder-plus', run: () => { void openProject() } },
     ...railEntries.map(({ id, label, icon }) => ({ id: `area:${id}`, title: label, icon, run: () => { go(id) } })),
   ]
+  const closeSearch = useCallback(() => {
+    props.setNavigationSearch(false)
+  }, [props.setNavigationSearch])
   if (windowHeader) return (
     <div ref={ref} className={css.desktopSidebar} data-verboo-shell data-wide={!collapsed} data-context-open={!collapsed || undefined}>
       <div className={css.desktopRail}>
@@ -614,9 +630,7 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
       <div className={css.desktopUpdateDock}>{update}</div>
-      <NavigationSearch open={navigationSearch} t={t} results={searchResults} onClose={() => {
-        props.setNavigationSearch(false)
-      }} />
+      <NavigationSearch open={navigationSearch} t={t} results={searchResults} onClose={closeSearch} />
     </div>
   )
   const content = (

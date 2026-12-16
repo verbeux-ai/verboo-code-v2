@@ -155,7 +155,7 @@ it('appends after stored history in arrival order and keeps the change time mono
 
 describe('Host Schedule timer', () => {
   it('resumes a due request when a committed exit is cancelled', async () => {
-    const tasks = [task(createAfterScheduleRecord(ScheduleId('exit-cancel'), 'Remember', 2, Date.now(), 'Remember'))]
+    const tasks = [task(createAfterScheduleRecord(brandString<ScheduleId>('exit-cancel'), 'Remember', 2, Date.now(), 'Remember'))]
     const test = await setup(tasks)
     const gate = test.ctx.agents.exitAdmission
     gate.registerRequired('jobs', () => 'idle')

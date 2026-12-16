@@ -8,7 +8,7 @@ import { transformMessages } from '@earendil-works/pi-ai/api/transform-messages'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { mapStopReason, mapUsage, OpenAiToolCallIdInspection, toStreamChunks } from '../src/stream.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
@@ -1105,7 +1105,7 @@ describe('mapStopReason / mapUsage', () => {
       const error = assistant({ stopReason: 'error', errorMessage: 'gateway API error (500): quoted 401', usage: usage(1, 0) })
       const chunks = await collect(toStreamChunks(
         feed({ type: 'error', reason: 'error', error }),
-        undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, undefined,
         () => ({ status: 500, headers: { 'x-request-id': 'req_stream' } }),
       ))
       expect(chunks.at(-1)).toEqual({

@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { BillingSubscriptionId, Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingSubscriptionId, Plan, PurchaseRecommendation, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, ProductProps } from './contracts.ts'
 import type { BillingState } from './billing-model.ts'
 import type { Key } from './locales.ts'
@@ -62,6 +62,31 @@ function BillingNotice({ message, tone = 'neutral' }: { message: string; tone?: 
   </p>
 }
 
+function RecommendedSubscriptionAction({
+  option, subscription, plan, busy, t, reopenPurchase, manageSubscription, previewPlanChange,
+}: Pick<PanelProps, 't' | 'reopenPurchase' | 'manageSubscription' | 'previewPlanChange'> & {
+  option: PurchaseRecommendation['subscriptions'][number]
+  subscription: Subscription | undefined
+  plan: Plan | null
+  busy: boolean
+}) {
+  const resume = useCallback(() => {
+    if (option.attemptId) reopenPurchase(option.attemptId)
+  }, [option.attemptId, reopenPurchase])
+  const manage = useCallback(() => {
+    if (subscription === undefined) return
+    manageSubscription(subscription)
+    if (option.action === 'change' && subscription.canUpgrade && plan) previewPlanChange(option.subscriptionId, plan)
+  }, [subscription, manageSubscription, option.action, option.subscriptionId, plan, previewPlanChange])
+  if (option.action === 'resume' && option.attemptId) {
+    return <Button variant="primary" disabled={busy} onClick={resume}>{t('billingContinuePayment')}</Button>
+  }
+  if (!subscription) return null
+  return <Button variant="outline" disabled={busy} onClick={manage}>
+    {t(canManageSubscription(subscription) ? 'manage' : 'billingDetails')} · {subscription.name}
+  </Button>
+}
+
 /**
  * Inline card checkout and its server-confirmed progress.
  * @param props - current billing snapshot, plan, and account-bound actions.
@@ -74,6 +99,14 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
   const [abandon, setAbandon] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (props.expanded) heading.current?.focus() }, [props.expanded])
+  const continuePurchase = useCallback(() => { if (purchase !== null) props.reopenPurchase(purchase.id) }, [props.reopenPurchase, purchase])
+  const retryPurchase = useCallback(() => { if (purchase !== null) props.retryPurchase(purchase.id) }, [props.retryPurchase, purchase])
+  const openAbandonConfirmation = useCallback(() => { setAbandon(true) }, [])
+  const confirmAbandon = useCallback(() => {
+    setAbandon(false)
+    if (purchase !== null) props.abandonPurchase(purchase.id)
+  }, [props.abandonPurchase, purchase])
+  const closeAbandonConfirmation = useCallback(() => { setAbandon(false) }, [])
   if (state.selectedPlan === null && purchase === null) return null
   const plan = purchase
     ? props.catalog.find(row => row.id === purchase.planId && row.interval === purchase.interval) ??
@@ -104,37 +137,29 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
       purchase.declined ? purchase.status === 'failed' ? 'billingCardDeclined' : 'billingTryAnotherCard' : purchaseMessages[purchase.status])} />}
     {state.recommendation && <div className={styles.billingChoices}>
       <p>{t('billingExistingSubscription')}</p>
-      {state.recommendation.subscriptions.map((option) => {
-        const subscription = props.subscriptions.find(row => row.id === option.subscriptionId)
-        if (option.action === 'resume' && option.attemptId) {
-          const id = option.attemptId
-          return <Button key={option.subscriptionId} variant="primary" disabled={state.busy} onClick={() => { props.reopenPurchase(id) }}>{t('billingContinuePayment')}</Button>
-        }
-        if (!subscription) return null
-        return <Button key={subscription.id} variant="outline" disabled={state.busy} onClick={() => {
-          props.manageSubscription(subscription)
-          if (option.action === 'change' && subscription.canUpgrade && state.selectedPlan) {
-            props.previewPlanChange(option.subscriptionId, state.selectedPlan)
-          }
-        }}>{t(canManageSubscription(subscription) ? 'manage' : 'billingDetails')} · {subscription.name}</Button>
-      })}
+      {state.recommendation.subscriptions.map(option => (
+        <RecommendedSubscriptionAction key={option.subscriptionId}
+          option={option} subscription={props.subscriptions.find(row => row.id === option.subscriptionId)}
+          plan={state.selectedPlan} busy={state.busy} t={t} reopenPurchase={props.reopenPurchase}
+          manageSubscription={props.manageSubscription} previewPlanChange={props.previewPlanChange} />
+      ))}
     </div>}
     {state.notice && <BillingNotice tone="attention" message={t(state.notice)} />}
     <div className={styles.billingActions}>
       {offer && <Button variant="primary" disabled={state.busy} onClick={props.confirmPurchase}>{t('billingConfirmCard')}</Button>}
       {purchase && ['pending', 'requires_action'].includes(purchase.status) &&
-        <Button variant="primary" disabled={state.busy} onClick={() => { props.reopenPurchase(purchase.id) }}>
+        <Button variant="primary" disabled={state.busy} onClick={continuePurchase}>
           {t('billingContinuePayment')}<Glyph name="arrow-up-right" size={14} />
         </Button>}
       {state.notice === 'billingTermsRequired' &&
         <Button variant="outline" disabled={state.busy} onClick={props.openBillingTerms}>{t('billingOpenTerms')}</Button>}
       {purchase?.canRetry &&
-        <Button variant="outline" disabled={state.busy} onClick={() => { props.retryPurchase(purchase.id) }}>{t('billingRetryOriginal')}</Button>}
+        <Button variant="outline" disabled={state.busy} onClick={retryPurchase}>{t('billingRetryOriginal')}</Button>}
       {purchase && !endPurchase.has(purchase.status) &&
         <Button variant="outline" disabled={state.busy} onClick={props.refreshBilling}>{t('refresh')}</Button>}
       {purchase?.canAbandon && !abandon &&
         <Button variant="ghost" className={styles.secondaryAction} disabled={state.busy}
-          onClick={() => { setAbandon(true) }}>{t('billingAbandon')}</Button>}
+          onClick={openAbandonConfirmation}>{t('billingAbandon')}</Button>}
       {(!purchase || endPurchase.has(purchase.status)) &&
         <Button variant="ghost" disabled={state.busy} onClick={props.closePurchase}>{t('close')}</Button>}
     </div>
@@ -142,11 +167,8 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
     {purchase?.canAbandon && abandon && <div className={styles.billingReview} data-tone="attention">
       <p>{t(purchase.status === 'unconfirmed' ? 'billingCloseUnstartedExplanation' : 'billingAbandonExplanation')}</p>
       <div className={styles.billingActions}>
-        <Button variant="outline" className={styles.destructiveAction} disabled={state.busy} onClick={() => {
-          setAbandon(false)
-          props.abandonPurchase(purchase.id)
-        }}>{t('billingAbandon')}</Button>
-        <Button variant="ghost" onClick={() => { setAbandon(false) }}>{t('close')}</Button>
+        <Button variant="outline" className={styles.destructiveAction} disabled={state.busy} onClick={confirmAbandon}>{t('billingAbandon')}</Button>
+        <Button variant="ghost" onClick={closeAbandonConfirmation}>{t('close')}</Button>
       </div>
     </div>}
   </section>
@@ -212,6 +234,23 @@ function LifecycleResult({ state, subscription, locale, t }: Pick<SubscriptionPr
     (accessUntil ? ' · ' + t('billingAccessUntil', { date: day(accessUntil, locale) }) : '')} />
 }
 
+function PlanChangeOption({ plan, busy, billingId, removeTier, previewPlanChange, locale, t }: Pick<PanelProps, 'previewPlanChange' | 'locale' | 't'> & {
+  plan: Plan
+  busy: boolean
+  billingId: BillingSubscriptionId
+  removeTier: boolean
+}) {
+  const preview = useCallback(() => {
+    previewPlanChange(billingId, plan, removeTier)
+  }, [previewPlanChange, billingId, plan, removeTier])
+  return <Button variant="outline" disabled={busy} onClick={preview}>
+    <span><strong>{plan.name}</strong> {t(plan.interval === 'year' ? 'yearly' : 'monthly')} <LimitedPlanBadge plan={plan} t={t} /></span>
+    {plan.priceCents !== null && plan.priceCents > 0 && plan.currency !== null
+      && <span>{price(plan.priceCents, plan.currency, locale)}</span>}
+    <Glyph name="chevron-right" size={15} />
+  </Button>
+}
+
 function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoose: boolean; onBack(this: void): void }) {
   const { state, subscription, candidatePlans, canChoose, locale, t } = props
   const [removeTier, setRemoveTier] = useState(false)
@@ -224,6 +263,8 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
   const billingId = subscription.id as BillingSubscriptionId
   const choose = canChoose && !offer && (!submitted || state.notice !== null || state.change?.status === 'failed')
   const paymentUrl = state.change?.url
+  const confirmChange = useCallback(() => { setSubmitted(true); props.confirmPlanChange() }, [props.confirmPlanChange])
+  const openPayment = useCallback(() => { if (paymentUrl) props.openBillingLink(paymentUrl) }, [props.openBillingLink, paymentUrl])
   if (offer && canChoose) return <>
     <h3 className={`${styles.modalReviewTitle} ${styles.cardName}`} ref={review} tabIndex={-1}>
       <span>{t('billingNewPlan')}{target ? ' · ' + target.name : ''}</span>
@@ -244,7 +285,7 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
     })}</p>}
     <div className={styles.modalActions}>
       <Button variant="ghost" disabled={state.busy} onClick={props.onBack}>{t('billingChooseAnotherPlan')}</Button>
-      <Button variant="primary" disabled={state.busy} onClick={() => { setSubmitted(true); props.confirmPlanChange() }}>
+      <Button variant="primary" disabled={state.busy} onClick={confirmChange}>
         {t('billingConfirmChange')}
       </Button>
     </div>
@@ -256,13 +297,9 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
     </label>}
     {state.busy && <Busy label={t('loading')} />}
     <div className={styles.modalPlanList}>
-      {candidatePlans.map(plan => <Button key={plan.id + plan.interval} variant="outline" disabled={state.busy}
-        onClick={() => { props.previewPlanChange(billingId, plan, removeTier) }}>
-        <span><strong>{plan.name}</strong> {t(plan.interval === 'year' ? 'yearly' : 'monthly')} <LimitedPlanBadge plan={plan} t={t} /></span>
-        {plan.priceCents !== null && plan.priceCents > 0 && plan.currency !== null
-          && <span>{price(plan.priceCents, plan.currency, locale)}</span>}
-        <Glyph name="chevron-right" size={15} />
-      </Button>)}
+      {candidatePlans.map(plan => <PlanChangeOption key={plan.id + plan.interval} plan={plan}
+        busy={state.busy} billingId={billingId} removeTier={removeTier} previewPlanChange={props.previewPlanChange}
+        locale={locale} t={t} />)}
     </div>
   </>
   return <>
@@ -270,20 +307,31 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
     <ChangeResult state={state} locale={locale} t={t} />
     {(paymentUrl || (state.change && !endChange.has(state.change.status))) && <div className={styles.modalActions}>
       <Button variant="outline" disabled={state.busy} onClick={props.refreshBilling}>{t('refresh')}</Button>
-      {paymentUrl && <Button variant="primary" disabled={state.busy} onClick={() => { props.openBillingLink(paymentUrl) }}>
+      {paymentUrl && <Button variant="primary" disabled={state.busy} onClick={openPayment}>
         {t('billingContinuePayment')}<Glyph name="arrow-up-right" size={15} />
       </Button>}
     </div>}
   </>
 }
 
+function InvoicePayment({ url, busy, t, openBillingLink }: Pick<PanelProps, 'openBillingLink' | 't'> & { url: string; busy: boolean }) {
+  const pay = useCallback(() => { openBillingLink(url) }, [openBillingLink, url])
+  return <Button variant="outline" disabled={busy} onClick={pay}>
+    {t('billingPayInvoice')}<Glyph name="arrow-up-right" size={14} />
+  </Button>
+}
+
 function InvoiceList(props: SubscriptionProps) {
   const { state, locale, t } = props
   const { invoices, notice, busy } = state
+  const subscriptionId = props.subscription.id as BillingSubscriptionId
+  const loadInvoices = useCallback(() => {
+    props.loadBillingInvoices(subscriptionId)
+  }, [props.loadBillingInvoices, subscriptionId])
   if (invoices === null && !notice) return <Busy label={t('loading')} />
   return <>
     {notice && <Button variant="outline" disabled={busy}
-      onClick={() => { props.loadBillingInvoices(props.subscription.id as BillingSubscriptionId) }}>
+      onClick={loadInvoices}>
       {t('retry')}
     </Button>}
     {invoices?.length === 0 && <p>{t('billingNoInvoices')}</p>}
@@ -302,9 +350,7 @@ function InvoiceList(props: SubscriptionProps) {
             <span aria-hidden="true" />
             {t(invoice.status === 'paid' ? 'billingInvoicePaid' : invoice.status === 'open' ? 'billingInvoiceOpen' : 'billingInvoiceOther')}
           </span>
-          {pay && <Button variant="outline" disabled={busy} onClick={() => { props.openBillingLink(pay) }}>
-            {t('billingPayInvoice')}<Glyph name="arrow-up-right" size={14} />
-          </Button>}
+          {pay && <InvoicePayment url={pay} busy={busy} t={t} openBillingLink={props.openBillingLink} />}
         </li>
       })}
     </ul>}
@@ -325,13 +371,13 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
   const [cardStarted, setCardStarted] = useState(false)
   const title = t(actionTitles[action])
   const nativeCard = action === 'card' && globalThis.__VERBOO_DESKTOP__?.openCardSetup !== undefined
-  const startCard = () => {
+  const startCard = useCallback(() => {
     setCardStarted(true)
     if (nativeCard) props.updateBillingCard(id, {
       title, description: t('billingNativeCardIntro'), close: t('close'), loading: t('loading'), failed: t('billingCardUpdateUnavailable'),
     })
     else props.updateBillingCard(id)
-  }
+  }, [nativeCard, props.updateBillingCard, id, title, t])
   const autoOpened = useRef(false)
   useEffect(() => {
     if (props.open && nativeCard && !autoOpened.current) {
@@ -341,6 +387,7 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
   }, [props.open, nativeCard])
   const cardConfirmed = cardStarted && state.cardUpdate?.status === 'confirmed' && !state.busy && !state.notice
   const isLifecycle = action === 'cancel' || action === 'reactivate'
+  const saveCard = useCallback(() => { props.updateSubscription(id) }, [props.updateSubscription, id])
   return <Modal headless backdropBlur={false} open={props.open} title={title} onClose={props.close}
     motion={{ durationMs: billingMotionMs, closing: !props.open }} className={styles.managementModal as string}>
     <header className={styles.modalHeader}>
@@ -390,7 +437,7 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
           <Button variant="ghost" disabled={state.busy} onClick={props.close}>{t('close')}</Button>
           <Button variant={action === 'cancel' ? 'outline' : 'primary'}
             className={action === 'cancel' ? styles.destructiveAction : undefined}
-            disabled={state.busy} onClick={() => { props.updateSubscription(id) }}>
+            disabled={state.busy} onClick={saveCard}>
             {t(action === 'cancel' ? 'billingConfirmCancel' : 'billingReactivate')}
           </Button>
         </div>
@@ -452,20 +499,30 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
   const canReactivate = allowed?.reactivate && !pendingCancellation && !lifecyclePending
   const canUpdateCard = allowed?.cardUpdate && !lifecyclePending && !pendingCancellation
   const showsActions = canOpenChange || canCancel || canReactivate || canUpdateCard || allowed?.invoices
-  const openAction = (next: ManagementAction) => {
+  const openAction = useCallback((next: ManagementAction) => {
     if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
     setAction(next)
     props.reviewSubscriptionAction(next === 'cancel' || next === 'reactivate' ? next : null)
     if (next === 'invoices') props.loadBillingInvoices(id)
-  }
-  const closeAction = () => {
+  }, [state.selectedSubscription, subscription, props.manageSubscription, props.reviewSubscriptionAction, props.loadBillingInvoices, id])
+  const closeAction = useCallback(() => {
     if (state.busy) return
     if (selectedAction === null && state.reviewingChange) {
       requestAnimationFrame(() => { heading.current?.focus() })
     }
     props.reviewSubscriptionAction(null)
     setAction(null)
-  }
+  }, [state, selectedAction, props.reviewSubscriptionAction])
+  const refreshSubscription = useCallback(() => {
+    if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
+    else props.refreshBilling()
+  }, [state, subscription, props.manageSubscription, props.refreshBilling])
+  const startPlanChange = useCallback(() => { openAction('change') }, [openAction])
+  const startReactivation = useCallback(() => { openAction('reactivate') }, [openAction])
+  const startCardUpdate = useCallback(() => { openAction('card') }, [openAction])
+  const showInvoices = useCallback(() => { openAction('invoices') }, [openAction])
+  const startCancellation = useCallback(() => { openAction('cancel') }, [openAction])
+  const backToPlanChange = useCallback(() => { setAction('change'); props.reviewSubscriptionAction(null) }, [props.reviewSubscriptionAction])
   return <section className={styles.billingPanel} data-inline={inline || undefined} aria-label={subscription.name} aria-busy={state.busy}>
     <div className={styles.billingPanelHeader}>
       {inline ? <>
@@ -504,27 +561,24 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
       <ChangeResult state={state} locale={locale} t={t} />
       <CardResult state={state} t={t} />
       {(pendingCancellation || lifecyclePending) && <div className={styles.billingActions}>
-        <Button variant="outline" disabled={state.busy} onClick={() => {
-          if (state.selectedSubscription !== subscription.id) props.manageSubscription(subscription)
-          else props.refreshBilling()
-        }}>{t('refresh')}</Button>
+        <Button variant="outline" disabled={state.busy} onClick={refreshSubscription}>{t('refresh')}</Button>
       </div>}
     </>}
     {showsActions && <div className={styles.billingActions}>
       {canOpenChange && <Button variant={canReactivate ? 'outline' : 'primary'} aria-haspopup="dialog" disabled={state.busy}
-        onClick={() => { openAction('change') }}>{t(changePending ? 'billingTrackChange' : 'billingChangePlan')}</Button>}
+        onClick={startPlanChange}>{t(changePending ? 'billingTrackChange' : 'billingChangePlan')}</Button>}
       {canReactivate && <Button variant="primary" aria-haspopup="dialog" disabled={state.busy}
-        onClick={() => { openAction('reactivate') }}>{t('billingReactivate')}</Button>}
+        onClick={startReactivation}>{t('billingReactivate')}</Button>}
       {canUpdateCard && <Button variant="outline" aria-haspopup="dialog" disabled={state.busy}
-        onClick={() => { openAction('card') }}>{t(state.cardUpdate?.status === 'pending' ? 'billingContinueCardUpdate' : 'billingChangeCard')}</Button>}
+        onClick={startCardUpdate}>{t(state.cardUpdate?.status === 'pending' ? 'billingContinueCardUpdate' : 'billingChangeCard')}</Button>}
       {allowed?.invoices && <Button variant="outline" aria-haspopup="dialog" disabled={state.busy}
-        onClick={() => { openAction('invoices') }}>{t('billingInvoices')}</Button>}
+        onClick={showInvoices}>{t('billingInvoices')}</Button>}
       {canCancel && <Button variant="ghost" className={`${styles.secondaryAction} ${styles.cancelAction}`} aria-haspopup="dialog" disabled={state.busy}
-        onClick={() => { openAction('cancel') }}>{t('billingCancelSubscription')}</Button>}
+        onClick={startCancellation}>{t('billingCancelSubscription')}</Button>}
     </div>}
     {expanded && dialog !== null && <SubscriptionActionDialog key={`${dialog.action}:${dialog.version}`} {...props}
       action={dialog.action} state={dialog.state} open={dialogOpen} candidatePlans={candidatePlans}
       accessUntil={accessUntil} canChoosePlan={canChoosePlan} close={closeAction}
-      onBack={() => { setAction('change'); props.reviewSubscriptionAction(null) }} />}
+      onBack={backToPlanChange} />}
   </section>
 }

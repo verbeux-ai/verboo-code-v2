@@ -205,20 +205,20 @@ describe('SandboxPolicyService', () => {
       projectPathOf: (id: string) => id === 'sess-moved' ? '/projects/destination' : undefined,
     } as never)
 
-    expect(ctx.sandboxPolicy.resolve({ session: session('sess-moved', '/projects/original') })).toEqual({
+    expect(ctx.sandboxPolicy.resolve({ session: await session(fixtureCtx, 'sess-moved', '/projects/original') })).toEqual({
       mode: 'workspace-write',
       workspaceRoot: '/projects/destination',
       sessionId: 'sess-moved',
     })
     // A session the registry resolves nothing for keeps the header cwd.
-    expect(ctx.sandboxPolicy.resolve({ session: session('sess-resident', '/projects/original') }).workspaceRoot)
+    expect(ctx.sandboxPolicy.resolve({ session: await session(fixtureCtx, 'sess-resident', '/projects/original') }).workspaceRoot)
       .toBe('/projects/original')
   })
 
   it('falls back to the header cwd when no Workspace registry is mounted', async () => {
     const ctx = await mounted({ workspaceRoot: '/fallback' })
     expect(ctx.get('workspaceRegistry')).toBeUndefined()
-    expect(ctx.sandboxPolicy.resolve({ session: session('sess-plain', '/projects/original') }).workspaceRoot)
+    expect(ctx.sandboxPolicy.resolve({ session: await session(fixtureCtx, 'sess-plain', '/projects/original') }).workspaceRoot)
       .toBe('/projects/original')
   })
 

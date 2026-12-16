@@ -2,6 +2,9 @@
 import { fileURLToPath } from 'node:url'
 import { chromium, type Locator } from 'playwright'
 import { expect, it } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ScheduleTiming } from '@deepseek-ai/dsh-schedule/client'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode } from './scaffold.ts'
 import { revealNavigationDrawer, writeComposerDraft } from './support.ts'
@@ -29,12 +32,12 @@ it('asks the user in chat to choose a destination before an agent can create a t
     const card = page.getByRole('region', { name: 'Onde a automação deve rodar?' })
     const submit = card.getByRole('button', { name: 'Enviar', exact: true })
     const request = (title: string) => executeToolFixture(scaffold.ctx, {
-      callId: ToolCallId(title), signal: controller.signal, name: 'schedule_create', agent,
+      callId: brandString<ToolCallId>(title), signal: controller.signal, name: 'schedule_create', agent,
       arguments: { title, prompt: 'Revise o projeto e só avise quando houver mudanças.',
         rrule: 'DTSTART:20990101T103000Z\nRRULE:FREQ=DAILY', target: 'new' },
     })
     const clarification = executeToolFixture(scaffold.ctx, {
-      callId: ToolCallId('schedule-clarify-e2e'), signal: controller.signal, name: 'schedule_clarify', agent,
+      callId: brandString<ToolCallId>('schedule-clarify-e2e'), signal: controller.signal, name: 'schedule_clarify', agent,
       arguments: {
         title: 'Resumo diário',
         questions: [

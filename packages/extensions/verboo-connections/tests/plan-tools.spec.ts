@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { AgentBilling, PreparedAgentPlanChange } from '@deepseek-ai/dsh-api-verboo-product'
 import type {
   BillingQuoteId, BillingSubscriptionId, PlanChangeId, PlanId, Plans, Result, Subscription,
@@ -38,8 +37,7 @@ const catalog: Plans['catalog'] = [
 async function mount(options: { approval?: boolean; subscriptions?: Subscription[]; expiry?: string } = {}) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountAgentLoopTestDependencies(ctx)
 
   const plans = vi.fn<AgentBilling['plans']>().mockResolvedValue(good({
     subscriptions: options.subscriptions ?? [row], catalog,

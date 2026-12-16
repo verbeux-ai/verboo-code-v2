@@ -1262,6 +1262,7 @@ describe.skipIf(MODE === 'record')('web e2e: active Schedule catalog', () => {
     const time = at.time
     const rrule = `DTSTART;TZID=${timeZone}:${at.date.replaceAll('-', '')}T${time.replaceAll(':', '')}\nRRULE:FREQ=DAILY`
     const prompt = 'Inspect the daily calendar rule'
+    const agent = await liveAgent(scaffold, CATALOG_SESSION_ID)
     const result = await executeToolFixture(scaffold.ctx, {
       signal: AbortSignal.timeout(10_000), callId: brandString<ToolCallId>('schedule-daily-catalog-create'),
       name: 'schedule_create', arguments: { prompt, title: prompt, rrule, target: 'this_session' }, agent,

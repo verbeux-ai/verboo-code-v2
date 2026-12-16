@@ -686,9 +686,9 @@ async function prepareWorld(browser: Browser, scenario: Case, scaffold: WebScaff
   resolved.agent.session.append('subagent/catalog', {
     version: 0, childId: siblingId, childCreatedAt: siblingAt, mode: 'continuable', label: siblingLabel,
   })
+  await seedPreferences(scaffold, scenario)
   await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
   await openSessionBySearch(page, parentFixture.markers.user(1))
-  await choosePreferences(page, scenario)
   const subagents = (await showSessionPanel(page)).locator('[data-session-panel-section="subagents"]')
   await subagents.locator('[data-activity-row]').getByRole('button').filter({ hasText: siblingLabel }).click()
   const switcher = page.getByRole('button', { name: `Switch subagent: ${siblingLabel}`, exact: true })

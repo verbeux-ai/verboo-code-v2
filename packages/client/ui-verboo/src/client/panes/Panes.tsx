@@ -1,5 +1,5 @@
 /** Product pane composition over the shipped Conversation content and controls. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Menu, MenuItemButton, Tooltip, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -218,12 +218,21 @@ export function Panes(props: PanesProps) {
     sizeObserver.current = observer
   }, [])
   const { layout } = snapshot
-  const panes = leaves(layout.root)
+  const panes = useMemo(() => leaves(layout.root), [layout.root])
   const bounds = minimumSize(layout.root, minimumWidth, minimumHeight)
   const split = panes.length > 1
   const canvasWidth = split ? Math.max(size.width, bounds.width) : size.width
   const canvasHeight = split ? Math.max(size.height, bounds.height) : size.height
-  const boxes = rectangles(layout.root)
+  const boxes = useMemo(() => rectangles(layout.root), [layout.root])
+  const paneViews = useMemo(() => panes.map((pane) => {
+    const box = boxAt(boxes, pane.id)
+    const owner = {
+      pane,
+      canSplitX: panes.length < MAX_PANES && box.width * canvasWidth >= minimumWidth * 2,
+      canSplitY: panes.length < MAX_PANES && box.height * canvasHeight >= minimumHeight * 2,
+    }
+    return { pane, box, owner, renderEmpty: () => renderSlot('verboo.pane', owner) }
+  }), [panes, boxes, canvasWidth, canvasHeight, minimumWidth, minimumHeight, renderSlot])
   return (
     <div className={css.workspace} data-verboo-panes="" data-pane-split={split || undefined}
       data-pane-window-header={hasWindowHeader || undefined}
@@ -245,13 +254,7 @@ export function Panes(props: PanesProps) {
         <div className={css.canvas} style={split ? { minWidth: bounds.width, minHeight: bounds.height } : undefined}>
           {snapshot.restoring && <PaneLoading label={t('loading')} />}
           {!snapshot.restoring &&
-            panes.map((pane) => {
-              const box = boxAt(boxes, pane.id)
-              const owner = {
-                pane,
-                canSplitX: panes.length < MAX_PANES && box.width * canvasWidth >= minimumWidth * 2,
-                canSplitY: panes.length < MAX_PANES && box.height * canvasHeight >= minimumHeight * 2,
-              }
+            paneViews.map(({ pane, box, owner, renderEmpty }) => {
               return (
                 <section
                   key={pane.id}
@@ -275,7 +278,7 @@ export function Panes(props: PanesProps) {
                 >
                   <SessionProvider
                     session={snapshot.references.get(pane.id)}
-                    empty={() => renderSlot('verboo.pane', owner)}
+                    empty={renderEmpty}
                   >
                     {renderSlot('verboo.pane', owner)}
                   </SessionProvider>
@@ -305,6 +308,31 @@ export function Panes(props: PanesProps) {
 /** Existing controller observations and commands needed by the conversation chooser. */
 export type ChoicesProps = Pick<PaneProps,
   'pane' | 't' | 'useSessions' | 'useWorkspaces' | 'usePanes' | 'selectConversation' | 'createConversation'> & { inline?: boolean }
+
+function ConversationChoice({
+  paneId, sessionId, title, inline, busy, current, opened, selectConversation, t,
+}: Pick<ChoicesProps, 'selectConversation' | 't'> & {
+  paneId: PaneLeaf['id']
+  sessionId: SessionId
+  title: string
+  inline: boolean
+  busy: boolean
+  current: boolean
+  opened: boolean
+}) {
+  const select = useCallback(() => { selectConversation(paneId, sessionId) }, [selectConversation, paneId, sessionId])
+  return <MenuItemButton role={inline ? 'button' : 'menuitem'} disabled={busy} current={current} onSelect={select}>
+    <span className={css.choiceRow}>
+      <span className={css.choiceTitle} data-conversation-choice={sessionId} title={title}>{title}</span>
+      {opened && <>
+        {current
+          ? <Glyph name="check" size={13} className={css.choiceCurrent} />
+          : <span className={css.choiceOpened} aria-hidden="true" />}
+        <span className={css.srOnly}>{t('paneOpened')}</span>
+      </>}
+    </span>
+  </MenuItemButton>
+}
 
 /** Conversation search is local to its pane; project and session data use the existing controller hooks. */
 export function Choices(props: ChoicesProps) {
@@ -351,29 +379,9 @@ export function Choices(props: ChoicesProps) {
   const rows = (
     <>
       {candidates.map(({ session }) => (
-        <MenuItemButton
-          key={session.id}
-          role={props.inline ? 'button' : 'menuitem'}
-          disabled={busy}
-          current={session.id === pane.sessionId}
-          onSelect={() => {
-            selectConversation(pane.id, session.id)
-          }}
-        >
-          <span className={css.choiceRow}>
-            <span className={css.choiceTitle} data-conversation-choice={session.id} title={session.displayTitle}>
-              {session.displayTitle}
-            </span>
-            {opened.includes(session.id) && (
-              <>
-                {session.id === pane.sessionId
-                  ? <Glyph name="check" size={13} className={css.choiceCurrent} />
-                  : <span className={css.choiceOpened} aria-hidden="true" />}
-                <span className={css.srOnly}>{t('paneOpened')}</span>
-              </>
-            )}
-          </span>
-        </MenuItemButton>
+        <ConversationChoice key={session.id} paneId={pane.id} sessionId={session.id} title={session.displayTitle}
+          inline={props.inline === true} busy={busy} current={session.id === pane.sessionId}
+          opened={opened.includes(session.id)} selectConversation={selectConversation} t={t} />
       ))}
       {candidates.length === 0 && (
         <p className={css.empty}>{t(catalog.phase === 'pending' ? 'loading' : 'paneNoResults')}</p>
@@ -636,6 +644,10 @@ export function Pane(props: PaneProps) {
     chooserOpen: selecting,
     hideCorner: windowTarget !== null,
   })
+  const closePaneMenu = useCallback(() => {
+    choosePane(null)
+  }, [choosePane])
+  const returnPaneFocus = useCallback(() => props.paneFocusTarget(pane.id), [props.paneFocusTarget, pane])
   return (
     <div className={css.conversation} ref={root}>
       {splitTarget !== null && focused && createPortal(
@@ -649,12 +661,10 @@ export function Pane(props: PaneProps) {
         opaque
         nativeTab
         open={selecting && pane.sessionId !== null}
-        onClose={() => {
-          choosePane(null)
-        }}
+        onClose={closePaneMenu}
         portal
         anchorRef={{ current: getChooserAnchor() }}
-        returnFocus={() => props.paneFocusTarget(pane.id)}
+        returnFocus={returnPaneFocus}
         listClassName={css.choiceMenu}
         anchor={null}
       >

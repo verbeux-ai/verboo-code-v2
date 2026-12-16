@@ -19,8 +19,6 @@ import { AccountRemoteService } from '@deepseek-ai/dsh-deepseek-account'
 import { installAccountTaskCancellation, isRunningAccountTask } from './account-tasks.ts'
 import type { AccountUpdate, AccountNotification, AccountNotificationBatch, AccountNotificationId, AccountNotificationEvent } from '@deepseek-ai/dsh-deepseek-account/types'
 import type {
-  AccountBonusBatch,
-  AccountBonusOrderId,
   AccountClientMetadata,
   AccountDetails,
   AccountUserId,
@@ -695,18 +693,6 @@ export class VerbooAccount extends AccountRemoteService {
     return Promise.resolve(null)
   }
 
-  getUnnotifiedBonuses(
-    _client: AccountClientMetadata,
-  ): Promise<AccountBonusBatch | null> {
-    return Promise.resolve(null)
-  }
-  ackBonusNotified(
-    _accountId: AccountUserId,
-    _orderId: AccountBonusOrderId,
-    _client: AccountClientMetadata,
-  ): Promise<boolean> {
-    return Promise.resolve(false)
-  }
   async getPlatformSession(): Promise<PlatformSession | null> {
     const grant = await this.readGrant()
     return grant === null

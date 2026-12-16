@@ -19,6 +19,10 @@ const repo = fileURLToPath(new URL('../../../../../', import.meta.url))
 const carrier = process.env.DSH_OFFICE_TEST_CARRIER ?? 'npm'
 const executable = process.env.DSH_OFFICE_TEST_EXECUTABLE ?? process.execPath
 const entry = process.env.DSH_OFFICE_TEST_ENTRY ?? join(repo, 'apps/cli/lib/bin.js')
+const verboo = Boolean(process.env.VERBOO_CODE_CI_API_KEY?.trim())
+const developmentGateway = !verboo && process.env.DSH_OFFICE_TEST_API === 'openai-completions'
+const provider = verboo ? 'verboo-live' : developmentGateway ? 'office-test' : 'deepseek-official'
+const model = verboo ? 'qwen3.8-27b' : process.env.MODEL_NAME ?? 'deepseek-v4-flash'
 
 /** One model tool call reported by the SDK event stream. */
 interface ToolCall {
@@ -31,7 +35,7 @@ function callArguments(call: ToolCall): Record<string, unknown> {
   return JSON.parse(call.arguments) as Record<string, unknown>
 }
 
-it.skipIf(!process.env.DEEPSEEK_API_KEY || process.platform === 'win32')(`agent exports a PDF with document_convert in the ${carrier} carrier without Node on PATH`, async () => {
+it.skipIf((!verboo && !process.env.DEEPSEEK_API_KEY) || process.platform === 'win32')(`agent exports a PDF with document_convert in the ${carrier} carrier without Node on PATH`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh office export '))
   try {
     const source = zipSync({

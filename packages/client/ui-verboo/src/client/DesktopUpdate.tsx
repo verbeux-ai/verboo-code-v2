@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
 import type { DesktopUpdateState } from './update-source.ts'
@@ -22,6 +22,7 @@ export function DesktopUpdate({ state, t, install, setPaused, cancel, retry }: {
   const [confirm, setConfirm] = useState(false)
   const [failure, setFailure] = useState<'generic' | 'other-instance' | null>(null)
   const phase = state.phase
+  const closeConfirmation = useCallback(() => { setConfirm(false) }, [])
   if (phase === 'idle' || phase === 'cancelled') return null
 
   const paused = phase === 'paused'
@@ -93,7 +94,7 @@ export function DesktopUpdate({ state, t, install, setPaused, cancel, retry }: {
     {failure !== null && <p role="alert" className={css.desktopUpdateFailure}>
       {t(failure === 'other-instance' ? 'updateOtherInstance' : 'updateError')}
     </p>}
-    <Modal open={confirm} onClose={() => { setConfirm(false) }} title={t('updateConfirmTitle')}
+    <Modal open={confirm} onClose={closeConfirmation} title={t('updateConfirmTitle')}
       description={t('updateConfirmDescription')} closeLabel={t('close')} footer={<>
         <button type="button" className={css.secondary} onClick={() => { setConfirm(false) }}>{t('cancel')}</button>
         <button type="button" className={css.primary} onClick={() => { restart(true) }}>{t('updateRestart')}</button>

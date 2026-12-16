@@ -1,5 +1,5 @@
 /** The Plugins section of the existing Connections panel. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   InstalledPlugin, PluginCatalogEntry, PluginErrorCode, PluginPreview, PluginResult, PluginScope, PluginSource,
 } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
@@ -244,11 +244,18 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
   const formPending = sourcePending === 'github' || sourcePending === 'npm'
   const installTarget: PluginScope | null = scope === 'profile' ? { kind: 'profile' }
     : projects.some(item => item.workspaceId === project) ? { kind: 'project', workspaceId: project } : null
+  const toggleSources = useCallback(() => { setSourceMenu(open => !open) }, [])
+  const retryLoad = useCallback(() => {
+    setLoading(true)
+    setRefresh(value => value + 1)
+  }, [])
+  const closePreview = useCallback(() => { if (!busy) { setPreview(null); setError(null) } }, [busy])
+  const closeRemoval = useCallback(() => { if (!busy) { setPendingRemoval(null); setError(null) } }, [busy])
   return (
     <ConnectionsLayout title={t('connections')} section="plugins" tabs={props.sections} actions={
       <Button variant="primary" size="sm" className={layout.action}
         disabled={busy} aria-expanded={sourceMenu} aria-busy={folderPending || undefined}
-        onClick={() => { setSourceMenu(open => !open) }}>
+        onClick={toggleSources}>
         <ActionLabel pending={folderPending}><Glyph name="plus" size={13} />{t('pluginsImport')}</ActionLabel>
       </Button>
     }>
@@ -287,10 +294,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         ))}
       </nav>
       {error !== null && pendingRemoval === null && preview === null && <Notice error text={t(errorLabels[error])} />}
-      {loadError && <Notice error text={t('pluginsStorageError')} label={t('retry')} retry={() => {
-        setLoading(true)
-        setRefresh(value => value + 1)
-      }} />}
+      {loadError && <Notice error text={t('pluginsStorageError')} label={t('retry')} retry={retryLoad} />}
       {view === 'installed' && installedMessage && <p className={styles.installedMessage} role="status">{t('pluginsInstalledNotice')}</p>}
       {loading && <Busy label={t('loading')} />}
       {view === 'discover' && <div className={styles.rows}>
@@ -347,7 +351,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
         })}
       </div>}
       {preview !== null && <Modal open
-        onClose={() => { if (!busy) { setPreview(null); setError(null) } }}
+        onClose={closePreview}
         title={t('pluginsInstall')} closeLabel={t('close')}
         footer={<>
           <button type="button" className={css.secondary} disabled={busy} onClick={() => { setPreview(null); setError(null) }}>{t('cancel')}</button>
@@ -381,7 +385,7 @@ function PluginsPage(props: PanelProps & { sections: ReactNode }) {
           {error !== null && <Notice error text={t(errorLabels[error])} />}
         </div>
       </Modal>}
-      {pendingRemoval !== null && <Modal open onClose={() => { if (!busy) { setPendingRemoval(null); setError(null) } }}
+      {pendingRemoval !== null && <Modal open onClose={closeRemoval}
         title={t('pluginsRemove')} closeLabel={t('close')}
         footer={<>
           <button type="button" className={css.secondary} disabled={busy} onClick={() => { setPendingRemoval(null); setError(null) }}>{t('cancel')}</button>

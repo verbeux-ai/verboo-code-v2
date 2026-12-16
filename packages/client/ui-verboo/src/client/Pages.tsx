@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, type ComponentProps, useState } from 'react'
 import { Modal, ShortcutKeys, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -32,13 +32,38 @@ export function PreferencesPage(props: Pick<PageProps,
   const [notificationsBusy, setNotificationsBusy] = useState(false)
   const [tab, setTab] = useState<'account' | 'general' | 'appearance'>('account')
   const shortcuts = paneShortcutKeys()
+  const closePreferences = useCallback(() => { props.selectPanel(null) }, [props.selectPanel])
+  const changeNotifications = useCallback<NonNullable<ComponentProps<typeof Switch>['onChange']>>((enabled) => {
+    if (!enabled) {
+      try {
+        localStorage.removeItem(notificationsKey)
+        setNotifications(false)
+        setNotificationsFailed(false)
+      } catch {
+        setNotificationsFailed(true)
+      }
+      return
+    }
+    setNotificationsBusy(true)
+    void Promise.resolve().then(() => globalThis.__VERBOO_DESKTOP__?.notificationPermission?.()).then((granted) => {
+      if (!granted) {
+        setNotificationsFailed(true)
+        return
+      }
+      localStorage.setItem(notificationsKey, 'on')
+      setNotifications(true)
+      setNotificationsFailed(false)
+    }).catch(() => { setNotificationsFailed(true) }).finally(() => { setNotificationsBusy(false) })
+  }, [])
+  const closeSignOutAll = useCallback(() => { if (!signOutAllBusy) setSignOutAll(false) }, [signOutAllBusy])
+  const closeSignOut = useCallback(() => { setSignOut(false) }, [])
   return (
     <main className={`${css.page} ${css.profilePage}`} data-verboo-page="preferences" aria-label={props.t('preferences')} tabIndex={0}>
       <PageHead
         title={props.t('preferences')}
         description={props.t('accountDescription')}
         t={props.t}
-        onClose={() => { props.selectPanel(null) }}
+        onClose={closePreferences}
       />
       <nav className={css.settingsTabs} aria-label={props.t('preferences')}>
         {(['account', 'general', 'appearance'] as const).map(item => <button
@@ -108,28 +133,7 @@ export function PreferencesPage(props: Pick<PageProps,
             label={props.t('settingsNotifications')}
             disabled={notificationsBusy || !globalThis.__VERBOO_DESKTOP__?.notificationPermission}
             checked={notifications}
-            onChange={(enabled) => {
-              if (!enabled) {
-                try {
-                  localStorage.removeItem(notificationsKey)
-                  setNotifications(false)
-                  setNotificationsFailed(false)
-                } catch {
-                  setNotificationsFailed(true)
-                }
-                return
-              }
-              setNotificationsBusy(true)
-              void Promise.resolve().then(() => globalThis.__VERBOO_DESKTOP__?.notificationPermission?.()).then((granted) => {
-                if (!granted) {
-                  setNotificationsFailed(true)
-                  return
-                }
-                localStorage.setItem(notificationsKey, 'on')
-                setNotifications(true)
-                setNotificationsFailed(false)
-              }).catch(() => { setNotificationsFailed(true) }).finally(() => { setNotificationsBusy(false) })
-            }}
+            onChange={changeNotifications}
           />
         </label>
         {!globalThis.__VERBOO_DESKTOP__?.notificationPermission && <small>{props.t('settingsInDesign')}</small>}
@@ -161,7 +165,7 @@ export function PreferencesPage(props: Pick<PageProps,
           <Glyph name="arrow-up-right" size={16} />
         </button>
       </section></>}
-      <Modal open={signOutAll} onClose={() => { if (!signOutAllBusy) setSignOutAll(false) }}
+      <Modal open={signOutAll} onClose={closeSignOutAll}
         title={props.t('settingsSignOutAllTitle')} description={props.t('settingsSignOutAllDescription')}
         closeLabel={props.t('close')} className={css.confirmDialog as string} footer={<>
           <button className={css.secondary} disabled={signOutAllBusy} onClick={() => { setSignOutAll(false) }}>{props.t('cancel')}</button>
@@ -177,7 +181,7 @@ export function PreferencesPage(props: Pick<PageProps,
       </Modal>
       <SignOutDialog open={signOut && state.view?.status === 'credential-stored'}
         busy={state.busy !== null} failed={state.actionFailed === 'sign-out'}
-        onClose={() => { setSignOut(false) }} signOut={() => props.signOut()} t={props.t} />
+        onClose={closeSignOut} signOut={props.signOut} t={props.t} />
     </main>
   )
 }

@@ -72,9 +72,10 @@ describe('AgentRegistry', () => {
     admission.registerRequired('jobs', () => 'idle')
     admission.registerRequired('schedule', () => 'idle')
     let activity: Agent['exitActivity'] = 'idle'
-    const agent = stubAgent('exit-activity')
+    await ctx.plugin(MemorySessionDataService)
+    const agent = await stubAgent(ctx, 'exit-activity')
     Object.defineProperty(agent, 'exitActivity', { get: () => activity })
-    await registry.register(agent)
+    await registerTestAgent(ctx, agent)
 
     const idle = admission.tryReserve()
     expect(idle.kind).toBe('reserved')

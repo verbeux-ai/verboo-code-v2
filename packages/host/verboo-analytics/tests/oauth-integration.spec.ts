@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 /** Real local OAuth and analytics composition, with no external services or credentials. */
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -13,7 +14,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { VerbooAccount } from '@deepseek-ai/dsh-verboo-account/src/account.ts'
 import { GrantVault } from '@deepseek-ai/dsh-verboo-account/src/vault.ts'
@@ -85,7 +86,7 @@ async function fixture(initiallyGranted: boolean, includeServerTime = true) {
     '- name: cordis:credentials', '  config:', `    path: ${JSON.stringify(join(home, 'credentials.yml'))}`, '    watch: false',
     '- name: cordis:authorization', '- name: cordis:web', '  config:', '    host: 127.0.0.1', '    port: 0',
     '- name: cordis:account', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
-    '    allowLoopbackHttp: true', '- name: cordis:sessions', '- name: cordis:projections',
+    '    allowLoopbackHttp: true', '- name: cordis:sessions', '- name: cordis:sessionData', '- name: cordis:projections',
     '- name: cordis:analytics', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
     '    allowLoopbackHttp: true', '    surface: desktop', '    appVersion: fixture', '    retryIntervalMs: 1000', '',
   ].join('\n'))
@@ -94,7 +95,8 @@ async function fixture(initiallyGranted: boolean, includeServerTime = true) {
   ctx.baseUrl = pathToFileURL(config).href
   await ctx.plugin(Loader)
   Object.assign(ctx.loader.builtins, { include: Include, credentials: LocalCredentialProvider, authorization: Authorization,
-    web: WebServer, account: FixtureAccount, sessions: SessionStore, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
+    web: WebServer, account: FixtureAccount, sessions: SessionStore, sessionData: MemorySessionDataService,
+    projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
   await ctx.loader.await()
   await ctx.verbooAnalytics.status()

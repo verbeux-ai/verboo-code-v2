@@ -6,7 +6,7 @@
  * @module
  */
 import type { PluginCatalogMcp } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, type ComponentProps, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { Button, Input, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PageProps, ProductProps } from './contracts.ts'
@@ -565,24 +565,24 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
   const mcpBusy = state.busy === 'mcp:save'
   const editorProbe = draft !== null ? state.mcpProbe : null
 
-  const refresh = () => {
+  const refresh = useCallback(() => {
     props.loadConnections()
     props.loadMcpServers()
-  }
+  }, [props.loadConnections, props.loadMcpServers])
 
-  const nextRowId = (): string => {
+  const nextRowId = useCallback((): string => {
     rowIds.current += 1
     return `row-${rowIds.current}`
-  }
+  }, [])
 
-  const emptyRow = (): DraftSetting => ({ id: nextRowId(), key: '', value: '', stored: false })
+  const emptyRow = useCallback((): DraftSetting => ({ id: nextRowId(), key: '', value: '', stored: false }), [nextRowId])
 
   const updateDraft = (patch: Partial<McpDraft>) => {
     /* v8 ignore next -- every caller is a control inside the open dialog */
     setDraft(current => (current === null ? null : { ...current, ...patch }))
   }
 
-  const patchRows = (
+  const patchRows = useCallback((
     kind: 'headers' | 'env',
     change: (rows: DraftSetting[]) => DraftSetting[],
   ) => {
@@ -593,23 +593,23 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
         ? { ...current, headers: change(current.headers) }
         : { ...current, env: change(current.env) }
     })
-  }
+  }, [])
 
-  const updateRow = (kind: 'headers' | 'env', id: string, patch: Partial<DraftSetting>) => {
+  const updateRow = useCallback((kind: 'headers' | 'env', id: string, patch: Partial<DraftSetting>) => {
     patchRows(kind, rows => rows.map(row => (row.id === id ? { ...row, ...patch } : row)))
-  }
+  }, [patchRows])
 
-  const addRow = (kind: 'headers' | 'env') => {
+  const addRow = useCallback((kind: 'headers' | 'env') => {
     // Allocate the row id outside the updater so a double-invoked update reuses one id.
     const row = emptyRow()
     patchRows(kind, rows => [...rows, row])
-  }
+  }, [emptyRow, patchRows])
 
-  const removeRow = (kind: 'headers' | 'env', id: string) => {
+  const removeRow = useCallback((kind: 'headers' | 'env', id: string) => {
     patchRows(kind, rows => rows.filter(row => row.id !== id))
-  }
+  }, [patchRows])
 
-  const openCreate = () => {
+  const openCreate = useCallback(() => {
     props.dismiss()
     props.clearMcpProbe()
     setTestTarget(null)
@@ -625,7 +625,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       enabled: true,
       editing: false,
     })
-  }
+  }, [props.dismiss, props.clearMcpProbe, emptyRow])
 
   const openEdit = (server: CustomMcpServerView) => {
     props.dismiss()
@@ -656,16 +656,16 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
     })
   }
 
-  const toggleReveal = (id: string) => {
+  const toggleReveal = useCallback((id: string) => {
     setRevealed(current => ({ ...current, [id]: current[id] !== true }))
-  }
+  }, [])
 
-  const closeDraft = () => {
+  const closeDraft = useCallback(() => {
     if (saving) return
     setDraft(null)
     setRevealed({})
     props.clearMcpProbe()
-  }
+  }, [saving, props.clearMcpProbe])
 
   const probeDraft = async () => {
     /* v8 ignore next -- its button is disabled unless the draft is valid and idle */
@@ -732,14 +732,14 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
   }
 
   /** Enter in a text field tests the definition; the footer keeps Save explicit. */
-  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onDialogKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.key !== 'Enter') return
     if (event.ctrlKey || event.altKey || event.metaKey) return
     const target = event.target
     if (!(target instanceof HTMLInputElement) || target.type === 'checkbox') return
     event.preventDefault()
     void probeDraft()
-  }
+  }, [probeDraft])
 
   const clearFilters = () => {
     setQuery('')
@@ -747,6 +747,19 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
     setVisibleCount(40)
   }
 
+  const changeCatalogQuery = useCallback<NonNullable<ComponentProps<typeof Input>['onChange']>>((event) => {
+    setQuery(event.target.value)
+    setVisibleCount(40)
+  }, [])
+  const changeHeader = useCallback<NonNullable<ComponentProps<typeof SettingRows>['onChange']>>((id, patch) => { updateRow('headers', id, patch) }, [updateRow])
+  const removeHeader = useCallback<NonNullable<ComponentProps<typeof SettingRows>['onRemove']>>((id) => { removeRow('headers', id) }, [removeRow])
+  const addHeader = useCallback(() => { addRow('headers') }, [addRow])
+  const changeEnvironmentVariable = useCallback<NonNullable<ComponentProps<typeof SettingRows>['onChange']>>((id, patch) => { updateRow('env', id, patch) }, [updateRow])
+  const removeEnvironmentVariable = useCallback<NonNullable<ComponentProps<typeof SettingRows>['onRemove']>>((id) => { removeRow('env', id) }, [removeRow])
+  const addEnvironmentVariable = useCallback(() => { addRow('env') }, [addRow])
+  const closeRemoval = useCallback(() => { if (!removingBusy) setRemoving(null) }, [removingBusy])
+  const closeDisconnect = useCallback(() => { if (!confirming) setDisconnecting(null) }, [confirming])
+  const closeAuthorization = useCallback(() => { if (!authorizing) setConnecting(null) }, [authorizing])
   return (
     <ConnectionsLayout title={t('connections')} tabs={props.sections} actions={
       <>
@@ -767,10 +780,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
           className={cls(styles.search)}
           icon={<Glyph name="search" size={14} />}
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setVisibleCount(40)
-          }}
+          onChange={changeCatalogQuery}
           placeholder={t('searchConnections')}
           aria-label={t('searchConnections')}
         />
@@ -1348,9 +1358,9 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
                     t={t}
                     rows={draft.headers}
                     revealed={revealed}
-                    onChange={(id, patch) => { updateRow('headers', id, patch) }}
-                    onRemove={(id) => { removeRow('headers', id) }}
-                    onAdd={() => { addRow('headers') }}
+                    onChange={changeHeader}
+                    onRemove={removeHeader}
+                    onAdd={addHeader}
                     onReveal={toggleReveal}
                   />
                 )}
@@ -1400,9 +1410,9 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
                   t={t}
                   rows={draft.env}
                   revealed={revealed}
-                  onChange={(id, patch) => { updateRow('env', id, patch) }}
-                  onRemove={(id) => { removeRow('env', id) }}
-                  onAdd={() => { addRow('env') }}
+                  onChange={changeEnvironmentVariable}
+                  onRemove={removeEnvironmentVariable}
+                  onAdd={addEnvironmentVariable}
                   onReveal={toggleReveal}
                 />
               </>
@@ -1449,7 +1459,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
 
       <Modal
         open={removing !== null}
-        onClose={() => { if (!removingBusy) setRemoving(null) }}
+        onClose={closeRemoval}
         title={t('mcpDeleteTitle')}
         description={t('mcpDeleteDescription')}
         closeLabel={t('close')}
@@ -1487,7 +1497,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
       <Modal
         open={disconnecting !== null
           && data?.accounts.some(account => account.id === disconnecting.id) === true}
-        onClose={() => { if (!confirming) setDisconnecting(null) }}
+        onClose={closeDisconnect}
         title={t('disconnectTitle')}
         description={t('disconnectDescription')}
         closeLabel={t('close')}
@@ -1523,7 +1533,7 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
 
       <Modal
         open={connecting !== null}
-        onClose={() => { if (!authorizing) setConnecting(null) }}
+        onClose={closeAuthorization}
         title={t('connectTitle')}
         description={t('connectDescription')}
         closeLabel={t('close')}

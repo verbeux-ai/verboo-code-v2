@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { Modal, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -168,22 +168,25 @@ export function FirstUseTour({
     if (visible && measurable) observeFirstUse()
     if (!visible) setIndex(null)
   }, [visible, measurable, observeFirstUse])
-  if (!visible) return null
-  const close = () => {
+  const goBack = useCallback(() => {
+    if (index === null || index === 0) return
+    backFirstUse()
+    setIndex(index - 1)
+  }, [index, backFirstUse])
+  const goNext = useCallback(() => {
+    if (index === null || step === undefined) return
+    observeFirstUseStep(step.feature, 'completed')
+    if (index === steps.length - 1) finishFirstUse(true)
+    else setIndex(index + 1)
+  }, [observeFirstUseStep, step, index, finishFirstUse])
+  const close = useCallback(() => {
     if (step !== undefined) observeFirstUseStep(step.feature, 'cancelled')
     finishFirstUse(false)
-  }
+  }, [step, observeFirstUseStep, finishFirstUse])
+  if (!visible) return null
   if (index !== null && step !== undefined) return <GuidedSteps index={index} step={step} t={t} onClose={close}
-    onBack={() => {
-      if (index === 0) return
-      backFirstUse()
-      setIndex(index - 1)
-    }}
-    onNext={() => {
-      observeFirstUseStep(step.feature, 'completed')
-      if (index === steps.length - 1) finishFirstUse(true)
-      else setIndex(index + 1)
-    }} />
+    onBack={goBack}
+    onNext={goNext} />
   const title = t('firstUseWelcome')
   return <Modal open headless closeOnBackdrop={false} onClose={close} title={title} className={[css.welcome].join(' ')}>
     <div className={css.mascotStage} aria-hidden>

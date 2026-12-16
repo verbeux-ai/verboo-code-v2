@@ -19,12 +19,15 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
@@ -77,13 +80,14 @@ function testPeers(stored: SessionHeader) {
  */
 async function bootComposition(root: string, origin: string): Promise<Context> {
   await writeFile(join(root, 'cordis.yml'), [
-    "- name: '@deepseek-ai/dsh-session'",
+    "- name: '@deepseek-ai/dsh-session-store'",
+    "- name: '@deepseek-ai/dsh-session-data-persisted'",
     "- name: '@deepseek-ai/dsh-session-projection'",
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@test/llm'",
     "- name: '@deepseek-ai/dsh-fs-local'",
     "- name: '@deepseek-ai/dsh-tools'",
-    "- name: '@deepseek-ai/dsh-tool-executor-native'",
+    "- name: '@deepseek-ai/dsh-tool-registry-native'",
     "- name: '@deepseek-ai/dsh-agent'",
     "- name: '@deepseek-ai/dsh-agent-loop'",
     '  config:',
@@ -100,18 +104,19 @@ async function bootComposition(root: string, origin: string): Promise<Context> {
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
-    ['@deepseek-ai/dsh-session', SessionStore],
+    ['@deepseek-ai/dsh-session-store', SessionStore],
+    ['@deepseek-ai/dsh-session-data-persisted', PersistedSessionData],
     ['@deepseek-ai/dsh-session-projection', SessionProjectionRegistry],
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@test/llm', LlmRuntime],
     ['@deepseek-ai/dsh-fs-local', LocalFileSystem],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
-    ['@deepseek-ai/dsh-tool-executor-native', NativeToolExecutor],
+    ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
     ['@deepseek-ai/dsh-agent', AgentRegistry],
     ['@deepseek-ai/dsh-agent-loop', AgentLoop],
     ['@deepseek-ai/dsh-storage', Storage],
     ['@test/peers', testPeers({
-      version: SESSION_FORMAT_VERSION, id: SessionId('moved-conversation'), createdAt: 1, isSeeded: false, cwd: origin,
+      version: SESSION_FORMAT_VERSION, id: brandString<SessionId>('moved-conversation'), createdAt: 1, isSeeded: false, cwd: origin,
     })],
     ['@deepseek-ai/dsh-workspace', WorkspaceRegistry],
     ['@deepseek-ai/dsh-working-directory', WorkingDirectory],
@@ -151,7 +156,7 @@ describe('moved conversation real Loader composition', () => {
 
     // The stored header names the project the conversation was created in, so
     // the registry bootstrap groups it there from headers alone.
-    const sessionId = SessionId('moved-conversation')
+    const sessionId = brandString<SessionId>('moved-conversation')
     const originWorkspace = context.workspaceRegistry.list()
       .find(workspace => workspace.path === origin)
     if (originWorkspace === undefined) throw new Error('bootstrap did not group the stored Session')
@@ -169,7 +174,7 @@ describe('moved conversation real Loader composition', () => {
     expect(agent.session.snapshotEvents()).toContainEqual(expect.objectContaining({
       type: 'working-directory/change', data: { cwd: destination },
     }))
-    expect(context.sessionProjections.snapshot(agent.session).values.workingDirectory).toBe(destination)
+    expect(context.sessionProjections.getProjections(agent.session).values.workingDirectory).toBe(destination)
     // The registry answers every project consumer through the same authority.
     expect(context.workspaceRegistry.projectPathOf(agent.session.id)).toBe(destination)
   })
@@ -181,7 +186,7 @@ describe('moved conversation real Loader composition', () => {
     await mkdir(origin)
     await mkdir(destination)
     context = await bootComposition(root, origin)
-    const sessionId = SessionId('moved-conversation')
+    const sessionId = brandString<SessionId>('moved-conversation')
     const destinationWorkspace = await context.workspaceRegistry.create(destination)
     await context.workspaceRegistry.moveSession(sessionId, destinationWorkspace.id)
     // The destination project goes away while the conversation is stored.

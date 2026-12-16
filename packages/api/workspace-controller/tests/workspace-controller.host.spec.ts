@@ -206,7 +206,7 @@ describe('WorkspaceController commands', () => {
     const sessionMoveFailure = new Error('project storage failed')
     vi.spyOn(ctx.workspaceRegistry, 'moveSession').mockRejectedValueOnce(sessionMoveFailure)
     await expect(controller.moveSession({
-      sessionId: SessionId('session'),
+      sessionId: brandString<SessionId>('session'),
       workspaceId: created.workspace.workspaceId,
     })).rejects.toBe(sessionMoveFailure)
 

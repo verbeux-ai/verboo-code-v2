@@ -1,3 +1,6 @@
+import { AccountFixture as AnonymousAccount } from '../../../account/deepseek-account/tests/account-fixture.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 /** Real Loader, local credentials and HTTP collector: no product content crosses the wire. */
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -14,12 +17,11 @@ import type { ProductAnalyticsSubject } from '../src/types.ts'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
-import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId, AccountUserId, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { AccountRequestError, VerbooHttp } from '@deepseek-ai/dsh-verboo-account'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createMessage, createToolResultMessage, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
@@ -38,21 +40,6 @@ function createAnalyticsServer(handler: (req: IncomingMessage, res: ServerRespon
   })
 }
 
-class AnonymousAccount extends DeepSeekAccount {
-  getState = vi.fn<DeepSeekAccount['getState']>()
-  getProfile = vi.fn<DeepSeekAccount['getProfile']>()
-  getBalance = vi.fn<DeepSeekAccount['getBalance']>()
-  getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
-  ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
-  startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
-  cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
-  signOut = vi.fn<DeepSeekAccount['signOut']>()
-  watch = vi.fn<DeepSeekAccount['watch']>()
-  resolveToken = vi.fn<DeepSeekAccount['resolveToken']>().mockResolvedValue(undefined)
-  rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
-  getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>().mockResolvedValue(null)
-  getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
-}
 
 class SerializedCredentials extends MemoryCredentials {
   private writes = Promise.resolve<undefined>(undefined)
@@ -95,15 +82,16 @@ function queuedObservation(owner: string, options: { stale?: boolean; eventId?: 
   return { owner, eventId: options.eventId ?? eventId, json: JSON.stringify(event), attempts: 0, nextAttemptAt: 0 }
 }
 
-async function runtime(surface: 'desktop' | 'cli' | 'dashboard' = 'desktop', consent = readyConsent(), prepare?: (ctx: Context) => void) {
+async function runtime(surface: 'desktop' | 'cli' | 'dashboard' = 'desktop', consent = readyConsent(), prepare?: (ctx: Context) => void | Promise<void>) {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   await ctx.plugin(SerializedCredentials)
   await ctx.plugin(AnonymousAccount)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
-  prepare?.(ctx)
+  await prepare?.(ctx)
   const account = ctx.deepseekAccount
   if (!(account instanceof AnonymousAccount)) throw new Error('Expected the fixture account')
   const consentRead = vi.fn<() => Promise<unknown>>().mockResolvedValue({ data: consent })
@@ -502,7 +490,7 @@ it('counts one OAuth completion across concurrent and repeated notifications of 
 
 it('collects only recognized outcomes for locally observed schedules', async () => {
   const f = await runtime()
-  const session = f.ctx.sessions.create(SessionId('fixture-schedule'))
+  const session = await createLiveSession(f.ctx, { id: brandString<SessionId>('fixture-schedule') })
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
@@ -612,10 +600,10 @@ it('does not resurrect an in-flight observation discarded by another Host', asyn
 })
 
 it.each(['desktop', 'cli'] as const)('does not observe a reopened or unauthorized turn on %s', async (surface) => {
-  const id = SessionId('fixture-reopened-turn')
+  const id = brandString<SessionId>('fixture-reopened-turn')
   const user = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }], source: { kind: 'user' } })
-  const f = await runtime(surface, readyConsent({ serverProof: undefined }), (ctx) => {
-    const session = ctx.sessions.create(id)
+  const f = await runtime(surface, readyConsent({ serverProof: undefined }), async (ctx) => {
+    const session = await createLiveSession(ctx, { id })
     session.append('turn/start', { turn: 1 })
     session.append('user/message', user, { surfaceOp: 'append' })
   })
@@ -650,9 +638,10 @@ it.each(['desktop', 'cli'] as const)('does not observe a reopened or unauthorize
 })
 
 it('does not grant a restored turn a proof if only its later user message is new', async () => {
-  const id = SessionId('fixture-restored-turn')
-  const f = await runtime('desktop', readyConsent(), (ctx) => {
-    ctx.sessions.create(id).append('turn/start', { turn: 1 })
+  const id = brandString<SessionId>('fixture-restored-turn')
+  const f = await runtime('desktop', readyConsent(), async (ctx) => {
+    const session = await createLiveSession(ctx, { id })
+    session.append('turn/start', { turn: 1 })
   })
   const session = f.ctx.sessions.get(id)!
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
@@ -667,7 +656,7 @@ it('isolates an optional storage failure from a live conversation', async () => 
   const f = await runtime()
   await vi.advanceTimersByTimeAsync(0)
   vi.spyOn(f.ctx.credentials, 'modifyRecord').mockRejectedValueOnce(new Error('Fixture disk unavailable'))
-  const session = f.ctx.sessions.create(SessionId('fixture-storage-failure'))
+  const session = await createLiveSession(f.ctx, { id: brandString<SessionId>('fixture-storage-failure') })
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
@@ -681,7 +670,7 @@ it('isolates an optional storage failure from a live conversation', async () => 
 
 it.each(['dashboard', 'desktop'] as const)('does not deliver trial retry outcomes after the grant becomes invalid on %s', async (surface) => {
   const f = await runtime(surface, readyConsent({ desktopTrialTelemetrySupported: true }))
-  const session = f.ctx.sessions.create(SessionId('fixture-ineligible-retry'))
+  const session = await createLiveSession(f.ctx, { id: brandString<SessionId>('fixture-ineligible-retry') })
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Fixture request' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -702,7 +691,7 @@ it.each(['dashboard', 'desktop'] as const)('does not deliver trial retry outcome
 it('captures queue outcomes only for eligible user messages with a stable owner', async () => {
   const f = await runtime('desktop', readyConsent({ desktopDetailedUsageSupported: true }))
   await vi.advanceTimersByTimeAsync(0)
-  const session = f.ctx.sessions.create(SessionId('fixture-queued-observations'))
+  const session = await createLiveSession(f.ctx, { id: brandString<SessionId>('fixture-queued-observations') })
   const agent = { session, inbox: { nextTurn: [], nextStep: [] } } as never
   const message = () => createMessage({ role: 'user', content: [{ type: 'text', text: 'Private queue item' }], source: { kind: 'user' } })
   const ignored = createMessage({ role: 'user', content: [{ type: 'text', text: 'Generated request' }],
@@ -747,7 +736,7 @@ it('coalesces the consent refresh while a delivery tick is still waiting for the
 
 it('preserves the first queued bytes when another Host observed the same response', async () => {
   const f = await runtime()
-  const session = f.ctx.sessions.create(SessionId('fixture-shared-response'))
+  const session = await createLiveSession(f.ctx, { id: brandString<SessionId>('fixture-shared-response') })
   const eventId = responseOperationId(session.id, 1)
   const row = queuedObservation((await f.identity()).owner, { eventId })
   const original = { ...row, json: JSON.stringify({ ...eventSchema.parse(JSON.parse(row.json)),
@@ -789,6 +778,7 @@ it('does not start a delivery loop when the Host stops during projection registr
   await ctx.plugin(SerializedCredentials)
   await ctx.plugin(AnonymousAccount)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const hook = ctx.sessionProjections.register.bind(ctx.sessionProjections)
   const waiting = Promise.withResolvers<undefined>()
@@ -870,7 +860,7 @@ it('requires consent and sends only a completed root response through the real s
   const config = join(home, 'cordis.yml')
   await writeFile(config, [
     '- name: cordis:credentials', '  config:', `    path: ${JSON.stringify(join(home, 'credentials.yml'))}`, '    watch: false',
-    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:projections',
+    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:sessionData', '- name: cordis:projections',
     '- name: cordis:analytics', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
     '    allowLoopbackHttp: true', '    surface: desktop', '    appVersion: fixture', '    retryIntervalMs: 1000', '',
   ].join('\n'))
@@ -879,7 +869,7 @@ it('requires consent and sends only a completed root response through the real s
   ctx.baseUrl = pathToFileURL(config).href
   await ctx.plugin(Loader)
   Object.assign(ctx.loader.builtins, { include: Include, credentials: LocalCredentialProvider, account: AnonymousAccount,
-    sessions: SessionStore, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
+    sessions: SessionStore, sessionData: MemorySessionDataService, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
   await ctx.loader.await()
   const initialStatus = await ctx.verbooAnalytics.status()
@@ -889,7 +879,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(initialStatus.consent).not.toHaveProperty('desktopAcquisitionSupported')
   expect(events).toEqual([])
   expect((await ctx.verbooAnalytics.choose('granted')).ok).toBe(true)
-  const session = ctx.sessions.create(SessionId('fixture-root'))
+  const session = await createLiveSession(ctx, { id: brandString<SessionId>('fixture-root') })
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -1304,7 +1294,7 @@ it('retries the same queued observation after a Host restart', async () => {
   const config = join(home, 'cordis.yml')
   await writeFile(config, [
     '- name: cordis:credentials', '  config:', `    path: ${JSON.stringify(join(home, 'credentials.yml'))}`, '    watch: false',
-    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:projections',
+    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:sessionData', '- name: cordis:projections',
     '- name: cordis:analytics', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
     '    allowLoopbackHttp: true', '    surface: desktop', '    appVersion: fixture', '    retryIntervalMs: 1000', '',
   ].join('\n'))
@@ -1316,7 +1306,7 @@ it('retries the same queued observation after a Host restart', async () => {
     ctx.baseUrl = pathToFileURL(config).href
     await ctx.plugin(Loader)
     Object.assign(ctx.loader.builtins, { include: Include, credentials: LocalCredentialProvider, account: AnonymousAccount,
-      sessions: SessionStore, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
+      sessions: SessionStore, sessionData: MemorySessionDataService, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await()
     return { ctx, close }
@@ -1387,7 +1377,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   const config = join(home, 'cordis.yml')
   await writeFile(config, [
     '- name: cordis:credentials', '  config:', `    path: ${JSON.stringify(join(home, 'credentials.yml'))}`, '    watch: false',
-    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:projections',
+    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:sessionData', '- name: cordis:projections',
     '- name: cordis:analytics', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
     '    allowLoopbackHttp: true', '    surface: desktop', '    appVersion: fixture', '    retryIntervalMs: 1000', '',
   ].join('\n'))
@@ -1396,7 +1386,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   ctx.baseUrl = pathToFileURL(config).href
   await ctx.plugin(Loader)
   Object.assign(ctx.loader.builtins, { include: Include, credentials: LocalCredentialProvider, account: AnonymousAccount,
-    sessions: SessionStore, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
+    sessions: SessionStore, sessionData: MemorySessionDataService, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
   await ctx.loader.await()
   await ctx.verbooAnalytics.status() // Settle the initial anonymous synchronization.
@@ -1509,7 +1499,7 @@ it('deduplicates the first observed opening across simultaneous Hosts sharing cr
   const config = join(home, 'cordis.yml')
   await writeFile(config, [
     '- name: cordis:credentials', '  config:', `    path: ${JSON.stringify(join(home, 'credentials.yml'))}`, '    watch: false',
-    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:projections',
+    '- name: cordis:account', '- name: cordis:sessions', '- name: cordis:sessionData', '- name: cordis:projections',
     '- name: cordis:analytics', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
     '    allowLoopbackHttp: true', '    surface: desktop', '    appVersion: fixture', '    retryIntervalMs: 1000', '',
   ].join('\n'))
@@ -1519,7 +1509,7 @@ it('deduplicates the first observed opening across simultaneous Hosts sharing cr
     ctx.baseUrl = pathToFileURL(config).href
     await ctx.plugin(Loader)
     Object.assign(ctx.loader.builtins, { include: Include, credentials: LocalCredentialProvider, account: AnonymousAccount,
-      sessions: SessionStore, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
+      sessions: SessionStore, sessionData: MemorySessionDataService, projections: SessionProjectionRegistry, analytics: VerbooAnalytics })
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await()
     return ctx

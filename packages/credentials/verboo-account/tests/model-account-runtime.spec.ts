@@ -1,5 +1,6 @@
+import { AccountFixture } from '../../../account/deepseek-account/tests/account-fixture.ts'
 import { Context } from '@deepseek-ai/cordis'
-import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
@@ -40,21 +41,9 @@ const text: StreamChunk = { type: 'text-delta', index: 0, text: 'first token' }
 const authError: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: 'fixture rejected' } } }
 const stop: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }
 
-class ModelAccountFixture extends DeepSeekAccount {
-  override getState = vi.fn<DeepSeekAccount['getState']>()
-  override getProfile = vi.fn<DeepSeekAccount['getProfile']>()
-  override getBalance = vi.fn<DeepSeekAccount['getBalance']>()
-  override getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
-  override ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
-  override startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
-  override cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
-  override signOut = vi.fn<DeepSeekAccount['signOut']>()
-  override watch = vi.fn<DeepSeekAccount['watch']>()
-  override rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
-  override getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
+class ModelAccountFixture extends AccountFixture {
   override getPlatformSession = vi.fn(async () => this.session())
   override resolveToken = vi.fn(async () => this.session()?.token)
-  override refreshRejectedToken = vi.fn<DeepSeekAccount['refreshRejectedToken']>()
 
   constructor(ctx: Context, private readonly session: () => PlatformSession | null) {
     super(ctx)

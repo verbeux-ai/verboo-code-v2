@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, type ComponentProps, useEffect, useId, useState } from 'react'
 import { Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProfileSettings } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
@@ -30,25 +30,25 @@ export function AccountSettings({ props, owner }: {
     }).catch(() => { if (active) setNotice('failed') })
     return () => { active = false }
   }, [owner, reload])
-  const saveProfile = async (input: { name?: string; publicProfile?: boolean }) => {
+  const saveProfile = useCallback(async (input: { name?: string; publicProfile?: boolean }) => {
     setBusy(true); setNotice(null)
     try {
       const result = await props.updateProfileSettings({ owner, ...input })
       if (!result.ok || result.data.id !== owner) { setNotice('failed'); return }
       setProfile(result.data); setName(result.data.name); setNotice('saved')
     } catch { setNotice('failed') } finally { setBusy(false) }
-  }
-  const clearPasswordFields = () => {
+  }, [owner, props.updateProfileSettings])
+  const clearPasswordFields = useCallback(() => {
     setCurrent('')
     setNext('')
     setConfirm('')
-  }
-  const closePassword = () => {
+  }, [])
+  const closePassword = useCallback(() => {
     if (busy) return
     clearPasswordFields()
     setPasswordError(null)
     setPasswordOpen(false)
-  }
+  }, [busy, clearPasswordFields])
   const savePassword = async () => {
     if (busy || !profile) return
     if (next !== confirm) {
@@ -76,6 +76,7 @@ export function AccountSettings({ props, owner }: {
       setBusy(false)
     }
   }
+  const setPublicProfile = useCallback<NonNullable<ComponentProps<typeof Switch>['onChange']>>((checked) => { void saveProfile({ publicProfile: checked }) }, [saveProfile])
   if (!profile) return <section className={css.preferenceCard}>
     <p role="status">{notice === 'failed' ? props.t('settingsReadFailed') : props.t('loading')}</p>
     {notice === 'failed' && <button className={css.secondary} onClick={() => { setNotice(null); setReload(value => value + 1) }}>{props.t('retry')}</button>}
@@ -97,7 +98,7 @@ export function AccountSettings({ props, owner }: {
           label={props.t('settingsPublicProfile')}
           checked={profile.publicProfile}
           disabled={busy}
-          onChange={(checked) => { void saveProfile({ publicProfile: checked }) }}
+          onChange={setPublicProfile}
         />
       </label>
     </div>

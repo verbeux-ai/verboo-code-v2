@@ -1,3 +1,4 @@
+import { AccountFixture } from '../../../account/deepseek-account/tests/account-fixture.ts'
 /** The shipped product service, composed by Loader from YAML, against an external HTTP fixture. */
 import { createServer } from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -11,25 +12,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
+import type { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { VerbooProduct } from '../src/index.ts'
 import type { BillingSubscriptionId, PlanId, TrialId, TrialAttemptId } from '../src/types.ts'
 
-class FixtureAccount extends DeepSeekAccount {
-  getState = vi.fn<DeepSeekAccount['getState']>()
-  getProfile = vi.fn<DeepSeekAccount['getProfile']>()
-  getBalance = vi.fn<DeepSeekAccount['getBalance']>()
-  getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
-  ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
-  startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
-  cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
-  signOut = vi.fn<DeepSeekAccount['signOut']>()
-  watch = vi.fn<DeepSeekAccount['watch']>()
-  resolveToken = vi.fn<DeepSeekAccount['resolveToken']>().mockResolvedValue('fixture-grant')
-  rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
-  getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>().mockResolvedValue({ sessionId: 'fixture' as AccountSessionId, origin: 'https://fixture.invalid', token: 'fixture-grant', userId: null })
-  getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
+class FixtureAccount extends AccountFixture {
+  override resolveToken = vi.fn<DeepSeekAccount['resolveToken']>().mockResolvedValue('fixture-grant')
+  override getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>().mockResolvedValue({
+    sessionId: 'fixture' as AccountSessionId, origin: 'https://fixture.invalid', token: 'fixture-grant', userId: null,
+  })
 }
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { while(cleanup.length) await cleanup.pop()?.() })

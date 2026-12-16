@@ -28,7 +28,7 @@ import WorkspaceRegistry, {
 import type {
   SessionProjectRecord, WorkspaceDomainState, WorkspaceRecord,
 } from '../src/index.ts'
-import type { Config, WorkspaceDomainState, WorkspaceRecord } from '../src/index.ts'
+import type { Config } from '../src/index.ts'
 import { defaultWorkspaceTitle, fullyQualifiedWorkspacePath } from '../src/paths.ts'
 import * as workspacePaths from '../src/paths.ts'
 
@@ -822,7 +822,7 @@ describe('Session project moves', () => {
     const result = await harness({ sessions: [header('moved', origin, 100)] })
     const originWorkspace = await result.registry.create(origin)
     const targetWorkspace = await result.registry.create(target)
-    await originWorkspace.attachSession(SessionId('moved'))
+    await originWorkspace.attachSession(brandString<SessionId>('moved'))
     return { origin, target, result, originWorkspace, targetWorkspace }
   }
 
@@ -830,7 +830,7 @@ describe('Session project moves', () => {
     const { origin, target, result, originWorkspace, targetWorkspace } = await moveFixture('move-happy')
     onTestFinished(() => result.ctx.fiber.dispose())
 
-    const outcome = await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    const outcome = await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
     expect(outcome).toEqual({
       sessionId: 'moved',
       workspaceId: targetWorkspace.id,
@@ -841,14 +841,14 @@ describe('Session project moves', () => {
     // Detached from every account and prepended to the destination.
     expect(result.registry.get(originWorkspace.id)!.sessionIds).toEqual([])
     expect(result.registry.get(targetWorkspace.id)!.sessionIds).toEqual(['moved'])
-    expect(result.registry.ownerOf(SessionId('moved'))).toBe(targetWorkspace.id)
+    expect(result.registry.ownerOf(brandString<SessionId>('moved'))).toBe(targetWorkspace.id)
     expect(storedProject(result.pool, 'moved')?.projectPath).toBe(target)
-    expect(storedRecord(result.pool, targetWorkspace.id).sessionIds).toEqual([SessionId('moved')])
+    expect(storedRecord(result.pool, targetWorkspace.id).sessionIds).toEqual([brandString<SessionId>('moved')])
     expect(storedRecord(result.pool, originWorkspace.id).sessionIds).toEqual([])
     // The move leaves no pending marker behind.
     expect(storedState(result.pool).pendingMutation).toBeUndefined()
     // The destination keeps prior members after the moved session.
-    await targetWorkspace.attachSession(SessionId('moved'))
+    await targetWorkspace.attachSession(brandString<SessionId>('moved'))
     expect(result.registry.get(targetWorkspace.id)!.sessionIds).toEqual(['moved'])
   })
 
@@ -862,7 +862,7 @@ describe('Session project moves', () => {
     })
     const writes = [...result.changes]
 
-    const refusal = await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    const refusal = await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
       .then(() => undefined, (error: unknown) => error as Error & { sessionId: string; activity: unknown })
     expect(refusal?.name).toBe('WorkspaceActiveSessionError')
     expect(refusal?.sessionId).toBe('moved')
@@ -891,36 +891,36 @@ describe('Session project moves', () => {
       if (change.table === 'session_projects') order.push('assignment')
     })
 
-    await result.registry.moveSession(SessionId('moved'), targetWorkspace.id, { stopActivity: true })
+    await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id, { stopActivity: true })
     // The assignment is durable before any stop-induced wake can observe it.
     expect(order[0]).toBe('assignment')
     expect(order).toContain('stop:moved')
     expect(order.some(entry => entry.startsWith('activity:'))).toBe(false)
-    expect(result.registry.ownerOf(SessionId('moved'))).toBe(targetWorkspace.id)
+    expect(result.registry.ownerOf(brandString<SessionId>('moved'))).toBe(targetWorkspace.id)
   })
 
   it('rejects an unknown destination, a destination without a directory, and an unknown session', async () => {
     const { result, originWorkspace, targetWorkspace } = await moveFixture('move-invalid')
     onTestFinished(() => result.ctx.fiber.dispose())
-    await expect(result.registry.moveSession(SessionId('moved'), WorkspaceId('absent')))
+    await expect(result.registry.moveSession(brandString<SessionId>('moved'), brandString<WorkspaceId>('absent')))
       .rejects.toBeInstanceOf(WorkspaceMoveTargetInvalidError)
-    await expect(result.registry.moveSession(SessionId('moved'), WorkspaceId('absent')))
+    await expect(result.registry.moveSession(brandString<SessionId>('moved'), brandString<WorkspaceId>('absent')))
       .rejects.toThrow(/the registry holds no such workspace/)
 
     await rm(targetWorkspace.path, { recursive: true })
-    await expect(result.registry.moveSession(SessionId('moved'), targetWorkspace.id))
+    await expect(result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id))
       .rejects.toThrow(/does not exist/)
     expect(result.registry.get(originWorkspace.id)!.sessionIds).toEqual(['moved'])
     expect(storedProject(result.pool, 'moved')).toBeUndefined()
 
-    await expect(result.registry.moveSession(SessionId('ghost'), WorkspaceId('absent')))
+    await expect(result.registry.moveSession(brandString<SessionId>('ghost'), brandString<WorkspaceId>('absent')))
       .rejects.toBeInstanceOf(WorkspaceMoveTargetInvalidError)
   })
 
   it('rejects a session neither live nor persisted, leaving state untouched', async () => {
     const { result, originWorkspace, targetWorkspace } = await moveFixture('move-unknown')
     onTestFinished(() => result.ctx.fiber.dispose())
-    await expect(result.registry.moveSession(SessionId('ghost'), targetWorkspace.id))
+    await expect(result.registry.moveSession(brandString<SessionId>('ghost'), targetWorkspace.id))
       .rejects.toBeInstanceOf(WorkspaceUnknownSessionError)
     expect(result.registry.get(originWorkspace.id)!.sessionIds).toEqual(['moved'])
     expect(result.registry.get(targetWorkspace.id)!.sessionIds).toEqual([])
@@ -931,10 +931,10 @@ describe('Session project moves', () => {
   it('treats a move onto the current project as already true without writing', async () => {
     const { result, targetWorkspace } = await moveFixture('move-idempotent')
     onTestFinished(() => result.ctx.fiber.dispose())
-    await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
     const writes = [...result.changes]
 
-    const repeat = await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    const repeat = await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
     expect(repeat.workspaceId).toBe(targetWorkspace.id)
     expect(repeat.projectPath).toBe(targetWorkspace.path)
     expect(result.changes).toEqual(writes)
@@ -949,8 +949,8 @@ describe('Session project moves', () => {
     onTestFinished(() => first.ctx.fiber.dispose())
     const originWorkspace = await first.registry.create(origin)
     const targetWorkspace = await first.registry.create(target)
-    await originWorkspace.attachSession(SessionId('moved'))
-    await first.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    await originWorkspace.attachSession(brandString<SessionId>('moved'))
+    await first.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
     const pool = first.pool
     await first.ctx.fiber.dispose()
 
@@ -960,15 +960,15 @@ describe('Session project moves', () => {
     onTestFinished(() => restarted.ctx.fiber.dispose())
     expect(restarted.registry.get(targetWorkspace.id)!.sessionIds).toEqual(['moved'])
     expect(restarted.registry.get(originWorkspace.id)!.sessionIds).toEqual([])
-    expect(restarted.registry.ownerOf(SessionId('moved'))).toBe(targetWorkspace.id)
+    expect(restarted.registry.ownerOf(brandString<SessionId>('moved'))).toBe(targetWorkspace.id)
     expect(storedProject(pool, 'moved')?.projectPath).toBe(target)
   })
 
   it('completes an interrupted move from its pending marker', async () => {
     const origin = await makeDir('move-crash-origin')
     const target = await makeDir('move-crash-target')
-    const originId = WorkspaceId('00000000-0000-4000-8000-000000000011')
-    const targetId = WorkspaceId('00000000-0000-4000-8000-000000000012')
+    const originId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000011')
+    const targetId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000012')
     // The crash happened after the assignment and the detach but before the
     // destination prepend: the session is accounted nowhere and the marker
     // names the move.
@@ -977,7 +977,7 @@ describe('Session project moves', () => {
       {
         initialized: true,
         workspaceIds: [targetId, originId],
-        pendingMutation: { operation: 'move', sessionId: SessionId('moved'), workspaceId: targetId },
+        pendingMutation: { operation: 'move', sessionId: brandString<SessionId>('moved'), workspaceId: targetId },
       },
       [['moved', { projectPath: target, assignedAt: '2026-07-24T00:00:00.000Z' }]],
     )
@@ -987,14 +987,14 @@ describe('Session project moves', () => {
     expect(recovered.registry.get(targetId)!.sessionIds).toEqual(['moved'])
     expect(recovered.registry.get(originId)!.sessionIds).toEqual([])
     expect(storedState(interrupted).pendingMutation).toBeUndefined()
-    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([SessionId('moved')])
+    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([brandString<SessionId>('moved')])
   })
 
   it('recovers a marker left by a crash between the detach and the assignment', async () => {
     const origin = await makeDir('move-crash-assign-origin')
     const target = await makeDir('move-crash-assign-target')
-    const originId = WorkspaceId('00000000-0000-4000-8000-000000000013')
-    const targetId = WorkspaceId('00000000-0000-4000-8000-000000000014')
+    const originId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000013')
+    const targetId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000014')
     // The crash happened before the assignment write: the session is still
     // accounted by the origin, and the marker must still land it in the
     // destination rather than leave it double-booked.
@@ -1003,7 +1003,7 @@ describe('Session project moves', () => {
       {
         initialized: true,
         workspaceIds: [targetId, originId],
-        pendingMutation: { operation: 'move', sessionId: SessionId('moved'), workspaceId: targetId },
+        pendingMutation: { operation: 'move', sessionId: brandString<SessionId>('moved'), workspaceId: targetId },
       },
     )
     const recovered = await harness({ pool: interrupted, sessions: [header('moved', origin, 100)] })
@@ -1016,7 +1016,7 @@ describe('Session project moves', () => {
 
   it('treats a repeat move of an unmapped session as already true and names no previous project', async () => {
     const target = await makeDir('move-idempotent-unmapped')
-    const targetId = WorkspaceId('00000000-0000-4000-8000-000000000017')
+    const targetId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000017')
     // The destination accounts the session while no indexed header cwd and no
     // assignment resolve a project for it, which is the shape a legacy account
     // takes before the session's header is read.
@@ -1027,7 +1027,7 @@ describe('Session project moves', () => {
     const result = await harness({ pool })
     onTestFinished(() => result.ctx.fiber.dispose())
 
-    const repeat = await result.registry.moveSession(SessionId('moved'), targetId)
+    const repeat = await result.registry.moveSession(brandString<SessionId>('moved'), targetId)
     expect(repeat).toEqual({
       sessionId: 'moved',
       workspaceId: targetId,
@@ -1074,10 +1074,10 @@ describe('Session project moves', () => {
     onTestFinished(() => result.ctx.fiber.dispose())
     const originWorkspace = await result.registry.create(origin)
     const targetWorkspace = await result.registry.create(target)
-    await originWorkspace.attachSession(SessionId('moved'))
+    await originWorkspace.attachSession(brandString<SessionId>('moved'))
 
     failPuts = true
-    const failure = await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    const failure = await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
       .then(() => undefined, (error: unknown) => error)
     failPuts = false
     expect(failure).toBeInstanceOf(AggregateError)
@@ -1087,7 +1087,7 @@ describe('Session project moves', () => {
     // next startup, and no account was silently rewritten.
     expect(storedState(pool).pendingMutation).toEqual({
       operation: 'move',
-      sessionId: SessionId('moved'),
+      sessionId: brandString<SessionId>('moved'),
       workspaceId: targetWorkspace.id,
     })
     expect(result.registry.get(originWorkspace.id)!.sessionIds).toEqual(['moved'])
@@ -1103,8 +1103,8 @@ describe('Session project moves', () => {
   it('leaves an already-prepended destination account untouched when completing a marked move', async () => {
     const origin = await makeDir('move-marker-prepended-origin')
     const target = await makeDir('move-marker-prepended-target')
-    const originId = WorkspaceId('00000000-0000-4000-8000-000000000018')
-    const targetId = WorkspaceId('00000000-0000-4000-8000-000000000019')
+    const originId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000018')
+    const targetId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000019')
     // The crash happened after the destination prepend: the session already
     // leads the destination account, so completing the move must not rewrite it.
     const interrupted = storedPool(
@@ -1112,7 +1112,7 @@ describe('Session project moves', () => {
       {
         initialized: true,
         workspaceIds: [targetId, originId],
-        pendingMutation: { operation: 'move', sessionId: SessionId('moved'), workspaceId: targetId },
+        pendingMutation: { operation: 'move', sessionId: brandString<SessionId>('moved'), workspaceId: targetId },
       },
       [['moved', { projectPath: target, assignedAt: '2026-07-24T00:00:00.000Z' }]],
     )
@@ -1120,7 +1120,7 @@ describe('Session project moves', () => {
     onTestFinished(() => recovered.ctx.fiber.dispose())
 
     expect(recovered.registry.get(targetId)!.sessionIds).toEqual(['moved'])
-    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([SessionId('moved')])
+    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([brandString<SessionId>('moved')])
     expect(storedRecord(interrupted, targetId).updatedAt).toBe('2026-07-24T00:00:00.000Z')
     expect(storedState(interrupted).pendingMutation).toBeUndefined()
   })
@@ -1128,8 +1128,8 @@ describe('Session project moves', () => {
   it('re-prepends a moved session that the destination accounts below another member', async () => {
     const origin = await makeDir('move-marker-below-origin')
     const target = await makeDir('move-marker-below-target')
-    const originId = WorkspaceId('00000000-0000-4000-8000-000000000023')
-    const targetId = WorkspaceId('00000000-0000-4000-8000-000000000024')
+    const originId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000023')
+    const targetId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000024')
     // The crash left the session accounted by both workspaces: the detach ran
     // for neither, and the destination lists it after an existing member, so
     // completing the move must prepend it in place of the duplicate.
@@ -1138,27 +1138,27 @@ describe('Session project moves', () => {
       {
         initialized: true,
         workspaceIds: [targetId, originId],
-        pendingMutation: { operation: 'move', sessionId: SessionId('moved'), workspaceId: targetId },
+        pendingMutation: { operation: 'move', sessionId: brandString<SessionId>('moved'), workspaceId: targetId },
       },
     )
     const recovered = await harness({ pool: interrupted, sessions: [header('moved', origin, 100)] })
     onTestFinished(() => recovered.ctx.fiber.dispose())
 
-    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([SessionId('moved'), SessionId('other')])
+    expect(storedRecord(interrupted, targetId).sessionIds).toEqual([brandString<SessionId>('moved'), brandString<SessionId>('other')])
     expect(storedRecord(interrupted, originId).sessionIds).toEqual([])
     expect(storedState(interrupted).pendingMutation).toBeUndefined()
   })
 
   it('completes a marker whose destination left the registry as a loud failure', async () => {
     const origin = await makeDir('move-marker-missing-target-origin')
-    const originId = WorkspaceId('00000000-0000-4000-8000-000000000020')
-    const absentId = WorkspaceId('00000000-0000-4000-8000-000000000021')
+    const originId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000020')
+    const absentId = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000021')
     const interrupted = storedPool(
       [[originId, record(origin, ['moved'])]],
       {
         initialized: true,
         workspaceIds: [originId],
-        pendingMutation: { operation: 'move', sessionId: SessionId('moved'), workspaceId: absentId },
+        pendingMutation: { operation: 'move', sessionId: brandString<SessionId>('moved'), workspaceId: absentId },
       },
     )
     await expect(harness({ pool: interrupted, sessions: [header('moved', origin, 100)] }))
@@ -1167,7 +1167,7 @@ describe('Session project moves', () => {
 
   it('accepts an assignment for a session no workspace accounts', async () => {
     const dir = await makeDir('assignment-unaccounted')
-    const id = WorkspaceId('00000000-0000-4000-8000-000000000022')
+    const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000022')
     // A deleted Workspace removes its account but a crash can leave the
     // assignment behind; that shape must load rather than read as corruption.
     const pool = storedPool(
@@ -1178,8 +1178,8 @@ describe('Session project moves', () => {
     const result = await harness({ pool })
     onTestFinished(() => result.ctx.fiber.dispose())
     expect(result.registry.list()).toHaveLength(1)
-    expect(result.registry.projectPathOf(SessionId('orphaned'))).toBe(dir)
-    expect(result.registry.ownerOf(SessionId('orphaned'))).toBeUndefined()
+    expect(result.registry.projectPathOf(brandString<SessionId>('orphaned'))).toBe(dir)
+    expect(result.registry.ownerOf(brandString<SessionId>('orphaned'))).toBeUndefined()
   })
 
   it('keeps duplicate accounting and a divergent assignment failing loud', async () => {
@@ -1187,8 +1187,8 @@ describe('Session project moves', () => {
     const target = await makeDir('move-corrupt-target')
     const duplicate = storedPool(
       [
-        [WorkspaceId('00000000-0000-4000-8000-000000000015'), record(origin, ['moved'])],
-        [WorkspaceId('00000000-0000-4000-8000-000000000016'), record(target, ['moved'])],
+        [brandString<WorkspaceId>('00000000-0000-4000-8000-000000000015'), record(origin, ['moved'])],
+        [brandString<WorkspaceId>('00000000-0000-4000-8000-000000000016'), record(target, ['moved'])],
       ],
       { initialized: true, workspaceIds: [] },
     )
@@ -1202,7 +1202,7 @@ describe('Session project moves', () => {
       .rejects.toThrow(/accounted by both workspace/)
 
     const divergent = storedPool(
-      [[WorkspaceId('00000000-0000-4000-8000-000000000017'), record(origin, ['moved'])]],
+      [[brandString<WorkspaceId>('00000000-0000-4000-8000-000000000017'), record(origin, ['moved'])]],
       { initialized: true, workspaceIds: ['00000000-0000-4000-8000-000000000017'] },
       [['moved', { projectPath: target, assignedAt: '2026-07-24T00:00:00.000Z' }]],
     )
@@ -1217,16 +1217,16 @@ describe('Session project moves', () => {
     onTestFinished(() => result.ctx.fiber.dispose())
     const originWorkspace = await result.registry.create(origin)
     const targetWorkspace = await result.registry.create(target)
-    await originWorkspace.attachSession(SessionId('moved'))
-    await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    await originWorkspace.attachSession(brandString<SessionId>('moved'))
+    await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
 
     // The attach check resolves the assignment first, so the destination
     // accepts the session and the origin refuses it even though the stored
     // header cwd still names the origin.
-    await targetWorkspace.attachSession(SessionId('moved'))
+    await targetWorkspace.attachSession(brandString<SessionId>('moved'))
     expect(targetWorkspace.sessionIds).toEqual(['moved'])
-    await originWorkspace.detachSession(SessionId('moved'))
-    await expect(originWorkspace.attachSession(SessionId('moved')))
+    await originWorkspace.detachSession(brandString<SessionId>('moved'))
+    await expect(originWorkspace.attachSession(brandString<SessionId>('moved')))
       .rejects.toThrow(/its project resolves to/)
   })
 
@@ -1240,7 +1240,7 @@ describe('Session project moves', () => {
     result.setSessions([header('loose', origin, 100)])
     const targetWorkspace = await result.registry.create(target)
 
-    const outcome = await result.registry.moveSession(SessionId('loose'), targetWorkspace.id)
+    const outcome = await result.registry.moveSession(brandString<SessionId>('loose'), targetWorkspace.id)
     expect(outcome.previousWorkspaceId).toBeUndefined()
     // The previous project was never indexed for this Ungrouped session, so the
     // outcome names only what the move established.
@@ -1252,8 +1252,8 @@ describe('Session project moves', () => {
   it('drops the assignment when the session is deleted', async () => {
     const { result, targetWorkspace } = await moveFixture('move-delete')
     onTestFinished(() => result.ctx.fiber.dispose())
-    await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
-    await result.registry.deleteSession(SessionId('moved'))
+    await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
+    await result.registry.deleteSession(brandString<SessionId>('moved'))
     expect(storedProject(result.pool, 'moved')).toBeUndefined()
     expect(result.registry.get(targetWorkspace.id)!.sessionIds).toEqual([])
   })
@@ -1264,7 +1264,7 @@ describe('Session project moves', () => {
     // Every write rejects: the marker write itself goes first, so the move
     // reports the failure with nothing changed.
     result.pool.failNextWrites = 1
-    await expect(result.registry.moveSession(SessionId('moved'), targetWorkspace.id)).rejects.toThrow()
+    await expect(result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)).rejects.toThrow()
     expect(result.registry.get(originWorkspace.id)!.sessionIds).toEqual(['moved'])
     expect(result.registry.get(targetWorkspace.id)!.sessionIds).toEqual([])
     expect(storedState(result.pool).pendingMutation).toBeUndefined()
@@ -1274,7 +1274,7 @@ describe('Session project moves', () => {
   it('keeps a completed move across a restart and clears its marker', async () => {
     const { origin, target, result, originWorkspace, targetWorkspace } = await moveFixture('move-restart-clean')
     const pool = result.pool
-    await result.registry.moveSession(SessionId('moved'), targetWorkspace.id)
+    await result.registry.moveSession(brandString<SessionId>('moved'), targetWorkspace.id)
     expect(storedState(pool).pendingMutation).toBeUndefined()
     await result.fiber.dispose()
 

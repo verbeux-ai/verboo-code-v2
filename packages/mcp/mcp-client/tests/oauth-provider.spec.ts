@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { auth } from '@modelcontextprotocol/client'
-import { beginMcpOAuth, completeMcpOAuth, createMcpOAuthProvider, type McpOAuthSlot, type McpOAuthStore } from '../src/oauth.ts'
+import { beginMcpOAuth, completeMcpOAuth, createMcpOAuthProvider, type McpOAuthSlot, type McpOAuthStore } from '../src/verboo-oauth.ts'
 
 vi.mock('@modelcontextprotocol/client', async importOriginal => ({
   ...await importOriginal<typeof import('@modelcontextprotocol/client')>(),

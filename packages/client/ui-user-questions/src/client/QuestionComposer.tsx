@@ -1,4 +1,4 @@
-import {
+import { useCallback,
   useEffect, useId, useMemo, useRef, useState,
   type ChangeEvent, type FocusEvent, type KeyboardEvent,
 } from 'react'
@@ -287,11 +287,11 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
     })
   }
 
-  const takeTime = (): void => {
+  const takeTime = useCallback((): void => {
     waitDisposition.current = 'waiting'
     pending.takeTime()
     replaceProgress(index, drafts)
-  }
+  }, [pending, replaceProgress, index, drafts])
 
   const engage = (): void => {
     if (waitDisposition.current !== undefined) return
@@ -421,7 +421,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
       })
   }
 
-  const continueFlow = (): void => {
+  const continueFlow = useCallback((): void => {
     if (!answered(draft)) {
       setError({ key: 'error.unanswered' })
       return
@@ -432,12 +432,12 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
       return
     }
     submitDrafts(drafts)
-  }
+  }, [answered, draft, index, questions, replaceProgress, drafts, submitDrafts])
 
   // Shared by the inline custom field and the optionless one: a multi-select
   // draft retains checked labels, while a single-select custom answer replaces
   // its selection. Enter continues the flow, Shift+Enter breaks a line.
-  const draftCustom = (event: ChangeEvent<HTMLTextAreaElement>): void => {
+  const draftCustom = useCallback((event: ChangeEvent<HTMLTextAreaElement>): void => {
     const value = event.target.value
     updateDraft(current => ({
       ...current,
@@ -445,13 +445,13 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
       custom: value,
       skipped: false,
     }))
-  }
+  }, [updateDraft, question])
 
-  const continueFromCustom = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+  const continueFromCustom = useCallback((event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key !== 'Enter' || event.shiftKey || isComposing(event)) return
     event.preventDefault()
     continueFlow()
-  }
+  }, [continueFlow])
 
   const skipQuestion = (): void => {
     engage()
@@ -466,6 +466,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
     submitDrafts(nextDrafts)
   }
 
+  const markQuestionFocused = useCallback(() => { focusedQuestions.current.add(index) }, [index])
   return (
     <div className={css.frame} data-question-key={pending.key}>
       <section
@@ -683,7 +684,7 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
                       value={draft.custom}
                       disabled={locked}
                       placeholder={t('custom.placeholder')}
-                      onFocus={() => { focusedQuestions.current.add(index) }}
+                      onFocus={markQuestionFocused}
                       onChange={draftCustom}
                       onKeyDown={continueFromCustom}
                     />

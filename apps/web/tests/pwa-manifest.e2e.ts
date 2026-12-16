@@ -43,9 +43,9 @@ async function pixels(page: Page, url: string, size: number) {
     return {
       width: image.naturalWidth, height: image.naturalHeight, radius, ink,
       corners: [0, size - 1, (size - 1) * size, size * size - 1].map(index => data[index * 4 + 3]),
-      // These points straddle the 230/1024-radius curve at diagonal and shallow angles.
-      outsideCurve: cornerSamples([[0.05, 0.05], [0.1, 0.01]]),
-      insideCurve: cornerSamples([[0.08, 0.08], [0.2, 0.03]]),
+      // Sample near the corners where launchers apply their own masks.
+      outerCorners: cornerSamples([[0.05, 0.05], [0.1, 0.01]]),
+      innerCorners: cornerSamples([[0.08, 0.08], [0.2, 0.03]]),
       edgeCenters: [alpha(size / 2, 0), alpha(size - 1, size / 2),
         alpha(size / 2, size - 1), alpha(0, size / 2)],
     }
@@ -95,7 +95,7 @@ it('ships install metadata with the built web application', async () => {
   })
 })
 
-it('decodes every generated and shipped icon with full artwork and its intended corner treatment', async () => {
+it('decodes every generated and shipped icon with full artwork and its opaque corners', async () => {
   const browser = await chromium.launch({ headless: true })
   try {
     const page = await browser.newPage()
@@ -111,13 +111,12 @@ it('decodes every generated and shipped icon with full artwork and its intended 
       const reference = await pixels(page, svgUrl(tileDocument(source)), variant.size)
       expect(reference.ink).toBeGreaterThan(0)
       const scale = variant.kind === 'maskable' ? MASKABLE_ARTWORK_SCALE : 1
-      const cornerAlpha = variant.kind === 'rounded' ? 0 : 255
       for (const bytes of [png, await readFile(join(DIST_ROOT, variant.file))]) {
         const image = await pixels(page, pngUrl(bytes), variant.size)
         expect([image.width, image.height], variant.file).toEqual([variant.size, variant.size])
-        expect(image.corners, variant.file).toEqual(Array.from({ length: 4 }, () => cornerAlpha))
-        expect(image.outsideCurve, variant.file).toEqual(Array.from({ length: 8 }, () => cornerAlpha))
-        expect(image.insideCurve, variant.file).toEqual(Array.from({ length: 8 }, () => 255))
+        expect(image.corners, variant.file).toEqual(Array.from({ length: 4 }, () => 255))
+        expect(image.outerCorners, variant.file).toEqual(Array.from({ length: 8 }, () => 255))
+        expect(image.innerCorners, variant.file).toEqual(Array.from({ length: 8 }, () => 255))
         expect(image.edgeCenters, variant.file).toEqual([255, 255, 255, 255])
         expect(image.ink, variant.file).toBeGreaterThan(0)
         // Two pixels allow rasterizer and downsampling differences without

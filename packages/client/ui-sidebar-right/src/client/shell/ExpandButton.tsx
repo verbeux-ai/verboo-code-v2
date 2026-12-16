@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 /**
  * The conversation corner opens a collapsed panel. The window toolbar uses
  * the same Session-bound button for both opening and closing.
@@ -40,6 +41,10 @@ export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts, to
   const shortcut = useShortcuts(entries => entries.find(entry => entry.id === 'sidebar.right.toggle'))
   const expanded = useStore(state => state.bySession[sessionId]?.layout.expanded ?? false)
   const hidden = expanded && !toggle
+  const togglePanel = useCallback(() => {
+    if (toggle) actions.toggleExpanded(sessionId)
+    else actions.setExpanded(sessionId, true)
+  }, [toggle, actions, sessionId])
   if (hidden && !isMobileDevice()) return null
   return (
     <Tooltip label={t(expanded && toggle ? 'chrome.collapse' : 'chrome.expand')}
@@ -53,10 +58,7 @@ export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts, to
         aria-expanded={expanded}
         data-sidebar-right-expand={!toggle || !expanded || undefined}
         data-sidebar-right-window-toggle={toggle || undefined}
-        onClick={() => {
-          if (toggle) actions.toggleExpanded(sessionId)
-          else actions.setExpanded(sessionId, true)
-        }}
+        onClick={togglePanel}
       >
         <IconPanelLeftOutlineRegular className={css.icon} />
       </Button>

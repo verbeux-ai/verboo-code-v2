@@ -6,16 +6,13 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import LlmRuntime, { LlmAdapter, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as VerbooConnections from '../src/index.ts'
 
 const contexts: Context[] = []
@@ -37,7 +34,7 @@ function text(textValue: string): StreamChunk[] {
 
 /** Stream one assistant tool call. */
 function toolCall(callId: string, name: string, args: object): StreamChunk[] {
-  const id = ToolCallId(callId)
+  const id = brandString<ToolCallId>(callId)
   const argumentsJson = JSON.stringify(args)
   return [
     { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -107,13 +104,7 @@ async function harness(
 ) {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, { personaPrefix: '', personaSuffix: '' })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
-  await ctx.plugin(AgentRegistry)
+  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
   ctx.provide('verbooProduct', {
     listAgentConnections: async () => product.catalog ?? catalog,
     searchAgentConnections: product.search ?? (async (id: string) => JSON.stringify(id === 'ca_work' ? [searchEmail, sendEmail] : [])),
@@ -127,7 +118,7 @@ async function harness(
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['mock'], adapter)
   await ctx.plugin(VerbooConnections, {})
-  const agent = await ctx.agentLoop.create(SessionId('discovery-loop'), { provider: 'mock', model: 'mock' })
+  const agent = await ctx.agentLoop.create(brandString<SessionId>('discovery-loop'), { provider: 'mock', model: 'mock' })
   return { ctx, agent }
 }
 

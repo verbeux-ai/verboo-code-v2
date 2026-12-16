@@ -1,5 +1,5 @@
 /** Native quit gesture; browser tabs retain their own application shortcuts. */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import sadBoo from './assets/boo-sad.svg'
@@ -100,7 +100,8 @@ export function QuitConfirmation({ t }: PropsLocale<'verboo'>) {
       setOpen(false); setBusy(false)
     }).catch(() => { setBusy(false); setFailed(true) })
   }
-  return <Modal open={open} onClose={() => { respond(false) }} title={t('quitDialogTitle')}
+  const stayOpen = useCallback(() => { respond(false) }, [respond])
+  return <Modal open={open} onClose={stayOpen} title={t('quitDialogTitle')}
     description={t('quitDialogDescription')} closeLabel={t('close')} footer={<>
       <button type="button" className={productCss.secondary} disabled={busy} onClick={() => { respond(false) }}>{t('quitDialogStay')}</button>
       <button type="button" className={productCss.primary} disabled={busy} onClick={() => { respond(true) }}>{t('quitDialogExit')}</button>

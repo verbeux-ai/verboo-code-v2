@@ -9,6 +9,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { pnpmCommand } from '../../../scripts/release/process.ts'
 
 const repository = resolve(import.meta.dirname, '../../..')
+const desktopDriverName = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
 const providerName = '@deepseek-ai/dsh-cua-macos'
 const windowsProvider = '@deepseek-ai/dsh-cua-windows'
 const bundleName = '@deepseek-ai/dsh-web-app'

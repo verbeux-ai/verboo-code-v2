@@ -1,6 +1,9 @@
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, TurnEndReason } from '@deepseek-ai/dsh-session'
@@ -13,9 +16,13 @@ async function fixture(subagent = false) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   const handle = await ctx.sessionProjections.register(productResponseProjection)
-  const session = ctx.sessions.create(SessionId(`analytics-${contexts.length}`), subagent ? { meta: { origin: 'subagent', delegationDepth: 1 } } : {})
+  const session = await createLiveSession(ctx, {
+    id: brandString<SessionId>(`analytics-${contexts.length}`),
+    ...subagent ? { meta: { origin: 'subagent', delegationDepth: 1 } } : {},
+  })
   return { ctx, session, handle }
 }
 

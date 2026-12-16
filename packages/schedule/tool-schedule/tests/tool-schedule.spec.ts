@@ -1,3 +1,5 @@
+import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
+import type { AskUserQuestionAnswer, AskUserQuestionRequestEvent } from '@deepseek-ai/dsh-user-questions/types'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as PtcToolRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -62,7 +64,7 @@ async function setup(
 ) {
   const test = await harness(options); tests.push(test)
   const agent = await agentFor(test.ctx, 'original', meta)
-  const scope = await mountToolSchedule(test.ctx, agent)
+  const scope = await mountToolSchedule(test.ctx, agent, config)
   return { ...test, agent, scope }
 }
 type Setup = Awaited<ReturnType<typeof setup>>

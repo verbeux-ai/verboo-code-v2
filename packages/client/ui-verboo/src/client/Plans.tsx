@@ -1,5 +1,5 @@
-import { useId, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useCallback, type ComponentProps, useId, useRef, useState } from 'react'
+import type { CSSProperties, MouseEvent } from 'react'
 import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
@@ -40,6 +40,10 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
   const accessUntil = cancellation?.collectionStatus === 'stopped' && cancellation.localStatus === 'complete'
     ? cancellation.accessUntil : null
   const endsAt = accessUntil ?? subscription.renewsAt
+  const toggleManagement = useCallback<NonNullable<ComponentProps<typeof Button>['onClick']>>((event) => {
+    if (expanded) event.currentTarget.focus()
+    manage()
+  }, [expanded, manage])
   return <article className={plansCss.subscription} data-subscription-status={subscription.status}>
     <div className={plansCss.subscriptionIdentity}>
       <span className={plansCss.planIcon}><Glyph name={subscription.billing ? 'credit-card' : 'layers'} size={20} /></span>
@@ -64,10 +68,7 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
     </dl>}
     <Button variant="outline" className={plansCss.subscriptionAction}
       aria-expanded={expanded} aria-controls={panelId}
-      onClick={(event) => {
-        if (expanded) event.currentTarget.focus()
-        manage()
-      }}
+      onClick={toggleManagement}
       aria-label={t(canManage ? 'managePlan' : 'billingDetailsNamed', { name: subscription.name })}>
       {t(canManage ? 'manage' : 'billingDetails')}
       <Glyph name="chevron-down" size={14} />
@@ -85,9 +86,10 @@ function SubscriptionEntry({ subscription, catalog, ...panel }: BillingPanels & 
   const { state, locale, t, manageSubscription } = panel
   const expanded = subscription.id === state.selectedSubscription
   const visibleState = useBillingPresence(expanded ? state : null)
+  const manage = useCallback(() => { manageSubscription(expanded ? null : subscription) }, [manageSubscription, expanded, subscription])
   return <div className={plansCss.subscriptionEntry} data-expanded={expanded}>
     <SubscriptionRow subscription={subscription} locale={locale} t={t} expanded={expanded}
-      panelId={panelId} manage={() => { manageSubscription(expanded ? null : subscription) }} />
+      panelId={panelId} manage={manage} />
     <div id={panelId} className={plansCss.panelMotion} data-open={expanded}
       inert={!expanded} aria-hidden={!expanded || undefined}>
       <div>
@@ -112,6 +114,7 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
     ...(plan.enableRanking === false ? [t('planFeatureRanking')] : []),
     ...(plan.seatPurchasesEnabled === false ? [t('planFeatureSeats')] : []),
   ]
+  const choosePlan = useCallback<NonNullable<ComponentProps<typeof Button>['onClick']>>((event) => { choose(plan, event.currentTarget) }, [choose, plan])
   return <article className={plansCss.card} data-plan-id={plan.id} data-current={current}>
     <div className={plansCss.cardName}>
       <h3>{plan.name}</h3>
@@ -147,13 +150,39 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
     </div>}
     <div className={plansCss.cardFoot}>
       <Button variant={current || hasSubscription ? 'outline' : 'primary'} className={plansCss.choose}
-        disabled={current || busy} onClick={(event) => { choose(plan, event.currentTarget) }}
+        disabled={current || busy} onClick={choosePlan}
         aria-label={current ? t('currentPlanNamed', { name: plan.name }) : t('choosePlanNamed', { name: plan.name })}>
         {current && <Glyph name="check" size={14} />}
         {t(current ? 'currentPlan' : 'buyPlan')}
         {!current && <Glyph name="arrow-right" size={14} />}
       </Button>
     </div>
+  </article>
+}
+
+function UnpricedPlanRow({ plan, subscription, busy, choose, manage, t }: PlanActions & {
+  plan: Plan
+  subscription: Subscription | undefined
+  busy: boolean
+  choose: (plan: Plan, trigger: HTMLButtonElement) => void
+  manage: (subscription: Subscription) => void
+}) {
+  const handleClick = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    if (subscription === undefined) choose(plan, event.currentTarget)
+    else manage(subscription)
+  }, [subscription, choose, plan, manage])
+  return <article className={plansCss.otherPlan} data-plan-id={plan.id}>
+    <div>
+      <div className={plansCss.cardName}>
+        <h3>{plan.name}</h3>
+        <LimitedPlanBadge plan={plan} t={t} />
+      </div>
+    </div>
+    {plan.unavailable && subscription === undefined ? <span>{t('planPriceUnavailable')}</span>
+      : <Button variant="outline" className={plansCss.action} disabled={busy} onClick={handleClick}
+        aria-label={t(subscription !== undefined ? 'managePlan' : 'viewPlanNamed', { name: plan.name })}>
+        {t(subscription !== undefined ? 'manage' : 'viewPlanNamed', { name: plan.name })}
+      </Button>}
   </article>
 }
 
@@ -193,10 +222,14 @@ export function PlanPage(props: PlanPageProps) {
     owned.find(row => row.status === 'active' || row.status === 'trialing') ?? owned[0]
   const history = plans?.subscriptions.filter(historical) ?? []
   const activeCatalog = plans?.catalog.filter(plan => !plan.unavailable) ?? []
-  const choose = (plan: Plan, trigger: HTMLButtonElement) => {
+  const choose = useCallback((plan: Plan, trigger: HTMLButtonElement) => {
     purchaseTrigger.current = trigger
     props.choosePurchase(plan)
-  }
+  }, [props.choosePurchase])
+  const manageUnpricedPlan = useCallback((subscription: Subscription) => {
+    setSubscriptionId(subscription.id)
+    props.manageSubscription(subscription)
+  }, [props.manageSubscription])
   const closePurchase = () => {
     props.closePurchase()
     requestAnimationFrame(() => { purchaseTrigger.current?.focus() })
@@ -207,6 +240,7 @@ export function PlanPage(props: PlanPageProps) {
   const currentSubscription = (plan: Plan) => owned.find(s => s.planId === plan.id &&
     (s.billing === null || s.billing.interval === plan.interval) && currentStatuses.includes(s.status))
 
+  const openBilling = useCallback(() =>{  props.billing(null, false) }, [props.billing])
   return <main className={`${css.page} ${plansCss.page}`} data-verboo-page="plan"
     style={{ '--billing-motion-duration': `${billingMotionMs}ms` } as CSSProperties}>
     <header className={plansCss.header}>
@@ -272,32 +306,13 @@ export function PlanPage(props: PlanPageProps) {
           {unpriced.length > 0 && <div className={plansCss.otherPlans}>
             {unpriced.map((plan) => {
               const subscription = currentSubscription(plan)
-              return <article key={plan.id} className={plansCss.otherPlan} data-plan-id={plan.id}>
-                <div>
-                  <div className={plansCss.cardName}>
-                    <h3>{plan.name}</h3>
-                    <LimitedPlanBadge plan={plan} t={props.t} />
-                  </div>
-                </div>
-                {plan.unavailable && subscription === undefined ? <span>{props.t('planPriceUnavailable')}</span>
-                  : <Button variant="outline" className={plansCss.action} disabled={billing.busy || billing.purchase !== null}
-                    onClick={(event) => {
-                      if (subscription !== undefined) {
-                        setSubscriptionId(subscription.id)
-                        props.manageSubscription(subscription)
-                      } else {
-                        choose(plan, event.currentTarget)
-                      }
-                    }}
-                    aria-label={props.t(subscription !== undefined ? 'managePlan' : 'viewPlanNamed', { name: plan.name })}>
-                    {props.t(subscription !== undefined ? 'manage' : 'viewPlanNamed', { name: plan.name })}
-                  </Button>}
-              </article>
+              return <UnpricedPlanRow key={plan.id} plan={plan} subscription={subscription}
+                busy={billing.busy || billing.purchase !== null} choose={choose} manage={manageUnpricedPlan} t={props.t} />
             })}
           </div>}
           {catalog.length === 0 && <div className={plansCss.empty}>
             <p>{props.t('plansEmpty')}</p>
-            <Button variant="outline" className={plansCss.action} onClick={() =>{  props.billing(null, false) }}>
+            <Button variant="outline" className={plansCss.action} onClick={openBilling}>
               {props.t('viewPlansWebsite')}<Glyph name="arrow-up-right" size={13} />
             </Button>
           </div>}

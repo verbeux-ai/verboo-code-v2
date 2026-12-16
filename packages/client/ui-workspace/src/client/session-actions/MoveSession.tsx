@@ -1,5 +1,5 @@
 /** Move-to-project dialog: the one place a conversation changes the project it works in. */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { SessionActivity, WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the refusal class this dialog reports in place.
 import type { WorkspaceMoveSessionError } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -52,10 +52,10 @@ function MoveForm({
   const inFlight = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<readonly SessionActivity[] | null>(null)
-  const close = () => {
+  const close = useCallback(() => {
     if (inFlight.current) return
     onSettle()
-  }
+  }, [onSettle])
   const confirm = async () => {
     if (inFlight.current || selected === undefined) return
     inFlight.current = true
@@ -78,6 +78,7 @@ function MoveForm({
     }
     onSettle()
   }
+  const submit = useCallback(() => { void confirm() }, [confirm])
   return (
     <Modal
       open
@@ -88,7 +89,7 @@ function MoveForm({
       footer={(
         <>
           <Button variant="outline" disabled={moving} onClick={close}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={moving || selected === undefined} onClick={() => { void confirm() }}>
+          <Button variant="primary" disabled={moving || selected === undefined} onClick={submit}>
             {t('move.action')}
           </Button>
         </>

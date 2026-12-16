@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { MenuSurface, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
@@ -34,11 +34,11 @@ export function NavigationSearch({ open, t, results, onClose }: {
     ...matches.filter(result => result.id.startsWith('session:')).slice(0, 10),
   ] : matches
   const selected = Math.min(position, listed.length - 1)
-  const dismiss = () => {
+  const dismiss = useCallback(() => {
     setQuery('')
     setPosition(0)
     onClose()
-  }
+  }, [onClose])
   const choose = (result: NavigationResult) => {
     dismiss()
     result.run()

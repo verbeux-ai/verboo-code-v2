@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 /** Native SDK lifecycle and catalog behavior without desktop access. */
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -10,7 +13,7 @@ import ComputerUseRegistry from '@deepseek-ai/dsh-computer-use'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as NativeProvider from '../src/index.ts'
 import { openCursorDriver, cursorSession } from '../src/cursor-driver.ts'
@@ -57,7 +60,7 @@ function execute(rawName: string, args: Record<string, unknown> = {}) {
 }
 
 function desktopExecution() {
-  return { signal: new AbortController().signal, agent: {}, callId: ToolCallId('desktop-test') } as ToolRunContext
+  return { signal: new AbortController().signal, agent: {}, callId: brandString<ToolCallId>('desktop-test') } as ToolRunContext
 }
 
 const window = { pid: 9, window_id: 7, app_name: 'Fixture app', title: 'Fixture report' }
