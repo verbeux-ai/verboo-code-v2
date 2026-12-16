@@ -58,7 +58,7 @@ jobs:
             runner: landlock
           - os: ubuntu-24.04-arm
             runner: landlock
-          - os: macos-26
+          - os: macos-15
             runner: seatbelt
     name: sandbox e2e (${{ matrix.runner }}, ${{ matrix.os }})
     runs-on: >-
@@ -141,8 +141,8 @@ jobs:
   # including Seatbelt's /tmp canonicalization. Keep the full inventory in its
   # own job so the separate kernel smoke retains its short budget.
   unit-darwin:
-    name: unit tests (darwin parity, macos-26)
-    runs-on: macos-26
+    name: unit tests (darwin parity, macos-15)
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
