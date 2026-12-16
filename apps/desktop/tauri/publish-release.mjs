@@ -105,8 +105,8 @@ export async function publishRelease({ spec, directory, github, upload }) {
   }
   if (await tagSource(github, prefix, spec.tag) !== spec.source) throw new Error('Published tag source is unconfirmed')
   const url = `https://github.com/${spec.repository}/releases/tag/${spec.tag}`
-  if (release.draft !== false || release.html_url !== url) throw new Error('Public release could not be confirmed')
-  return { url, tag: spec.tag, source: spec.source, assets: [...files.keys()] }
+  if (release.draft !== false || typeof release.prerelease !== 'boolean' || release.html_url !== url) throw new Error('Public release could not be confirmed')
+  return { url, tag: spec.tag, source: spec.source, prerelease: release.prerelease, assets: [...files.keys()] }
 }
 
 // GitHub writes are attempted once; another run reconciles provider state before writing again.
@@ -161,7 +161,8 @@ async function main() {
     upload: (tag, files) => run('gh', ['release', 'upload', tag, ...files, '--repo', spec.repository], { maxBuffer: 1 << 20 }),
   })
   await writeFile(join(process.env.RUNNER_TEMP, 'verboo-release-result.json'), JSON.stringify(result, null, 2) + '\n')
-  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `release_url=${result.url}\nrelease_tag=${result.tag}\n`)
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT,
+    `release_url=${result.url}\nrelease_tag=${result.tag}\nrelease_prerelease=${result.prerelease}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) {
     const platforms = process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL === 'true' && process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 === 'true'
       ? 'Linux x64 and Windows x64; macOS omitted from this version'

@@ -98,6 +98,29 @@ async function verified(client: TestClient): Promise<ProductInjected> {
   return product
 }
 
+test('passes only successful authenticated support results to the sidebar', async ({ mock, start }) => {
+  const ssoToken = 'fixture-signed-support-token'
+  const conversationId = 'conversation_01h455vb4pex5vsknk084sn02q'
+  mock.unary('verboo/getSupportIdentity', ok({ ok: true, data: { ssoToken } }))
+    .unary('verboo/requestSupportWelcome', ok({ ok: true, data: { conversationId } }))
+  const client = await start()
+  const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as
+    Pick<SidebarProps, 'getSupportIdentity' | 'requestSupportWelcome'>
+  const signal = new AbortController().signal
+
+  await expect(sidebar.getSupportIdentity(signal)).resolves.toBe(ssoToken)
+  await expect(sidebar.requestSupportWelcome(signal)).resolves.toEqual({ conversationId })
+  const unavailable = { ok: false, error: new RemoteError('gateway/internal', 'Fixture support transport stopped', {}) } as const
+  mock.remote.verboo.getSupportIdentity.mockResolvedValueOnce(ok({ ok: false, code: 'signed_out' }))
+    .mockResolvedValueOnce(unavailable)
+  mock.remote.verboo.requestSupportWelcome.mockResolvedValueOnce(ok({ ok: false, code: 'signed_out' }))
+    .mockResolvedValueOnce(unavailable)
+  await expect(sidebar.getSupportIdentity(signal)).resolves.toBeUndefined()
+  await expect(sidebar.getSupportIdentity(signal)).resolves.toBeUndefined()
+  await expect(sidebar.requestSupportWelcome(signal)).resolves.toBeUndefined()
+  await expect(sidebar.requestSupportWelcome(signal)).resolves.toBeUndefined()
+}, 60_000)
+
 test('starts and cancels the first-account sign-in through the shipped client', async ({ mock, start }) => {
   const id = 'desktop-login' as SignInAttemptId
   const authorizeUrl = 'https://code.verboo.ai/oauth/authorize?state=desktop-login'

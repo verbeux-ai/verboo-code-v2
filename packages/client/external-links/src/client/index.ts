@@ -99,6 +99,24 @@ declare global {
     openCardSetup?(this: void, setup: NativeCardSetup): Promise<boolean>
     /** Dismiss the native payment modal associated with an invalidated operation. */
     closeCardSetup?(operation: string): Promise<void>
+    /** Open the isolated support WebView for the current signed-in account. */
+    openSupportChat?(presentation: {
+      operation: string
+      ssoToken: string
+      title: string
+      loading: string
+      unavailable: string
+      show: boolean
+      conversationId?: string
+    }): Promise<void>
+    /** Subscribe to support badge counts and new replies from the local support shell. */
+    watchSupportChat?(listener: (update: {
+      operation: string
+      unread: number | null
+      reply: boolean
+    }) => void): () => void
+    /** Close the support window for an invalidated account. */
+    closeSupportChat?(operation: string): Promise<void>
     /**
      * Open a destination in the system browser.
      * @param url - absolute URL the bridge allowlist accepts.

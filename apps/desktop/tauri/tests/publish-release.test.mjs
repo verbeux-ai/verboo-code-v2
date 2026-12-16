@@ -24,7 +24,7 @@ async function fixture(t) {
     state.writes.push({ method, path, body })
     if (method === 'POST') {
       state.tag = state.deferTag ? null : body.target_commitish
-      state.release = { id: 1, tag_name: body.tag_name, draft: true, target_commitish: source, assets: [], html_url: `https://github.com/${repository}/releases/tag/${spec.tag}` }
+      state.release = { id: 1, tag_name: body.tag_name, draft: true, prerelease: body.prerelease, target_commitish: source, assets: [], html_url: `https://github.com/${repository}/releases/tag/${spec.tag}` }
     } else if (method === 'PATCH') { state.release.draft = body.draft; state.tag = source }
     return structuredClone(state.release)
   }
@@ -53,6 +53,7 @@ test('a manual build makes a draft public only after every digest is confirmed',
   const f = await fixture(t)
   const result = await f.publish()
   assert.equal(result.url, `https://github.com/${repository}/releases/tag/${spec.tag}`)
+  assert.equal(result.prerelease, true)
   assert.equal(f.state.release.draft, false)
   assert.deepEqual(f.state.writes.map(write => write.method), ['POST', 'PATCH'])
   assert.equal(f.state.uploads.length, 1)
@@ -64,8 +65,10 @@ test('a release event attaches to the existing public release without creating a
   const f = await fixture(t)
   await f.publish()
   f.state.release.assets = []
+  f.state.release.prerelease = false
   f.state.writes = []
-  await f.publish({ ...spec, eventName: 'release' })
+  const result = await f.publish({ ...spec, eventName: 'release' })
+  assert.equal(result.prerelease, false)
   assert.equal(f.state.writes.length, 0)
   assert.equal(f.state.uploads.length, 2)
   assert.equal(f.state.release.draft, false)

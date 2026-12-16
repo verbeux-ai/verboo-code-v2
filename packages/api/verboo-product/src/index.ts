@@ -73,6 +73,13 @@ export interface Config {
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
 }
+const SUPPORT_IDENTITY_PATH = '/api/quackback/identity'
+const supportIdentity = z.object({ ssoToken: z.string().min(1).max(4096) })
+const supportWelcome = z.object({ data: z.object({
+  conversationId: z.string().regex(/^conversation_[a-z0-9]{26}$/).optional(),
+  pending: z.boolean().optional(),
+}) })
+
 const id = z
   .uuid()
   .transform(value => value as PlanId)
@@ -468,6 +475,8 @@ export class VerbooProduct extends TypertRemoteService {
           ...(signal ? { signal } : {}),
           headers: {
             authorization: `Bearer ${token}`,
+            // Match the first-party origin required by the shared web widget signer.
+            ...(path === SUPPORT_IDENTITY_PATH ? { origin: new URL(this.deployment.apiOrigin).origin } : {}),
             ...(body === undefined
               ? {}
               : { 'content-type': 'application/json' }),
@@ -1625,6 +1634,35 @@ export class VerbooProduct extends TypertRemoteService {
     if (saved && progress.status === 'confirmed') await table.delete(key)
     else if (saved && known !== data.operationId) await table.put(key, { ...saved, cancellation: data })
     return progress
+  }
+
+  /**
+   * Issue a short-lived Quackback widget identity for the current Verboo account.
+   * @param signal - lifetime of the current desktop chat request.
+   * @returns the signed widget token or an account request error.
+   */
+  @Remote
+  getSupportIdentity(signal: AbortSignal): Promise<Result<{ ssoToken: string }>> {
+    return this.result(async () => supportIdentity.parse(await this.request(
+      SUPPORT_IDENTITY_PATH, 'POST', undefined, signal, undefined, 8000,
+    )))
+  }
+
+  /** Request the current account's once-only welcome after onboarding.
+   * @param signal - lifetime of the ready desktop support session.
+   * @returns the new conversation, pending status, or null when already handled.
+   */
+  @Remote
+  requestSupportWelcome(signal: AbortSignal): Promise<Result<{ conversationId?: string; pending?: boolean } | null>> {
+    return this.result(async () => {
+      const response = await this.request('/api/me/support/welcome', 'POST', undefined, signal, undefined, 18_000)
+      if (response === null) return null
+      const { conversationId, pending } = supportWelcome.parse(response).data
+      return {
+        ...(conversationId === undefined ? {} : { conversationId }),
+        ...(pending === undefined ? {} : { pending }),
+      }
+    })
   }
 
   /** Read invoices scoped to the selected subscription.

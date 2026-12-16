@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ConnectionId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ConnectionState } from '@deepseek-ai/dsh-client-connection/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { PendingApproval } from '@deepseek-ai/dsh-client-ui-approval/src/client/contract/slots.ts'
@@ -69,8 +70,10 @@ function navigation() {
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
   | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'
   | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'
-  | 'useProjectDisclosure' | 'setProjectExpanded'> = {
+  | 'useProjectDisclosure' | 'setProjectExpanded' | 'useSupportOnboarding'> = {
     ...disclosure,
+    useSupportOnboarding: select => select({ status: 'unavailable', value: undefined,
+      base: undefined, user: undefined, revision: undefined, writable: false }),
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
     useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),
@@ -361,6 +364,37 @@ describe('compact product sidebar', () => {
     expect(signOut).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.confirmSignOut })) })
     expect(signOut).toHaveBeenCalledOnce()
+  })
+
+  it('mounts support for a signed-in desktop profile and requests the welcome only on home', async () => {
+    const openSupportChat = vi.fn<NonNullable<NonNullable<typeof globalThis.__VERBOO_DESKTOP__>['openSupportChat']>>(async () => {})
+    const watchSupportChat = vi.fn<NonNullable<NonNullable<typeof globalThis.__VERBOO_DESKTOP__>['watchSupportChat']>>()
+    vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay', openSupportChat, watchSupportChat })
+    const { sidebar, product, state } = navigation()
+    const props: SidebarProps = {
+      ...sidebar,
+      getSupportIdentity: vi.fn(async () => 'fixture-token'),
+      requestSupportWelcome: vi.fn(async () => null),
+      useSupportOnboarding: select => select({ status: 'ready', value: { step: 'done' },
+        base: undefined, user: undefined, revision: undefined, writable: false }),
+    }
+    const view = render(<Sidebar {...props} />)
+    expect(screen.queryByRole('button', { name: pt.supportChat })).toBeNull()
+    product.view = { status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } }
+    view.rerender(<Sidebar {...props} />)
+    expect(screen.queryByRole('button', { name: pt.supportChat })).toBeNull()
+    product.profile = { id: 'support-fixture' as AccountUserId, name: 'Support fixture', contact: null }
+    state.selected = 'fixture-pane' as MainPanelId
+    view.rerender(<Sidebar {...props} />)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: pt.supportChat })).toBeTruthy()
+    const [presentation] = openSupportChat.mock.lastCall!
+    act(() => { watchSupportChat.mock.lastCall![0]({ operation: presentation.operation, unread: 0, reply: false }) })
+    expect(props.requestSupportWelcome).not.toHaveBeenCalled()
+    state.selected = null
+    view.rerender(<Sidebar {...props} />)
+    await act(async () => {})
+    expect(props.requestSupportWelcome).toHaveBeenCalledOnce()
   })
 
   it('opens from the shell and delegates panel icon rendering through the requested slot', () => {
