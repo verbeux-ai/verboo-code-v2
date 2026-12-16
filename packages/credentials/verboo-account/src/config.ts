@@ -25,8 +25,12 @@ export interface Config {
   malformedResponseRetries?: number
   /** Delay before the first retry of a refusal for unconfirmed trial usage. */
   trialAccountingFirstRetryMs?: number
-  /** Delay before the final retry of a refusal for unconfirmed trial usage. */
+  /** Delay before the second retry of a refusal for unconfirmed trial usage. */
   trialAccountingFinalRetryMs?: number
+  /** Time from the first refusal to resume a conversational turn. Zero keeps the two standard retries. */
+  trialAccountingResumeWindowMs?: number
+  /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
+  trialConflictGuidance?: boolean
 }
 
 /** Validated defaults for the production Verboo deployment. */
@@ -51,6 +55,8 @@ export const Config = Schema.object({
   malformedResponseRetries: Schema.number().step(1).min(0).max(1).default(1),
   trialAccountingFirstRetryMs: Schema.number().step(1).min(1).max(30_000).default(2_000),
   trialAccountingFinalRetryMs: Schema.number().step(1).min(1).max(30_000).default(5_000),
+  trialAccountingResumeWindowMs: Schema.number().step(1).min(0).max(60_000).default(0),
+  trialConflictGuidance: Schema.boolean().default(false),
 })
 
 /** Resolved endpoints; no secret is configuration. */
@@ -66,6 +72,8 @@ export interface Deployment {
   malformedResponseRetries: number
   trialAccountingFirstRetryMs: number
   trialAccountingFinalRetryMs: number
+  trialAccountingResumeWindowMs: number
+  trialConflictGuidance: boolean
 }
 
 /**

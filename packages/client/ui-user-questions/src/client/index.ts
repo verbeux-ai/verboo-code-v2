@@ -19,7 +19,7 @@ import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { PendingInteractionPublisher } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { TypertClientEventListener } from '@deepseek-ai/dsh-typert-protocol'
-import type { AskUserQuestionItem, PendingUserQuestion, UserQuestionProjectionView } from '@deepseek-ai/dsh-user-questions/types'
+import type { PendingUserQuestion, PresentedQuestionItem, QuestionText, UserQuestionProjectionView } from '@deepseek-ai/dsh-user-questions/types'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { UserQuestionPanels, UserQuestionRecord } from '@deepseek-ai/dsh-client-ui-tool/client'
@@ -106,7 +106,7 @@ class QuestionCards {
    * Return the card of a tool call, creating and publishing it when absent.
    * A request without a call id always gets a fresh card.
    */
-  ensure(sessionId: SessionId, questions: readonly AskUserQuestionItem[], callId: ToolCallId | undefined): QuestionCard {
+  ensure(sessionId: SessionId, questions: readonly PresentedQuestionItem[], callId: ToolCallId | undefined): QuestionCard {
     if (callId !== undefined) {
       const existing = this.byCallId(sessionId, callId)
       if (existing !== undefined) return existing
@@ -386,7 +386,10 @@ export function apply(ctx: ClientContext): void {
         pendingInteraction instanceof PendingQuestion ? pendingInteraction : null,
       locale: NS,
       store: questionDraftStore,
-      inject: () => ({ keyedHooks: { questionCard: (key: string) => cards.source(key) } }),
+      inject: () => ({
+        keyedHooks: { questionCard: (key: string) => cards.source(key) },
+        resolveText: (text: QuestionText) => ctx.locale.resolveText(text),
+      }),
       children: { 'conversation.plan-review.actions': { kind: 'list', scope: 'session' } },
     },
     QuestionComposer,

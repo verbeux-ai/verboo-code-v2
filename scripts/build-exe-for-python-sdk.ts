@@ -1,6 +1,6 @@
 /**
- * Build the dsh executables and development Node carrier for the Python runtime wheel. The fixed
- * `@yao-pkg/pkg --sea` route, deploy flags, and artifact layout are owned by
+ * Build the dsh executables and development Node carrier for the Python runtime wheel. The
+ * packaging routes, deploy flags, and artifact layout are owned by
  * .agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md.
  * The staged closure is symlink-free, and whole-tree assets cover Cordis's
  * runtime imports that pkg cannot discover statically.
@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { resolveLinuxNodePtyAddon, resolveWindowsNodePtyAddons } from './executable-native-pty.ts'
 import { officeSidecarArchives, runtimeNpmArchive, OFFICE_ASSET_IGNORES } from './build-exe-for-python-sdk-office.ts'
+import { buildIntelMacCarrier } from './build-python-macos-intel-carrier.ts'
 import { syncPythonRuntimeProduct } from './build-exe-for-python-sdk-resources.ts'
 import { deduplicateStagedWorkspacePackages, materializeStagedLinks } from './build-exe-for-python-sdk-staging.ts'
 import { prepareOfficeSkillAssets } from './primary-runtime/prepare.ts'
@@ -251,7 +252,7 @@ class BuildCli {
       '  --dry-run              print every command and config patch without executing.',
       '  --help                 print this help.',
       '',
-      'Build route: @yao-pkg/pkg --sea with the selected --compress type (root devDependency, pnpm-patched); see .agents/notes/implemented/architecture/2026-07-10-single-file-executable-sdk-runtime-distribution.md.',
+      'Build route: @yao-pkg/pkg --sea with the selected --compress type. Intel macOS uses a standalone Node carrier because Node SEA does not support that target.',
       `Stages the node carrier in ${PYTHON_RUNTIME_DIR}/${PYTHON_NODE_SUBDIR} and writes executables to ${OUT_DIR}/.`,
     ].join('\n')
   }
@@ -393,21 +394,13 @@ class SingleExeBuild {
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
     const platform = target.platform === 'macos' ? 'darwin' : target.platform === 'win' ? 'win32' : target.platform
+    const intelMac = target.platform === 'macos' && target.arch === 'x64'
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    await this.runPnpm(`pkg ${target.spec}`, [
-      'exec',
-      'pkg',
-      this.staging,
-      '--sea',
-      '--compress',
-      this.cli.compress,
-      '--targets',
-      target.spec,
-      '--output',
-      product,
-    ])
-    if (!this.cli.dryRun && !existsSync(product)) {
-      throw new Error(`build-exe-for-python-sdk: product ${product} is missing after the pkg run; inspect ${this.outDir}.`)
+    if (!intelMac) {
+      await this.runPnpm(`pkg ${target.spec}`, [
+        'exec', 'pkg', this.staging, '--sea', '--compress', this.cli.compress,
+        '--targets', target.spec, '--output', product,
+      ])
     }
     const ripgrep = await this.copyRipgrepSidecar(target, product)
     const resources = join(this.outDir, `${target.platform}-${target.arch}`)
@@ -423,6 +416,13 @@ class SingleExeBuild {
       const identity = createHash('sha256').update(JSON.stringify({ ...inputs, primaryLock })).digest('hex')
       await writeFile(join(resources, 'downloads.json'), JSON.stringify({ ...inputs, identity }, undefined, 2) + '\n')
       await prepareOfficeSkillAssets(join(this.staging, 'node_modules/@deepseek-ai/dsh-skill-office/assets'), join(resources, 'office-skills'))
+    }
+    if (intelMac) {
+      if (this.cli.dryRun) console.log(`build-exe-for-python-sdk: [dry-run] build Intel macOS Node carrier at ${product}`)
+      else await buildIntelMacCarrier(this.staging, resources, product, join(this.outDir, '.downloads'))
+    }
+    if (!this.cli.dryRun && !existsSync(product)) {
+      throw new Error(`build-exe-for-python-sdk: product ${product} is missing after packaging; inspect ${this.outDir}.`)
     }
     if (target.platform !== 'macos') return [product, ripgrep, resources]
     const spawnHelper = `${product}-spawn-helper`

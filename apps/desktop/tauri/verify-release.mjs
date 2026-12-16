@@ -128,6 +128,11 @@ const highlights = [
   'A barra superior e a lateral compartilham o mesmo fundo em tela dividida. As pastas mantêm o estado escolhido após reiniciar o app.',
   'O app preserva o rascunho quando o modelo salvo fica indisponível e orienta como escolher outro.',
   'Janelas da mesma conta compartilham a renovação das credenciais do ChatGPT.',
+  'No trial, o Desktop aguarda até um minuto pela confirmação de uso '
+    + 'e retoma automaticamente a mesma mensagem quando ela pode ser enviada.',
+  'A janela principal no Linux abre com dados de navegação isolados, inclusive após atualizar de versões anteriores.',
+  'O Desktop registra o provedor de Computer Use instalado junto ao aplicativo.',
+  'O pipeline verifica a abertura dos aplicativos empacotados em Linux, Windows e macOS antes da publicação.',
 ]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,

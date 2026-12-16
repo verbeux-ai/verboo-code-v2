@@ -40,6 +40,8 @@
             name: '@deepseek-ai/dsh-tool-jobs'
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
+            config:
+              confirmCreation: true
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal

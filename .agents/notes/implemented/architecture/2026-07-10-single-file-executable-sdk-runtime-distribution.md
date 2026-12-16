@@ -17,6 +17,8 @@ DeepSeek Harness needs a dedicated SDK distribution form for the Python library 
 ### Packaging route: @yao-pkg/pkg's `--sea` mode
 
 The exe is packaged with the **`--sea` (enhanced SEA) mode** of [@yao-pkg/pkg](https://github.com/yao-pkg/pkg) (the actively maintained fork after vercel/pkg was archived). Relative to Node's native SEA, pkg adds a `/snapshot` VFS and runtime module hooks on top, hands the ESM entry to Node's default ESM loader unchanged, and depends on no ESM→CJS transpilation.
+
+The Intel macOS wheel uses a launcher and the checksum-pinned official Node executable. Node SEA does not support macOS x64. The launcher verifies the compressed dependency tree and extracts it into a content-addressed directory under `DSH_RESOURCE_CACHE`. Concurrent launches can reuse a completed extraction. The launcher keeps the same installed command path, runs the same bootstrap, and requires no system Node installation.
 > Measured (macos-arm64, node24 target, pkg 6.21.0): bare-specifier ESM dynamic import inside the VFS (including top-level await), CJS interop, `node:sqlite`, fail-loud on package names outside the set, and on-disk ESM import outside the VFS all pass; `import.meta.url` comes through unchanged as `file:///snapshot/...`.
 
 `--sea` requires target ≥ node22; the exe uniformly targets node24. One pkg invocation packages exactly one target; multi-platform builds invoke it once per platform.

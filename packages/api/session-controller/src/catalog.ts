@@ -43,6 +43,7 @@ export async function buildModelCatalog(
           id: model.id,
           name: model.name,
           ...(model.description === undefined ? {} : { description: model.description }),
+          ...(resolved.inputModalities === undefined ? {} : { supportsImageInput: resolved.inputModalities.includes('image') }),
           ...(reasoning === undefined ? {} : { reasoning }),
           ...(model.badge === undefined ? {} : { badge: model.badge }),
         }

@@ -603,7 +603,7 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 :is(.sidebar[data-wide='false'], .desktopSidebar:not([data-context-open])) .desktopUpdateRestart { justify-content:center; width:max(36px, var(--verboo-update-action-size)); padding:0; }
 :is(.sidebar[data-wide='false'], .desktopSidebar:not([data-context-open])) .desktopUpdateText { display:none; }
 :is(.sidebar[data-wide='false'], .desktopSidebar:not([data-context-open])) .desktopUpdateFailure { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-@media (hover:hover) {
+@media (hover: hover) {
   .desktopUpdateRestart:hover:not(:disabled) { background:color-mix(in srgb, var(--verboo-hover), var(--verboo-ink) 6%); }
 }
 @media (pointer:coarse) { .desktopUpdate { --verboo-update-action-size: 44px; } }

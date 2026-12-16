@@ -275,7 +275,14 @@ def verify_wheel(
                 raise RuntimeError(f"{wheel} runtime payload must be {expected_files}, found {found_files}")
             validate = runpy.run_path(str(ROOT / "python/sdk-runtime/src/deepseek_harness_runtime/_resources.py"))["validate_downloads"]
             target = next(name for name, value in PLATFORMS.items() if value == platform)
-            validate(zipfile.Path(archive, f"deepseek_harness_runtime/runtime/{resources}/"), target)
+            resource_path = f"deepseek_harness_runtime/runtime/{resources}/"
+            validate(zipfile.Path(archive, resource_path), target)
+            if target == "macos-x64":
+                for filename in ("closure.tar.br", "closure.sha256", "launch.mjs", "node/LICENSE", "node/bin/node"):
+                    if resource_path + filename not in runtime_payload:
+                        raise RuntimeError(f"{wheel} is missing the Intel macOS carrier file {filename}")
+                if archive.getinfo(resource_path + "node/bin/node").external_attr >> 16 & stat.S_IXUSR == 0:
+                    raise RuntimeError(f"{wheel} Intel macOS Node interpreter lost its executable bit")
             for runtime_file in runtime_payload:
                 if "/" in runtime_file.split("/runtime/", 1)[1]:
                     continue

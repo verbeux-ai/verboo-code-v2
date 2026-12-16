@@ -1,11 +1,12 @@
 /** Verify the extension registration and task isolation with an in-memory bridge. */
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolsService, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import ToolsService, { projectToolSchema, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { requestedBrowserSurface } from '../src/browser-surface.ts'
 import * as extension from '../src/index.ts'
 import { BrowserCommandError, BrowserExtensionBridge } from '../src/native-bridge.ts'
 
@@ -39,6 +40,7 @@ async function fixture(options: { sidebar?: boolean; empty?: boolean } = {}) {
   vi.stubEnv('VERBOO_TAURI_SIDEBAR_AGENT', options.sidebar ? '1' : '')
   const start = vi.spyOn(BrowserExtensionBridge.prototype, 'start').mockResolvedValue(undefined)
   const dispose = vi.spyOn(BrowserExtensionBridge.prototype, 'dispose').mockResolvedValue(undefined)
+  vi.spyOn(BrowserExtensionBridge.prototype, 'profiles').mockResolvedValue([{ instanceId: 'fixture-extension-profile' }])
   const startTask = vi.spyOn(BrowserExtensionBridge.prototype, 'startTask').mockImplementation(async taskId => ({ taskId, tabRef }))
   const finishTask = vi.spyOn(BrowserExtensionBridge.prototype, 'finishTask').mockResolvedValue({ status: 'finished' })
   const cleanupTask = vi.spyOn(BrowserExtensionBridge.prototype, 'cleanupTask').mockResolvedValue(undefined)
@@ -98,6 +100,74 @@ it('registers the provider and scopes native and sidebar tools to each live conv
   await f.mount.dispose()
   expect(f.release).toHaveBeenCalledTimes(1)
   expect(f.dispose).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['Abra o pedido na extensão do Chrome.', 'chrome'],
+  ['Usa a extensão pra conferir o comprovante.', 'chrome'],
+  ['Usa meu Chrome já logado para abrir o pedido.', 'chrome'],
+  ['Use the Chrome extension for this site.', 'chrome'],
+  ['Abra no navegador integrado.', 'sidebar'],
+  ['Não use a extensão do Chrome. Abra na barra lateral.', 'sidebar'],
+  ['Do not use the Chrome extension.', undefined],
+  ['Compare a extensão do Chrome com a sidebar.', undefined],
+  ['Abra o endereço https://fixture.invalid/sidebar.', undefined],
+  ['Confira a prévia do site.', undefined],
+] as const)('recognizes an explicit browser choice in %s', (text, expected) => {
+  expect(requestedBrowserSurface(text)).toBe(expected)
+})
+
+it('offers only the requested browser tools for the active turn, including recovery steps', async () => {
+  const f = await fixture({ sidebar: true })
+  for (const agent of [f.first, f.second]) {
+    agent.ctx.tools.setExecutor({
+      describe: tools => ({ schemas: tools.map(definition => projectToolSchema(definition, false)) }),
+      async execute() { throw new Error('This test assembles tool schemas without dispatching a call') },
+    })
+  }
+  const claim = (agent: Agent, turn: number, text: string, kind: 'user' | 'system-prompt' = 'user', context = agent.ctx) => {
+    const image = { attachmentId: AttachmentId('request-image'), mediaType: 'image/png' as const, width: 1, height: 1, bytes: 1,
+      name: 'Request image.png' }
+    type Message = Parameters<Agent['send']>[0]
+    const message: Message = { id: 'browser-input' as Message['id'], role: 'user',
+      source: kind === 'user' ? { kind: 'user' } : { kind: 'system-prompt' },
+      content: [{ type: 'text', text }, { type: 'image', attachment: image }] }
+    agentEvents(context, agent).emit('agent/inbox/claimed', { message, turn })
+  }
+  const browsers = async (agent: Agent, verifyPrompt = false) => {
+    const tools = agent.ctx.tools
+    const modelSelection = { provider: 'fixture', model: 'vision' }
+    const admitted = await tools.resolve({ agent, modelSelection, signal })
+    try {
+      const chrome = tools.executable('browser_task_start', agent, admitted) !== undefined
+      const sidebar = tools.executable('sidebar_browser_open', agent, admitted) !== undefined
+      if (verifyPrompt) {
+        const prompt = await agent.ctx.systemPrompt.assemble({
+          agent, scope: agent, signal, modelSelection, toolSet: admitted,
+        })
+        expect(prompt.tools.some(tool => tool.name === 'browser_task_start')).toBe(chrome)
+        expect(prompt.tools.some(tool => tool.name === 'sidebar_browser_open')).toBe(sidebar)
+        const activeSections = prompt.sections.filter(section => section.text.length > 0).map(section => section.name)
+        expect(activeSections.includes('browser-use:browser-use-verboo-extension')).toBe(chrome)
+        expect(activeSections.includes('browser-use:desktop-sidebar')).toBe(sidebar)
+      }
+      return { chrome, sidebar }
+    } finally {
+      admitted.dispose()
+    }
+  }
+  claim(f.first, 1, 'Abra o pedido na extensão do Chrome.')
+  expect(await browsers(f.first, true)).toEqual({ chrome: true, sidebar: false })
+  expect(await browsers(f.second)).toEqual({ chrome: true, sidebar: true })
+  claim(f.second, 1, 'Abra na sidebar.', 'user', f.first.ctx)
+  claim(f.first, 1, 'Abra na sidebar.', 'system-prompt')
+  expect(await browsers(f.first)).toEqual({ chrome: true, sidebar: false })
+  claim(f.first, 1, 'Confira o comprovante.')
+  expect(await browsers(f.first)).toEqual({ chrome: true, sidebar: false })
+  claim(f.first, 2, 'Abra na sidebar.')
+  expect(await browsers(f.first, true)).toEqual({ chrome: false, sidebar: true })
+  claim(f.first, 3, 'Abra o site.')
+  expect(await browsers(f.first)).toEqual({ chrome: true, sidebar: true })
 })
 
 it('rejects unowned task use and cleans up only the still-live task on product disposal', async () => {
@@ -186,7 +256,7 @@ it('validates starting fields and derives only the requested safe initial locati
     const { taskId } = await f.begin({ objective: config.objective, ...manual })
     const url = config.startUrl ?? config.inferred
     expect(f.startTask).toHaveBeenLastCalledWith(taskId, { objective: config.objective, groupTitle: config.groupTitle,
-      ...(url === undefined ? {} : { startUrl: url }) }, signal)
+      ...(url === undefined ? {} : { startUrl: url }) }, signal, 'fixture-extension-profile')
   }
 })
 

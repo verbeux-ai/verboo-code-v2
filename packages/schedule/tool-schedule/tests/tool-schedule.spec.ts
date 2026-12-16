@@ -8,6 +8,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
+import type { AskUserQuestionAnswer, AskUserQuestionRequestEvent } from '@deepseek-ai/dsh-user-questions/types'
 import ScheduleService, {
   DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_TITLE_LENGTH, REQUIRED_TITLE_MESSAGE, ScheduleId, ScheduleInputError,
   createAfterScheduleRecord, formatScheduleLocalTime,
@@ -46,10 +48,14 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function setup(options: Parameters<typeof harness>[0] = {}, meta?: Parameters<typeof agentFor>[2]) {
+async function setup(
+  options: Parameters<typeof harness>[0] = {},
+  meta?: Parameters<typeof agentFor>[2],
+  config?: ToolSchedule.Config,
+) {
   const test = await harness(options); tests.push(test)
   const agent = agentFor(test.ctx, 'original', meta)
-  const scope = await mountToolSchedule(test.ctx, agent)
+  const scope = await mountToolSchedule(test.ctx, agent, config)
   return { ...test, agent, scope }
 }
 type Setup = Awaited<ReturnType<typeof setup>>
@@ -120,6 +126,148 @@ async function createOther(test: Setup) {
 }
 
 describe('Schedule model tools', () => {
+  describe('interactive automation creation', () => {
+    const { target: _target, ...draft } = TASK
+    const destination = { id: 'destination', selected: ['One dedicated conversation'] }
+    const time = {
+      id: 'time',
+      question: 'When should it run?',
+      recommendation: { label: '09:00', description: 'Before the workday.' },
+      alternatives: [{ label: '17:00' }],
+      allow_manual: true,
+    }
+    const scope = {
+      id: 'scope',
+      question: 'Which files should it check?',
+      recommendation: { label: 'Open changes', description: 'Focus on what is in progress.' },
+      alternatives: [{ label: 'Whole project' }],
+      allow_manual: false,
+    }
+
+    async function interactive(ask?: (request: AskUserQuestionRequestEvent) => Promise<AskUserQuestionAnswer>) {
+      return await setup(ask === undefined ? {} : {
+        onContext: ctx => ctx.provide('userQuestions', { ask } as never),
+      }, undefined, { confirmCreation: true })
+    }
+
+    it('shows an unselected recommendation and saves only the destination the user picks', async () => {
+      const ask = vi.fn(async (_request: AskUserQuestionRequestEvent): Promise<AskUserQuestionAnswer> => ({
+        answers: [destination],
+      }))
+      const test = await interactive(ask)
+      expect(renderPrompt(await test.ctx.systemPrompt.assemble({ scope: test.agent }))).toContain('Use schedule_clarify')
+      const task = await call(test, 'schedule_create', { ...draft, recommended_destination: 'new' })
+      expect(ask.mock.calls[0]?.[0].questions).toMatchObject([{
+        id: 'destination', choiceOnly: true, header: draft.title,
+        options: [
+          { label: 'This conversation' },
+          { label: 'One dedicated conversation' },
+          { label: 'New conversation each time', recommended: true },
+        ],
+      }])
+      expect(ask.mock.calls[0]?.[0].questions[0]?.detail).toContain('2026-09-16 01:00 UTC+00:00')
+      expect(ask.mock.calls[0]?.[0].questions[0]?.options?.map(option => option.recommended))
+        .toEqual([undefined, undefined, true])
+      expect(task).toMatchObject({ target: { kind: 'new_once' } })
+      expect(await test.service.catalog()).toHaveLength(1)
+    })
+
+    it('requests a fresh confirmation if the displayed first run passes', async () => {
+      const test = await interactive(async () => {
+        vi.setSystemTime(new Date('2026-09-16T01:00:00.000Z'))
+        return { answers: [destination] }
+      })
+      expect((await execute(test, 'schedule_create', draft)).value).toMatchObject({ code: 'confirmation_expired' })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it('keeps storage empty when there is no answerer', async () => {
+      const test = await interactive()
+      expect((await execute(test, 'schedule_create', draft)).value).toMatchObject({ code: 'destination_required' })
+      expect((await execute(test, 'schedule_clarify', { title: draft.title, questions: [time] })).value)
+        .toMatchObject({ code: 'details_required' })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it.each([
+      { answers: [] },
+      { answers: [{ ...destination, id: 'other' }] },
+      { answers: [{ ...destination, custom: 'Different chat' }] },
+      { answers: [{ ...destination, selected: [] }] },
+      { answers: [{ ...destination, selected: ['A different conversation'] }] },
+    ])('rejects an unsupported destination reply: %j', async (reply) => {
+      const test = await interactive(async () => reply)
+      expect((await execute(test, 'schedule_create', draft)).value).toMatchObject({ code: 'destination_required' })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it.each([
+      ['user cancelled', new UserQuestionError('Cancelled', 'ASK_CANCELLED'), 'creation_cancelled', 'creation_cancelled'],
+      ['provider absent', new UserQuestionError('No provider', 'NO_PROVIDER'), 'destination_required', 'details_required'],
+      ['request aborted', new UserQuestionError('Aborted', 'ASK_ABORTED'), 'internal_error', 'internal_error'],
+      ['unexpected error', new Error('Unexpected'), 'internal_error', 'internal_error'],
+    ] as const)('handles answerer failure when %s', async (_scenario, error, createCode, clarifyCode) => {
+      const test = await interactive(async () => { throw error })
+      expect((await execute(test, 'schedule_create', draft)).value).toMatchObject({ code: createCode })
+      expect((await execute(test, 'schedule_clarify', { title: draft.title, questions: [time] })).value)
+        .toMatchObject({ code: clarifyCode })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it('returns a manual time and an offered scope as confirmed answers without saving', async () => {
+      const ask = vi.fn(async (_request: AskUserQuestionRequestEvent): Promise<AskUserQuestionAnswer> => ({
+        answers: [{ id: scope.id, selected: ['Whole project'] }, { id: time.id, selected: [], custom: ' 10:30 ' }],
+      }))
+      const test = await interactive(ask)
+      const args = { title: draft.title, questions: [time, scope] }
+      expect(test.ctx.tools.get('schedule_clarify', test.agent)?.presentCall?.(args)).toEqual({
+        card: 'generic', title: 'Confirm automation details', kind: 'other', rawInput: draft.title,
+      })
+      const result = await call(test, 'schedule_clarify', args)
+      expect(ask.mock.calls[0]?.[0].questions).toMatchObject([
+        { id: time.id, answerRequired: true, options: [{ ...time.recommendation, recommended: true }, ...time.alternatives] },
+        {
+          id: scope.id, answerRequired: true, choiceOnly: true,
+          options: [{ ...scope.recommendation, recommended: true }, ...scope.alternatives],
+        },
+      ])
+      expect(result).toEqual({ answers: [{ id: time.id, value: '10:30' }, { id: scope.id, value: 'Whole project' }] })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it.each([
+      { id: scope.id, selected: [], custom: 'Some files' },
+      { id: 'other', selected: ['Open changes'] },
+      { id: scope.id, selected: ['Open changes'], custom: 'Some files' },
+      { id: scope.id, selected: ['Something else'] },
+    ])('rejects unconfirmed scope replies: %j', async (answer) => {
+      const test = await interactive(async () => ({ answers: [answer] }))
+      const result = await execute(test, 'schedule_clarify', { title: draft.title, questions: [scope] })
+      expect(result.value).toMatchObject({ code: 'details_required' })
+      expect(await test.service.catalog()).toEqual([])
+    })
+
+    it.each([
+      { reason: 'empty list', questions: [] },
+      { reason: 'more than four questions', questions: [time, scope, time, scope, time] },
+      { reason: 'duplicate id after trimming', questions: [time, { ...scope, id: ' time ' }] },
+      { reason: 'empty recommendation reason', questions: [{ ...time, recommendation: { ...time.recommendation, description: ' ' } }] },
+      { reason: 'empty id', questions: [{ ...time, id: ' ' }] },
+      { reason: 'reserved destination id', questions: [{ ...time, id: 'destination' }] },
+      { reason: 'empty question', questions: [{ ...time, question: ' ' }] },
+      { reason: 'too many options', questions: [{ ...time, alternatives: [{ label: '10:00' }, { label: '11:00' }, { label: '12:00' }] }] },
+      { reason: 'empty option', questions: [{ ...time, alternatives: [{ label: ' ' }] }] },
+      { reason: 'duplicate option', questions: [{ ...time, alternatives: [{ label: ' 09:00 ' }] }] },
+      { reason: 'fixed question with only one option', questions: [{ ...scope, alternatives: [] }] },
+    ])('rejects invalid question sets before asking: $reason', async ({ questions }) => {
+      const ask = vi.fn(async (): Promise<AskUserQuestionAnswer> => ({ answers: [] }))
+      const test = await interactive(ask)
+      const result = await execute(test, 'schedule_clarify', { title: draft.title, questions })
+      expect(result.value).toMatchObject({ code: 'invalid_questions' })
+      expect(ask).not.toHaveBeenCalled()
+    })
+  })
+
   it('registers the four tools only in the mounting Agent scope', async () => {
     const test = await setup()
     expect(test.ctx.tools.schemas(test.agent).map(schema => schema.name).sort()).toEqual(TOOL_NAMES)

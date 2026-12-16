@@ -539,7 +539,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-browser-use-verboo-extension`
 
 - `inject`: `browserUse` · `agents` · `attachments` · `llm`
-- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:27`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
+- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:29`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
 
 ```ts config-catalog
 /** Browser bridge connection and bounded recovery settings. */
@@ -3172,7 +3172,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:81`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -4503,6 +4503,23 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-ralph -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-schedule -->
+<a id="deepseek-aidsh-tool-schedule"></a>
+
+## `@deepseek-ai/dsh-tool-schedule`
+
+- `inject`: `tools` · `systemPrompt`
+- `source`: [`packages/schedule/tool-schedule/src/index.ts:42`](../packages/schedule/tool-schedule/src/index.ts)
+
+```ts config-catalog
+/** Select whether automation creation waits for a user-selected destination. */
+export interface Config {
+  /** Require the user to choose a destination for each new task. */
+  confirmCreation?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-schedule -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-session-query -->
 <a id="deepseek-aidsh-tool-session-query"></a>
 
@@ -4840,8 +4857,12 @@ export interface Config {
   malformedResponseRetries?: number
   /** Delay before the first retry of a refusal for unconfirmed trial usage. */
   trialAccountingFirstRetryMs?: number
-  /** Delay before the final retry of a refusal for unconfirmed trial usage. */
+  /** Delay before the second retry of a refusal for unconfirmed trial usage. */
   trialAccountingFinalRetryMs?: number
+  /** Time from the first refusal to resume a conversational turn. Zero keeps the two standard retries. */
+  trialAccountingResumeWindowMs?: number
+  /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
+  trialConflictGuidance?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->
@@ -5243,7 +5264,6 @@ export interface Config {
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
 | `@deepseek-ai/dsh-tool-executor-native` | `tools` | [`packages/core/tool-executor-native/src/index.ts`](../packages/core/tool-executor-native/src/index.ts) |
-| `@deepseek-ai/dsh-tool-schedule` | `tools` · `systemPrompt` | [`packages/schedule/tool-schedule/src/index.ts`](../packages/schedule/tool-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-tool-working-directory` | `tools` · `workingDirectory` | [`packages/session/tool-working-directory/src/index.ts`](../packages/session/tool-working-directory/src/index.ts) |
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |

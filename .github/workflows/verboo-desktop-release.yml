@@ -122,7 +122,23 @@ jobs:
       - name: Check the built contracts
         run: pnpm run build:check
       - name: Test desktop lifecycle
-        run: node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/sidebar-guest.test.mjs apps/desktop/tauri/tests/support-chat.test.mjs apps/desktop/tauri/tests/startup-error.test.mjs apps/desktop/tauri/tests/host.test.mjs apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs apps/desktop/tauri/tests/collect-release.test.mjs apps/desktop/tauri/tests/release.test.mjs apps/desktop/tauri/tests/pack-runtime.test.mjs apps/desktop/tauri/tests/publish-release.test.mjs apps/desktop/tauri/tests/create-dmg.test.mjs apps/desktop/tauri/tests/publish-feed.test.mjs apps/desktop/tauri/tests/macos-signing.test.mjs apps/desktop/tauri/tests/windows-sign-artifact.test.mjs apps/desktop/tauri/tests/windows-runtime-signing.test.mjs
+        run: >-
+          node --test apps/desktop/tauri/tests/bridge.test.mjs
+          apps/desktop/tauri/tests/sidebar-guest.test.mjs
+          apps/desktop/tauri/tests/support-chat.test.mjs
+          apps/desktop/tauri/tests/startup-error.test.mjs
+          apps/desktop/tauri/tests/host.test.mjs
+          apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs
+          apps/desktop/tauri/tests/collect-release.test.mjs
+          apps/desktop/tauri/tests/release.test.mjs
+          apps/desktop/tauri/tests/pack-runtime.test.mjs
+          apps/desktop/tauri/tests/publish-release.test.mjs
+          apps/desktop/tauri/tests/create-dmg.test.mjs
+          apps/desktop/tauri/tests/publish-feed.test.mjs
+          apps/desktop/tauri/tests/sync-release-changelog.test.mjs
+          apps/desktop/tauri/tests/macos-signing.test.mjs
+          apps/desktop/tauri/tests/windows-sign-artifact.test.mjs
+          apps/desktop/tauri/tests/windows-runtime-signing.test.mjs
       - name: Test update window and ChatGPT connection
         run: >-
           pnpm exec vitest run apps/desktop/tests/update-window.spec.ts
@@ -318,6 +334,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      release_tag: ${{ steps.release.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -366,3 +384,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node apps/desktop/tauri/publish-feed.mjs
+
+  changelog:
+    if: needs.publish.outputs.release_tag != ''
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verboo-desktop-changelog.yml
+    with:
+      release_tag: ${{ needs.publish.outputs.release_tag }}
+    secrets:
+      QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}

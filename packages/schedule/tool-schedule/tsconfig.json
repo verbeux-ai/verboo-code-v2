@@ -15,6 +15,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../../vendor/schemastery"
+    },
+    {
       "path": "../../core/system-prompt"
     },
     {
@@ -22,6 +25,9 @@
     },
     {
       "path": "../../llm/llm"
+    },
+    {
+      "path": "../../interaction/user-questions"
     },
     {
       "path": "../schedule"

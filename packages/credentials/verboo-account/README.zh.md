@@ -31,7 +31,9 @@ kind: "package-reference"
 
 模型发现默认将经过验证的目录按当前登录缓存十分钟。显示名称由路由器提供。旧版目录响应中的已知路由使用内置的 Models.dev 名称。模型发现收到 HTTP 401 后，会用刷新后的令牌重试一次。取消某个对话轮次只会停止该轮次等待模型发现。遇到网络或网关的临时故障时，同一登录可在最多一个额外的目录周期内继续使用上次成功获取的目录。每次推理请求都由网关授权。访问被拒绝、更换登录或成功返回空目录时，会丢弃旧目录。
 
-账户路由遵循 HTTP 429 和 5xx 上的 `x-should-retry: false`。对于结构化的 `free_tokens_accounting_pending` 拒绝，网关在推理前已拒绝请求，因此同一轮可重试两次。使用 `trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 可调整默认的 2,000 ms 与 5,000 ms 等待时长。取消对话轮次也会取消等待。对话请求首次进入等待时会发出本地 `verboo-account/trial-retry-started` 事件，让 Host 记录最终结果。收到结构化的免费令牌余额不足或耗尽拒绝后，受影响的路由会在本次登录期间暂停。确认付费权限后会解除暂停。
+账户路由遵循 HTTP 429 和 5xx 上的 `x-should-retry: false`。结构化的 HTTP 503 `free_tokens_accounting_pending` 表示请求在推理前被拒绝，因此同一轮默认可重试两次。`trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 分别设置首次和第二次等待时长，默认为 2,000 ms 和 5,000 ms。桌面对话将 `trialAccountingResumeWindowMs` 设为 60,000 ms，可按递增延迟串行重试最多五次。每次重试都以再次确认推理前拒绝为前提，且服务端要求的延迟须在等待窗口内。取消轮次或切换账号会停止恢复。对话首次进入等待会发出 `verboo-account/trial-retry-started` 事件，让 Host 记录最终结果。收到结构化的免费令牌余额不足或耗尽拒绝后，受影响的路由会在本次登录期间暂停。确认付费权限后会解除暂停。
+
+桌面端启用 `trialConflictGuidance`，区分结构化 HTTP 409 中的图片不可用、模型或内容不符合试用规则，以及试用授权冲突。模型或内容限制和授权冲突会使当前登录的模型目录过期，并通知模型选择器刷新。轮次结束时会显示对应指引并保留原消息。
 
 <a id="understand-the-implementation"></a>
 ## 了解实现

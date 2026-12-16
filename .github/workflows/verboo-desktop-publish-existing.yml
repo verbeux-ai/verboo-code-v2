@@ -36,6 +36,8 @@ jobs:
       VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ inputs.omit_macos_arm64 }}
       VERBOO_RELEASE_OMIT_MACOS_INTEL: ${{ inputs.omit_macos_intel }}
       VERBOO_UPDATE_FEED_PATH: ${{ github.workspace }}/verified-feed/latest.json
+    outputs:
+      release_tag: ${{ steps.release.outputs.release_tag }}
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -101,6 +103,7 @@ jobs:
           name: desktop-macOS-Intel
           path: release-assets
       - name: Verify all selected bytes and publish their exact source
+        id: release
         working-directory: product
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,3 +117,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node release-tools/apps/desktop/tauri/publish-feed.mjs
+
+  changelog:
+    if: needs.publish.outputs.release_tag != ''
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verboo-desktop-changelog.yml
+    with:
+      release_tag: ${{ needs.publish.outputs.release_tag }}
+    secrets:
+      QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}

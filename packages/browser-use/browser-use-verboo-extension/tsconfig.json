@@ -34,6 +34,12 @@
     },
     {
       "path": "../../util/values"
+    },
+    {
+      "path": "../../interaction/user-questions"
+    },
+    {
+      "path": "../../workspace/workspace"
     }
   ]
 }

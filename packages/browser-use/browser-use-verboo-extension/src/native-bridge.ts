@@ -36,9 +36,16 @@ interface Peer {
   buffer: Buffer
   authenticated: boolean
   instanceId?: string
+  profileName?: string
 }
 
 type ReadyPeer = Peer & { instanceId: string }
+
+/** A browser profile represented by its connected extension instance. */
+export interface ConnectedChromeProfile {
+  readonly instanceId: string
+  readonly name?: string
+}
 
 interface PendingRequest {
   readonly peer: Peer
@@ -150,11 +157,15 @@ export class BrowserExtensionBridge {
    * @param taskId - Opaque task identifier shared with the extension.
    * @param args - Task title, objective, and optional initial URL.
    * @param signal - Cancellation signal for the tool call.
+   * @param selectedProfile - Profile chosen by the user for a new task, if supplied.
    * @returns the extension's task-start result.
    */
-  async startTask(taskId: string, args: Record<string, JsonValue>, signal: AbortSignal): Promise<JsonValue> {
+  async startTask(
+    taskId: string, args: Record<string, JsonValue>, signal: AbortSignal, selectedProfile?: string,
+  ): Promise<JsonValue> {
     signal.throwIfAborted()
-    const peer = await this.waitForReadyPeer(undefined, signal)
+    const previous = this.taskInstances.get(taskId)
+    const peer = await this.waitForReadyPeer(previous ?? selectedProfile, signal)
     const { instanceId } = peer
     this.taskInstances.set(taskId, instanceId)
     try {
@@ -163,6 +174,24 @@ export class BrowserExtensionBridge {
       if (!(error instanceof BrowserCommandError) || !error.outcomeUnknown) this.taskInstances.delete(taskId)
       throw error
     }
+  }
+
+  /**
+   * Wait for Chrome and identify the profiles that can start a new task.
+   * @param signal - Cancellation signal for the caller.
+   * @returns a snapshot of connected profile identities, deduplicated across reconnects.
+   */
+  async profiles(signal: AbortSignal): Promise<readonly ConnectedChromeProfile[]> {
+    await this.waitForReadyPeer(undefined, signal)
+    const profiles = new Map<string, ConnectedChromeProfile>()
+    for (const peer of this.peers) {
+      if (peer.instanceId === undefined || peer.socket.destroyed) continue
+      profiles.set(peer.instanceId, {
+        instanceId: peer.instanceId,
+        ...peer.profileName === undefined ? {} : { name: peer.profileName },
+      })
+    }
+    return [...profiles.values()]
   }
 
   /** Finish a task while leaving its Chrome tab group open.
@@ -419,6 +448,11 @@ export class BrowserExtensionBridge {
         peer.socket.destroy()
         return
       }
+      const profileName = typeof value.profileName === 'string'
+        ? value.profileName.replace(/\s+/gu, ' ').trim().slice(0, 48)
+        : ''
+      if (profileName === '') delete peer.profileName
+      else peer.profileName = profileName
       this.resolveReadyWaiters(Object.assign(peer, { instanceId: value.instanceId }))
       return
     }

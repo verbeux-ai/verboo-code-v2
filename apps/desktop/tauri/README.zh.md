@@ -112,6 +112,8 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 经操作者批准，不包含一个或两个 macOS 目标的发布使用 [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml)。提供已完成的桌面构建运行、精确源提交 SHA 和显式省略标志；两个标志均默认为 false。工作流要求所选任务来自可信桌面发布工作流且已成功，并在发布前检查产品版本一致性、安装包哈希及更新器元数据。省略的平台不会出现在此版本的更新 feed 中。
 
+安装包和更新 feed 发布后，两个桌面发布工作流通过 [Quackback 同步工作流](../../../.github/workflows/verboo-desktop-changelog.yml) 根据公开的 GitHub release 说明创建草稿。仓库密钥 `QUACKBACK_CHANGELOG_MCP_KEY` 提供具有 `read:feedback` 和 `write:changelog` 权限的 Quackback 工作区密钥。重新运行时会保留该标签的现有条目。如需重试，可使用已发布的标签手动运行同步工作流，无需重新构建安装包。在 Quackback 中审核草稿后再发布。
+
 ### Windows 分发签名
 
 构建用户的个人证书存储中有 [Windows 代码签名证书](https://v2.tauri.app/distribute/sign/windows/)时，在运行 `pnpm run build:desktop` 前将 `VERBOO_WINDOWS_SIGNING_THUMBPRINT` 设置为证书的 SHA-1 指纹。指纹用于选择证书。Tauri 使用 SHA-256 和 RFC 3161 时间戳签名，随后生成更新器签名。

@@ -1,0 +1,44 @@
+name: Sync desktop release changelog
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published desktop tag to sync or retry.
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Verified public Verboo Code desktop release tag.
+        required: true
+        type: string
+    secrets:
+      QUACKBACK_CHANGELOG_MCP_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quackback-desktop-changelog-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.repository == 'verbeux-ai/verboo-code-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.4.0
+      - name: Create the Quackback changelog draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}
+          VERBOO_CHANGELOG_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: node apps/desktop/tauri/sync-release-changelog.mjs

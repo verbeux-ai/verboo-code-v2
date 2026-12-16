@@ -125,11 +125,11 @@ export interface PiAiAdapterOptions {
    * @param status - response status for this inference attempt.
    * @param headers - response headers for the same attempt.
    * @param response - original response. Inspect a bounded clone if the code is in the body.
-   * @returns the failure classification and optional safe message, or undefined to keep pi-ai's classification.
+   * @returns the failure classification with an optional safe message and retry delay, or undefined to keep pi-ai's classification.
    */
   classifyHttpFailure?: (status: number, headers: Headers, response: Response) =>
-    LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message'> | undefined |
-    Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message'> | undefined>
+    LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined |
+    Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined>
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
   /** Resolve the optional durable attachment service at request time. */
@@ -400,11 +400,23 @@ export class PiAiAdapter extends LlmAdapter {
   }
 
   override prepareCall(provider: string, model: string, _signal?: AbortSignal): Promise<PreparedAdapterCall> {
+    return Promise.resolve(this.preparePiAiCall(provider, model))
+  }
+
+  /**
+   * Capture the profile and support a caller-owned dispatch check after asynchronous request preparation.
+   * @param provider - provider bound to this call.
+   * @param model - model bound to this call.
+   * @returns the captured model and its stream; a check failure stops dispatch and reaches the caller unchanged.
+   */
+  protected preparePiAiCall(provider: string, model: string): Pick<PreparedAdapterCall, 'model'> & {
+    stream: (options: GenerateOptions, beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>
+  } {
     const snapshot = this.current()
-    return Promise.resolve({
+    return {
       model: this.modelInfo(snapshot, provider, model),
-      stream: options => this.streamWithSnapshot(options, snapshot),
-    })
+      stream: (options, beforeDispatch) => this.streamWithSnapshot(options, snapshot, beforeDispatch),
+    }
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -414,6 +426,7 @@ export class PiAiAdapter extends LlmAdapter {
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
+    beforeDispatch?: () => Promise<void>,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -478,16 +491,27 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onMalformedResponse?.({ provider: options.provider, model: options.model, ...diagnostic })
       }
       const classifyHttpFailure = this.config.classifyHttpFailure
-      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message'>> | undefined
-      const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined ? undefined : async (input, init) => {
-        httpFailure = undefined
-        const response = await fetch(input, init)
-        if (!response.ok && response.status >= 400 && response.status <= 599) {
-          const failure = await classifyHttpFailure(response.status, response.headers, response)
-          httpFailure = { status: response.status, ...typeof failure === 'string' ? { code: failure } : failure }
+      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs'>> | undefined
+      let dispatchFailure: { cause: unknown } | undefined
+      const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined && beforeDispatch === undefined
+        ? undefined
+        : async (input, init) => {
+          httpFailure = undefined
+          if (beforeDispatch !== undefined) {
+            try {
+              await beforeDispatch()
+            } catch (cause: unknown) {
+              dispatchFailure = { cause }
+              throw cause
+            }
+          }
+          const response = await fetch(input, init)
+          if (classifyHttpFailure !== undefined && !response.ok && response.status >= 400 && response.status <= 599) {
+            const failure = await classifyHttpFailure(response.status, response.headers, response)
+            httpFailure = { status: response.status, ...typeof failure === 'string' ? { code: failure } : failure }
+          }
+          return response
         }
-        return response
-      }
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
@@ -504,6 +528,7 @@ export class PiAiAdapter extends LlmAdapter {
       try {
         while (true) {
           const result = await watchdog.next(iterator)
+          if (dispatchFailure !== undefined) throw dispatchFailure.cause
           if (result.done) {
             exhausted = true
             return
@@ -520,6 +545,7 @@ export class PiAiAdapter extends LlmAdapter {
             : result.value
         }
       } catch (error: unknown) {
+        if (dispatchFailure !== undefined) throw dispatchFailure.cause
         if (inspection?.duplicate && error instanceof LlmError && error.code === 'MALFORMED_RESPONSE'
           && !options.signal?.aborted) {
           reportMalformed({ category: 'duplicate_id', ...inspection.responseId ? { responseId: inspection.responseId } : {} })
