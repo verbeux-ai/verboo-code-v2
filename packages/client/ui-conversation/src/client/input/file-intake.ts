@@ -18,7 +18,7 @@ const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditabl
  * @param transfer - clipboard payload of one paste event.
  * @returns the pasted files and their directory members; empty when the payload has no file item.
  */
-export function clipboardFiles(transfer: DataTransfer): { files: File[]; directories: Set<File> } {
+export function clipboardFiles(transfer: Pick<DataTransfer, 'items'> & Partial<Pick<DataTransfer, 'files'>>): { files: File[]; directories: Set<File> } {
   const files: File[] = []
   const directories = new Set<File>()
   for (const item of transfer.items) {
@@ -30,6 +30,7 @@ export function clipboardFiles(transfer: DataTransfer): { files: File[]; directo
       directories.add(file)
     }
   }
+  if (files.length === 0 && transfer.files !== undefined) files.push(...transfer.files)
   return { files, directories }
 }
 

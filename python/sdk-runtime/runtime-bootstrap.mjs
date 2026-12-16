@@ -9,7 +9,8 @@ import { isSea } from 'node:sea'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'win' : process.platform
-const resourceDirectory = join(isSea() ? dirname(process.execPath) : dirname(dirname(fileURLToPath(import.meta.url))), `${platform}-${process.arch}`)
+const installedResources = new URL(import.meta.url).searchParams.get('resources')
+const resourceDirectory = installedResources ?? join(isSea() ? dirname(process.execPath) : dirname(dirname(fileURLToPath(import.meta.url))), `${platform}-${process.arch}`)
 let downloads
 let cache
 if (existsSync(join(resourceDirectory, 'downloads.json'))) {

@@ -178,7 +178,7 @@ it('sends anonymous, bounded observations for actual project and split controls'
     expect(await selectedColor()).toBe(selectedWhileHovered)
     expect(await home.locator('svg').evaluate((icon) => {
       const reference = document.createElement('span')
-      reference.style.color = 'var(--verboo-accent-solid)'
+      reference.style.color = 'var(--verboo-accent)'
       icon.parentElement!.append(reference)
       const accent = getComputedStyle(reference).color
       reference.remove()
@@ -205,11 +205,13 @@ it('sends anonymous, bounded observations for actual project and split controls'
       const actions = Array.from(bar.querySelectorAll(
         '[data-open-target="directory"], [data-session-header-more], [data-verboo-tour-split] button, [data-sidebar-right-expand]',
       ), element => element.getBoundingClientRect())
-      const toggle = bar.querySelector('[data-sidebar-toggle]')!.getBoundingClientRect()
+      const toggle = bar.querySelector('[data-sidebar-toggle]')!
+      const navigation = toggle.parentElement!.getBoundingClientRect()
       return {
         sidebarWidth: Number.parseFloat(getComputedStyle(frame).gridTemplateColumns),
-        toggleLeft: toggle.left,
-        titleLeft: conversation.left,
+        toggleLeft: toggle.getBoundingClientRect().left,
+        navigationRight: navigation.right - toolbar.left,
+        titleLeft: conversation.left - toolbar.left,
         sidebarNavOffset: sidebar.querySelector('nav')!.getBoundingClientRect().top - sidebarBounds.top,
         heights: actions.map(action => action.height),
         centers: actions.map(action => action.top + action.height / 2 - toolbar.top),
@@ -222,7 +224,7 @@ it('sends anonymous, bounded observations for actual project and split controls'
     const expanded = await toolbarGeometry()
     expect(expanded.sidebarWidth).toBeGreaterThanOrEqual(288)
     expect(expanded.sidebarWidth).toBeLessThanOrEqual(332)
-    expect(expanded.titleLeft).toBeLessThan(expanded.sidebarWidth)
+    expect(expanded.titleLeft).toBe(Math.max(expanded.sidebarWidth, expanded.navigationRight) + 14)
     expect(expanded.heights.length).toBeGreaterThanOrEqual(4)
     expect(expanded.heights.every(height => height === 28)).toBe(true)
     expect(expanded.centers.every(center => center === 23)).toBe(true)
@@ -235,7 +237,8 @@ it('sends anonymous, bounded observations for actual project and split controls'
     const collapsed = await toolbarGeometry()
     expect(collapsed.sidebarNavOffset).toBe(expanded.sidebarNavOffset)
     expect(collapsed.toggleLeft).toBe(expanded.toggleLeft)
-    expect(collapsed.titleLeft).toBeGreaterThan(expanded.titleLeft)
+    expect(collapsed.titleLeft).toBe(Math.max(collapsed.sidebarWidth, collapsed.navigationRight) + 14)
+    expect(collapsed.titleLeft).toBeLessThan(expanded.titleLeft)
     await expect.poll(() => header.getByRole('button', { name: 'Search', exact: true }).isVisible()).toBe(true)
     await expect.poll(() => header.getByRole('button', { name: 'New conversation', exact: true }).isVisible()).toBe(true)
     expect(collapsed.background).toBe(expanded.background)

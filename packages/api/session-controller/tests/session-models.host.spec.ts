@@ -63,10 +63,12 @@ class CatalogAdapter extends LlmAdapter {
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     if (this.exactError !== undefined) return Promise.reject(this.exactError)
+    const modalities = this.models instanceof Error ? undefined : this.models.find(entry => entry.id === model)?.inputModalities
     return Promise.resolve({
       provider,
       id: model,
       name: model,
+      ...modalities === undefined ? {} : { inputModalities: modalities },
       ...this.reasoning === undefined ? {} : { reasoning: this.reasoning },
     })
   }

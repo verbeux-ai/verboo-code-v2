@@ -90,16 +90,34 @@ export async function downloadRuntimeNpmPackage(artifact: RuntimeNpmArchive, des
  */
 export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destination: string, cache: string): Promise<void> {
   const artifact = lock.targets[target]
-  const filename = `node-v${lock.nodeVersion}-${artifact.nodeArchive}`
-  const archive = await downloadPrimaryRuntimeAsset(`https://nodejs.org/dist/v${lock.nodeVersion}/${filename}`, artifact.nodeSha256, cache)
+  await downloadStandaloneNode({
+    version: lock.nodeVersion, archive: artifact.nodeArchive, sha256: artifact.nodeSha256,
+  }, destination, cache)
+}
+
+/**
+ * Extract the executable and license from a checksum-pinned official Node release.
+ * @param artifact - Release version, archive suffix, and SHA-256.
+ * @param destination - Directory receiving the executable and license.
+ * @param cache - Verified archive cache.
+ * @returns Resolves after copying the interpreter files.
+ */
+export async function downloadStandaloneNode(
+  artifact: { version: string; archive: string; sha256: string },
+  destination: string,
+  cache: string,
+): Promise<void> {
+  const filename = `node-v${artifact.version}-${artifact.archive}`
+  const archive = await downloadPrimaryRuntimeAsset(`https://nodejs.org/dist/v${artifact.version}/${filename}`, artifact.sha256, cache)
+  const isWindows = artifact.archive.endsWith('.zip')
   const staging = mkdtempSync(join(tmpdir(), 'dsh-node-'))
   try {
-    if (target === 'win-x64') await extractZip(archive, { dir: staging })
+    if (isWindows) await extractZip(archive, { dir: staging })
     else await extractTar({ file: archive, cwd: staging })
     const source = join(staging, filename.replace(/\.(?:zip|tar\.gz)$/u, ''))
     mkdirSync(join(destination, 'bin'), { recursive: true })
-    cpSync(join(source, ...(target === 'win-x64' ? ['node.exe'] : ['bin', 'node'])),
-      join(destination, 'bin', target === 'win-x64' ? 'node.exe' : 'node'))
+    cpSync(join(source, ...(isWindows ? ['node.exe'] : ['bin', 'node'])),
+      join(destination, 'bin', isWindows ? 'node.exe' : 'node'))
     cpSync(join(source, 'LICENSE'), join(destination, 'LICENSE'))
   } finally {
     rmSync(staging, { recursive: true, force: true })

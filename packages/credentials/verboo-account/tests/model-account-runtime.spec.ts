@@ -9,15 +9,34 @@ import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
 import * as Models from '../src/models.ts'
-import { classifyTrialFailure } from '../src/trial-inference.ts'
+import { classifyTrialFailure, trialFailures } from '../src/trial-inference.ts'
 
-const captures = vi.hoisted(() => ({ options: [] as PiAiAdapterOptions[] }))
+const captures = vi.hoisted(() => ({
+  options: [] as PiAiAdapterOptions[],
+  transport: undefined as PiAiAdapter['stream'] | undefined,
+}))
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
   const original = await importOriginal()
   class CapturingAdapter extends original.PiAiAdapter {
     constructor(options: PiAiAdapterOptions) {
       super(options)
       captures.options.push(options)
+    }
+
+    protected override preparePiAiCall(provider: string, model: string) {
+      const prepared = super.preparePiAiCall(provider, model)
+      return {
+        ...prepared,
+        async *stream(options: GenerateOptions, beforeDispatch?: () => Promise<void>) {
+          const transport = captures.transport
+          if (transport === undefined) {
+            yield* prepared.stream(options, beforeDispatch)
+            return
+          }
+          await beforeDispatch?.()
+          yield* transport(options)
+        },
+      }
     }
   }
   return { ...original, PiAiAdapter: CapturingAdapter }
@@ -26,6 +45,7 @@ vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
 afterEach(() => {
   vi.restoreAllMocks()
   captures.options.length = 0
+  captures.transport = undefined
 })
 
 const provider = 'deepseek-account'
@@ -50,7 +70,7 @@ class ModelAccountFixture extends AccountFixture {
   }
 }
 
-async function fixture() {
+async function fixture(trialAccountingResumeWindowMs = 0) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   let session: PlatformSession | null = initial
@@ -58,7 +78,14 @@ async function fixture() {
   await ctx.plugin(LlmRuntime)
   const registration = vi.spyOn(ctx.llm, 'registerAdapter')
   const http = vi.spyOn(VerbooHttp.prototype, 'request').mockResolvedValue(catalog)
-  await ctx.plugin(Models, { apiOrigin: origin, routerBaseURL: origin + '/v1', catalogMaxAgeMs: 20_000 })
+  await ctx.plugin(Models, {
+    apiOrigin: origin,
+    routerBaseURL: origin + '/v1',
+    catalogMaxAgeMs: 20_000,
+    trialAccountingResumeWindowMs,
+    trialAccountingFirstRetryMs: 10,
+    trialAccountingFinalRetryMs: 10,
+  })
   const adapter = registration.mock.lastCall?.[1]
   const options = captures.options.at(-1)
   if (adapter === undefined || options === undefined) throw new Error('Expected a registered model adapter')
@@ -212,6 +239,12 @@ it.each([new Error('bad adapter data'), new LlmError('fixture cancelled', 'ABORT
   },
 )
 
+function mockPreparedTransport() {
+  const transport = vi.fn<PiAiAdapter['stream']>()
+  captures.transport = transport
+  return transport
+}
+
 function streamFixture(...chunks: StreamChunk[]) {
   return async function* () {
     for (const chunk of chunks) yield chunk
@@ -220,14 +253,14 @@ function streamFixture(...chunks: StreamChunk[]) {
 
 it('forwards usage before visible output and never retries after output has started', async () => {
   const f = await fixture()
-  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(streamFixture(usage, text, authError))
+  mockPreparedTransport().mockImplementation(streamFixture(usage, text, authError))
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([usage, text, authError])
   expect(f.account.refreshRejectedToken).not.toHaveBeenCalled()
 })
 
 it('keeps usage at the end of a stream that ends without a terminal frame', async () => {
   const f = await fixture()
-  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(streamFixture(usage))
+  mockPreparedTransport().mockImplementation(streamFixture(usage))
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([usage])
 })
 
@@ -235,7 +268,7 @@ it.each(['cancelled', 'aborted', 'replaced', 'signed-out'] as const)(
   'handles an inference credential refresh that was %s', async (outcome) => {
     const f = await fixture()
     const request = new AbortController()
-    const transport = vi.spyOn(PiAiAdapter.prototype, 'stream')
+    const transport = mockPreparedTransport()
       .mockImplementation(streamFixture(usage, authError))
     f.account.refreshRejectedToken.mockImplementationOnce(async () => {
       if (outcome === 'cancelled') throw new AccountRequestError('request_cancelled')
@@ -253,7 +286,7 @@ it.each(['cancelled', 'aborted', 'replaced', 'signed-out'] as const)(
 
 it.each(['missing-session', 'replaced-session'] as const)('will not refresh inference under a %s', async (changed) => {
   const f = await fixture()
-  const transport = vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
+  const transport = mockPreparedTransport().mockImplementation(async function* () {
     f.setSession(replacement)
     yield authError
   })
@@ -270,9 +303,10 @@ it.each(['missing-session', 'replaced-session'] as const)('will not refresh infe
 
 it('preserves usage that precedes a response on a route without a trial group', async () => {
   const f = await fixture()
+  f.http.mockResolvedValueOnce({ data: [{ id: 'fixture', context_window: 4096 }] })
   const emptyUsage: StreamChunk = { type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } }
   const refusal: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_BALANCE', message: 'Fixture balance hold' } } }
-  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementationOnce(async function* () {
+  mockPreparedTransport().mockImplementationOnce(async function* () {
     yield refusal
   }).mockImplementation(async function* () {
     yield emptyUsage
@@ -294,11 +328,60 @@ it('cancels a trial request whose signal changes before the transport starts', a
     cancellation.abort()
     return initial
   })
-  const transport = vi.spyOn(PiAiAdapter.prototype, 'stream')
+  const transport = mockPreparedTransport()
   await expect(collect(prepared.stream({ ...prepared.config, messages: [], signal: cancellation.signal }))).resolves.toMatchObject([
     { type: 'finish', reason: { kind: 'aborted' } },
   ])
   expect(transport).not.toHaveBeenCalled()
+})
+
+it.each(['while queued', 'during request preparation'])('stops trial resume when the window expires %s', async (stage) => {
+  const f = await fixture(2_000)
+  const pending: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: trialFailures.pending } }
+  const transport = mockPreparedTransport().mockImplementationOnce(streamFixture(pending))
+    .mockImplementation(streamFixture(text, stop))
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const sessionId = 'expiring-resume-session' as NonNullable<GenerateOptions['sessionId']>
+  f.ctx.on('verboo-account/trial-retry-started', () => {
+    if (stage === 'while queued') clock.mockReturnValue(2_000)
+    else {
+      f.account.getPlatformSession.mockResolvedValueOnce(initial).mockImplementationOnce(async () => {
+        clock.mockReturnValue(2_000)
+        return initial
+      })
+    }
+  })
+
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  const chunks = await collect(prepared.stream({ ...prepared.config, messages: [], sessionId }))
+  expect(chunks).toEqual([pending])
+  expect(transport).toHaveBeenCalledOnce()
+})
+
+it('limits auxiliary requests to the standard retries even when they carry a session ID', async () => {
+  const f = await fixture(2_000)
+  const pending: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: trialFailures.pending } }
+  const transport = mockPreparedTransport().mockImplementation(streamFixture(pending))
+  const sessionId = 'title-request-session' as NonNullable<GenerateOptions['sessionId']>
+  const retry = vi.fn()
+  f.ctx.on('verboo-account/trial-retry-started', retry)
+  const chunks = await collect(f.adapter.stream({ ...modelRequest, sessionId, purpose: 'session-title' }))
+  expect(chunks).toEqual([pending])
+  expect(transport).toHaveBeenCalledTimes(3)
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it('accepts a future HTTP date and ignores expired or malformed trial retry dates', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2020-01-01T00:00:00Z'))
+  const response = (value: string) => new Response(JSON.stringify({ error: { code: 'free_tokens_accounting_pending' } }), {
+    status: 503,
+    headers: { 'Retry-After': value },
+  })
+  await expect(classifyTrialFailure(response('Wed, 01 Jan 2020 00:00:03 GMT')))
+    .resolves.toEqual({ ...trialFailures.pending, providerRetryAfterMs: 3_000 })
+  for (const value of ['Tue, 31 Dec 2019 23:59:59 GMT', 'invalid']) {
+    await expect(classifyTrialFailure(response(value))).resolves.toEqual(trialFailures.pending)
+  }
 })
 
 it('leaves empty, oversized and broken error bodies to the normal transport', async () => {
@@ -313,7 +396,7 @@ it('leaves empty, oversized and broken error bodies to the normal transport', as
 it('preserves buffered usage and classifies malformed output without a provider id', async () => {
   const f = await fixture()
   const failure = new LlmError('fixture private detail', 'MALFORMED_RESPONSE')
-  vi.spyOn(PiAiAdapter.prototype, 'stream').mockImplementation(async function* () {
+  mockPreparedTransport().mockImplementation(async function* () {
     yield usage
     throw failure
   })
@@ -326,7 +409,7 @@ it('preserves buffered usage and classifies malformed output without a provider 
 
 it('replays the same inference transport exactly once after a same-account renewal', async () => {
   const f = await fixture()
-  const request = vi.spyOn(PiAiAdapter.prototype, 'stream')
+  const request = mockPreparedTransport()
     .mockImplementationOnce(streamFixture(usage, authError)).mockImplementationOnce(streamFixture(text, stop))
   f.account.refreshRejectedToken.mockImplementationOnce(async () => {
     const token = 'fixture-renewed'

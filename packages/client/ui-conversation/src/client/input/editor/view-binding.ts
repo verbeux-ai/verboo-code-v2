@@ -39,6 +39,8 @@ interface DraftViewGate {
   uploadsPending: boolean
   /** Toast text explaining why pending uploads hold the send. */
   uploadsHeldText: string
+  /** Guidance while the draft contains an image the selected model cannot accept. */
+  draftImageHelp?: string | undefined
   showToast: (text: string) => void
   canAcceptDrop: boolean
   promptHistory: ((direction: 'up' | 'down') => boolean) | undefined
@@ -156,8 +158,8 @@ export function installDraftKeymap(
         keyboard.steerQueue()
         return
       }
-      if (g.uploadsPending) {
-        g.showToast(g.uploadsHeldText)
+      if (g.uploadsPending || g.draftImageHelp !== undefined) {
+        g.showToast(g.draftImageHelp ?? g.uploadsHeldText)
         return
       }
       keyboard.submit(resolveSubmitMode(

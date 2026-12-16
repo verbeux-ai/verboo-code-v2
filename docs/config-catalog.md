@@ -6299,6 +6299,74 @@ export type ApprovalPolicy = 'ask' | 'never'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-user-approval -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->
+<a id="deepseek-aidsh-verboo-account"></a>
+
+## `@deepseek-ai/dsh-verboo-account`
+
+- `inject`: `credentials` · `authorization` · `llm`
+- `source`: [`packages/credentials/verboo-account/src/config.ts:5`](../packages/credentials/verboo-account/src/config.ts)
+
+```ts config-catalog
+/** Public endpoints and bounded account request lifetimes. */
+export interface Config {
+  /** Origin of the Verboo account and OAuth API. */
+  apiOrigin?: string
+  /** Trusted inference gateway for account grant resolution. */
+  routerBaseURL?: string
+  /** Registered public OAuth client identifier. */
+  clientId?: string
+  /** Allow cleartext loopback endpoints for local integration fixtures. */
+  allowLoopbackHttp?: boolean
+  /** Maximum duration in milliseconds of one account HTTP attempt. */
+  requestTimeoutMs?: number
+  /** Maximum duration in milliseconds of one browser login attempt. */
+  attemptTimeoutMs?: number
+  /** Maximum age in milliseconds of a validated model catalog. */
+  catalogMaxAgeMs?: number
+  /** Context window used when the model catalog omits the limit. */
+  fallbackContextWindow?: number
+  /** Output token limit used when the model catalog omits the limit. */
+  fallbackMaxOutputTokens?: number
+  /** Additional requests allowed after a malformed model tool-call response. */
+  malformedResponseRetries?: number
+  /** Delay before the first retry of a refusal for unconfirmed trial usage. */
+  trialAccountingFirstRetryMs?: number
+  /** Delay before the second retry of a refusal for unconfirmed trial usage. */
+  trialAccountingFinalRetryMs?: number
+  /** Time from the first refusal to resume a conversational turn. Zero keeps the two standard retries. */
+  trialAccountingResumeWindowMs?: number
+  /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
+  trialConflictGuidance?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-verboo-connections -->
+<a id="deepseek-aidsh-verboo-connections"></a>
+
+## `@deepseek-ai/dsh-verboo-connections`
+
+- `inject`: `agents` · `verbooProduct`
+- `source`: [`packages/extensions/verboo-connections/src/index.ts:10`](../packages/extensions/verboo-connections/src/index.ts)
+
+```ts config-catalog
+/** Bounded execution time for a connected service tool and its discovery surface. */
+export interface Config {
+  /** Maximum duration in milliseconds of one connected service tool execution. */
+  timeoutMs: number
+  /** Most provider tools one search makes callable. */
+  discoveryMaxTools: number
+  /** Most connections one search queries. */
+  discoveryMaxTargets: number
+  /** Largest argument schema, in bytes, declared to the model. */
+  discoveryMaxSchemaBytes: number
+  /** Longest tool description declared to the model. */
+  discoveryMaxDescriptionChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-connections -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-web -->
 <a id="deepseek-aidsh-web"></a>
 

@@ -3,11 +3,12 @@
 Two runtime carriers coexist under ``runtime/``, both injected by the repo's
 ``scripts/build-exe-for-python-sdk.ts`` build (neither is checked into git):
 
-- **exe (production)**: single-file Node executables named
+- **exe (production)**: executables or launchers named
   ``deepseek-harness-sdk-runtime-<platform>-<arch>`` for Linux/macOS and an
   ``.exe`` counterpart for Windows. Each has a sibling ripgrep executable;
   macOS also uses a sibling ``-spawn-helper``. The target machine needs no
-  Node installation.
+  Node installation. The Intel macOS launcher runs the interpreter and
+  dependency tree bundled in that wheel.
 - **node (dev-only)**: the full deploy closure under ``runtime/node/``
   (``package.json`` + ``node_modules/``), executed as ``node
   runtime/node/runtime-bootstrap.mjs`` on a
@@ -56,7 +57,7 @@ def bundled_package_dir() -> Path:
 
 
 def bundled_runtime_path() -> Path:
-    """Absolute path of the bundled single-file runtime executable for the current platform.
+    """Absolute path of the bundled runtime entry point for the current platform.
 
     Raises FileNotFoundError when the platform is unsupported, the executable
     has not been placed into this package, the ripgrep sidecar or download
@@ -142,7 +143,7 @@ def _node_launch_args() -> tuple[str, str]:
             f"the dev-only node runtime closure is missing at {node_root} "
             f"(no {bin_js}); run `scripts/build-exe-for-python-sdk.ts` in a deepseek-harness "
             "checkout, which builds and copies the deploy closure here. The node carrier "
-            "is for repo-local development only — production uses the single-file exe."
+            "is for repo-local development only. Production uses the platform wheel."
         )
     node = shutil.which("node")
     if node is None:

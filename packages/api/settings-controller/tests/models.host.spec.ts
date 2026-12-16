@@ -130,6 +130,8 @@ describe('models catalog', () => {
     const { ctx, models } = await boot()
     ctx.llm.registerAdapter(['plain'], new CatalogAdapter('Plain', [
       { provider: 'plain', id: 'plain-model', name: 'Plain Model' },
+      { provider: 'plain', id: 'text-model', name: 'Text Model', inputModalities: ['text'] },
+      { provider: 'plain', id: 'vision-model', name: 'Vision Model', inputModalities: ['text', 'image'] },
       { provider: 'plain', id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
     ]))
     ctx.llm.registerAdapter(['described-reasoning'], new CatalogAdapter('Described Reasoning', [
@@ -148,6 +150,8 @@ describe('models catalog', () => {
       expect(catalog.groups).toEqual([
         { id: 'plain', name: 'Plain', models: [
           { id: 'plain-model', name: 'Plain Model' },
+          { id: 'text-model', name: 'Text Model', supportsImageInput: false },
+          { id: 'vision-model', name: 'Vision Model', supportsImageInput: true },
           { id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
         ] },
         {

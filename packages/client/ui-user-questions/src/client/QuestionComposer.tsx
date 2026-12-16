@@ -4,7 +4,7 @@ import { useCallback,
 } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+  Button, Checkbox, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular,
   IconEditOutlineRegular, MarkdownText, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -72,6 +72,7 @@ function isQuestionDraftProgress(value: unknown, questionCount: number): value i
     const draft = item as Record<string, unknown>
     return Array.isArray(draft.selected) && draft.selected.every((label: unknown) => typeof label === 'string')
       && typeof draft.custom === 'string' && typeof draft.skipped === 'boolean'
+      && (draft.checkboxChecked === undefined || typeof draft.checkboxChecked === 'boolean')
   })
 }
 
@@ -389,15 +390,19 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
       return
     }
     const answer: QuestionAnswer = {
-      answers: questions.map((item, itemIndex) => {
+      answers: questions.flatMap((item, itemIndex) => {
         const value = values[itemIndex] as QuestionDraftAnswer
-        if (value.skipped) return { id: item.id, selected: [] }
+        if (value.skipped) return [{ id: item.id, selected: [] }]
         const custom = value.custom.trim()
-        return {
+        const choice = {
           id: item.id,
           selected: custom === '' || item.multiSelect === true ? value.selected : [],
           ...(custom === '' ? {} : { custom }),
         }
+        const checkbox = item.checkbox
+        return checkbox !== undefined && value.checkboxChecked === true
+          ? [choice, { id: checkbox.answerId, selected: [checkbox.answerId] }]
+          : [choice]
       }),
     }
     setBusy('answer')
@@ -634,6 +639,16 @@ function QuestionFlow({ pending, t, useStore, useQuestionCard, actions, resolveT
                     </div>
                   )
                 })}
+
+                {review === undefined && question.checkbox !== undefined && (
+                  <Checkbox
+                    className={css.secondaryChoice}
+                    label={resolveText(question.checkbox.label)}
+                    checked={draft.checkboxChecked === true}
+                    disabled={locked}
+                    onChange={(checkboxChecked) => { updateDraft(current => ({ ...current, checkboxChecked })) }}
+                  />
+                )}
 
                 {review !== undefined && draft.skipped && (
                   <p className={css.reviewNote}>{t('review.skipped')}</p>

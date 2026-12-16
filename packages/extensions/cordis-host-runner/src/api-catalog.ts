@@ -10689,7 +10689,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly supportsImageInput?: boolean;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
   },
   {
     name: 'ModelCatalogSelection',
@@ -11154,6 +11154,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PreparedReferencedMessage',
     declaration: 'export interface PreparedReferencedMessage {\n    content: ContentBlock[];\n    additionalContext?: UserMessage;\n}',
+  },
+  {
+    name: 'PrepareSessionOptions',
+    declaration: 'export type PrepareSessionOptions = (CreateSessionOptions & {\n    readonly eventState?: undefined;\n}) | RestoredSessionOptions;',
+  },
+  {
+    name: 'PresentedQuestionItem',
+    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    checkbox?: {\n        answerId: string;\n        label: QuestionText;\n    };\n    options?: PresentedQuestionOption[];\n}',
+  },
+  {
+    name: 'PresentedQuestionOption',
+    declaration: 'export interface PresentedQuestionOption extends AskUserQuestionOption {\n    display?: {\n        label: QuestionText;\n        description?: QuestionText;\n    };\n    recommended?: true;\n}',
   },
   {
     name: 'PresetDefinition',

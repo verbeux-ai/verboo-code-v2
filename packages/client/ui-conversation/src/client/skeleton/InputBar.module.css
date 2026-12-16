@@ -361,16 +361,17 @@
 }
 
 @media (hover: hover) {
-  .add:hover:not(:disabled) {
+  .add:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--dsw-alias-interactive-bg-hover-solid);
   }
 }
 
-.add:active:not(:disabled) {
+.add:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.96);
 }
 
-.add:disabled {
+.add:disabled,
+.add[aria-disabled='true'] {
   opacity: 0.5;
   cursor: default;
 }

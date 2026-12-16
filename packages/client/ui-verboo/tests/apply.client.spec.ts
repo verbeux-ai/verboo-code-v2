@@ -25,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
-import type { BillingInjected, FirstUseInjected, ProductInjected } from '../src/client/contracts.ts'
+import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
 import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
@@ -758,6 +758,26 @@ test('closes the native payment form when its verified account signs out', async
   expect(diagnostic).toHaveBeenCalledOnce()
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('desktop_startup_recovered_timeout', 'completed', subject, 3, proof, undefined, undefined)
 }, 60_000)
+
+test('saves and clears the collapsed preference for only the selected project', async ({ mock, start }) => {
+  authenticated(mock)
+  const client = await start()
+  const form = client.ctx.configForms.get('ui-verboo')
+  const mutate = vi.spyOn(form, 'mutate').mockResolvedValue(true)
+  const seat = client.ctx.slots.entries('sidebar').find(entry => entry.inject !== undefined)
+  if (seat?.inject === undefined) throw new Error('Project sidebar registration is missing')
+  const injected: object = seat.inject()
+  const sidebar = injected as Pick<SidebarProps, 'setProjectExpanded'>
+  const workspaceId = 'fixture-workspace' as WorkspaceId
+
+  await expect(sidebar.setProjectExpanded(workspaceId, false)).resolves.toBe(true)
+  await expect(sidebar.setProjectExpanded(workspaceId, true)).resolves.toBe(true)
+  const path = ['collapsedProjectFolders', workspaceId]
+  expect(mutate.mock.calls).toEqual([
+    [[{ op: 'set', path, value: true }]],
+    [[{ op: 'unset', path }]],
+  ])
+})
 
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})

@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  focusWithoutRing, IconPlusOutlineMedium, isMobileDevice, IconWarningOutlineRegular, Toast, Tooltip,
+  focusWithoutRing, IconPaperclipOutlineRegular, IconPlusOutlineMedium, isMobileDevice, IconWarningOutlineRegular, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // Type-only: the `useMobile` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
@@ -100,6 +100,18 @@ export const InputBar = memo(function InputBar({
     () => input === undefined || resolveDraftAttachments === undefined ? [] : resolveDraftAttachments(input.attachmentIds),
     [resolveDraftAttachments, input?.attachmentIds],
   )
+  const [imagePolicy, setImagePolicy] = useState<{ sessionId: typeof sessionId; supported: boolean }>()
+  const reportImageSupport = useCallback((supported: boolean | undefined) => {
+    setImagePolicy(supported === undefined ? undefined : { sessionId, supported })
+  }, [sessionId])
+  const imageSupport = imagePolicy?.sessionId === sessionId ? imagePolicy?.supported : undefined
+  const imagesDisabled = imageSupport === false
+  const imageHelp = imagesDisabled ? t('image.modelUnsupported') : undefined
+  const imageHelpId = useId()
+  const draftImageHelp = imagesDisabled && attachments.some(attachment => attachment.kind === 'image')
+    ? t('image.draftModelUnsupported')
+    : undefined
+  const desktop = (globalThis as { __VERBOO_DESKTOP__?: unknown }).__VERBOO_DESKTOP__ !== undefined
   const empty = draft.trim() === '' && attachments.length === 0
   const [editing, setEditing] = useState(false)
   // Restoring the caret selects the input without starting an editing session.
@@ -292,15 +304,22 @@ export const InputBar = memo(function InputBar({
   const intakeFiles = useCallback((files: readonly File[], directories?: ReadonlySet<File>): void => {
     if (uploadDenied || locked || machineBusy || (subagent !== null && !continuable)
       || addFiles === undefined || files.length === 0) return
+    const admitted = imagesDisabled
+      ? files.filter(file => directories?.has(file) === true || !file.type.startsWith('image/'))
+      : files
+    if (admitted.length === 0) {
+      showToast(t('image.modelUnsupported'))
+      return
+    }
     const rejected = ((): string | null => {
       // Child prompts support images, but not generic file receipts or the
       // Desktop path-reference fallback. Refuse mixed batches before intake.
-      if (continuable && files.some(file => directories?.has(file) || !isImageMediaType(file.type))) {
+      if (continuable && admitted.some(file => directories?.has(file) || !isImageMediaType(file.type))) {
         return t('image.unsupportedType')
       }
       if (imageLimits !== undefined) {
         const mediaTypes = imageLimits.mediaTypes as readonly string[]
-        const images = files.filter(file => mediaTypes.includes(file.type))
+        const images = admitted.filter(file => mediaTypes.includes(file.type))
         const imageAttachments = attachments.filter(attachment => attachment.kind === 'image')
         if (imageAttachments.length + images.length > imageLimits.maxImagesPerMessage) {
           return t('image.tooMany', { count: imageLimits.maxImagesPerMessage })
@@ -314,14 +333,16 @@ export const InputBar = memo(function InputBar({
           return t('image.totalTooLarge', { size: imageSizeText(imageLimits.maxMessageImageBytes) })
         }
       }
-      return addFiles(files, directories)
+      return addFiles(admitted, directories)
     })()
     if (rejected !== null) showToast(rejected)
-  }, [uploadDenied, locked, machineBusy, subagent, continuable, addFiles, attachments, imageLimits, showToast, t])
+    else if (admitted.length !== files.length) showToast(t('image.modelUnsupported'))
+  }, [uploadDenied, locked, machineBusy, subagent, continuable, addFiles, imagesDisabled, attachments, imageLimits, showToast, t])
 
   const canAcceptDrop = !uploadDenied && (subagent === null || continuable) && !locked && !machineBusy && addFiles !== undefined
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
   const onPickFiles = (e: ChangeEvent<HTMLInputElement>): void => {
     const picked = e.target.files === null ? [] : [...e.target.files]
     // Reset so picking the same file again re-fires the change event.
@@ -333,11 +354,11 @@ export const InputBar = memo(function InputBar({
   // registration survives re-renders without re-arming per keystroke.
   const gate = useRef({
     locked, submissionBlocked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
-    intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop, promptHistory, promptHistoryActive,
+    intakeFiles, uploadsPending, uploadsHeldText, draftImageHelp, showToast, canAcceptDrop, promptHistory, promptHistoryActive,
   })
   gate.current = {
     locked, submissionBlocked, machineBusy, canSteerQueue, running, steeringAvailable, busyEnter,
-    intakeFiles, uploadsPending, uploadsHeldText, showToast, canAcceptDrop, promptHistory, promptHistoryActive,
+    intakeFiles, uploadsPending, uploadsHeldText, draftImageHelp, showToast, canAcceptDrop, promptHistory, promptHistoryActive,
   }
 
   useEffect(() => {
@@ -424,8 +445,10 @@ export const InputBar = memo(function InputBar({
     && !pendingHumanInput && historyOpen && !submissionPending && !disabled && input.queue.length === 0
     && input.phase === 'plain' && retry !== undefined
   // Disabled native buttons may omit mouseleave; their tooltip must close from state.
-  const primaryDisabled = primaryStops ? stopAction === undefined : empty || disabled || submissionBlocked || machineBusy || uploadsPending
-  const primaryDescriptionFocusable = primaryDisabled && primaryDescription !== undefined
+  const primaryDisabled = primaryStops ? stopAction === undefined
+    : empty || disabled || submissionBlocked || machineBusy || uploadsPending || draftImageHelp !== undefined
+  const primaryDetail = primaryStops ? primaryDescription : draftImageHelp ?? primaryDescription
+  const primaryDescriptionFocusable = primaryDisabled && primaryDetail !== undefined
   const interruptible = running && (continuable || (sending && subagent === null))
   const primarySubmitMode = resolveSubmitMode(busyEnter, running, 'enter', steeringAvailable)
   const plainMessageDraft = !empty && input?.phase === 'plain' && !draft.trimStart().startsWith('/')
@@ -435,7 +458,7 @@ export const InputBar = memo(function InputBar({
       ? t('input.sending')
       : primaryRetries
         ? t('input.continue')
-        : running && steeringAvailable && !disabled && !uploadsPending && plainMessageDraft
+        : running && steeringAvailable && !disabled && !uploadsPending && draftImageHelp === undefined && plainMessageDraft
           ? t(primarySubmitMode === 'steer' ? 'input.send.steer' : 'input.send.queue')
           : t('input.send')
   const onPrimary = (): void => {
@@ -449,7 +472,7 @@ export const InputBar = memo(function InputBar({
     }
     if (keyboard === undefined) return // absent machine: the button is disabled
     /* v8 ignore next -- defensive: the primary button is disabled for empty, disabled, and pending-upload states. */
-    if (!empty && !disabled && !submissionBlocked && !machineBusy && !uploadsPending) keyboard.submit(primarySubmitMode, 'click')
+    if (!primaryDisabled) keyboard.submit(primarySubmitMode, 'click')
   }
 
   // Claim ghost hint: rendered by CSS as generated content after the last
@@ -497,6 +520,7 @@ export const InputBar = memo(function InputBar({
           {notice.text}
         </div>
       )}
+      {draftImageHelp !== undefined && <div className={css.notice} role="status">{draftImageHelp}</div>}
       {sessionId !== undefined && renderSlot('conversation.input.notice', {})}
       {/* Trigger clicks land on the card, not the editor: the toolbar row's
           disabled controls swallow clicks otherwise (the CSS state disarms
@@ -588,6 +612,38 @@ export const InputBar = memo(function InputBar({
                 <IconPlusOutlineMedium size={14} />
               </button>
             </Tooltip>
+            {imageSupport !== undefined && !uploadDenied && subagent === null && (
+              <>
+                <Tooltip label={imageHelp ?? t('input.image')} side="top" delayMs={500} portal>
+                  <button
+                    type="button"
+                    className={css.add}
+                    data-composer-image-picker
+                    aria-label={t('input.image')}
+                    aria-disabled={imagesDisabled || undefined}
+                    aria-describedby={imageHelp === undefined ? undefined : imageHelpId}
+                    disabled={!canAcceptDrop}
+                    onMouseDown={keepFocus}
+                    onClick={() => {
+                      if (imageHelp !== undefined) showToast(imageHelp)
+                      else imageInputRef.current?.click()
+                    }}
+                  >
+                    <IconPaperclipOutlineRegular size={14} />
+                  </button>
+                </Tooltip>
+                {imageHelp !== undefined && <span id={imageHelpId} hidden>{imageHelp}</span>}
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  disabled={!canAcceptDrop || imagesDisabled}
+                  hidden
+                  onChange={onPickFiles}
+                />
+              </>
+            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -610,7 +666,11 @@ export const InputBar = memo(function InputBar({
               {input === undefined || sessionId === undefined
                 ? null
                 : renderSlot('conversation.input.right', {})}
-              {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked, ...(compact ? { compactComposer: true } : {}) })}
+              {sessionId === undefined ? null : renderSlot('conversation.input.model', {
+                locked: modelSeatLocked,
+                ...(compact ? { compactComposer: true } : {}),
+                ...(desktop ? { onImageSupportChange: reportImageSupport } : {}),
+              })}
             </div>
             {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>
               {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
@@ -633,11 +693,11 @@ export const InputBar = memo(function InputBar({
             )}
             {(primaryStops ? cancelDenied : promptDenied) ? null : (
               <Tooltip
-                label={primaryDescription === undefined ? primaryLabel : `${primaryLabel} · ${primaryDescription}`}
+                label={primaryDetail === undefined ? primaryLabel : `${primaryLabel} · ${primaryDetail}`}
                 shortcutKeys={primaryStops ? (paneShortcut ? ['Esc'] : stopKeys) : undefined}
                 side="top"
                 delayMs={500}
-                disabled={primaryDisabled && primaryDescription === undefined}
+                disabled={primaryDisabled && primaryDetail === undefined}
                 maxWidth={300}
                 portal
               >
@@ -652,9 +712,9 @@ export const InputBar = memo(function InputBar({
                     type="button"
                     className={css.primary}
                     aria-label={primaryLabel}
-                    aria-describedby={primaryDescription === undefined ? undefined : primaryDescriptionId}
+                    aria-describedby={primaryDetail === undefined ? undefined : primaryDescriptionId}
                     data-composer-primary
-                    data-send-blocked={blocked?.sendOnly && !primaryStops ? '' : undefined}
+                    data-send-blocked={!primaryStops && (blocked?.sendOnly || draftImageHelp !== undefined) ? '' : undefined}
                     aria-busy={sending}
                     data-sending={sending ? '' : undefined}
                     disabled={primaryDisabled}
@@ -680,7 +740,7 @@ export const InputBar = memo(function InputBar({
                       </svg>
                     )}
                   </button>
-                  {primaryDescription !== undefined && <span id={primaryDescriptionId} hidden>{primaryDescription}</span>}
+                  {primaryDetail !== undefined && <span id={primaryDescriptionId} hidden>{primaryDetail}</span>}
                 </span>
               </Tooltip>
             )}

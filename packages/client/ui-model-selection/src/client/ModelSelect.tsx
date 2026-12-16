@@ -68,8 +68,10 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, compactComposer = false, available, useModelMenuPresentation, directory, load, select, resolveText, t, renderSlot }:
-  InjectFace<ModelSelectInjected> & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'compactComposer'> & PropsLocale<'model'>
+  { locked, compactComposer = false, onImageSupportChange, available, useModelMenuPresentation,
+    directory, load, select, resolveText, t, renderSlot }:
+  InjectFace<ModelSelectInjected>
+    & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'compactComposer' | 'onImageSupportChange'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options'>, 'SessionProvider'>,
 ) {
   const compact = useModelMenuPresentation(presentation => presentation.compact)
@@ -149,6 +151,11 @@ export function ModelSelect(
   const currentChoice = choices[selectedIndex]
   const reasoning = currentChoice?.model.reasoning
   const { current, pending } = state
+  const imageChoice = pending === null ? currentChoice : choices.find(choice =>
+    choice.selection.provider === pending.provider && choice.selection.model === pending.model)
+  const supportsImageInput = available ? imageChoice?.model.supportsImageInput : undefined
+  useLayoutEffect(() => { onImageSupportChange?.(supportsImageInput) }, [onImageSupportChange, supportsImageInput])
+  useLayoutEffect(() => () => { onImageSupportChange?.(undefined) }, [onImageSupportChange])
   const busy = pending !== null
   const pendingEffort = pending !== null && current !== null
     && pending.provider === current.provider && pending.model === current.model ? pending : null

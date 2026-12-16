@@ -61,15 +61,19 @@ sdk-wheel:
       fi
     - |
       if [ "${PLATFORM#macos-}" != "$PLATFORM" ]; then
+        runtime="$EXE"
         case "$PLATFORM" in
           macos-arm64) macho_arch=arm64 ;;
-          macos-x64) macho_arch=x86_64 ;;
+          macos-x64)
+            macho_arch=x86_64
+            runtime="${EXE%/*}/$PLATFORM/node/bin/node"
+            ;;
           *) echo "Unsupported macOS platform $PLATFORM"; exit 1 ;;
         esac
-        for payload in "$EXE" "$EXE-rg" "$EXE-spawn-helper"; do
+        for payload in "$runtime" "$EXE-rg" "$EXE-spawn-helper"; do
           lipo "$payload" -verify_arch "$macho_arch"
         done
-        python3 scripts/check-macos-deployment-target.py --platform "$PLATFORM" "$EXE" "$EXE-rg" "$EXE-spawn-helper"
+        python3 scripts/check-macos-deployment-target.py --platform "$PLATFORM" "$runtime" "$EXE-rg" "$EXE-spawn-helper"
       fi
   artifacts:
     paths: [release/$PLATFORM/*.whl]

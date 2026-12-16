@@ -2907,6 +2907,25 @@ describe('ChatView', () => {
     expect(view.getByRole('status').textContent).toBe('本轮运行失败当时所选模型不可用。请选择其他模型以继续。')
   })
 
+  it.each([
+    ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'Este modelo não aceita imagens no trial.'],
+    ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'Este modelo ou conteúdo da conversa não está disponível no trial.'],
+    ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'O acesso atual do trial não permitiu enviar esta mensagem.'],
+  ])('shows Portuguese trial guidance for %s without the raw failure', (code, guidance) => {
+    const rawFailure = '409: internal route details'
+    const h = makeHarness({ nodes: [user(1, 'try'), {
+      ...turnError(2, code),
+      message: rawFailure,
+    }] })
+    h.props.t = makeTranslate(pt, commonEn)
+    const view = render(<h.ChatView {...h.props} />)
+
+    const failure = view.getByRole('status')
+    expect(failure.textContent).toContain(guidance)
+    expect(failure.textContent).not.toContain(rawFailure)
+    expect(failure.textContent).not.toContain(code)
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

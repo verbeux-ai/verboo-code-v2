@@ -13,6 +13,8 @@ export interface QuestionDraftAnswer {
   custom: string
   /** Whether the user explicitly skipped this question. */
   skipped: boolean
+  /** Whether the optional checkbox was explicitly checked. */
+  checkboxChecked?: boolean
 }
 
 /** Navigation and answer drafts for one pending request. */

@@ -395,7 +395,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * --dsh-composer-model-icon-display to block for an occupant's compact display.
      * Fixed overlays must portal to the document body because the docked composer contains them.
      */
-    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
+    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputModelOwnerProps }
   }
 
   interface SlotFactoryMap {
@@ -708,6 +708,12 @@ export interface InputControlOwnerProps {
   compactComposer?: boolean
   /** Whether the composer currently refuses interaction. */
   locked: boolean
+}
+
+/** Owner share of the model selector and its optional image capability report. */
+export interface InputModelOwnerProps extends InputControlOwnerProps {
+  /** @param supported - the selected model's image capability, undefined while unknown. */
+  onImageSupportChange?: (supported: boolean | undefined) => void
 }
 
 /** Optional accessible detail supplied by the primary action's visual decoration. */
