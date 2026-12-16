@@ -69,13 +69,17 @@ export class AgentDefaultModelConfig extends Service {
   }
 
   /**
+   * Read whether the profile enables live fallback for the configured account model.
    * @returns whether the catalog should resolve a missing account model at runtime.
    */
   useAvailableAccountModel(): boolean {
     return this.config.resolveDesktopAccountModel === true
   }
 
-  /** Read the configured model before applying any live catalog fallback. */
+  /**
+   * Read the configured model before applying any live catalog fallback.
+   * @returns the configured provider, model, and optional reasoning effort.
+   */
   configuredSelection(): ModelSelection {
     const reasoningEffort = this.config.reasoningEffort.get()
     return selection({

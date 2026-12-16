@@ -489,7 +489,13 @@ export class DeepSeekAccount extends AccountRemoteService {
     return parsed.data
   }
 
-  /** Only providers supporting renewable credentials can replace a rejected token. */
+  /**
+   * Leave renewal to providers that issue renewable credentials.
+   * @param _url - destination of the rejected request.
+   * @param _rejectedToken - credential rejected by that request.
+   * @param _signal - optional request cancellation signal.
+   * @returns undefined because this provider cannot renew a rejected credential.
+   */
   refreshRejectedToken(_url: string, _rejectedToken: string, _signal?: AbortSignal): Promise<string | undefined> {
     return Promise.resolve(undefined)
   }

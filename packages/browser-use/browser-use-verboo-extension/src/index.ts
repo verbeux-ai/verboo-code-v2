@@ -9,7 +9,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { BrowserUseRegistry } from '@deepseek-ai/dsh-browser-use'
 import { BrowserUseProviderName } from '@deepseek-ai/dsh-browser-use/brand'
 import z from '@deepseek-ai/schemastery'
-import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PAGE_ACTION_SCHEMA, VISUAL_ACTION_SCHEMA } from './action-schemas.ts'
 import { requestedBrowserSurface } from './browser-surface.ts'
@@ -17,7 +17,7 @@ import { selectChromeProfile } from './chrome-profile-selection.ts'
 import { BrowserCommandError, BrowserExtensionBridge } from './native-bridge.ts'
 import { registerSidebarTools } from './sidebar-tools.ts'
 import { requireVisionInput } from './vision.ts'
-import { registerTool } from './tool-registration.ts'
+import { browserToolRegistrar } from './tool-registration.ts'
 
 /** Cordis identity for the Verboo Chrome extension provider. */
 export const name = 'browser-use-verboo-extension'
@@ -188,10 +188,7 @@ export function apply(ctx: Context, config: Config): void {
 function registerAgentTools(
   ctx: Context, scoped: Context, bridge: BrowserExtensionBridge, available?: () => boolean,
 ): void {
-  const admission = available === undefined ? undefined : { when: available }
-  const registerChromeTool = (definition: ToolDefinition) => {
-    registerTool(scoped, definition, admission)
-  }
+  const registerChromeTool = browserToolRegistrar(scoped, available)
   const ownedTasks = new Set<string>()
   const pendingStartArgs = new Map<string, { args: Record<string, JsonValue>; profile: string }>()
   scoped.systemPrompt.section({

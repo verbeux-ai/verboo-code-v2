@@ -115,7 +115,10 @@
     "lib/client.js",
     "lib/assets",
     "LICENSES.md",
-    "lib/types/**/*.d.ts"
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
   ],
   "private": true,
   "dependencies": {

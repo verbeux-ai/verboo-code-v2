@@ -3,11 +3,11 @@ import { Buffer } from 'node:buffer'
 import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Context } from '@deepseek-ai/cordis'
 import { setTimeout as delay } from 'node:timers/promises'
-import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { PAGE_ACTION_SCHEMA } from './action-schemas.ts'
 import { requireVisionInput } from './vision.ts'
-import { registerTool } from './tool-registration.ts'
+import { browserToolRegistrar } from './tool-registration.ts'
 
 interface DesktopSidebarBrowser {
   request(sessionId: string, command: Record<string, JsonValue>, signal: AbortSignal): Promise<JsonValue>
@@ -86,10 +86,7 @@ function object(value: JsonValue): Record<string, JsonValue> {
  * @param available - Whether the current request may use the sidebar.
  */
 export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: string, available?: () => boolean): void {
-  const admission = available === undefined ? undefined : { when: available }
-  const registerSidebarTool = (definition: ToolDefinition) => {
-    registerTool(scoped, definition, admission)
-  }
+  const registerSidebarTool = browserToolRegistrar(scoped, available)
   let handle: string | undefined
   let attaching = false
   let needsFreshObservation = true

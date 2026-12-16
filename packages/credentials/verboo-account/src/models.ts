@@ -548,7 +548,7 @@ class VerbooAdapter extends PiAiAdapter {
       const beforeDispatch = currentResume === undefined ? undefined : async () => {
         await this.assertTrialLogin(login, options.signal)
         if (performance.now() >= currentResume.deadline) {
-          throw new LlmError(currentResume.failure.message, currentResume.failure.code, currentResume.failure)
+          throw LlmError.fromFailure(currentResume.failure)
         }
       }
       let hadOutput = false
@@ -604,7 +604,7 @@ class VerbooAdapter extends PiAiAdapter {
         }
       } catch (error: unknown) {
         if (!resumed || !(error instanceof LlmError) || !resumeReplayCodes.has(error.code) || options.signal?.aborted) throw error
-        throw new LlmError(trialFailures.resumeUnconfirmed.message, trialFailures.resumeUnconfirmed.code, error.failure)
+        throw LlmError.fromFailure({ ...error.failure, ...trialFailures.resumeUnconfirmed }, { cause: error })
       }
       if (retryDelay === undefined) return
       if (attempt === 0 && chatSession !== undefined && !options.signal?.aborted) {
