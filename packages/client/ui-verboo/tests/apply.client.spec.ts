@@ -775,7 +775,7 @@ test('hands the support link to external navigation and reports a refused handof
   const client = await start()
   const seat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
   if (seat?.inject === undefined) throw new Error('Verboo sidebar is missing')
-  const sidebar = seat.inject() as SidebarProps
+  const sidebar = seat.inject() as SidebarProps & ProductInjected
   const open = vi.spyOn(client.ctx.get('externalLinks')!, 'open')
     .mockResolvedValueOnce('window').mockResolvedValueOnce('blocked')
   const url = 'https://verboo.quackback.io/support'
