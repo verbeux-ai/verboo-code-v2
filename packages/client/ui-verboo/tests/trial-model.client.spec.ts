@@ -4,7 +4,7 @@ import type { AccountCredentialRevision } from '@deepseek-ai/dsh-deepseek-accoun
 import type { ProductSnapshot } from '../src/client/model.ts'
 import { TrialModel, type TrialApi } from '../src/client/trial-model.ts'
 import type {
-  PlanId, TrialStatus, TrialOffer, TrialPayment, Result, TrialId, TrialOfferId, TrialAttemptId,
+  PlanId, Subscription, TrialStatus, TrialOffer, TrialPayment, Result, TrialId, TrialOfferId, TrialAttemptId,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 const plan = '00000000-0000-4000-8000-000000000001' as PlanId
 function fixture() {
@@ -658,4 +658,41 @@ it.each(['success', 'failure'] as const)('keeps a disposed window from applying 
   expect(f.model.state.getSnapshot().error).toBeNull()
   expect(f.api.open).not.toHaveBeenCalled()
   expect(f.saved.get(savedKey)).toContain(attemptId)
+})
+
+
+it('hides a previous trial as soon as the account loads a manual Max plan, even if trial status fails or lags', async () => {
+  const f = fixture()
+  f.status.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
+  f.model.selectGroup(plan, 'pro')
+  await f.model.refresh()
+  expect(f.model.state.getSnapshot().open).toBe(true)
+
+  const activePlan: Subscription = {
+    id: 'manual-max', planId: 'manual-max' as PlanId, name: 'Max', status: 'active',
+    renewsAt: null, cancelAtEnd: false, canUpgrade: false, billing: null,
+  }
+  f.account.set({ ...f.account.getSnapshot(), plans: { subscriptions: [activePlan], catalog: [] } })
+  f.model.adopt()
+  expect(f.model.state.getSnapshot()).toMatchObject({
+    paidGroupIds: [activePlan.planId], notices: [], allNotices: [], inferenceBlocks: [],
+    balancePaused: false, open: false,
+  })
+
+  vi.mocked(f.api.status).mockResolvedValueOnce({ ok: false, code: 'request_failed' })
+  await f.model.refresh()
+  await f.model.refresh()
+  f.model.selectGroup(plan, 'pro')
+  f.model.show(true)
+  expect(f.model.state.getSnapshot()).toMatchObject({
+    paidGroupIds: [activePlan.planId], notices: [], inferenceBlocks: [], open: false,
+  })
+
+  f.account.set({ ...f.account.getSnapshot(), plans: { subscriptions: [
+    { ...activePlan, renewsAt: '2000-01-01T00:00:00Z' },
+    { ...activePlan, id: 'free', freeTokenTrial: true },
+  ], catalog: [] } })
+  f.model.adopt()
+  expect(f.model.state.getSnapshot().paidGroupIds).toEqual([])
+  expect(f.model.state.getSnapshot().inferenceBlocks).toEqual(f.status.inferenceBlocks)
 })
