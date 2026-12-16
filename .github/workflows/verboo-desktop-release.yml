@@ -15,6 +15,13 @@ on:
         type: boolean
         required: false
         default: false
+      macos_arm64_runner:
+        description: Hosted Apple Silicon runner image for this manual build.
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
       omit_macos_arm64:
         description: Skip Apple Silicon when its hosted runner is unavailable; ARM users will not receive this release.
         type: boolean
@@ -35,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"macos-26","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner == 'macos-15' && 'macos-15' || matrix.runner }}
     environment: ${{ matrix.label == 'Windows-x64' && 'windows-signing' || 'desktop-build' }}
     permissions:
       contents: read
@@ -146,6 +153,7 @@ jobs:
           packages/client/ui-verboo/tests/subscription-usage-composition.client.spec.ts
           packages/client/ui-verboo/tests/subscription-usage.client.spec.tsx
           packages/client/ui-verboo/tests/preferences.client.spec.tsx
+          packages/client/ui-verboo/tests/support-chat.client.spec.ts
           packages/client/ui-verboo/tests/desktop-update.client.spec.tsx
           packages/experimental/liveshare/tests/endpoint-classification.client.spec.ts
       - name: Test compiled application Remote assembly

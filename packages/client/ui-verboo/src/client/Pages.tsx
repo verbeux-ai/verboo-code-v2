@@ -32,7 +32,7 @@ function BetaUpdatesPreference({ t }: { t: PageProps['t'] }) {
   }, [bridge])
 
   if (!bridge?.getBeta || !bridge.setBeta) return null
-  const save = bridge.setBeta
+  const save = bridge.setBeta.bind(bridge)
   return <section className={css.preferenceCard}>
     <label className={css.settingsSwitch}>
       <span>{t('settingsBetaUpdates')}<small>{t('settingsBetaUpdatesDescription')}</small></span>

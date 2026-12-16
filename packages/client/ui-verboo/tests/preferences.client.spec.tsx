@@ -116,7 +116,8 @@ it('places the desktop Beta opt-in after notifications and displays the saved pr
   let optedIn = false
   const getBeta = vi.fn(async () => optedIn)
   const setBeta = vi.fn(async (enabled: boolean) => { optedIn = enabled })
-  vi.stubGlobal('__VERBOO_UPDATE__', { getBeta, setBeta })
+  const updates = { getBeta, setBeta }
+  vi.stubGlobal('__VERBOO_UPDATE__', updates)
   const f = fixture()
   const view = render(<PreferencesPage {...f.props} />)
   click(pt.settingsGeneral)
@@ -127,6 +128,7 @@ it('places the desktop Beta opt-in after notifications and displays the saved pr
   fireEvent.click(beta)
   await waitFor(() => { expect(beta.getAttribute('aria-checked')).toBe('true') })
   expect(setBeta).toHaveBeenCalledWith(true)
+  expect(setBeta.mock.contexts[0]).toBe(updates)
   view.unmount()
   render(<PreferencesPage {...f.props} />)
   click(pt.settingsGeneral)
