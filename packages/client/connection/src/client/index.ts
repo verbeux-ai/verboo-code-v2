@@ -229,7 +229,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const pageLocation = options.location
   const transport = options.transport
   const pageIsLoopback = pageLocation !== undefined && isLoopbackHostname(pageLocation.hostname)
-  const hostRunsLocally = transport?.ownsHost === true || (transport === undefined && pageIsLoopback)
+  const hostRunsLocally = transport?.ownsHost === true
   const recovery = options.recovery ?? {}
   const interactions = options.interactions ?? (pageLocation === undefined ? 'none' : 'answer')
   const rpc = transport?.rpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream)

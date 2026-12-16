@@ -269,7 +269,7 @@ describe('connection client apply', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const browser = new BrowserNetworkProbe()
     vi.stubGlobal('window', browser)
-    ;(globalThis as Win).location = { hostname: 'harness.example' }
+    ;(globalThis as Win).location = { hostname: 'localhost' }
     const handle = await mount()
     let calls = 0
     const source: ConnectionGenerationSource = (signal, ready) => new Promise<void>((resolve) => {
@@ -312,11 +312,12 @@ describe('connection client apply', () => {
     }
   })
 
-  it('starts and keeps the loopback Host connected when the browser reports offline', async () => {
+  it('starts and keeps a transport-owned Host connected when the browser reports offline', async () => {
     const browser = new BrowserNetworkProbe()
     browser.setOnline(false)
     vi.stubGlobal('window', browser)
     ;(globalThis as Win).location = { hostname: '127.0.0.1' }
+    ;(globalThis as Win).__DSH_TRANSPORT__ = { ownsHost: true }
     const handle = await mount()
     installGeneration(handle)
     const loop = handle.start({})

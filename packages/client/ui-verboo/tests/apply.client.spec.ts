@@ -397,6 +397,7 @@ test('records a desktop trial dialog reason and links one plans click to its vis
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
+  mock.unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [plan] } }))
   mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
   const client = await start()
   const product = await verified(client)
@@ -870,6 +871,7 @@ test('dismisses the first-use guide through the local window even if its prefere
 
 test('recovers a trial payment through its original attempt and refreshes plans after confirmation by the server', async ({ mock, start }) => {
   authenticated(mock)
+  mock.unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [plan] } }))
   const at = new Date().toISOString()
   const trialId = 'fixture-trial' as TrialId
   const attemptId = 'fixture-trial-attempt' as TrialAttemptId
@@ -1038,7 +1040,7 @@ test('routes the first desktop draft, plugin command and model selection through
   const inherited = { provider, model: 'fixture/basic' }
   const chosen = { provider, model: 'fixture/pro' }
   mock.load(sessionWorld)
-    .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [{ ...plan, slug: 'fixture' }] } }))
+    .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [{ ...plan, slug: 'fixture' }] } }))
     .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: [
       { id: 'routed-fixture-trial', groupId: plan.id, source: 'trial', state: 'ending' },
       { id: 'unrelated-fixture-trial', groupId: 'other-group', source: 'trial', state: 'ending' },

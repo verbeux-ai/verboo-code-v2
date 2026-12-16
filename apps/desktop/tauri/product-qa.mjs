@@ -887,6 +887,7 @@ async function runQa() {
   })
   if (navigationQa || signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript(({ signInQa, navigationQa }) => {
     // Native capabilities are the external boundary; the real product handles the gestures.
+    Object.defineProperty(window, '__DSH_TRANSPORT__', { value: Object.freeze({ ownsHost: true }) })
     let failNextOpen = signInQa
     let startupDiagnostic = signInQa ? 'timeout' : null
     Object.defineProperty(window, '__VERBOO_DESKTOP__', { value: Object.freeze({

@@ -2,6 +2,7 @@
 (() => {
   if (window.location.hostname !== '127.0.0.1' || window.top !== window
     || window.location.pathname === '/desktop-startup.html') return
+  Object.defineProperty(window, '__DSH_TRANSPORT__', { value: Object.freeze({ ownsHost: true }) })
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
   const zoomKey = 'dsh.verboo.zoom.v1'
   let zoomPercent = 100
