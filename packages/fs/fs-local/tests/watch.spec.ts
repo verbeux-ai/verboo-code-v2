@@ -41,7 +41,9 @@ describe('local filesystem watch', () => {
     await h.started
     const ignored = h.watch.mock.calls[0]![1]!.ignored
     if (typeof ignored !== 'function') throw new Error('Expected a target filter')
-    expect(h.watch).toHaveBeenCalledExactlyOnceWith(dirname(h.path), { ignoreInitial: true, depth: 0, ignored })
+    expect(h.watch).toHaveBeenCalledExactlyOnceWith(dirname(h.path), {
+      ignoreInitial: true, depth: 0, ignored, usePolling: kind === 'missing',
+    })
     expect(ignored(dirname(h.path))).toBe(false)
     expect(ignored(h.path)).toBe(false)
     expect(ignored(join(dirname(h.path), 'unrelated.txt'))).toBe(true)
@@ -75,6 +77,7 @@ describe('local filesystem watch', () => {
     const pending = h.fs.watch(h.target, h.changed, h.controller.signal)
     await h.started
     expect(h.watch.mock.calls[0]![0]).toBe(h.path)
+    expect(h.watch.mock.calls[0]![1]!.usePolling).toBe(false)
     const ignored = h.watch.mock.calls[0]![1]!.ignored
     if (typeof ignored !== 'function') throw new Error('Expected a target filter')
     expect(ignored(join(h.path, 'child.txt'))).toBe(false)

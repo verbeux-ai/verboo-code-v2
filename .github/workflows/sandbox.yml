@@ -143,7 +143,8 @@ jobs:
   unit-darwin:
     name: unit tests (darwin parity, xcode-27)
     runs-on: xcode-27
-    timeout-minutes: 60
+    # The full inventory can exceed an hour on a shared runner.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
 
