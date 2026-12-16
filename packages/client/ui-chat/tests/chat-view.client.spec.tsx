@@ -2742,6 +2742,21 @@ describe('ChatView', () => {
     expect(failure.textContent).not.toContain(code)
   })
 
+  it('explains the trial image limits in Portuguese without showing the HTTP body', () => {
+    const rawFailure = '422: secret gateway response'
+    const h = makeHarness({ nodes: [user(1, 'try'), {
+      ...turnError(2, 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED'),
+      message: rawFailure,
+    }] })
+    h.props.t = makeTranslate(pt, commonEn)
+    const view = render(<h.ChatView {...h.props} />)
+
+    const failure = view.getByRole('status')
+    expect(failure.textContent).toContain('Use menos imagens, reduza o tamanho delas ou abra uma nova conversa.')
+    expect(failure.textContent).toContain('até duas imagens por solicitação, com até 2048 pixels por lado e 2 MiB cada.')
+    expect(failure.textContent).not.toContain(rawFailure)
+  })
+
   it('renders the max-tokens notice with localized guidance, distinct from turn errors', () => {
     const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
     const view = render(<h.ChatView {...h.props} />)

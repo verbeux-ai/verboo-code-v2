@@ -15,6 +15,10 @@ export const trialFailures = {
     code: 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE',
     message: 'This model cannot use images in your trial. Choose another model or start a text-only conversation.',
   },
+  imageLimitsExceeded: {
+    code: 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED',
+    message: 'Reduce the number or size of the images, or start a new conversation. The trial allows up to two images per request, each up to 2048 pixels per side and 2 MiB.',
+  },
   planUnavailable: {
     code: 'VERBOO_TRIAL_PLAN_UNAVAILABLE',
     message: 'This model or conversation content is unavailable in your trial. Check the available models or start a text-only conversation.',
@@ -74,7 +78,10 @@ export async function classifyTrialFailure(
       if (code === 'free_tokens_plan_unavailable') return trialFailures.planUnavailable
       if (code === 'free_tokens_conflict') return trialFailures.authorizationConflict
     }
-    if (response.status === 422 && code === 'free_tokens_request_too_large') return trialFailures.balance
+    if (response.status === 422) {
+      if (code === 'free_tokens_request_too_large') return trialFailures.balance
+      if (code === 'free_tokens_trial_image_limits_exceeded') return trialFailures.imageLimitsExceeded
+    }
     if (response.status === 503 && code === 'free_tokens_accounting_pending') {
       const retryAfter = response.headers.get('retry-after')
       if (retryAfter === null) return trialFailures.pending

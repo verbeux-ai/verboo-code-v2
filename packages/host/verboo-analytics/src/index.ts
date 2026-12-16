@@ -128,6 +128,7 @@ type ResponseFailure = {
 function responseFailure(code: string, message: string): ResponseFailure {
   if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
   if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', httpStatus: 422 }
+  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return { errorCategory: 'request', httpStatus: 422 }
   if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', httpStatus: 402 }
   if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
   if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {

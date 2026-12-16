@@ -1121,6 +1121,9 @@ it('requires consent and sends only a completed root response through the real s
     expect(JSON.stringify(failure)).not.toContain(code)
   }
   expect(JSON.stringify(events)).not.toContain('SECRET TRIAL CONFLICT BODY')
+  const imageLimit = await observeFailure(25, 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'SECRET TRIAL IMAGE LIMIT BODY')
+  expect(imageLimit).toMatchObject({ errorCategory: 'request', httpStatus: 422 })
+  expect(JSON.stringify(events)).not.toContain('SECRET TRIAL IMAGE LIMIT BODY')
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })

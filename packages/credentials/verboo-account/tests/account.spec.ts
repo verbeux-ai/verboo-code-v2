@@ -1454,17 +1454,28 @@ it.each([
   expect(app.state.inferences).toBe(2)
 })
 
-it('allows a subsequent request after a 422 unrelated to trial balance', async () => {
+it.each([
+  { scenario: 'an ordinary refusal', code: 'PI_AI_ERROR', wireCode: undefined },
+  { scenario: 'the trial image limit', code: 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', wireCode: 'free_tokens_trial_image_limits_exceeded' },
+])('allows a corrected request after HTTP 422 for $scenario', async ({ code, wireCode }) => {
   const app = await fixture()
   await app.login()
   app.state.inferenceStatuses.push(422)
-  for (const kind of ['error', 'stop'] as const) {
+  app.state.inferenceTrialCode = wireCode
+  const send = async () => {
     const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
     const chunks: StreamChunk[] = []
     for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
-    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind } })
+    return chunks.at(-1)
   }
+  expect(await send()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
+  const login = (await app.ctx.deepseekAccount.getPlatformSession())!.sessionId!
+  expect(app.ctx.bail('verboo-account/trial-blocks', login)).toEqual([])
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
+  expect(await send()).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
   expect(app.state.inferences).toBe(2)
+  expect(app.state.dispatchedInferences).toBe(1)
 })
 
 it.each([
@@ -1474,6 +1485,7 @@ it.each([
   { scenario: 'ordinary conflict', status: 409, wireCode: 'unrelated_conflict', code: 'PI_AI_ERROR' },
   { scenario: 'plain conflict body', status: 409, code: 'PI_AI_ERROR', plain: true },
   { scenario: 'trial code under a different status', status: 422, wireCode: 'free_tokens_plan_unavailable', code: 'PI_AI_ERROR' },
+  { scenario: 'trial image limit code under HTTP 409', status: 409, wireCode: 'free_tokens_trial_image_limits_exceeded', code: 'PI_AI_ERROR' },
   { scenario: 'accounting code under HTTP 409', status: 409, wireCode: 'free_tokens_accounting_pending', code: 'PI_AI_ERROR' },
   { scenario: 'legacy client without guidance', status: 409, wireCode: 'free_tokens_conflict', code: 'PI_AI_ERROR', legacy: true },
 ])('handles $scenario without resending inference', async ({ status, wireCode, code, refresh, plain, legacy }) => {

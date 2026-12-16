@@ -61,6 +61,7 @@ function failureMessage(
   if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return t('message.failure.trialPending')
   if (code === 'VERBOO_TRIAL_RESUME_UNCONFIRMED') return t('message.failure.trialResumeUnconfirmed')
   if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE') return t('message.failure.trialImageUnavailable')
+  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return t('message.failure.trialImageLimitsExceeded')
   if (code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE') return t('message.failure.trialPlanUnavailable')
   if (code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') return t('message.failure.trialAuthorizationConflict')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
