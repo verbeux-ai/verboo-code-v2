@@ -1011,10 +1011,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       )
     },
   })
-  const getSupportIdentity = async (signal: AbortSignal) => {
-    const result = await ctx.remote.verboo.getSupportIdentity(signal)
-    return result.ok && result.value.ok ? result.value.data.ssoToken : undefined
-  }
   const billingFace = (): ProductInjected & BillingInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, billingPanel: billing.state },
@@ -1173,7 +1169,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
-            getSupportIdentity,
+            openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]
               return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])

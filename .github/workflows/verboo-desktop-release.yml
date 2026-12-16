@@ -132,7 +132,6 @@ jobs:
         run: >-
           node --test apps/desktop/tauri/tests/bridge.test.mjs
           apps/desktop/tauri/tests/sidebar-guest.test.mjs
-          apps/desktop/tauri/tests/support-chat.test.mjs
           apps/desktop/tauri/tests/startup-error.test.mjs
           apps/desktop/tauri/tests/host.test.mjs
           apps/desktop/tauri/tests/verify-installed-first-launch.test.mjs
@@ -153,7 +152,7 @@ jobs:
           packages/client/ui-verboo/tests/subscription-usage-composition.client.spec.ts
           packages/client/ui-verboo/tests/subscription-usage.client.spec.tsx
           packages/client/ui-verboo/tests/preferences.client.spec.tsx
-          packages/client/ui-verboo/tests/support-chat.client.spec.ts
+          packages/client/ui-verboo/tests/project-disclosure.client.spec.tsx
           packages/client/ui-verboo/tests/desktop-update.client.spec.tsx
           packages/experimental/liveshare/tests/endpoint-classification.client.spec.ts
       - name: Test compiled application Remote assembly

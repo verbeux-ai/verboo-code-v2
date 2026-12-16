@@ -67,7 +67,7 @@ function navigation() {
   const sidebar: Pick<SidebarProps, 'collapsed' | 'drawer' | 'width' | 't' | 'useProduct' | 'useDesktopUpdate' | 'useNavigation'
   | 'usePanelInfo' | 'useWorkspaces' | 'useSessions' | 'useSessionStatus' | 'useExecutionConnection' | 'useWorkspaceAccess'
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
-  | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'
+  | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate' | 'openSupport'
   | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'
   | 'useProjectDisclosure' | 'setProjectExpanded'> = {
     ...disclosure,
@@ -87,7 +87,7 @@ function navigation() {
     useExecutionConnection: select => select(state.connection), useWorkspaceAccess: () => true,
     toggleSidebar: vi.fn(), selectPanel: vi.fn(), openSession: vi.fn(), startSession: vi.fn(), openWorkspace: vi.fn(),
     renameProject: vi.fn(), removeProject: vi.fn(), addProject: vi.fn(), sessionMenu: vi.fn(),
-    installDesktopUpdate: vi.fn(), retryDesktopUpdate: vi.fn(), renderSlot: vi.fn(() => null),
+    installDesktopUpdate: vi.fn(), retryDesktopUpdate: vi.fn(), renderSlot: vi.fn(() => null), openSupport: vi.fn(),
   }
   return { sidebar: sidebar as SidebarProps, active, other, previous, project, state, product, sessions }
 }
@@ -361,6 +361,23 @@ describe('compact product sidebar', () => {
     expect(signOut).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.confirmSignOut })) })
     expect(signOut).toHaveBeenCalledOnce()
+  })
+
+  it('opens support as an external rail link without opening a chat in the desktop', () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+    const { sidebar } = navigation()
+    const { container } = render(<Sidebar {...sidebar} />)
+    const footer = container.querySelector('footer')!
+    const link = within(footer).getByRole('link', { name: pt.support })
+    const destination = 'https://verboo.quackback.io/support'
+
+    expect(link.getAttribute('href')).toBe(destination)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(sidebar.openSupport).not.toHaveBeenCalled()
+    expect(fireEvent.click(link)).toBe(false)
+    expect(sidebar.openSupport).toHaveBeenCalledExactlyOnceWith(destination)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('opens from the shell and delegates panel icon rendering through the requested slot', () => {

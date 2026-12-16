@@ -150,7 +150,7 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
       connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation>
       projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
     }
-    getSupportIdentity(signal: AbortSignal): Promise<string | undefined>
+    openSupport(url: string): void
     setProjectExpanded(workspaceId: WorkspaceId, expanded: boolean): Promise<boolean>
     setNavigationSearch(open: boolean): void
     showConnectionTab(tab: 'accounts' | 'plugins'): void
