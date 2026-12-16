@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { selectChromeProfile } from '../src/chrome-profile-selection.ts'
@@ -32,14 +32,13 @@ function fixture(initialProfile = 'project-1' as WorkspaceId | undefined) {
   let workspaceId = initialProfile
   const ask = vi.fn<Context['userQuestions']['ask']>()
   const profiles = vi.fn().mockResolvedValue([personal, work])
-  const get = vi.fn((key: string) => {
-    if (key === 'workspaceRegistry') return { ownerOf: () => workspaceId }
-    if (key === 'userQuestions') return { ask }
-  })
-  const context = { get } as unknown as Context
+  const context = new Context()
+  onTestFinished(async () => { await context.fiber.dispose() })
+  context.provide('workspaceRegistry', { ownerOf: () => workspaceId })
+  const removeQuestions = context.provide('userQuestions', { ask })
   return {
-    ask, profiles, get,
-    moveTo(id: string) { workspaceId = id as WorkspaceId },
+    ask, profiles, removeQuestions,
+    moveTo(id?: string) { workspaceId = id as WorkspaceId | undefined },
     choose: (caller: Agent | null = agent) => selectChromeProfile(context, { profiles }, caller ?? undefined, signal),
   }
 }
@@ -66,8 +65,8 @@ it('asks with distinctive labels and only remembers the choice for the project t
   expect(f.ask.mock.calls[0]?.[0].questions[0]).toMatchObject({
     choiceOnly: true,
     checkbox: { label: { pt: 'Lembrar escolha para esse projeto' } },
-    options: [{ label: '1', display: { label: { en: expect.stringContaining('Personal') } } },
-      { label: '2', display: { label: { en: expect.stringContaining('Work') } } }],
+    options: [{ label: '1', display: { label: { en: 'Personal · ' + personal.instanceId.slice(-8) } } },
+      { label: '2', display: { label: { en: 'Work · ' + work.instanceId.slice(-8) } } }],
   })
   await expect(f.choose()).resolves.toBe(work.instanceId)
   const anotherConversation = { id: 'another-conversation' } as Agent
@@ -89,7 +88,7 @@ it('asks again when the remembered profile is unavailable', async () => {
 
 it('keeps the checkbox out of conversations without a project and rejects an arbitrary choice', async () => {
   const f = fixture()
-  f.get.mockImplementation(key => key === 'userQuestions' ? { ask: f.ask } : { ownerOf: () => undefined })
+  f.moveTo()
   f.ask.mockResolvedValueOnce(selected('invalid'))
   await expect(f.choose()).rejects.toThrow('Select one connected Chrome profile')
   expect(f.ask.mock.calls[0]?.[0].questions[0]?.checkbox).toBeUndefined()
@@ -97,7 +96,7 @@ it('keeps the checkbox out of conversations without a project and rejects an arb
 
 it('stops a multi-profile task when nobody can answer the choice', async () => {
   const f = fixture()
-  f.get.mockReturnValue(undefined)
+  f.removeQuestions()
   await expect(f.choose()).rejects.toThrow('Several Chrome profiles')
   expect(f.ask).not.toHaveBeenCalled()
 })

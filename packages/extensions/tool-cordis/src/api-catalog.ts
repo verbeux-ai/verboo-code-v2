@@ -8368,7 +8368,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PresentedQuestionItem',
-    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    options?: PresentedQuestionOption[];\n}',
+    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    checkbox?: {\n        answerId: string;\n        label: QuestionText;\n    };\n    options?: PresentedQuestionOption[];\n}',
   },
   {
     name: 'PresentedQuestionOption',
