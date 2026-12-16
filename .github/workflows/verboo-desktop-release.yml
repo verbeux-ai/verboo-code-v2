@@ -157,7 +157,7 @@ jobs:
           packages/experimental/liveshare/tests/endpoint-classification.client.spec.ts
       - name: Test compiled application Remote assembly
         run: pnpm exec vitest run --config vitest.e2e.config.ts packages/api/remotes/tests/built-lib.e2e.ts
-      - name: Test response recovery and trial account behavior
+      - name: Test Host connection, response recovery and trial behavior
         run: >-
           pnpm exec vitest run
           packages/attachment/attachment-local/tests/store.spec.ts
@@ -165,6 +165,7 @@ jobs:
           packages/core/agent-loop/tests/resume.spec.ts
           packages/credentials/verboo-account/tests/account.spec.ts
           packages/credentials/verboo-account/tests/model-account-runtime.spec.ts
+          packages/client/connection/tests/client-apply.client.spec.ts
           packages/client/ui-chat/tests/conversation-node-definitions.client.spec.ts
           packages/client/ui-model-selection/tests/model-select.client.spec.tsx
           packages/client/ui-verboo/tests/trial-model.client.spec.ts

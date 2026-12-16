@@ -269,7 +269,7 @@ describe('connection client apply', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const browser = new BrowserNetworkProbe()
     vi.stubGlobal('window', browser)
-    ;(globalThis as Win).location = { hostname: 'localhost' }
+    ;(globalThis as Win).location = { hostname: 'harness.example' }
     const handle = await mount()
     let calls = 0
     const source: ConnectionGenerationSource = (signal, ready) => new Promise<void>((resolve) => {
@@ -309,6 +309,26 @@ describe('connection client apply', () => {
       loop.stop()
       randomSpy.mockRestore()
       warnSpy.mockRestore()
+    }
+  })
+
+  it('starts and keeps the loopback Host connected when the browser reports offline', async () => {
+    const browser = new BrowserNetworkProbe()
+    browser.setOnline(false)
+    vi.stubGlobal('window', browser)
+    ;(globalThis as Win).location = { hostname: '127.0.0.1' }
+    const handle = await mount()
+    installGeneration(handle)
+    const loop = handle.start({})
+    try {
+      await vi.waitFor(() => { expect(handle.state.getSnapshot()).toBe('connected') })
+      const generation = handle.generation.getSnapshot()
+      browser.setOnline(true)
+      browser.setOnline(false)
+      expect(handle.state.getSnapshot()).toBe('connected')
+      expect(handle.generation.getSnapshot()).toBe(generation)
+    } finally {
+      loop.stop()
     }
   })
 

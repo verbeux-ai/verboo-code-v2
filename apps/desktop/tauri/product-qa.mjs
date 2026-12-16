@@ -1063,6 +1063,7 @@ async function runQa() {
   if (navigationQa) {
     await page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
       .getByRole('button', { name: 'Agora não', exact: true }).click()
+    console.log('Desktop first-use tour opened and dismissed (browser online: %s)', await page.evaluate(() => navigator.onLine))
     await verifySupportLink(context)
     const conversation = await verifyDesktopNavigation()
     await verifyDesktopUpdater()

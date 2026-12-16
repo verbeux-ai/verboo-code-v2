@@ -196,7 +196,7 @@ interface ConnectionOwner {
   readonly token: object
   readonly source: ConnectionGenerationSource
   readonly controller: ConnectionController
-  readonly stopNetworkWatch: () => void
+  readonly stopNetworkWatch?: () => void
 }
 
 interface BrowserNetworkTarget {
@@ -228,6 +228,8 @@ function watchBrowserNetwork(controller: ConnectionController): () => void {
 export function installConnection(ctx: Context, options: ConnectionInstallOptions = {}): void {
   const pageLocation = options.location
   const transport = options.transport
+  const pageIsLoopback = pageLocation !== undefined && isLoopbackHostname(pageLocation.hostname)
+  const hostRunsLocally = transport?.ownsHost === true || (transport === undefined && pageIsLoopback)
   const recovery = options.recovery ?? {}
   const interactions = options.interactions ?? (pageLocation === undefined ? 'none' : 'answer')
   const rpc = transport?.rpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream)
@@ -263,7 +265,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const releaseOwner = (current: ConnectionOwner): void => {
     if (owner !== current) return
     owner = undefined
-    current.stopNetworkWatch()
+    current.stopNetworkWatch?.()
     current.controller.stop()
     publishGeneration(undefined)
     publishState(undefined)
@@ -271,7 +273,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const handle: ConnectionHandle = {
     interactions,
     openWebSocket: path => openConnectionWebSocket(path, transport?.createWebSocket, transport?.streamBaseUrl),
-    isLoopback: transport?.ownsHost === true || pageLocation === undefined || isLoopbackHostname(pageLocation.hostname),
+    isLoopback: transport?.ownsHost === true || pageLocation === undefined || pageIsLoopback,
     generation: {
       getSnapshot: () => generation,
       subscribe: (listener) => {
@@ -325,7 +327,11 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
           sinks.onStateChange?.(state)
         },
       }, { ...recovery, ...config })
-      const current = { token, source, controller, stopNetworkWatch: watchBrowserNetwork(controller) }
+      // The browser's network signal does not describe reachability of a local Host.
+      const current: ConnectionOwner = {
+        token, source, controller,
+        ...hostRunsLocally ? {} : { stopNetworkWatch: watchBrowserNetwork(controller) },
+      }
       owner = current
       controller.start()
       return {
