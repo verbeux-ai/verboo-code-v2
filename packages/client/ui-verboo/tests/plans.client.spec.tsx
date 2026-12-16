@@ -77,6 +77,7 @@ describe('subscription comparison', () => {
       { ...subscription('active', 'Pro'), freeTokenTrial: true, billing: null },
       subscription('active', 'Max'),
     ]
+    delete trialState.paidGroupIds
     const view = render(<PlanPage {...props} />)
     expect(screen.getByRole('combobox', { name: pt.yourSubscriptions })).toBeTruthy()
     trialState.paidGroupIds = [max.id]

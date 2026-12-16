@@ -715,6 +715,14 @@ describe('failure classification', () => {
   })
 })
 
+it('distinguishes an active free-token trial from a manual plan in the subscription list', async () => {
+  const row = { id: plan.id, groupId: plan.id, status: 'active', cancelAtPeriodEnd: false,
+    management: { changePlan: false } }
+  const f = fixture(Response.json({ data: [{ ...row, source: 'free_tokens' }, { ...row, source: 'manual' }] }))
+  const result = await f.product.getUsageSubscriptions(f.signal)
+  expect(result.ok && result.data.map(subscription => subscription.freeTokenTrial)).toEqual([true, undefined])
+})
+
 it('shows a trial as exhausted only on the subscription route that was refused', async () => {
   const pro = '00000000-0000-4000-8000-000000000020'
   const team = '00000000-0000-4000-8000-000000000021'

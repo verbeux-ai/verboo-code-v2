@@ -111,6 +111,19 @@ describe('ReactLoopInbox', () => {
     expect(inbox.hasPending).toBe(false)
   })
 
+  it('cancels a live-only follow-up by its identity without a durable event', async () => {
+    const { ctx, inbox, session } = await inboxAgent('transient-inbox-cancel')
+    const message = createUserMessage({ content: [], source: { kind: 'user' } })
+    const discarded: UserMessage[] = []
+    ctx.on('agent/inbox/discarded', (event) => { discarded.push(event.message) })
+    expect(inbox.stageTransientTurn(message)).toBe(true)
+    expect(inbox.remove(message.id)).toBe(true)
+    expect(inbox.remove(message.id)).toBe(false)
+    expect(discarded).toEqual([message])
+    expect(inbox.claim('next-turn', 2)).toEqual([])
+    expect(session.snapshotEvents()).toEqual([])
+  })
+
   it('retains inbox reads after the shared registration is released', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

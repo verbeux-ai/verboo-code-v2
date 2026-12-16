@@ -141,6 +141,7 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
 
 function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages']): GenerateOptions['messages'] | undefined {
   const tools = ticket.tools
+  /* v8 ignore next -- modeFor admits afterTools only with confirmed calls; the ticket owns that map. */
   if (!tools?.size) return
   const perResult = Math.min(excerptChars, Math.floor(resultChars / tools.size))
   if (perResult < 128) return
@@ -392,9 +393,8 @@ async function* guardedStream(ticket: Ticket, stream: AsyncIterable<StreamChunk>
         let args: unknown
         try {
           args = JSON.parse(call.arguments)
-        } catch (error) {
-          if (error instanceof SyntaxError) throw stopped()
-          throw error
+        } catch {
+          throw stopped()
         }
         if (!args || typeof args !== 'object' || !('file_path' in args) || typeof args.file_path !== 'string'
           || !args.file_path.trim()) throw stopped()

@@ -168,11 +168,15 @@ it('keeps only active plan usage cards when a trial coexists with Max', async ()
       { ...subscriptions[0]!, id: 'subscription-max', planId: max, name: 'Max' },
     ],
   })
+  delete f.trialState.paidGroupIds
+  const view = render(<AnalyticsPage {...f.props} subscriptions={read} />)
+  expect(await screen.findByText('Pro')).toBeTruthy()
+  f.summaryRead.mockClear()
   f.trialState.paidGroupIds = [max]
-  render(<AnalyticsPage {...f.props} subscriptions={read} />)
+  view.rerender(<AnalyticsPage {...f.props} subscriptions={read} />)
   expect(await screen.findByText('Max')).toBeTruthy()
   expect(screen.queryByText('Pro')).toBeNull()
-  expect(f.summaryRead).toHaveBeenCalledWith('30d', max, expect.any(AbortSignal))
+  await waitFor(() => { expect(f.summaryRead).toHaveBeenCalledWith('30d', max, expect.any(AbortSignal)) })
   expect(f.summaryRead).not.toHaveBeenCalledWith('30d', planId, expect.any(AbortSignal))
 })
 

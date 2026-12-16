@@ -770,6 +770,22 @@ test('saves and clears the collapsed preference for only the selected project', 
   ])
 })
 
+test('hands the support link to external navigation and reports a refused handoff', async ({ mock, start }) => {
+  authenticated(mock)
+  const client = await start()
+  const seat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (seat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const sidebar = seat.inject() as SidebarProps
+  const open = vi.spyOn(client.ctx.get('externalLinks')!, 'open')
+    .mockResolvedValueOnce('window').mockResolvedValueOnce('blocked')
+  const url = 'https://verboo.quackback.io/support'
+  sidebar.openSupport(url)
+  expect(open).toHaveBeenCalledExactlyOnceWith(url, { notice: false })
+  expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
+  sidebar.openSupport(url)
+  await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
+})
+
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })

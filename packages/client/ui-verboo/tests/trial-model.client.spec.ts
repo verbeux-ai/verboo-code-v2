@@ -696,3 +696,20 @@ it('hides a previous trial as soon as the account loads a manual Max plan, even 
   expect(f.model.state.getSnapshot().paidGroupIds).toEqual([])
   expect(f.model.state.getSnapshot().inferenceBlocks).toEqual(f.status.inferenceBlocks)
 })
+
+it('clears the plan verified by billing when it expires before the first trial status', async () => {
+  const f = fixture()
+  const activePlan: Subscription = {
+    id: 'manual-max', planId: plan, name: 'Max', status: 'active', renewsAt: null,
+    cancelAtEnd: false, canUpgrade: false, billing: null,
+  }
+  f.account.set({ ...f.account.getSnapshot(), plans: { subscriptions: [activePlan], catalog: [] } })
+  f.model.adopt()
+  expect(f.model.state.getSnapshot().paidGroupIds).toEqual([plan])
+
+  f.account.set({ ...f.account.getSnapshot(), plans: { subscriptions: [], catalog: [] } })
+  f.model.adopt()
+  expect(f.model.state.getSnapshot()).toMatchObject({ paidGroupIds: [], allNotices: [], open: false })
+  await f.model.refresh()
+  expect(f.model.state.getSnapshot().open).toBe(true)
+})

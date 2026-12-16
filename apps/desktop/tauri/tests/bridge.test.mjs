@@ -34,6 +34,8 @@ test('reports a client already mounted before DOMContentLoaded', { timeout: 5000
   assert.equal(dom.window.document.documentElement.dataset.verbooDesktop, 'tauri')
   assert.equal(dom.window.__VERBOO_DESKTOP__.reloadAfterRebuild, undefined)
   assert.equal(dom.window.__VERBOO_DESKTOP__.titlebar, 'native')
+  assert.equal(dom.window.__DSH_TRANSPORT__.ownsHost, true)
+  assert.equal(Object.isFrozen(dom.window.__DSH_TRANSPORT__), true)
   assert.equal('dshDesktop' in dom.window, false)
 })
 
@@ -55,6 +57,7 @@ test('keeps the loopback preview unprivileged while the Host finishes startup', 
   const { dom, calls } = page(t, '<main>Preparing the application…</main>', { path: '/desktop-startup.html' })
   assert.deepEqual(calls, [])
   assert.equal(dom.window.__VERBOO_DESKTOP__, undefined)
+  assert.equal(dom.window.__DSH_TRANSPORT__, undefined)
 })
 
 test('does not report successful product startup for a generic mounted root', async (t) => {
