@@ -19,10 +19,11 @@ export class SupportChat {
    * Open the support window using the signed identity of the current account.
    * @param getIdentity - request a short-lived widget token through the authenticated Host.
    * @param labels - native window labels in the user's locale.
+   * @param conversationId - confirmed conversation to open directly, when available.
    * @returns whether the native window accepted the request.
    */
-  open(getIdentity: ReadSupportIdentity, labels: SupportLabels): Promise<boolean> {
-    this.opening ??= this.show(getIdentity, labels, true).finally(() => { this.opening = undefined })
+  open(getIdentity: ReadSupportIdentity, labels: SupportLabels, conversationId?: string): Promise<boolean> {
+    this.opening ??= this.show(getIdentity, labels, true, conversationId).finally(() => { this.opening = undefined })
     return this.opening
   }
 
@@ -47,7 +48,7 @@ export class SupportChat {
     })
   }
 
-  private async show(getIdentity: ReadSupportIdentity, labels: SupportLabels, show: boolean): Promise<boolean> {
+  private async show(getIdentity: ReadSupportIdentity, labels: SupportLabels, show: boolean, conversationId?: string): Promise<boolean> {
     const signal = this.lifetime.signal
     try {
       if (!this.native.openSupportChat) return false
@@ -56,7 +57,9 @@ export class SupportChat {
       signal.throwIfAborted()
       if (!ssoToken) return false
       this.presented = true
-      await this.native.openSupportChat({ ...labels, ssoToken, operation: this.operation, show })
+      await this.native.openSupportChat({
+        ...labels, ssoToken, operation: this.operation, show, ...(conversationId ? { conversationId } : {}),
+      })
       if (signal.aborted) {
         await this.native.closeSupportChat?.(this.operation)
         return false

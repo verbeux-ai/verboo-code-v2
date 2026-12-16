@@ -361,6 +361,7 @@ export function Sidebar(props: SidebarProps) {
   const connectionTab = props.useConnectionsNavigation(s => s.tab)
   const extras = props.useNavigation(s => s)
   const selected = usePanelInfo(s => s.activePanelId)
+  const onboarded = props.useSupportOnboarding(s => s.status === 'ready' && s.value?.step === 'done')
   const ref = useRef<HTMLDivElement>(null)
   // Collapse is a slide plus crossfade, never a morph: the content keeps its
   // expanded layout (frozen inline width) and fades in place while the frame's
@@ -539,7 +540,8 @@ export function Sidebar(props: SidebarProps) {
         <footer className={css.railFoot}>
           {globalThis.__VERBOO_DESKTOP__?.openSupportChat && state.view?.status === 'credential-stored' && state.profile && (
             <SupportChatShortcut key={`${state.profile.id}:${state.view.credentialRevision}`}
-              t={t} getSupportIdentity={props.getSupportIdentity} />
+              t={t} getSupportIdentity={props.getSupportIdentity}
+              requestSupportWelcome={props.requestSupportWelcome} welcomePage={onboarded && selected === null} />
           )}
           {props.renderSlot('sidebar.footer.row', { wide: false })}
           {account(false)}

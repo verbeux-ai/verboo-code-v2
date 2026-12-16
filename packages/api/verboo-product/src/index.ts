@@ -75,6 +75,10 @@ export interface Config {
 }
 const SUPPORT_IDENTITY_PATH = '/api/quackback/identity'
 const supportIdentity = z.object({ ssoToken: z.string().min(1).max(4096) })
+const supportWelcome = z.object({ data: z.object({
+  conversationId: z.string().regex(/^conversation_[a-z0-9]{26}$/).optional(),
+  pending: z.boolean().optional(),
+}) })
 
 const id = z
   .uuid()
@@ -1642,6 +1646,18 @@ export class VerbooProduct extends TypertRemoteService {
     return this.result(async () => supportIdentity.parse(await this.request(
       SUPPORT_IDENTITY_PATH, 'POST', undefined, signal, undefined, 8000,
     )))
+  }
+
+  /** Request the current account's once-only welcome after onboarding.
+   * @param signal - lifetime of the ready desktop support session.
+   * @returns the new conversation, pending status, or null when already handled.
+   */
+  @Remote
+  requestSupportWelcome(signal: AbortSignal): Promise<Result<{ conversationId?: string; pending?: boolean } | null>> {
+    return this.result(async () => {
+      const response = await this.request('/api/me/support/welcome', 'POST', undefined, signal, undefined, 18_000)
+      return response === null ? null : supportWelcome.parse(response).data
+    })
   }
 
   /** Read invoices scoped to the selected subscription.

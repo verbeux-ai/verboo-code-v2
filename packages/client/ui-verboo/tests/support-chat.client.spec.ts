@@ -110,3 +110,25 @@ it('shows the current account’s unread replies while the window is hidden', as
   expect(screen.getByRole('button', { name: 'supportChat' })).toBeTruthy()
   unmount()
 })
+
+it('waits for onboarding and identity, then opens the welcome receipt directly', async () => {
+  const getSupportIdentity = vi.fn(async () => 'header.payload.signature')
+  const conversationId = 'conversation_01h455vb4pex5vsknk084sn02q'
+  const requestSupportWelcome = vi.fn(async () => ({ conversationId }))
+  const props = { t, getSupportIdentity, requestSupportWelcome }
+  const { rerender } = render(createElement(SupportChatShortcut, { ...props, welcomePage: false }))
+  await vi.waitFor(() => { expect(native.openSupportChat).toHaveBeenCalledOnce() })
+  const [presentation] = native.openSupportChat.mock.lastCall!
+  const [receive] = native.watchSupportChat.mock.lastCall!
+  act(() => { receive({ operation: presentation.operation, unread: 0, reply: false }) })
+  expect(requestSupportWelcome).not.toHaveBeenCalled()
+
+  rerender(createElement(SupportChatShortcut, { ...props, welcomePage: true }))
+  await screen.findByRole('button', { name: 'supportViewReply' })
+  expect(requestSupportWelcome).toHaveBeenCalledOnce()
+  expect(screen.getByRole('button', { name: 'supportUnreadOne' }).textContent).toBe('1')
+  act(() => { receive({ operation: presentation.operation, unread: 0, reply: false }) })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'supportViewReply' })) })
+  expect(native.openSupportChat).toHaveBeenLastCalledWith(expect.objectContaining({ show: true, conversationId }))
+  expect(screen.queryByRole('button', { name: 'supportViewReply' })).toBeNull()
+})

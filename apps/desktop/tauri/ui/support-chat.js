@@ -1,4 +1,4 @@
-window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable }, show) => {
+window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable, conversationId }, show) => {
   delete window.startVerbooSupportChat
   const status = document.getElementById('status')
   const address = '/support-chat/event/' + operation + '/'
@@ -10,7 +10,7 @@ window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable }, 
   let failed = false
   let pendingUnread = '-'
   let pendingReply = false
-  let latestConversation
+  let latestConversation = conversationId
   let reportTimer
 
   const report = () => {
@@ -39,7 +39,14 @@ window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable }, 
       fail()
       return
     }
+    const firstIdentity = !identified
     identified = true
+    if (firstIdentity) {
+      // The SDK can send its initial zero before confirming the account.
+      // Tell the host that the signed-in widget is ready even in that case.
+      pendingUnread = 0
+      report()
+    }
     failed = false
     clearTimeout(deadline)
     status.hidden = true
@@ -89,8 +96,9 @@ window.startVerbooSupportChat = ({ operation, ssoToken, loading, unavailable }, 
     document.head.append(script)
   }
 
-  window.showVerbooSupportChat = token => {
+  window.showVerbooSupportChat = (token, target) => {
     wantsChat = true
+    if (target) latestConversation = target
     if (identified) open()
     else if (failed) connect(token)
   }

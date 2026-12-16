@@ -107,6 +107,7 @@ declare global {
       loading: string
       unavailable: string
       show: boolean
+      conversationId?: string
     }): Promise<void>
     /** Subscribe to support badge counts and new replies from the local support shell. */
     watchSupportChat?(listener: (update: {

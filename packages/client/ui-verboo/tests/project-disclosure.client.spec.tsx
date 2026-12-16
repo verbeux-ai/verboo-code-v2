@@ -69,8 +69,10 @@ function navigation() {
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
   | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate'
   | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'
-  | 'useProjectDisclosure' | 'setProjectExpanded'> = {
+  | 'useProjectDisclosure' | 'setProjectExpanded' | 'useSupportOnboarding'> = {
     ...disclosure,
+    useSupportOnboarding: select => select({ status: 'unavailable', value: undefined,
+      base: undefined, user: undefined, revision: undefined, writable: false }),
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
     useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),

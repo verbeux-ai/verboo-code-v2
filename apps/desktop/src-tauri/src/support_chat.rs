@@ -18,6 +18,7 @@ pub(crate) struct SupportPresentation {
     loading: String,
     unavailable: String,
     show: bool,
+    conversation_id: Option<String>,
 }
 
 fn window_label(operation: &str) -> Result<String, String> {
@@ -128,7 +129,16 @@ pub(crate) async fn open_support_chat(
 ) -> Result<(), String> {
     crate::owned_window(&window, &state)?;
     let label = window_label(&presentation.operation)?;
-    if !valid_token(&presentation.sso_token) {
+    if !valid_token(&presentation.sso_token)
+        || presentation.conversation_id.as_deref().is_some_and(|id| {
+            !id.strip_prefix("conversation_").is_some_and(|suffix| {
+                suffix.len() == 26
+                    && suffix
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            })
+        })
+    {
         return Err("support_chat_invalid".into());
     }
     let origin = shell.origin().await?;
@@ -157,13 +167,17 @@ fn build_dialog(
         }
         let token =
             serde_json::to_string(&presentation.sso_token).map_err(|_| "support_chat_invalid")?;
+        let conversation = serde_json::to_string(&presentation.conversation_id)
+            .map_err(|_| "support_chat_invalid")?;
         dialog.show().map_err(|_| "support_chat_unavailable")?;
         dialog
             .unminimize()
             .map_err(|_| "support_chat_unavailable")?;
         dialog.set_focus().map_err(|_| "support_chat_unavailable")?;
         dialog
-            .eval(format!("window.showVerbooSupportChat?.({token});"))
+            .eval(format!(
+                "window.showVerbooSupportChat?.({token}, {conversation});"
+            ))
             .map_err(|_| "support_chat_unavailable")?;
         return Ok(());
     }

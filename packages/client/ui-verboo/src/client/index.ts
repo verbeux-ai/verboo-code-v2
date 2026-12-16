@@ -1015,6 +1015,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const result = await ctx.remote.verboo.getSupportIdentity(signal)
     return result.ok && result.value.ok ? result.value.data.ssoToken : undefined
   }
+  const requestSupportWelcome = async (signal: AbortSignal) => {
+    const result = await ctx.remote.verboo.requestSupportWelcome(signal)
+    return result.ok && result.value.ok ? result.value.data : undefined
+  }
   const billingFace = (): ProductInjected & BillingInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, billingPanel: billing.state },
@@ -1160,6 +1164,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     })
   })
   const projectDisclosure = ctx.configForms.get<Pick<Config, 'collapsedProjectFolders'>>('ui-verboo')
+  const supportOnboarding = ctx.configForms.get<{ step: string }>('ui-settings-account')
   ctx.slots.inject('sidebar', () =>
     ctx.slots.register(
       { name: 'sidebar', locale: 'verboo',
@@ -1174,6 +1179,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           return {
             ...product,
             getSupportIdentity,
+            requestSupportWelcome,
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]
               return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])
@@ -1187,7 +1193,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, supportOnboarding, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,

@@ -85,3 +85,17 @@ test('observes unread replies without opening the chat window', t => {
   handlers.get('close')()
   assert.equal(routes.at(-1), '/support-chat/event/fixture-operation/hide')
 })
+
+test('opens a confirmed welcome when the widget did not announce a new reply', t => {
+  const { sdk, calls, handlers, routes, window } = fixture(t, false)
+  sdk.dispatchEvent(new window.Event('load'))
+  handlers.get('identify')({ success: true, anonymous: false, user: { id: 'fixture' } })
+  t.mock.timers.tick(25)
+  assert.deepEqual(routes, ['/support-chat/event/fixture-operation/activity/0/0'])
+
+  const conversation = 'conversation_01h455vb4pex5vsknk084sn02q'
+  window.showVerbooSupportChat('header.payload.replacement', conversation)
+  assert.equal(calls[1][0], 'open')
+  assert.equal(calls[1][1].view, 'messages')
+  assert.equal(calls[1][1].conversationId, conversation)
+})
