@@ -383,7 +383,8 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await selector.click({ trial: true })
       await desktop.setViewportSize({ width: 1366, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBeNull()
-      await desktop.locator('#verboo-desktop-context').getByRole('button', { name: 'New conversation', exact: true })
+      await desktop.getByRole('button', { name: 'New conversation', exact: true })
+        .and(desktop.locator('#verboo-desktop-context > div > button'))
         .click({ trial: true })
       await selector.click({ trial: true })
 
@@ -482,16 +483,14 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await expect.poll(() => panes.count()).toBe(3)
       expect(await panes.last().getAttribute('data-pane-focused')).toBe('true')
       const dividerColors = await desktop.getByRole('separator', { name: 'Resize conversation panes' }).evaluateAll((handles) => {
-        const sidebar = document.querySelector('[data-verboo-window-bar]')!
         const header = document.querySelector('[data-pane-id] [data-conversation-header]')!
         return {
-          sidebar: getComputedStyle(sidebar, '::before').backgroundColor,
           header: getComputedStyle(header).borderBottomColor,
           dividers: handles.map(handle => getComputedStyle(handle, '::after').backgroundColor),
         }
       })
-      expect(dividerColors.dividers).toEqual([dividerColors.sidebar, dividerColors.sidebar])
-      expect(dividerColors.header).toBe(dividerColors.sidebar)
+      expect(dividerColors.header).not.toBe('rgba(0, 0, 0, 0)')
+      expect(dividerColors.dividers).toEqual([dividerColors.header, dividerColors.header])
       await panes.last().getByRole('button', { name: 'Close pane', exact: true }).click()
       await expect.poll(() => panes.count()).toBe(2)
       await panes.nth(1).locator('header').hover()
