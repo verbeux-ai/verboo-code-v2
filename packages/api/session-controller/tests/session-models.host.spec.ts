@@ -63,10 +63,12 @@ class CatalogAdapter extends LlmAdapter {
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     if (this.exactError !== undefined) return Promise.reject(this.exactError)
+    const modalities = this.models instanceof Error ? undefined : this.models.find(entry => entry.id === model)?.inputModalities
     return Promise.resolve({
       provider,
       id: model,
       name: model,
+      ...modalities === undefined ? {} : { inputModalities: modalities },
       ...this.reasoning === undefined ? {} : { reasoning: this.reasoning },
     })
   }
@@ -428,6 +430,8 @@ describe('Web session model selection', () => {
     const { ctx } = await harness()
     ctx.llm.registerAdapter(['plain'], new CatalogAdapter('Plain', [
       { provider: 'plain', id: 'plain-model', name: 'Plain Model' },
+      { provider: 'plain', id: 'text-model', name: 'Text Model', inputModalities: ['text'] },
+      { provider: 'plain', id: 'vision-model', name: 'Vision Model', inputModalities: ['text', 'image'] },
       { provider: 'plain', id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
     ]))
     ctx.llm.registerAdapter(['described-reasoning'], new CatalogAdapter('Described Reasoning', [
@@ -441,15 +445,17 @@ describe('Web session model selection', () => {
         return Promise.reject('string catalog failure')
       }
     }('String Failure', []))
-    await createSessionTestRemote(ctx, {
+    const remote = await createSessionTestRemote(ctx, {
       defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
       cwd: '/tmp',
     })
 
-    const catalog = await buildModelCatalog(ctx)
+    const catalog = expectValue(await remote.modelCatalog())
     expect(catalog.groups).toEqual(expect.arrayContaining([
       { id: 'plain', name: 'Plain', models: [
         { id: 'plain-model', name: 'Plain Model' },
+        { id: 'text-model', name: 'Text Model', supportsImageInput: false },
+        { id: 'vision-model', name: 'Vision Model', supportsImageInput: true },
         { id: 'badged-model', name: 'Badged Model', badge: { text: { en: 'New', zh: '新' }, tone: 'info' } },
       ] },
       {

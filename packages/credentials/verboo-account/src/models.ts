@@ -277,7 +277,7 @@ class VerbooAdapter extends PiAiAdapter {
         return headers
       },
       classifyHttpFailure: async (status, headers, response) => {
-        const trialFailure = await classifyTrialFailure(response)
+        const trialFailure = await classifyTrialFailure(response, deployment.trialConflictGuidance)
         if (trialFailure) return trialFailure
         if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') {
           return 'ACCOUNT_REQUEST_RETRY_STOPPED'
@@ -569,6 +569,12 @@ class VerbooAdapter extends PiAiAdapter {
           }
           if (chunk.reason.kind === 'error' && !hadOutput) {
             const failure = chunk.reason.failure
+            const catalogue = this.loaded
+            if (catalogue !== undefined && catalogue.sessionId === login && catalogue.freshUntil !== 0 &&
+              (failure.code === trialFailures.planUnavailable.code || failure.code === trialFailures.authorizationConflict.code)) {
+              catalogue.freshUntil = 0
+              this.ctx.emit('llm/models-updated', PROVIDER)
+            }
             if (login !== undefined && login === this.blockedLogin && slug !== undefined) {
               if (failure.code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
               if (failure.code === trialFailures.balance.code && !this.trialBlocks.has(slug)) this.trialBlocks.set(slug, 'balance')

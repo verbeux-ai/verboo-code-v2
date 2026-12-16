@@ -316,6 +316,7 @@ export function registerComposerKeymap(editor: LexicalEditor, handlers: Composer
           directories.add(file)
         }
       }
+      if (files.length === 0 && clipboardData.files !== undefined) files.push(...clipboardData.files)
       if (files.length > 0) handlers.intakeFiles(files, directories.size === 0 ? undefined : directories)
       const text = clipboardData.getData('text/plain')
       if (text === '') {

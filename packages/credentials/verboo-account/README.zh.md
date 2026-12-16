@@ -33,6 +33,8 @@ kind: "package-reference"
 
 账户路由遵循 HTTP 429 和 5xx 上的 `x-should-retry: false`。结构化的 HTTP 503 `free_tokens_accounting_pending` 表示请求在推理前被拒绝，因此同一轮默认可重试两次。`trialAccountingFirstRetryMs` 和 `trialAccountingFinalRetryMs` 分别设置首次和第二次等待时长，默认为 2,000 ms 和 5,000 ms。桌面对话将 `trialAccountingResumeWindowMs` 设为 60,000 ms，可按递增延迟串行重试最多五次。每次重试都以再次确认推理前拒绝为前提，且服务端要求的延迟须在等待窗口内。取消轮次或切换账号会停止恢复。对话首次进入等待会发出 `verboo-account/trial-retry-started` 事件，让 Host 记录最终结果。收到结构化的免费令牌余额不足或耗尽拒绝后，受影响的路由会在本次登录期间暂停。确认付费权限后会解除暂停。
 
+桌面端启用 `trialConflictGuidance`，区分结构化 HTTP 409 中的图片不可用、模型或内容不符合试用规则，以及试用授权冲突。模型或内容限制和授权冲突会使当前登录的模型目录过期，并通知模型选择器刷新。轮次结束时会显示对应指引并保留原消息。
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 

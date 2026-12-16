@@ -4861,6 +4861,8 @@ export interface Config {
   trialAccountingFinalRetryMs?: number
   /** Time from the first refusal to resume a conversational turn. Zero keeps the two standard retries. */
   trialAccountingResumeWindowMs?: number
+  /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
+  trialConflictGuidance?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->

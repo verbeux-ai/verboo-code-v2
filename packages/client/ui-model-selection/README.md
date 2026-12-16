@@ -57,6 +57,8 @@ Import this package's `/client` declarations type-only, then register through `c
 
 The Host checks the saved model at submission and leaves the draft editable if the model is unavailable. A refusal for a model still offered by the picker refreshes the shared catalog. Refreshes and refresh failures retain the last displayed selection and groups. A Host reset clears that display. Sign-out hides the account provider from the picker while preserving the saved provider/model ID and reasoning effort. Signing in restores the catalog name when that model is available again. Existing session logs remain unchanged.
 
+The composer model seat can report image capability from the exact provider and model in the shared catalog. It reports the pending selection while a switch is in flight and clears the report when the route has no capability metadata or the seat unmounts.
+
 ### Selection failures
 
 When another writer owns the Session, model-selection failures tell the user to quit other running DSH instances and retry.

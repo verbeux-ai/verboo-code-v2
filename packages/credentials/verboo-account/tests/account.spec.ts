@@ -73,6 +73,7 @@ async function fixture(
     catalogMaxAgeMs?: number
     trialAccountingRetryMs?: number
     trialAccountingResumeWindowMs?: number
+    trialConflictGuidance?: boolean
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-account-'))
@@ -97,6 +98,7 @@ async function fixture(
     inferenceRetryVeto: false,
     inferenceRetryAfter: undefined as string | undefined,
     inferenceTrialCode: undefined as string | undefined,
+    inferencePlainError: false,
     profileStatus: 200,
     profileAvatar: undefined as string | undefined,
     profileGate: null as Promise<void> | null,
@@ -202,7 +204,7 @@ async function fixture(
         }
         res
           .writeHead(status)
-          .end(JSON.stringify({ error }))
+          .end(JSON.stringify({ error: state.inferencePlainError ? error.message : error }))
         return
       }
       state.dispatchedInferences++
@@ -324,6 +326,9 @@ async function fixture(
       ]),
       ...(options.trialAccountingResumeWindowMs === undefined ? [] : [
         `    trialAccountingResumeWindowMs: ${options.trialAccountingResumeWindowMs}`,
+      ]),
+      ...(options.trialConflictGuidance === undefined ? [] : [
+        `    trialConflictGuidance: ${String(options.trialConflictGuidance)}`,
       ]),
       '',
     ].join('\n'),
@@ -1460,6 +1465,78 @@ it('allows a subsequent request after a 422 unrelated to trial balance', async (
     expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind } })
   }
   expect(app.state.inferences).toBe(2)
+})
+
+it.each([
+  { scenario: 'trial image restriction', status: 409, wireCode: 'free_tokens_trial_image_not_available', code: 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' },
+  { scenario: 'trial model or content restriction', status: 409, wireCode: 'free_tokens_plan_unavailable', code: 'VERBOO_TRIAL_PLAN_UNAVAILABLE', refresh: true },
+  { scenario: 'trial authorization conflict', status: 409, wireCode: 'free_tokens_conflict', code: 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT', refresh: true },
+  { scenario: 'ordinary conflict', status: 409, wireCode: 'unrelated_conflict', code: 'PI_AI_ERROR' },
+  { scenario: 'plain conflict body', status: 409, code: 'PI_AI_ERROR', plain: true },
+  { scenario: 'trial code under a different status', status: 422, wireCode: 'free_tokens_plan_unavailable', code: 'PI_AI_ERROR' },
+  { scenario: 'accounting code under HTTP 409', status: 409, wireCode: 'free_tokens_accounting_pending', code: 'PI_AI_ERROR' },
+  { scenario: 'legacy client without guidance', status: 409, wireCode: 'free_tokens_conflict', code: 'PI_AI_ERROR', legacy: true },
+])('handles $scenario without resending inference', async ({ status, wireCode, code, refresh, plain, legacy }) => {
+  const app = await fixture({ catalogMaxAgeMs: 120_000, ...(legacy ? {} : { trialConflictGuidance: true }) })
+  await app.login()
+  app.state.inferenceStatuses.push(status)
+  app.state.inferenceTrialCode = wireCode
+  app.state.inferencePlainError = plain ?? false
+  const provider = 'deepseek-account'
+  const model = app.state.catalogRoute
+  const currentName = app.state.catalogName
+  const prepared = await app.ctx.llm.prepareCall({ provider, model })
+  const catalogReads = () => app.requests.filter(request => request.path === '/router/v1/models').length
+  expect(catalogReads()).toBe(1)
+  app.state.catalogName = 'Updated model from gateway'
+  const observeRetry = vi.fn()
+  const observeCatalog = vi.fn()
+  app.ctx.on('verboo-account/trial-retry-started', observeRetry)
+  app.ctx.on('llm/models-updated', observeCatalog)
+  const sessionId = 'trial-conflict-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [], sessionId })) chunks.push(chunk)
+
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([
+    { type: 'finish', reason: { kind: 'error', failure: { code, status } } },
+  ])
+  const policy = prepared.retryPolicy
+  if (policy.mode !== 'normal') throw new Error('Expected the account route to use bounded retries')
+  expect(policy.retryableCodes).not.toContain(code)
+  expect(observeRetry).not.toHaveBeenCalled()
+  if (refresh) expect(observeCatalog).toHaveBeenCalledExactlyOnceWith(provider)
+  else expect(observeCatalog).not.toHaveBeenCalled()
+  expect(catalogReads()).toBe(1)
+  const login = (await app.ctx.deepseekAccount.getPlatformSession())!.sessionId!
+  expect(app.ctx.bail('verboo-account/trial-blocks', login)).toEqual([])
+  expect(await app.ctx.llm.listModels(provider)).toMatchObject([
+    { id: model, name: refresh ? app.state.catalogName : currentName },
+  ])
+  expect(catalogReads()).toBe(refresh ? 2 : 1)
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
+  expect(app.state.refreshes).toBe(0)
+})
+
+it('retains the last catalog when a trial conflict is followed by a transient catalog outage', async () => {
+  const app = await fixture({ catalogMaxAgeMs: 120_000, trialConflictGuidance: true })
+  await app.login()
+  const provider = 'deepseek-account'
+  const previous = await app.ctx.llm.listModels(provider)
+  app.state.inferenceStatuses.push(409)
+  app.state.inferenceTrialCode = 'free_tokens_conflict'
+  const prepared = await app.ctx.llm.prepareCall({ provider, model: app.state.catalogRoute })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT' } },
+  })
+  app.state.catalogFailures = 3
+
+  expect(await app.ctx.llm.listModels(provider)).toEqual(previous)
+  expect(app.requests.filter(request => request.path === '/router/v1/models')).toHaveLength(4)
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.refreshes).toBe(0)
 })
 
 it('waits and retries a confirmed pending-usage refusal in the same stream', async () => {

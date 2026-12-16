@@ -9,6 +9,7 @@
     clientId: !!js process.env.VERBOO_OAUTH_CLIENT_ID || 'verboo-code-cli'
     allowLoopbackHttp: !!js process.env.VERBOO_ALLOW_LOOPBACK_HTTP === '1'
     trialAccountingResumeWindowMs: 60000
+    trialConflictGuidance: true
 - id: verboo-product-analytics
   config:
     apiOrigin: !!js process.env.VERBOO_API_ORIGIN || 'https://code.verboo.ai'

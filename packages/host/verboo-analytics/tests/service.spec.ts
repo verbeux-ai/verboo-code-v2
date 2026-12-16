@@ -1107,6 +1107,20 @@ it('requires consent and sends only a completed root response through the real s
     ])
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
+  const trialConflicts = [
+    'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE',
+    'VERBOO_TRIAL_PLAN_UNAVAILABLE',
+    'VERBOO_TRIAL_AUTHORIZATION_CONFLICT',
+  ]
+  for (const [index, code] of trialConflicts.entries()) {
+    const failure = await observeFailure(22 + index, code, 'SECRET TRIAL CONFLICT BODY')
+    expect(failure).toMatchObject({
+      feature: 'desktop_response_error', outcome: 'failed', surface: 'desktop', errorCategory: 'request', httpStatus: 409,
+    })
+    expect(failure).not.toHaveProperty('errorReason')
+    expect(JSON.stringify(failure)).not.toContain(code)
+  }
+  expect(JSON.stringify(events)).not.toContain('SECRET TRIAL CONFLICT BODY')
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })

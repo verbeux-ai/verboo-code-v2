@@ -130,6 +130,9 @@ function responseFailure(code: string, message: string): ResponseFailure {
   if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', httpStatus: 422 }
   if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', httpStatus: 402 }
   if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
+  if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
+    return { errorCategory: 'request', httpStatus: 409 }
+  }
   // Some account errors reach the turn with UNKNOWN. Match only the fixed
   // public timeout wording. The exception text is never part of the payload.
   if (code.toLowerCase() === 'request_timeout' ||

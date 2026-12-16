@@ -33,6 +33,8 @@ Model discovery caches the validated catalog for the current login for ten minut
 
 The account route honors `x-should-retry: false` on HTTP 429 and 5xx. A structured HTTP 503 `free_tokens_accounting_pending` refusal permits two retries before inference in the same turn. `trialAccountingFirstRetryMs` and `trialAccountingFinalRetryMs` set the first and second delays, which default to 2,000 ms and 5,000 ms. Desktop conversations set `trialAccountingResumeWindowMs` to 60,000 ms and can make up to five serial retries with increasing delays. Only another confirmed pre-inference refusal permits another retry, and a server retry delay must fit within the window. Canceling the turn or changing the account stops resumption. The first conversational wait emits `verboo-account/trial-retry-started` so the Host can classify the eventual turn outcome. A structured free-token balance or exhaustion refusal holds the affected route during the live login. Verified paid access releases that route.
 
+Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refusals for image availability, model or content eligibility, and trial authorization. Model or content and authorization refusals expire the current login's model catalog and notify the picker to refresh. The turn ends with guidance and keeps its original message.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

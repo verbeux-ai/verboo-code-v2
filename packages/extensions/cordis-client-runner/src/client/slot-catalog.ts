@@ -1578,9 +1578,11 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Model selector inside the composer tool row. When expanded controls cannot\nshare a line, the row sets --dsh-composer-model-text-display to none and\n--dsh-composer-model-icon-display to block for an occupant\'s compact display.\nFixed overlays must portal to the document body because the docked composer contains them.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner share of the named plan, permission, and model controls. */\nexport interface InputControlOwnerProps {\n  /** Use the compact labels of an active desktop conversation if available. */\n  compactComposer?: boolean\n  /** Whether the composer currently refuses interaction. */\n  locked: boolean\n}',
+      '/** Owner share of the model selector and its optional image capability report. */\nexport interface InputModelOwnerProps extends InputControlOwnerProps {\n  /** @param supported - the selected model\'s image capability, undefined while unknown. */\n  onImageSupportChange?: (supported: boolean | undefined) => void\n}',
     ],
-    ownerPropsReferences: [],
+    ownerPropsReferences: [
+      'InputControlOwnerProps',
+    ],
     standardProps: [
       'useRemoteAccess: (action: RemoteEndpoint) => boolean',
       'useResource: UseResource',

@@ -24,6 +24,7 @@ import {
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionListState, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ContextPressureProjection } from '@deepseek-ai/dsh-token-meter/client'
+import { pt as commonPt } from '@deepseek-ai/dsh-client-locale/src/locales/pt.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -36,7 +37,7 @@ import type {
 import type { DraftAttachmentId } from '../src/client/contract/input.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
-import { en, zh } from '../src/client/locales.ts'
+import { en, pt, zh } from '../src/client/locales.ts'
 
 // Every fixture carries the resource hook the resources plugin merges into GlobalStandardProps.
 const useResource = (() => ({ status: 'none' as const, value: undefined, failure: undefined })) as GlobalStandardProps['useResource']
@@ -318,6 +319,15 @@ function attachmentOwner(slotCalls: readonly { key: string; owner: unknown }[]):
   throw new Error('attachment slot was not rendered')
 }
 
+/** Report the selected model's capability through the composer model seat. */
+function selectImageSupport(slotCalls: readonly { key: string; owner: unknown }[], supports: boolean): void {
+  const call = slotCalls.findLast(entry => entry.key === 'conversation.input.model')
+  const owner = call?.owner as { onImageSupportChange?: (supports: boolean | undefined) => void } | undefined
+  const change = owner?.onImageSupportChange
+  if (change === undefined) throw new Error('the model seat does not report image support')
+  act(() => { change(supports) })
+}
+
 /** The state's placeholder copy (the textarea.placeholder equivalent; the visible layer renders it only while empty). */
 function placeholderOf(container: HTMLElement): string {
   return container.querySelector('[data-composer-input]')?.getAttribute('data-placeholder') ?? ''
@@ -530,6 +540,85 @@ describe('composer placeholder visibility', () => {
 })
 
 describe('image draft rail', () => {
+  it('blocks image intake for the selected desktop model and keeps pasted text and other files', async () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri' })
+    const addFiles = vi.fn<NonNullable<BenchOptions['addFiles']>>(() => null)
+    const t = makeTranslate(pt, commonPt)
+    const { shell, slotCalls, textarea, view } = bench({ addFiles, t })
+    const image = new File([Uint8Array.of(1, 2, 3)], 'pixel.png', { type: 'image/png' })
+    const notes = new File(['Checklist'], 'notes.txt', { type: 'text/plain' })
+    const guidance = 'Este modelo não aceita imagens. Escolha outro modelo.'
+
+    selectImageSupport(slotCalls, false)
+    const imagePicker = view.container.querySelector<HTMLButtonElement>('button[data-composer-image-picker]')!
+    expect(imagePicker.getAttribute('aria-label')).toBe('Anexar imagem')
+    expect(imagePicker.disabled || imagePicker.getAttribute('aria-disabled') === 'true').toBe(true)
+    const anchor = imagePicker.disabled ? imagePicker.parentElement!.closest<HTMLElement>('[tabindex="0"]')! : imagePicker
+    expect(anchor.tabIndex).toBe(0)
+    fireEvent.keyDown(textarea, { key: 'Tab' })
+    fireEvent.focus(anchor)
+    expect(view.getByRole('tooltip').textContent).toContain(guidance)
+    fireEvent.blur(anchor)
+
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        items: [{ kind: 'file', type: image.type, getAsFile: () => image }],
+        getData: () => 'O texto colado continua disponível.',
+      },
+    })
+    expect(addFiles).not.toHaveBeenCalled()
+    expect(view.getByRole('alert').textContent).toContain(guidance)
+    await vi.waitFor(() => { expect(shell.snapshot.draft).toBe('O texto colado continua disponível.') })
+
+    fireEvent.paste(textarea, { clipboardData: { items: [], files: [image], getData: () => '' } })
+    expect(addFiles).not.toHaveBeenCalled()
+
+    act(() => { attachmentOwner(slotCalls).onAddFiles([image]) })
+    expect(addFiles).not.toHaveBeenCalled()
+    act(() => { attachmentOwner(slotCalls).onAddFiles([image, notes]) })
+    expect(addFiles).toHaveBeenCalledTimes(1)
+    expect(addFiles.mock.lastCall?.[0]).toEqual([notes])
+
+    selectImageSupport(slotCalls, true)
+    const enabledPicker = view.container.querySelector<HTMLButtonElement>('button[data-composer-image-picker]')!
+    expect(enabledPicker.disabled || enabledPicker.getAttribute('aria-disabled') === 'true').toBe(false)
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        items: [{ kind: 'file', type: image.type, getAsFile: () => image }],
+        getData: () => '',
+      },
+    })
+    expect(addFiles).toHaveBeenCalledTimes(2)
+    expect(addFiles.mock.lastCall?.[0]).toEqual([image])
+  })
+
+  it('keeps a desktop image draft when switching models and resumes submission on a compatible model', async () => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', { framework: 'tauri' })
+    const image: ComposerAttachment = {
+      kind: 'image',
+      id: 'draft-1' as DraftAttachmentId,
+      file: new File([Uint8Array.of(1)], 'pixel.png', { type: 'image/png' }),
+      previewUrl: 'blob:draft-1',
+    }
+    const { button, slotCalls, textarea, sink } = bench({ attachments: [image], draft: 'Review the attached image' })
+    selectImageSupport(slotCalls, true)
+    expect(button.disabled).toBe(false)
+
+    selectImageSupport(slotCalls, false)
+    expect(attachmentOwner(slotCalls).attachments).toEqual([image])
+    expect(button.disabled).toBe(true)
+    expect(editableOf(textarea)).toBe(true)
+    fireEvent.keyDown(textarea, { key: 'Enter', keyCode: 13 })
+    await act(async () => {})
+    expect(sink).not.toHaveBeenCalled()
+
+    selectImageSupport(slotCalls, true)
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await vi.waitFor(() => { expect(sink).toHaveBeenCalledTimes(1) })
+    expect(sink.mock.lastCall?.[1]).toEqual([image.id])
+  })
+
   it.each([false, true])('accepts pasted and dropped images for a continuable child (running=%s)', async (running) => {
     const addFiles = vi.fn(() => null)
     const { textarea, shell, slotCalls } = bench({ subagent: CONTINUABLE_CHILD, running, addFiles })
