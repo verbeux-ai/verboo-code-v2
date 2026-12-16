@@ -651,16 +651,33 @@ it.each(['desktop', 'cli'] as const)('does not observe a reopened or unauthorize
 
 it('does not grant a restored turn a proof if only its later user message is new', async () => {
   const id = SessionId('fixture-restored-turn')
-  const f = await runtime('desktop', readyConsent(), (ctx) => {
+  const f = await runtime('desktop', readyConsent({ desktopResponseDiagnosticsSupported: true }), (ctx) => {
     ctx.sessions.create(id).append('turn/start', { turn: 1 })
   })
   const session = f.ctx.sessions.get(id)!
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
   await vi.advanceTimersByTimeAsync(0)
   const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
   expect(events.some(event => event.feature === 'desktop_response_attempt')).toBe(false)
+  expect(events.some(event => event.feature === 'desktop_response_output_limit')).toBe(false)
+})
+
+it.each(['desktop', 'cli'] as const)('omits an output ceiling outside a consented desktop turn on %s', async (surface) => {
+  const f = await runtime(surface, readyConsent({ desktopResponseDiagnosticsSupported: true }))
+  const session = f.ctx.sessions.create(SessionId('fixture-output-ceiling'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  if (surface === 'desktop') expect(await f.analytics.choose('denied')).toMatchObject({ ok: true })
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+  await vi.advanceTimersByTimeAsync(1_000)
+  const pending = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect([...pending, ...f.receipt.mock.calls.map(([event]) => event)]
+    .some(event => event.feature === 'desktop_response_output_limit')).toBe(false)
 })
 
 it('isolates an optional storage failure from a live conversation', async () => {
@@ -819,6 +836,7 @@ it('requires consent and sends only a completed root response through the real s
   let includeServerProof = true
   let supportsTurnErrorReason = false
   let supportsTrialTelemetry = false
+  let supportsResponseDiagnostics = false
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -842,6 +860,8 @@ it('requires consent and sends only a completed root response through the real s
           : {}),
         ...(supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
           ? { desktopTrialTelemetrySupported: true } : {}),
+        ...(supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1'
+          ? { desktopResponseDiagnosticsSupported: true } : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -993,12 +1013,18 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_response_error', errorCategory: 'unknown' }))
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
-  const observeFailure = async (turn: number, code: string, message: string, status?: number) => {
+  const startRequest = (turn: number) => {
     session.append('turn/start', { turn })
     session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
+  }
+  const publishFailure = (turn: number, code: string, message: string, status?: number) => {
+    startRequest(turn)
     session.append('turn/end', { turn, reason: { kind: 'error', error: { code, message, ...(status === undefined ? {} : { status }) } } })
-    const eventId = responseOperationId(`response-error:${session.id}`, turn)
+    return responseOperationId(`response-error:${session.id}`, turn)
+  }
+  const observeFailure = async (turn: number, code: string, message: string, status?: number) => {
+    const eventId = publishFailure(turn, code, message, status)
     await vi.waitFor(() => {
       expect(events.some(item => item.eventId === eventId), `missing error telemetry for turn ${turn}`).toBe(true)
     }, { timeout: 5000 })
@@ -1123,7 +1149,54 @@ it('requires consent and sends only a completed root response through the real s
   expect(JSON.stringify(events)).not.toContain('SECRET TRIAL CONFLICT BODY')
   const imageLimit = await observeFailure(25, 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'SECRET TRIAL IMAGE LIMIT BODY')
   expect(imageLimit).toMatchObject({ errorCategory: 'request', httpStatus: 422 })
+  expect(imageLimit).not.toHaveProperty('errorReason')
   expect(JSON.stringify(events)).not.toContain('SECRET TRIAL IMAGE LIMIT BODY')
+
+  startRequest(26)
+  supportsResponseDiagnostics = true
+  await ctx.verbooAnalytics.status()
+  session.append('turn/end', { turn: 26, reason: { kind: 'max-tokens' } })
+  startRequest(27)
+  session.append('assistant/message', { turn: 27, step: 1, stream: [], message: createMessage({
+    role: 'assistant', content: [{ type: 'text', text: 'SECRET TRUNCATED RESPONSE' }],
+    source: { kind: 'model', provider: 'deepseek-account', model: 'private-model' },
+  }) }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 27, reason: { kind: 'max-tokens' } })
+  session.append('turn/end', { turn: 27, reason: { kind: 'max-tokens' } })
+  const diagnostics = [
+    ['VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'trial_image_limits_exceeded', 'request', 422],
+    ['VERBOO_TRIAL_BALANCE', 'trial_request_too_large', 'quota', 422],
+    ['VERBOO_TRIAL_EXHAUSTED', 'trial_exhausted', 'quota', 402],
+    ['CONTEXT_WINDOW_EXCEEDED', 'context_window_exceeded', 'request', 400],
+    ['UNKNOWN_MODEL', 'model_unavailable', 'request', undefined],
+    ['UNSUPPORTED_MODEL', 'model_unavailable', 'request', undefined],
+    ['MODEL_UNSUPPORTED', 'model_unavailable', 'request', undefined],
+    ['ACCOUNT_REQUEST_RETRY_STOPPED', undefined, 'rate_limit', 429],
+    ['AUTH_FORBIDDEN', undefined, 'authentication', 429],
+    ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending', 'service', 503],
+  ] as const
+  const expectedDiagnostics = diagnostics.map(([code, errorReason, errorCategory, httpStatus], index) => ({
+    eventId: publishFailure(28 + index, code, 'SECRET DIAGNOSTIC DETAIL', httpStatus), errorReason, errorCategory, httpStatus,
+  }))
+  await vi.waitFor(() => {
+    for (const { eventId, errorReason, errorCategory, httpStatus } of expectedDiagnostics) {
+      const event = events.find(item => item.eventId === eventId)
+      expect(event).toMatchObject({ feature: 'desktop_response_error', errorCategory })
+      expect(event?.errorReason).toBe(errorReason)
+      expect(event?.httpStatus).toBe(httpStatus)
+    }
+  }, { timeout: 5000 })
+  const outputLimits = events.filter(event => event.feature === 'desktop_response_output_limit')
+  expect(outputLimits).toEqual([expect.objectContaining({
+    eventId: responseOperationId(`response-output-limit:${session.id}`, 27),
+    name: 'product_feature_used', outcome: 'completed', surface: 'desktop',
+  })])
+  expect(Object.keys(outputLimits[0]!).sort()).toEqual([
+    'appVersion', 'consentProof', 'consentRevision', 'eventId', 'feature', 'name', 'occurredAt', 'os', 'outcome', 'schemaVersion', 'surface',
+  ])
+  expect(events.some(event => event.eventId === responseOperationId(session.id, 27) ||
+    event.eventId === responseOperationId(`response-error:${session.id}`, 27))).toBe(false)
+  expect(JSON.stringify(events)).not.toMatch(/SECRET DIAGNOSTIC DETAIL|SECRET TRUNCATED RESPONSE|private-model/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })

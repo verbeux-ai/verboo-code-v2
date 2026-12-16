@@ -58,6 +58,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopTurnErrorReasonSupported: z.boolean().optional(),
   desktopDetailedUsageSupported: z.boolean().optional(),
   desktopTrialTelemetrySupported: z.boolean().optional(),
+  desktopResponseDiagnosticsSupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -83,6 +84,7 @@ interface OrderReference {
   turnErrorReasonSupported: boolean
   detailedUsageSupported: boolean
   trialTelemetrySupported: boolean
+  responseDiagnosticsSupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -111,25 +113,25 @@ const responseErrorCategories = new Map([
   ['MALFORMED_RESPONSE', 'service'],
   ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'],
   ['INVALID_REQUEST', 'request'],
-  ['CONTEXT_WINDOW_EXCEEDED', 'request'],
-  ['MODEL_UNSUPPORTED', 'request'],
-  ['UNKNOWN_MODEL', 'request'],
-  ['UNSUPPORTED_MODEL', 'request'],
   ['EMPTY_RESPONSE', 'empty_response'],
   ['TOOL_ACTIVATION_FAILED', 'tools'],
 ])
 
 type ResponseFailure = {
   errorCategory: string
-  errorReason?: 'model_listing_failed' | 'stream_interrupted' | 'request_timeout' | 'trial_accounting_pending'
+  errorReason?: z.infer<typeof eventSchema>['errorReason']
   httpStatus?: number
 }
 
 function responseFailure(code: string, message: string): ResponseFailure {
   if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
-  if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return { errorCategory: 'request', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', httpStatus: 402 }
+  if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', errorReason: 'trial_request_too_large', httpStatus: 422 }
+  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return { errorCategory: 'request', errorReason: 'trial_image_limits_exceeded', httpStatus: 422 }
+  if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', errorReason: 'trial_exhausted', httpStatus: 402 }
+  if (code === 'CONTEXT_WINDOW_EXCEEDED') return { errorCategory: 'request', errorReason: 'context_window_exceeded' }
+  if (code === 'UNKNOWN_MODEL' || code === 'UNSUPPORTED_MODEL' || code === 'MODEL_UNSUPPORTED') {
+    return { errorCategory: 'request', errorReason: 'model_unavailable' }
+  }
   if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' || code === 'VERBOO_TRIAL_PLAN_ALTERNATIVE') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
   if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
     return { errorCategory: 'request', httpStatus: 409 }
@@ -353,15 +355,21 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.firstTextTurns.delete(session)
       this.scheduleCalls.delete(session)
       this.sidebarCalls.delete(session)
-      if (this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped &&
-        event.data.reason.kind === 'error' && capture?.turn === event.data.turn) {
-        const { code, message, status } = event.data.reason.error
-        const failure = responseFailure(code, message)
-        if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
-          failure.httpStatus = status
-          if (failure.errorCategory === 'unknown') failure.errorCategory = status >= 500 ? 'service' : 'request'
+      if (this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped && capture?.turn === event.data.turn) {
+        const { reason, turn } = event.data
+        if (reason.kind === 'error') {
+          const { code, message, status } = reason.error
+          const failure = responseFailure(code, message)
+          if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
+            failure.httpStatus = status
+            if (failure.errorCategory === 'unknown') {
+              failure.errorCategory = status === 429 ? 'rate_limit' : status >= 500 ? 'service' : 'request'
+            }
+          }
+          this.background(this.failedResponse(session, turn, facts.startedAt, event.time, capture, failure))
+        } else if (reason.kind === 'max-tokens' && capture.reference?.responseDiagnosticsSupported) {
+          this.background(this.outputLimited(session, turn, facts.startedAt, event.time, capture))
         }
-        this.background(this.failedResponse(session, event.data.turn, facts.startedAt, event.time, capture, failure))
       }
       if (capture?.trialRetryStarted && capture.turn === event.data.turn) {
         const reason = event.data.reason
@@ -461,6 +469,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Turn-Error-Reason', '1')
       headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
       headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Response-Diagnostics', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -490,7 +499,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
-      desktopDetailedUsageSupported, desktopTrialTelemetrySupported,
+      desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopResponseDiagnosticsSupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -502,6 +511,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
         detailedUsageSupported: desktopDetailedUsageSupported === true,
         trialTelemetrySupported: desktopTrialTelemetrySupported === true,
+        responseDiagnosticsSupported: desktopResponseDiagnosticsSupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -777,6 +787,14 @@ export default class VerbooAnalytics extends TypertRemoteService {
       at, id, startedAt, current.owner, current.reference.proof)
   }
 
+  private async outputLimited(session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner): Promise<void> {
+    const current = await this.currentCaptureOwner(capture)
+    if (current === undefined) return
+    const id = responseOperationId(`response-output-limit:${session.id}`, turn)
+    await this.enqueue('product_feature_used', { feature: 'desktop_response_output_limit', outcome: 'completed' },
+      at, id, startedAt, current.owner, current.reference.proof)
+  }
+
   private async failedResponse(
     session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner, failure: ResponseFailure,
   ): Promise<void> {
@@ -785,7 +803,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const id = responseOperationId(`response-error:${session.id}`, turn)
     const { errorCategory, errorReason, httpStatus } = failure
     const reasonSupported = errorReason === 'trial_accounting_pending'
-      ? current.reference.trialTelemetrySupported : current.reference.turnErrorReasonSupported
+      ? current.reference.trialTelemetrySupported
+      : errorReason === 'model_listing_failed' || errorReason === 'stream_interrupted' || errorReason === 'request_timeout'
+        ? current.reference.turnErrorReasonSupported
+        : current.reference.responseDiagnosticsSupported
     await this.enqueue('product_feature_used', {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
       ...(reasonSupported && errorReason !== undefined ? { errorReason } : {}),

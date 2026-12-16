@@ -62,6 +62,8 @@ After an authorized desktop account is observed, `product_authenticated_observed
 
 For an authorized desktop root turn with human input, the first nonempty streamed text delta records elapsed time since turn start without its text. This observation can precede a failed or cancelled turn; turns without a text delta have no first-text observation. Completed response duration remains a separate measurement.
 
+When the collector advertises desktop response diagnostics before a consented human turn starts, reaching the output-token ceiling records one `desktop_response_output_limit` observation. The ceiling has its own series, separate from completed responses and HTTP failures. With the same capability, known request failures carry a bounded reason for trial image limits, trial request size, trial exhaustion, context size, or model availability.
+
 Schedule tool calls in such turns record bounded creation, edit, pause, resume, and deletion categories. Only recognizable tool results produce a settled outcome; unknown results are not counted as successes or failures. Task instructions and tool arguments are never sent.
 
 Native sidebar tools also emit a Browser feature event with the same outcome as their generic tool event. Count the Browser series for sidebar tool usage and the tool series for all tools. Tab and download lists, attachment of the visible tab, observations, screenshots, style verification, and browser actions use their declared result status. A screenshot completes only when the result has an image. User interruptions record cancellation. Unavailable and unverified results record failure. Neither event includes screenshots, page content, or tool names.

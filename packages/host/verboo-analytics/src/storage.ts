@@ -26,12 +26,15 @@ export const eventSchema = z.object({
   operationId: z.uuid().optional(), modality: z.enum(['verboo_gateway', 'external']).optional(),
   outcome: z.enum(['started', 'completed', 'failed', 'cancelled']).optional(),
   feature: z.enum([
-    ...PRODUCT_FEATURES, 'desktop_response_attempt', 'queue_item_sent_automatically',
+    ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
     'queue_item_sent_now', 'queue_item_removed',
   ]).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
-  errorReason: z.enum(['model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending']).optional(),
+  errorReason: z.enum([
+    'model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending',
+    'trial_image_limits_exceeded', 'trial_request_too_large', 'trial_exhausted', 'context_window_exceeded', 'model_unavailable',
+  ]).optional(),
   httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),
