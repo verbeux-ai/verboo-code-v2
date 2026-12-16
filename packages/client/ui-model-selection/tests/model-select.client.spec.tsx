@@ -145,6 +145,63 @@ it('shows one public name per Verboo model and selects it on the current plan', 
   expect(select).toHaveBeenCalledWith({ provider, model: 'max/deepseek-v4-pro' }, 'model_selected')
 })
 
+describe('ModelSelect attachment capability', () => {
+  it('reports the exact model and provider through pending, rejected, and accepted selections', () => {
+    const groups = [
+      { id: 'verboo', name: 'Verboo', models: [
+        { id: 'shared', name: 'Shared model', supportsImageInput: false },
+        { id: 'vision', name: 'Vision model', supportsImageInput: true },
+      ] },
+      { id: 'external', name: 'External', models: [
+        { id: 'shared', name: 'Shared model', supportsImageInput: true },
+      ] },
+    ]
+    const current = { provider: 'verboo', model: 'shared' }
+    const directory = createSnapshotStore(state({ groups, current }))
+    const onImageSupportChange = vi.fn()
+    render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+      resolveText={resolveText} select={vi.fn()} t={t} onImageSupportChange={onImageSupportChange} />)
+
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(false)
+    act(() => { directory.set(state({ groups, current, status: 'selecting', pending: { provider: 'external', model: 'shared' } })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(true)
+    act(() => { directory.set(state({ groups, current, status: 'error' })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(false)
+
+    onImageSupportChange.mockClear()
+    const next = { provider: 'verboo', model: 'vision' }
+    act(() => { directory.set(state({ groups, current, status: 'selecting', pending: next })) })
+    act(() => { directory.set(state({ groups, current: next })) })
+    expect(onImageSupportChange.mock.calls).toEqual([[true]])
+  })
+
+  it('clears the last capability when the model leaves the catalog or has no metadata', () => {
+    const current = { provider: 'verboo', model: 'text' }
+    const groups = [{ id: 'verboo', name: 'Verboo', models: [
+      { id: 'text', name: 'Text model', supportsImageInput: false },
+    ] }]
+    const directory = createSnapshotStore(state({ groups, current }))
+    const onImageSupportChange = vi.fn()
+    const view = render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+      resolveText={resolveText} select={vi.fn()} t={t} onImageSupportChange={onImageSupportChange} />)
+
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(false)
+    act(() => { directory.set(state({ groups: [], current })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(undefined)
+    act(() => { directory.set(state({ groups, current })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(false)
+
+    const unknownGroups = [{ ...groups[0]!, models: [{ id: 'text', name: 'Text model' }] }]
+    act(() => { directory.set(state({ groups: unknownGroups, current })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(undefined)
+
+    act(() => { directory.set(state({ groups, current })) })
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(false)
+    view.unmount()
+    expect(onImageSupportChange).toHaveBeenLastCalledWith(undefined)
+  })
+})
+
 describe('ModelSelect label slot', () => {
   it('distinguishes identical model names and ids by provider across all placements and restores labels on unload', async () => {
     const runtime = await SlotTestRuntime.create()

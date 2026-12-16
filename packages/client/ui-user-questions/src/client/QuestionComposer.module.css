@@ -658,3 +658,7 @@
     transition: none;
   }
 }
+
+.secondaryChoice {
+  margin: 8px 0 4px 10px;
+}

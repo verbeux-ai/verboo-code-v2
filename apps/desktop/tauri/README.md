@@ -110,6 +110,8 @@ Every platform records the exact source SHA, installer size and SHA-256. Publica
 
 Operator-approved publication without one or both macOS targets uses [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml). Supply the completed desktop build run, its exact source SHA and explicit omission flags; both flags default to false. The workflow requires successful selected jobs from the trusted desktop release workflow, matching product versions, installer hashes and updater metadata before publishing. Omitted platforms have no entry in this version’s update feed.
 
+After the installers and update feed are published, the two desktop publication workflows use the [Quackback sync workflow](../../../.github/workflows/verboo-desktop-changelog.yml) to create a draft from the public GitHub release notes. The repository secret `QUACKBACK_CHANGELOG_MCP_KEY` supplies a Quackback workspace key with `read:feedback` and `write:changelog`. Reruns preserve existing entries for the tag. Run the sync workflow manually with a published tag to retry the draft without rebuilding installers. Review drafts in Quackback before publishing them.
+
 ### Windows distribution signing
 
 With a [Windows code-signing certificate](https://v2.tauri.app/distribute/sign/windows/) available in the build user's personal certificate store, set `VERBOO_WINDOWS_SIGNING_THUMBPRINT` to its SHA-1 thumbprint before running `pnpm run build:desktop`. The thumbprint selects the certificate. Tauri signs with SHA-256 and an RFC 3161 timestamp before generating the updater signature.

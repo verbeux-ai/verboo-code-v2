@@ -92,6 +92,8 @@ export interface PresentedQuestionItem extends AskUserQuestionItem {
   answerRequired?: true
   /** Present only the supplied options and cancellation. The caller validates the answer. */
   choiceOnly?: true
+  /** Optional unchecked choice paired with the question and returned under its own answer ID when checked. */
+  checkbox?: { answerId: string; label: QuestionText }
   options?: PresentedQuestionOption[]
 }
 

@@ -7992,7 +7992,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly supportsImageInput?: boolean;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
   },
   {
     name: 'ModelMessageSource',
@@ -8380,7 +8380,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PresentedQuestionItem',
-    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    options?: PresentedQuestionOption[];\n}',
+    declaration: 'export interface PresentedQuestionItem extends AskUserQuestionItem {\n    display?: QuestionText;\n    detailDisplay?: QuestionText;\n    answerRequired?: true;\n    choiceOnly?: true;\n    checkbox?: {\n        answerId: string;\n        label: QuestionText;\n    };\n    options?: PresentedQuestionOption[];\n}',
   },
   {
     name: 'PresentedQuestionOption',

@@ -9,7 +9,8 @@ import { isSea } from 'node:sea'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'win' : process.platform
-const resourceDirectory = join(isSea() ? dirname(process.execPath) : dirname(dirname(fileURLToPath(import.meta.url))), `${platform}-${process.arch}`)
+const installedResources = new URL(import.meta.url).searchParams.get('resources')
+const resourceDirectory = installedResources ?? join(isSea() ? dirname(process.execPath) : dirname(dirname(fileURLToPath(import.meta.url))), `${platform}-${process.arch}`)
 let downloads
 let cache
 if (existsSync(join(resourceDirectory, 'downloads.json'))) {
@@ -69,7 +70,7 @@ if (office !== undefined) {
   })
   process.env.DSH_BUNDLED_OFFICE_NODE = join(office, 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node')
   process.env.DSH_BUNDLED_OFFICE_CLI = join(office, 'node_modules', '@deepseek-ai', 'libreoffice-kit', 'lib', 'cli.js')
-} else if (isSea()) {
+} else if (isSea() || installedResources !== null) {
   process.env.DSH_BUNDLED_OFFICE_CLI = ''
 }
 if (downloads !== undefined) process.env.DSH_BUNDLED_OFFICE_SKILLS = join(resourceDirectory, 'office-skills')

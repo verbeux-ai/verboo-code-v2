@@ -359,13 +359,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       const frame = desktop.locator('[data-shell-header]').locator('..')
       const selector = toolbar.locator('[data-conversation-selector]')
       const newConversation = bar.getByRole('button', { name: 'New conversation', exact: true })
-      const readDivider = () => bar.evaluate((element) => {
-        const divider = getComputedStyle(element, '::before')
-        return {
-          width: parseFloat(divider.width),
-          fullHeight: divider.height === getComputedStyle(element).height,
-        }
-      })
+      const toolbarSeparator = () => bar.evaluate(element => getComputedStyle(element, '::before').content)
       await desktop.setViewportSize({ width: 980, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBe('true')
       await frame.evaluate((element) => {
@@ -382,13 +376,13 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         element.style.removeProperty('zoom')
         document.documentElement.style.removeProperty('--verboo-window-zoom')
       })
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      expect(await toolbarSeparator()).toBe('none')
       await desktop.setViewportSize({ width: 720, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-drawer')).toBe('true')
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      expect(await toolbarSeparator()).toBe('none')
       await desktop.setViewportSize({ width: 1366, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBeNull()
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      expect(await toolbarSeparator()).toBe('none')
 
       const splitRight = toolbar.getByRole('button', { name: 'Split to the right', exact: true })
       const splitDown = toolbar.getByRole('button', { name: 'Split below', exact: true })
@@ -485,16 +479,20 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await expect.poll(() => panes.count()).toBe(3)
       expect(await panes.last().getAttribute('data-pane-focused')).toBe('true')
       const dividerColors = await desktop.getByRole('separator', { name: 'Resize conversation panes' }).evaluateAll((handles) => {
-        const sidebar = document.querySelector('[data-verboo-window-bar]')!
         const header = document.querySelector('[data-pane-id] [data-conversation-header]')!
+        const reference = document.createElement('span')
+        reference.style.color = 'var(--dsh-frame-sidebar-divider)'
+        header.append(reference)
+        const expected = getComputedStyle(reference).color
+        reference.remove()
         return {
-          sidebar: getComputedStyle(sidebar, '::before').backgroundColor,
+          expected,
           header: getComputedStyle(header).borderBottomColor,
           dividers: handles.map(handle => getComputedStyle(handle, '::after').backgroundColor),
         }
       })
-      expect(dividerColors.dividers).toEqual([dividerColors.sidebar, dividerColors.sidebar])
-      expect(dividerColors.header).toBe(dividerColors.sidebar)
+      expect(dividerColors.dividers).toEqual([dividerColors.expected, dividerColors.expected])
+      expect(dividerColors.header).toBe(dividerColors.expected)
       await panes.last().getByRole('button', { name: 'Close pane', exact: true }).click()
       await expect.poll(() => panes.count()).toBe(2)
       await panes.nth(1).locator('header').hover()

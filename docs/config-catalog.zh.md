@@ -539,7 +539,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-browser-use-verboo-extension`
 
 - `inject`: `browserUse` · `agents` · `attachments` · `llm`
-- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:27`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
+- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:29`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
 
 ```ts config-catalog
 /** Browser bridge connection and bounded recovery settings. */
@@ -4857,8 +4857,12 @@ export interface Config {
   malformedResponseRetries?: number
   /** Delay before the first retry of a refusal for unconfirmed trial usage. */
   trialAccountingFirstRetryMs?: number
-  /** Delay before the final retry of a refusal for unconfirmed trial usage. */
+  /** Delay before the second retry of a refusal for unconfirmed trial usage. */
   trialAccountingFinalRetryMs?: number
+  /** Time from the first refusal to resume a conversational turn. Zero keeps the two standard retries. */
+  trialAccountingResumeWindowMs?: number
+  /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
+  trialConflictGuidance?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->

@@ -110,6 +110,8 @@ export interface ModelCatalogModel {
   readonly id: string
   readonly name: string
   readonly description?: string
+  /** Whether the model accepts image input, when the adapter declares its modalities. */
+  readonly supportsImageInput?: boolean
   readonly reasoning?: ModelReasoning
   /** Provider-authored label shown beside the name; display data only. */
   readonly badge?: LlmModelBadge

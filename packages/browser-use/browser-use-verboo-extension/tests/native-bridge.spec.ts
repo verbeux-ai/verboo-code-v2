@@ -116,9 +116,9 @@ async function fixture(config = { connectionTimeoutMs: 1000, recoveryRetries: 1 
     const send = (kind: 'event' | 'response', fields: Record<string, JsonValue>) => {
       socket.write(JSON.stringify({ version: 1, type: kind, ...fields }) + '\n')
     }
-    const ready = (instanceId = firstInstance, version = 1, token = bootstrap.token) => {
+    const ready = (instanceId = firstInstance, version = 1, token = bootstrap.token, profileName?: string) => {
       const hello = JSON.stringify({ version, type: 'hello', token, origin: `chrome-extension://${'a'.repeat(32)}/` })
-      const ready = JSON.stringify({ version: 1, type: 'event', event: 'extension.ready', instanceId })
+      const ready = JSON.stringify({ version: 1, type: 'event', event: 'extension.ready', instanceId, profileName })
       socket.write(`${hello}\n${ready}\n`)
     }
     const command = (operation: string, occurrence = 0) => vi.waitFor(() => {
@@ -365,6 +365,30 @@ it.each(['incompatible-version', 'incomplete-instance', 'replaced-instance', 'pa
     await expect(start).resolves.toEqual({ tabs: 0, names: ['Preview'] })
   },
 )
+
+it('starts and reconciles a task in the explicitly selected Chrome profile', async () => {
+  const { bridge, connect } = await fixture()
+  await bridge.start()
+  const personal = await connect()
+  const work = await connect()
+  const workId = 'fixture-instance-work'
+  personal.ready(firstInstance)
+  work.ready(workId, 1, undefined, 'Work')
+  const signal = new AbortController().signal
+  await vi.waitFor(async () => {
+    expect(await bridge.profiles(signal)).toEqual([
+      { instanceId: firstInstance },
+      { instanceId: workId, name: 'Work' },
+    ])
+  })
+  const started = bridge.startTask(taskId, {}, signal, workId)
+  work.respond(await work.command('task.start'), { tabRef: 'tab-1' })
+  await expect(started).resolves.toEqual({ tabRef: 'tab-1' })
+  const reconciled = bridge.startTask(taskId, {}, signal)
+  work.respond(await work.command('task.start', 1), { tabRef: 'tab-1', resumed: true })
+  await expect(reconciled).resolves.toEqual({ tabRef: 'tab-1', resumed: true })
+  expect(personal.received.filter(commandFrame)).toEqual([])
+})
 
 it('bounds requests admitted concurrently and releases all caller cancellations', async () => {
   const { bridge, connect } = await fixture()
