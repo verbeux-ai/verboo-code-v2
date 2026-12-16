@@ -59,7 +59,7 @@ function fixture(root: UserMessage = prompt()) {
     turn: 1, step: 2, message, stream: [...records, { type: 'chunk', time: 0, chunk: cut }],
   } })
   const retry = () => dispatch.waterfall('agent/request-error', {
-    turn: 1, step: 1, provider: route.provider, failure: { message: 'Fixture timeout' }, retryPolicy: undefined, signal,
+    turn: 1, step: 1, provider: route.provider, failure: { code: 'TIMEOUT', message: 'Fixture timeout' }, retryPolicy: undefined, signal,
   }, async () => ({ kind: 'retry' }))
   return {
     dispatch, start, stage, claim, send, enqueue, remove, emit, receipt, end, streamed, retry,
