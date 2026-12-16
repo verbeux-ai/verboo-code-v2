@@ -98,7 +98,7 @@ The Tauri updater checks its feed once per launch after the Host starts and down
 
 `bundle.createUpdaterArtifacts` makes the bundler emit the bundle and its signature, and the release workflow signs the RPM with the product version because its package metadata uses a normalized prerelease version. The public key in `plugins.updater.pubkey` is the only trust anchor, and the updater refuses any bundle another key signed; losing the private key means shipping installers that can never update.
 
-The feed is `latest.json` on the `update-feed` branch rather than a release asset, because `releases/latest` never resolves to a prerelease. `verify-release.mjs` writes it from the verified manifests and `publish-feed.mjs` commits it after the release is public; a re-run of an older release cannot move the feed backwards.
+Installed apps read `latest.json` on the `update-feed` branch. `verify-release.mjs` writes it from the verified manifests. After GitHub confirms a public stable release, `publish-feed.mjs` advances the production feed. Beta installers are available from their GitHub prerelease page, with the current production feed preserved.
 
 ## Release pipeline
 
@@ -110,7 +110,7 @@ Every platform records the exact source SHA, installer size and SHA-256. Publica
 
 Operator-approved publication without one or both macOS targets uses [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml). Supply the completed desktop build run, its exact source SHA and explicit omission flags; both flags default to false. The workflow requires successful selected jobs from the trusted desktop release workflow, matching product versions, installer hashes and updater metadata before publishing. Omitted platforms have no entry in this version’s update feed.
 
-After the installers and update feed are published, the two desktop publication workflows use the [Quackback sync workflow](../../../.github/workflows/verboo-desktop-changelog.yml) to create a draft from the public GitHub release notes. The repository secret `QUACKBACK_CHANGELOG_MCP_KEY` supplies a Quackback workspace key with `read:feedback` and `write:changelog`. Reruns preserve existing entries for the tag. Run the sync workflow manually with a published tag to retry the draft without rebuilding installers. Review drafts in Quackback before publishing them.
+After the installers are published, the two desktop publication workflows use the [Quackback sync workflow](../../../.github/workflows/verboo-desktop-changelog.yml) to create a draft from the public GitHub release notes. The repository secret `QUACKBACK_CHANGELOG_MCP_KEY` supplies a Quackback workspace key with `read:feedback` and `write:changelog`. Reruns preserve existing entries for the tag. Run the sync workflow manually with a published tag to retry the draft without rebuilding installers. Review drafts in Quackback before publishing them.
 
 ### Windows distribution signing
 

@@ -113,7 +113,8 @@ jobs:
           import { execFileSync } from 'node:child_process'
           execFileSync(process.execPath, ['../release-tools/apps/desktop/tauri/publish-release.mjs', '../release-assets'], { stdio: 'inherit', env: { ...process.env, GITHUB_SHA: process.env.RELEASE_SOURCE } })
           JS
-      - name: Publish the installed application update feed
+      - name: Publish the production update feed for a stable release
+        if: steps.release.outputs.release_prerelease == 'false'
         working-directory: product
         env:
           GH_TOKEN: ${{ github.token }}

@@ -342,8 +342,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
         run: node apps/desktop/tauri/publish-release.mjs release-assets
-      - name: Publish the update feed the installed app reads
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
+      - name: Publish the production update feed for a stable release
+        if: steps.release.outputs.release_prerelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}

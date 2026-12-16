@@ -98,7 +98,7 @@ Tauri 更新器在每次启动 Host 后检查一次更新源，并自动下载�
 
 `bundle.createUpdaterArtifacts` 让打包器输出更新包及其签名；由于 RPM 的包元数据使用规范化的预发布版本，发布工作流还用产品版本签署 RPM。`plugins.updater.pubkey` 中的公钥是唯一信任锚，更新器拒绝由其他密钥签名的更新包；私钥一旦丢失，后续安装器将永远无法更新。
 
-更新源是 `update-feed` 分支上的 `latest.json`，而不是发布附件，因为 `releases/latest` 永远不会指向预发布版本。`verify-release.mjs` 依据校验后的清单写出它，`publish-feed.mjs` 在发布公开后提交它；重跑旧版本发布不会让更新源倒退。
+已安装的应用读取 `update-feed` 分支上的 `latest.json`。`verify-release.mjs` 根据通过校验的清单生成该文件。GitHub 确认稳定版公开后，`publish-feed.mjs` 才会推进生产更新源。Beta 安装包可从 GitHub 预发布页面下载，现有生产更新源保持不变。
 
 ## 发布流水线
 
@@ -110,7 +110,7 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 经操作者批准，不包含一个或两个 macOS 目标的发布使用 [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml)。提供已完成的桌面构建运行、精确源提交 SHA 和显式省略标志；两个标志均默认为 false。工作流要求所选任务来自可信桌面发布工作流且已成功，并在发布前检查产品版本一致性、安装包哈希及更新器元数据。省略的平台不会出现在此版本的更新 feed 中。
 
-安装包和更新 feed 发布后，两个桌面发布工作流通过 [Quackback 同步工作流](../../../.github/workflows/verboo-desktop-changelog.yml) 根据公开的 GitHub release 说明创建草稿。仓库密钥 `QUACKBACK_CHANGELOG_MCP_KEY` 提供具有 `read:feedback` 和 `write:changelog` 权限的 Quackback 工作区密钥。重新运行时会保留该标签的现有条目。如需重试，可使用已发布的标签手动运行同步工作流，无需重新构建安装包。在 Quackback 中审核草稿后再发布。
+安装包发布后，两个桌面发布工作流通过 [Quackback 同步工作流](../../../.github/workflows/verboo-desktop-changelog.yml) 根据公开的 GitHub release 说明创建草稿。仓库密钥 `QUACKBACK_CHANGELOG_MCP_KEY` 提供具有 `read:feedback` 和 `write:changelog` 权限的 Quackback 工作区密钥。重新运行时会保留该标签的现有条目。如需重试，可使用已发布的标签手动运行同步工作流，无需重新构建安装包。在 Quackback 中审核草稿后再发布。
 
 ### Windows 分发签名
 
