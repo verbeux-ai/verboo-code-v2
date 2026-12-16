@@ -53,7 +53,8 @@ const plans = [
 ]
 const requests = []
 const signInQa = process.env.VERBOO_QA_SIGNIN === '1'
-const navigationQa = process.env.VERBOO_QA_NAVIGATION === '1'
+const supportQa = process.env.VERBOO_QA_SUPPORT === '1'
+const navigationQa = supportQa || process.env.VERBOO_QA_NAVIGATION === '1'
 const productEvents = []
 const signInCallback = Promise.withResolvers()
 const state = {
@@ -839,6 +840,32 @@ async function verifyDesktopUpdater() {
   await update.getByRole('status', { name: 'Instalando atualização' }).waitFor()
   console.log('Desktop updater layout, pause, resume, cancel and restart passed. Screenshots:', dir)
 }
+async function verifySupportLink(context) {
+  const destination = 'https://verboo.quackback.io/support'
+  await context.route(destination, route => route.fulfill({ contentType: 'text/html', body: '<title>Support fixture</title>' }))
+  const support = page.getByRole('link', { name: 'Suporte', exact: true })
+  if (await support.getAttribute('href') !== destination) throw new Error('The rail support link points to the wrong portal')
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, colorScheme === 'dark')
+    const colors = await support.evaluate(link => [
+      getComputedStyle(link.querySelector('svg')).color,
+      getComputedStyle(link.closest('[data-verboo-shell]')).backgroundColor,
+    ])
+    const contrast = contrastRatio(...colors)
+    if (contrast < 4.5) throw new Error(`Support rail link contrast in ${colorScheme} mode is ${contrast.toFixed(2)}:1`)
+    console.log(`Support rail link contrast in ${colorScheme} mode: ${contrast.toFixed(2)}:1`)
+    await capture(`support-${colorScheme}.png`)
+    const popup = page.waitForEvent('popup')
+    await support.press('Enter')
+    const portal = await popup
+    await portal.waitForURL(destination)
+    await portal.close()
+    if (await page.getByRole('dialog', { name: 'Suporte', exact: true }).count()) throw new Error('Opened an embedded support dialog')
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
+}
+
 async function runQa() {
   const ready = await waitForQaHost(child)
   const useWebkit = process.env.VERBOO_QA_BROWSER === 'webkit'
@@ -860,6 +887,7 @@ async function runQa() {
   })
   if (navigationQa || signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript(({ signInQa, navigationQa }) => {
     // Native capabilities are the external boundary; the real product handles the gestures.
+    Object.defineProperty(window, '__DSH_TRANSPORT__', { value: Object.freeze({ ownsHost: true }) })
     let failNextOpen = signInQa
     let startupDiagnostic = signInQa ? 'timeout' : null
     Object.defineProperty(window, '__VERBOO_DESKTOP__', { value: Object.freeze({
@@ -1028,9 +1056,16 @@ async function runQa() {
     .locator('[data-verboo-onboarding]')
     .waitFor({ state: 'hidden', timeout: 20000 })
   if (state.refreshes !== 0) throw new Error('The QA login refreshed before the workspace was observed')
+  if (supportQa) {
+    await verifySupportLink(context)
+    if (errors.length) throw new Error('Browser runtime error: ' + errors[0])
+    return
+  }
   if (navigationQa) {
     await page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
       .getByRole('button', { name: 'Agora não', exact: true }).click()
+    console.log('Desktop first-use tour opened and dismissed (browser online: %s)', await page.evaluate(() => navigator.onLine))
+    await verifySupportLink(context)
     const conversation = await verifyDesktopNavigation()
     await verifyDesktopUpdater()
     await verifyProjectDisclosurePersistence()

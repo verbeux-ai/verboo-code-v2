@@ -187,6 +187,11 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-turn', true)
   }
 
+  followupTransient(input: UserMessage): boolean {
+    if (this.phase.kind !== 'running' || this.phase.abort.signal.aborted) return false
+    return this.inbox.stageTransientTurn(input)
+  }
+
   steer(input: UserMessage): void {
     this.send(input, 'next-step', true)
   }
@@ -199,6 +204,8 @@ export class ReactLoopAgent implements Agent {
     if (!options.keepInbox) {
       this.inbox.clear()
       if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
+    } else {
+      this.inbox.discardTransientTurn()
     }
     if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
   }
@@ -282,6 +289,7 @@ export class ReactLoopAgent implements Agent {
       /* v8 ignore next -- kick owns a running phase until this driver boundary */
       if (this.phase.kind === 'running') {
         const { turn, wakeRequested } = this.phase
+        this.inbox.discardTransientTurn()
         this.setPhase({ kind: 'idle', lastTurn: turn })
         if (wakeRequested && this.inbox.hasPending) this.wakeDriver()
       }

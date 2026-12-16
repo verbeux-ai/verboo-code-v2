@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlanId, Result, Subscription, UsageActivityDay, UsagePeriod, UsageSummary, SpeedFrame, SpeedMeasurement } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TrialInjected } from './Trial.tsx'
 import { Notice, PageHead, ReadFailure } from './PageParts.tsx'
 import { StaminaPanel } from './Stamina.tsx'
 import { staminaAddress } from './stamina-resource.ts'
@@ -16,6 +18,7 @@ export interface AnalyticsActions {
   speed(signal: AbortSignal): AsyncIterable<SpeedFrame>
 }
 type Props = Pick<PageProps, 't' | 'useProduct' | 'usePreferences' | 'useResource' | 'refreshStamina' | 'retryAccount' | 'start'> & AnalyticsActions
+  & InjectFace<Pick<TrialInjected, 'hooks'>>
 const periods: readonly { id: UsagePeriod; key: Key }[] = [
   { id: '24h', key: 'analytics24h' }, { id: '7d', key: 'analytics7d' },
   { id: '30d', key: 'analytics30d' }, { id: 'current_month', key: 'analyticsCurrentMonth' },
@@ -26,9 +29,10 @@ type GroupRead = { owner: string; period: UsagePeriod; groups: Record<string, Re
 type SubscriptionRead = { owner: string; value: Result<Subscription[]> }
 type ActivityRead = { owner: string; value: Result<UsageActivityDay[]> }
 
-function activeSubscriptions(rows: Subscription[]): Subscription[] {
+function activeSubscriptions(rows: Subscription[], hasPlan: boolean): Subscription[] {
   const seen = new Set<string>()
   return rows.filter((row) => {
+    if (hasPlan && (row.freeTokenTrial === true || row.status === 'trialing')) return false
     if (!['active', 'trialing'].includes(row.status) || (row.renewsAt !== null && !(Date.parse(row.renewsAt) > Date.now())) || seen.has(row.planId)) return false
     seen.add(row.planId)
     return true
@@ -41,6 +45,7 @@ function dateKey(date: Date): string {
 
 /** A page-scoped view; retired requests cannot publish another account or period. */
 export function AnalyticsPage(props: Props) {
+  const hasPlan = props.useTrial(value => (value.paidGroupIds?.length ?? 0) > 0)
   const account = props.useProduct(value => value)
   const locale = props.usePreferences(value => value.locale)
   const owner = staminaAddress(account)
@@ -54,7 +59,7 @@ export function AnalyticsPage(props: Props) {
   const actions = useRef(props)
   actions.current = props
   const subscriptionResult = subscriptionRead?.owner === owner ? subscriptionRead.value : null
-  const subscriptions = activeSubscriptions(subscriptionResult?.ok ? subscriptionResult.data : [])
+  const subscriptions = activeSubscriptions(subscriptionResult?.ok ? subscriptionResult.data : [], hasPlan)
   const planKey = JSON.stringify(subscriptions.map(row => row.planId))
   useEffect(() => {
     if (!owner) return

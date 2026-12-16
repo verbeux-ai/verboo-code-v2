@@ -273,7 +273,7 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
-  it('uses the compact account model names and preferred routes in the command popup', async () => {
+  it('shows each plan in the compact command popup and switches only after selection', async () => {
     const b = await bench('en')
     const provider = 'deepseek-account'
     try {
@@ -290,10 +290,18 @@ describe('ui-model-selection dual entry', () => {
       b.mint('s1')
       const options = await b.popup().options(projection('s1'), new AbortController().signal)
       expect(options).toEqual([
-        { id: 'deepseek-account/max/flash', label: 'Flash', active: true },
-        { id: 'deepseek-account/max/pro', label: 'Pro' },
+        { id: 'deepseek-account/testes/flash', label: 'Flash · testes' },
+        { id: 'deepseek-account/testes/pro', label: 'Pro · testes' },
+        { id: 'deepseek-account/max/pro', label: 'Pro · max' },
+        { id: 'deepseek-account/max/flash', label: 'Flash · max', active: true },
         { id: 'deepseek-account/unlimited/only', label: 'Other' },
       ])
+      const choice = options.find(option => option.id === 'deepseek-account/testes/flash')
+      if (!choice) throw new Error('Expected the alternative plan')
+      const select = vi.spyOn(b.remote.session, 'selectModel')
+      expect(select).not.toHaveBeenCalled()
+      await b.popup().onSelect(choice, projection('s1'))
+      expect(select).toHaveBeenCalledExactlyOnceWith({ sessionId: sid('s1'), provider, model: 'testes/flash' })
     } finally {
       await b.ctx.fiber.dispose()
     }

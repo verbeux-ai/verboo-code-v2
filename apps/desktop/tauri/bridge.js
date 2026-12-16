@@ -2,6 +2,7 @@
 (() => {
   if (window.location.hostname !== '127.0.0.1' || window.top !== window
     || window.location.pathname === '/desktop-startup.html') return
+  Object.defineProperty(window, '__DSH_TRANSPORT__', { value: Object.freeze({ ownsHost: true }) })
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args)
   const zoomKey = 'dsh.verboo.zoom.v1'
   let zoomPercent = 100
@@ -116,6 +117,12 @@
       setPaused: paused => invoke('update_set_paused', { paused }),
       cancel: () => invoke('update_cancel'),
       retry: () => invoke('update_retry'),
+      async getBeta() {
+        const enabled = await invoke('update_get_beta')
+        if (typeof enabled !== 'boolean') throw new Error('Verboo Code: desktop_update_preference_invalid')
+        return enabled
+      },
+      setBeta: enabled => invoke('update_set_beta', { enabled }),
     }),
   })
   // Buffer requests until the React overlay has subscribed.
@@ -181,13 +188,6 @@
       quit: () => invoke('quit_after_hold'),
       openCardSetup: setup => invoke('open_card_setup', { setup }),
       closeCardSetup: operation => invoke('close_card_setup', { operation }),
-      openSupportChat: presentation => invoke('open_support_chat', { presentation }),
-      closeSupportChat: operation => invoke('close_support_chat', { operation }),
-      watchSupportChat(listener) {
-        const receive = event => listener(event.detail)
-        window.addEventListener('verboo-support-update', receive)
-        return () => window.removeEventListener('verboo-support-update', receive)
-      },
       openExternal(url) {
         const target = new URL(url)
         // Same allowlist the native navigation hook applies: a browsable page on

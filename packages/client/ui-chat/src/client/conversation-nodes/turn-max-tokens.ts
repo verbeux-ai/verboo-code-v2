@@ -11,6 +11,17 @@ declare module '../contract/chat-nodes.ts' {
   }
 }
 
+/**
+ * Read the parent turn only from a well-formed internal continuation.
+ * @param source - source of a durable user-role input.
+ * @returns owning turn, or undefined for ordinary messages and unknown formats.
+ */
+export function recoveryParent(source: { readonly kind: string }): number | undefined {
+  if (source.kind === 'verboo-output-recovery' && 'parentTurn' in source
+    && typeof source.parentTurn === 'number' && Number.isSafeInteger(source.parentTurn) && source.parentTurn > 0
+    && 'root' in source && typeof source.root === 'string' && source.root.length > 0) return source.parentTurn
+}
+
 interface TurnMaxTokensState {
   readonly turn: number
   readonly seq: number
@@ -48,6 +59,10 @@ export const turnMaxTokensDefinition: ConversationNodeDefinition<TurnMaxTokensSt
   kind: 'turn-max-tokens',
   target: 'chat',
   match: (event) => {
+    if (event.type === 'user/message') {
+      const parent = recoveryParent(event.data.source)
+      if (parent !== undefined) return { id: String(parent), role: 'update' }
+    }
     if (event.type === 'turn/end' && event.data.reason.kind === 'max-tokens') {
       return { id: String(event.data.turn), role: 'start' }
     }
@@ -62,7 +77,17 @@ export const turnMaxTokensDefinition: ConversationNodeDefinition<TurnMaxTokensSt
   buildViewNode: (context) => {
     const state = context.state
     if (state === undefined) return null
+    const linked = context.matches.find(match => match.event.type === 'user/message')?.location
+    const next = linked?.kind === 'step' && linked.turn.turn === state.turn + 1 && linked.step.step === 1
+      ? linked.turn : undefined
+    const terminal = next?.end?.data.reason.kind
+    // A second cut has its own notice. Never hide the original for an unrelated completion.
+    if (terminal === 'max-tokens') return null
+    const final = next?.steps.at(-1)?.data.get('assistant-step')
+    const visible = final?.finalNode && final.blocks.some(block => block.kind === 'text' && block.text.trim())
     const node: TurnMaxTokensNode = {
+      ...next && !terminal ? { recovery: 'running' as const }
+        : terminal === 'completed' && visible ? { recovery: 'resumed' as const } : {},
       kind: 'turn-max-tokens',
       seq: state.seq,
       time: state.time,

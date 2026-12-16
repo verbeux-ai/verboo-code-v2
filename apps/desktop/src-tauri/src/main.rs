@@ -1,8 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod card_setup;
-mod support_chat;
-mod support_shell;
 mod host;
 mod locale;
 mod layout_storage;
@@ -18,6 +16,7 @@ mod browser_profile;
 mod startup_diagnostics;
 mod update;
 mod update_logic;
+mod update_channel;
 
 use host::{authenticated_url, startup_preview_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig, STARTUP_DEADLINE};
 use std::{
@@ -446,7 +445,6 @@ fn main() {
         .manage(sidebar_browser::BrowserGuests::default())
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
-        .manage(support_shell::SupportShell::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,
@@ -465,11 +463,11 @@ fn main() {
             client_diagnostic,
             card_setup::open_card_setup,
             card_setup::close_card_setup,
-            support_chat::open_support_chat,
-            support_chat::close_support_chat,
             update::update_install,
             update::update_close,
             update::update_snapshot,
+            update_channel::update_get_beta,
+            update_channel::update_set_beta,
             update::update_set_paused,
             update::update_cancel,
             update::update_restart,

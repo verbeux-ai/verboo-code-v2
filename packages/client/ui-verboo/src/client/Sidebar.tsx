@@ -18,7 +18,6 @@ import { Brand, BrandMark } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
-import { SupportChatShortcut } from './SupportChatShortcut.tsx'
 import { sidebarConversationOrder, sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
 import { NavigationSearch, type NavigationResult } from './NavigationSearch.tsx'
 import css from './Product.module.css'
@@ -28,6 +27,8 @@ const panels = {
   plan: 'verboo.plan' as MainPanelId,
   preferences: 'verboo.preferences' as MainPanelId,
 }
+
+const supportUrl = 'https://verboo.quackback.io/support'
 
 /**
  * Open account navigation above the sidebar control in expanded and collapsed layouts.
@@ -361,7 +362,6 @@ export function Sidebar(props: SidebarProps) {
   const connectionTab = props.useConnectionsNavigation(s => s.tab)
   const extras = props.useNavigation(s => s)
   const selected = usePanelInfo(s => s.activePanelId)
-  const onboarded = props.useSupportOnboarding(s => s.status === 'ready' && s.value?.step === 'done')
   const ref = useRef<HTMLDivElement>(null)
   // Collapse is a slide plus crossfade, never a morph: the content keeps its
   // expanded layout (frozen inline width) and fades in place while the frame's
@@ -538,11 +538,15 @@ export function Sidebar(props: SidebarProps) {
           ))}
         </nav>
         <footer className={css.railFoot}>
-          {globalThis.__VERBOO_DESKTOP__?.openSupportChat && state.view?.status === 'credential-stored' && state.profile && (
-            <SupportChatShortcut key={`${state.profile.id}:${state.view.credentialRevision}`}
-              t={t} getSupportIdentity={props.getSupportIdentity}
-              requestSupportWelcome={props.requestSupportWelcome} welcomePage={onboarded && selected === null} />
-          )}
+          <Tooltip portal label={t('support')}>
+            <a className={`${css.navRow} ${css.supportLink}`} href={supportUrl} target="_blank" rel="noopener noreferrer"
+              aria-label={t('support')} onClick={(event) => {
+                event.preventDefault()
+                props.openSupport(supportUrl)
+              }}>
+              <Glyph name="circle-help" />
+            </a>
+          </Tooltip>
           {props.renderSlot('sidebar.footer.row', { wide: false })}
           {account(false)}
         </footer>

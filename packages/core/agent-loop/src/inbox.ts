@@ -72,6 +72,8 @@ export const inboxProjectionDefinition = {
  * @param admit - optional guard before inserting new pending input.
  */
 export class ReactLoopInbox implements InboxContract {
+  private transientTurn: UserMessage | undefined
+
   constructor(
     private readonly readState: () => InboxState,
     private readonly session: Session,
@@ -92,11 +94,33 @@ export class ReactLoopInbox implements InboxContract {
   /** Whether either pending-message list contains work. */
   get hasPending(): boolean {
     const state = this.readState()
-    return state['next-turn'].length > 0 || state['next-step'].length > 0
+    return state['next-turn'].length > 0 || state['next-step'].length > 0 || this.transientTurn !== undefined
+  }
+
+  /**
+   * Stage work for the active driver without writing a replayable inbox event.
+   * @param message - live-only follow-up.
+   * @returns whether there is no competing pending work.
+   */
+  stageTransientTurn(message: UserMessage): boolean {
+    this.admit()
+    if (this.hasPending) return false
+    this.transientTurn = message
+    this.dispatch.emit('agent/inbox/inserted', { message })
+    return true
+  }
+
+  /** Discard the live-only follow-up on cancellation, input or driver exit. */
+  discardTransientTurn(): void {
+    const message = this.transientTurn
+    if (!message) return
+    this.transientTurn = undefined
+    this.dispatch.emit('agent/inbox/discarded', { message })
   }
 
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void {
+    this.discardTransientTurn()
     this.splice('next-step', 0, this.nextStep.length, [])
     this.splice('next-turn', 0, this.nextTurn.length, [])
   }
@@ -109,7 +133,14 @@ export class ReactLoopInbox implements InboxContract {
    */
   claim(target: InboxTarget, turn: number): UserMessage[] {
     const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
-    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    if (target === 'next-turn') {
+      claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+      if (claimed.length > 0) this.discardTransientTurn()
+      else if (this.transientTurn) {
+        claimed.push(this.transientTurn)
+        this.transientTurn = undefined
+      }
+    }
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
   }
@@ -151,6 +182,10 @@ export class ReactLoopInbox implements InboxContract {
    * @returns whether the message was still pending.
    */
   remove(messageId: MessageId): boolean {
+    if (this.transientTurn?.id === messageId) {
+      this.discardTransientTurn()
+      return true
+    }
     const location = this.locate(messageId)
     if (location === undefined) return false
     this.splice(location.target, location.index, 1, [])
@@ -224,6 +259,7 @@ export class ReactLoopInbox implements InboxContract {
     }
     const removed = inbox.slice(actualStart, actualStart + actualDeleteCount)
     const event = this.session.append('agent/inbox/spliced', splice)
+    if (inserted.length > 0) this.discardTransientTurn()
     if (discardRemoved) {
       for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
     }

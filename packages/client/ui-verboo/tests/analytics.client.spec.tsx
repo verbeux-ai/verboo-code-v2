@@ -7,6 +7,7 @@ import type { PlanId, SpeedFrame, Subscription, UsageSummary } from '@deepseek-a
 import { AnalyticsPage, type AnalyticsActions } from '../src/client/Analytics.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
+import type { TrialSnapshot } from '../src/client/trial-model.ts'
 
 const summary = { timezone: 'America/Sao_Paulo', bucket: 'day' as const, reqTotal: 4, tokensInTotal: 1000, tokensOutTotal: 300, cachedTokens: 250, buckets: [{ bucket: '2026-11-25T00:00:00-03:00', reqCount: 4, tokensIn: 1000, tokensOut: 300, cachedTokens: 250 }] }
 const planId = '00000000-0000-4000-8000-000000000001' as PlanId
@@ -28,7 +29,12 @@ function fixture() {
   const summaryRead = vi.fn<AnalyticsActions['summary']>().mockResolvedValue({ ok: true, data: summary })
   const activity = vi.fn<AnalyticsActions['activity']>().mockResolvedValue({ ok: true, data: [{ date: '2026-11-25', count: 4 }] })
   type Props = ComponentProps<typeof AnalyticsPage>
+  const trialState: TrialSnapshot = {
+    paidGroupIds: [], notices: [], open: false, loading: false, stale: false, quoting: false,
+    paying: false, offer: null, payment: null, error: null,
+  }
   const props = {
+    useTrial: <T,>(select: (state: TrialSnapshot) => T) => select(trialState),
     t: (key, args) => (copy[key] ?? key).replace(/\{(\w+)\}/g, (_match: string, name: string) => {
       const value = args?.[name]
       return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -45,7 +51,7 @@ function fixture() {
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
   } satisfies Partial<Props>
-  return { props: props as Props, summaryRead, activity }
+  return { props: props as Props, summaryRead, activity, trialState }
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
@@ -151,6 +157,27 @@ it('does not restart account totals when subscriptions arrive and renders plans 
   expect(screen.queryByText('1.000')).toBeNull()
   total.resolve({ ok: true, data: summary })
   expect(await screen.findByText('1.000')).toBeTruthy()
+})
+
+it('keeps only active plan usage cards when a trial coexists with Max', async () => {
+  const f = fixture()
+  const max = '00000000-0000-4000-8000-000000000002' as PlanId
+  const read = vi.fn<AnalyticsActions['subscriptions']>().mockResolvedValue({
+    ok: true, data: [
+      { ...subscriptions[0]!, status: 'trialing' },
+      { ...subscriptions[0]!, id: 'subscription-max', planId: max, name: 'Max' },
+    ],
+  })
+  delete f.trialState.paidGroupIds
+  const view = render(<AnalyticsPage {...f.props} subscriptions={read} />)
+  expect(await screen.findByText('Pro')).toBeTruthy()
+  f.summaryRead.mockClear()
+  f.trialState.paidGroupIds = [max]
+  view.rerender(<AnalyticsPage {...f.props} subscriptions={read} />)
+  expect(await screen.findByText('Max')).toBeTruthy()
+  expect(screen.queryByText('Pro')).toBeNull()
+  await waitFor(() => { expect(f.summaryRead).toHaveBeenCalledWith('30d', max, expect.any(AbortSignal)) })
+  expect(f.summaryRead).not.toHaveBeenCalledWith('30d', planId, expect.any(AbortSignal))
 })
 
 it('keeps account totals available when the subscription list fails', async () => {

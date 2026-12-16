@@ -98,29 +98,6 @@ async function verified(client: TestClient): Promise<ProductInjected> {
   return product
 }
 
-test('passes only successful authenticated support results to the sidebar', async ({ mock, start }) => {
-  const ssoToken = 'fixture-signed-support-token'
-  const conversationId = 'conversation_01h455vb4pex5vsknk084sn02q'
-  mock.unary('verboo/getSupportIdentity', ok({ ok: true, data: { ssoToken } }))
-    .unary('verboo/requestSupportWelcome', ok({ ok: true, data: { conversationId } }))
-  const client = await start()
-  const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as
-    Pick<SidebarProps, 'getSupportIdentity' | 'requestSupportWelcome'>
-  const signal = new AbortController().signal
-
-  await expect(sidebar.getSupportIdentity(signal)).resolves.toBe(ssoToken)
-  await expect(sidebar.requestSupportWelcome(signal)).resolves.toEqual({ conversationId })
-  const unavailable = { ok: false, error: new RemoteError('gateway/internal', 'Fixture support transport stopped', {}) } as const
-  mock.remote.verboo.getSupportIdentity.mockResolvedValueOnce(ok({ ok: false, code: 'signed_out' }))
-    .mockResolvedValueOnce(unavailable)
-  mock.remote.verboo.requestSupportWelcome.mockResolvedValueOnce(ok({ ok: false, code: 'signed_out' }))
-    .mockResolvedValueOnce(unavailable)
-  await expect(sidebar.getSupportIdentity(signal)).resolves.toBeUndefined()
-  await expect(sidebar.getSupportIdentity(signal)).resolves.toBeUndefined()
-  await expect(sidebar.requestSupportWelcome(signal)).resolves.toBeUndefined()
-  await expect(sidebar.requestSupportWelcome(signal)).resolves.toBeUndefined()
-}, 60_000)
-
 test('starts and cancels the first-account sign-in through the shipped client', async ({ mock, start }) => {
   const id = 'desktop-login' as SignInAttemptId
   const authorizeUrl = 'https://code.verboo.ai/oauth/authorize?state=desktop-login'
@@ -420,6 +397,7 @@ test('records a desktop trial dialog reason and links one plans click to its vis
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
+  mock.unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [plan] } }))
   mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
   const client = await start()
   const product = await verified(client)
@@ -792,6 +770,22 @@ test('saves and clears the collapsed preference for only the selected project', 
   ])
 })
 
+test('hands the support link to external navigation and reports a refused handoff', async ({ mock, start }) => {
+  authenticated(mock)
+  const client = await start()
+  const seat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (seat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const sidebar = seat.inject() as SidebarProps & ProductInjected
+  const open = vi.spyOn(client.ctx.get('externalLinks')!, 'open')
+    .mockResolvedValueOnce('window').mockResolvedValueOnce('blocked')
+  const url = 'https://verboo.quackback.io/support'
+  sidebar.openSupport(url)
+  expect(open).toHaveBeenCalledExactlyOnceWith(url, { notice: false })
+  expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
+  sidebar.openSupport(url)
+  await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
+})
+
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
@@ -893,6 +887,7 @@ test('dismisses the first-use guide through the local window even if its prefere
 
 test('recovers a trial payment through its original attempt and refreshes plans after confirmation by the server', async ({ mock, start }) => {
   authenticated(mock)
+  mock.unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [plan] } }))
   const at = new Date().toISOString()
   const trialId = 'fixture-trial' as TrialId
   const attemptId = 'fixture-trial-attempt' as TrialAttemptId
@@ -1061,7 +1056,7 @@ test('routes the first desktop draft, plugin command and model selection through
   const inherited = { provider, model: 'fixture/basic' }
   const chosen = { provider, model: 'fixture/pro' }
   mock.load(sessionWorld)
-    .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [{ ...plan, slug: 'fixture' }] } }))
+    .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [{ ...plan, slug: 'fixture' }] } }))
     .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: [
       { id: 'routed-fixture-trial', groupId: plan.id, source: 'trial', state: 'ending' },
       { id: 'unrelated-fixture-trial', groupId: 'other-group', source: 'trial', state: 'ending' },

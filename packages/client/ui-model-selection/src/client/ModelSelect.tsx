@@ -44,7 +44,7 @@ import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { effortDescription, effortName } from './effort-levels.ts'
 import { orderModelProviders } from './provider-order.ts'
-import { compactMenuModels, modelRouteHint } from './catalog.ts'
+import { compactMenuModels, modelRouteHints } from './catalog.ts'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
 type Pane = 'root' | 'model' | 'effort'
@@ -133,6 +133,7 @@ export function ModelSelect(
   const menuGroups = useMemo(() => compact ? groups.map(group => ({
     ...group, models: compactMenuModels(group, state.current),
   })) : groups, [compact, groups, state.current])
+  const routeHints = useMemo(() => new Map(menuGroups.map(group => [group.id, modelRouteHints(group)])), [menuGroups])
   const showSearch = menuGroups.reduce((count, group) => count + group.models.length, 0) > 4
   const filteredGroups = useMemo(() => menuGroups.map(group => ({
     ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
@@ -473,14 +474,16 @@ export function ModelSelect(
     ? t('trigger.loading')
     : currentChoice?.model.name
       ?? t('trigger.fallback')
-  const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
+  const activeRoute = compact && current !== null ? routeHints.get(current.provider)?.get(current.model) : undefined
+  const modelWithRoute = activeRoute === undefined ? modelLabel : `${modelLabel} · ${activeRoute}`
+  const triggerLabel = effortLabel === undefined ? modelWithRoute : `${modelWithRoute} · ${effortLabel}`
   const triggerAria = waiting
     ? t('trigger.loading')
     : currentChoice === undefined
       ? t('trigger.selectAria')
       : effortLabel === undefined
-        ? t('trigger.aria', { model: modelLabel })
-        : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
+        ? t('trigger.aria', { model: modelWithRoute })
+        : t('trigger.ariaEffort', { model: modelWithRoute, effort: effortLabel })
   const abbreviatedModelLabel = compactComposer ? modelLabel.replace(/^DeepSeek\s+(?=V\d)/iu, '') : modelLabel
   const renderModelLabel = (
     provider: ModelLabelOwner['provider'], model: ModelLabelOwner['model'],
@@ -605,6 +608,7 @@ export function ModelSelect(
             <span className={css.shortModelName} aria-hidden>{abbreviatedModelLabel}</span>
           )}
         </span>
+        {activeRoute !== undefined && <span className={css.triggerEffort}>{activeRoute}</span>}
         {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {changingModel
           ? <StateDot state="ongoing" />
@@ -717,17 +721,17 @@ export function ModelSelect(
                 hidden={filteredGroups.length === 0}
               >
                 {filteredGroups.map((group) => {
-                  const catalogGroup = groups.find(item => item.id === group.id) ?? group
                   const rows = group.models.map((model) => {
                     const index = modelIndex++
                     const selected = state.current?.provider === group.id && state.current.model === model.id
-                    const route = compact ? undefined : modelRouteHint(catalogGroup, model)
+                    const route = routeHints.get(group.id)?.get(model.id)
                     return (
                       <button
                         ref={itemRef()}
                         type="button"
                         role="menuitemradio"
                         aria-checked={selected}
+                        aria-label={route === undefined ? undefined : `${model.name} · ${route}`}
                         id={`${id}-model-${index}`}
                         tabIndex={showSearch ? -1 : 0}
                         onFocus={() => { setHighlightedIndex(index) }}

@@ -38,6 +38,8 @@ export interface Subscription {
   id: string
   planId: PlanId
   name: string
+  /** Whether this subscription originates from a free-token grant. */
+  freeTokenTrial?: true
   /** Server routing slug of this subscription's group. */
   slug?: string
   status: string

@@ -34,6 +34,8 @@ test('reports a client already mounted before DOMContentLoaded', { timeout: 5000
   assert.equal(dom.window.document.documentElement.dataset.verbooDesktop, 'tauri')
   assert.equal(dom.window.__VERBOO_DESKTOP__.reloadAfterRebuild, undefined)
   assert.equal(dom.window.__VERBOO_DESKTOP__.titlebar, 'native')
+  assert.equal(dom.window.__DSH_TRANSPORT__.ownsHost, true)
+  assert.equal(Object.isFrozen(dom.window.__DSH_TRANSPORT__), true)
   assert.equal('dshDesktop' in dom.window, false)
 })
 
@@ -55,6 +57,7 @@ test('keeps the loopback preview unprivileged while the Host finishes startup', 
   const { dom, calls } = page(t, '<main>Preparing the application…</main>', { path: '/desktop-startup.html' })
   assert.deepEqual(calls, [])
   assert.equal(dom.window.__VERBOO_DESKTOP__, undefined)
+  assert.equal(dom.window.__DSH_TRANSPORT__, undefined)
 })
 
 test('does not report successful product startup for a generic mounted root', async (t) => {
@@ -157,6 +160,22 @@ test('exposes validated update snapshots, subscribes to changes and unregisters'
   assert.ok(allowed.includes('update_retry'))
   assert.ok(allowed.includes('desktop_layout_read'))
   assert.ok(allowed.includes('desktop_layout_write'))
+})
+
+test('reads and saves the desktop Beta opt-in through the native bridge', async (t) => {
+  const { dom, requests } = page(t, '<main>workspace</main>')
+  const invoke = dom.window.__TAURI_INTERNALS__.invoke
+  let preference = false
+  dom.window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'update_get_beta'
+    ? Promise.resolve(preference)
+    : invoke(command, args)
+  const updates = dom.window.__VERBOO_UPDATE__
+  assert.equal(await updates.getBeta(), false)
+  await updates.setBeta(true)
+  assert.equal(requests.at(-1).command, 'update_set_beta')
+  assert.equal(requests.at(-1).args.enabled, true)
+  preference = 'invalid'
+  await assert.rejects(updates.getBeta(), /desktop_update_preference_invalid/)
 })
 
 test('rejects malformed native update snapshots', async (t) => {

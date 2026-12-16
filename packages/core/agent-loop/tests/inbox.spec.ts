@@ -82,6 +82,48 @@ async function reconstructPersistedInbox(
 }
 
 describe('ReactLoopInbox', () => {
+  it('claims a live-only follow-up once and keeps it out of the durable inbox', async () => {
+    const { ctx, session, inbox } = await inboxAgent('transient-inbox')
+    const followup = createUserMessage({ content: [{ type: 'text', text: 'follow-up' }], source: { kind: 'user' } })
+
+    expect(inbox.stageTransientTurn(followup)).toBe(true)
+    expect(inbox.stageTransientTurn(followup)).toBe(false)
+    expect(inbox.hasPending).toBe(true)
+    expect(inbox.claim('next-step', 1)).toEqual([])
+    expect(ctx.sessionProjections.snapshot(session).values.inbox).toEqual({ 'next-turn': [], 'next-step': [] })
+    expect(session.snapshotEvents()).toEqual([])
+    expect(inbox.claim('next-turn', 2)).toEqual([followup])
+    expect(inbox.claim('next-turn', 3)).toEqual([])
+  })
+
+  it('discards a live-only follow-up when durable input arrives', async () => {
+    const { ctx, inbox } = await inboxAgent('transient-inbox-human-priority')
+    const followup = createUserMessage({ content: [{ type: 'text', text: 'follow-up' }], source: { kind: 'user' } })
+    const input = createUserMessage({ content: [{ type: 'text', text: 'human input' }], source: { kind: 'user' } })
+    const discarded: UserMessage[] = []
+    ctx.on('agent/inbox/discarded', ({ message }) => { discarded.push(message) })
+
+    expect(inbox.stageTransientTurn(followup)).toBe(true)
+    inbox.append('next-turn', input)
+    expect(inbox.stageTransientTurn(followup)).toBe(false)
+    expect(discarded).toEqual([followup])
+    expect(inbox.claim('next-turn', 2)).toEqual([input])
+    expect(inbox.hasPending).toBe(false)
+  })
+
+  it('cancels a live-only follow-up by its identity without a durable event', async () => {
+    const { ctx, inbox, session } = await inboxAgent('transient-inbox-cancel')
+    const message = createUserMessage({ content: [], source: { kind: 'user' } })
+    const discarded: UserMessage[] = []
+    ctx.on('agent/inbox/discarded', (event) => { discarded.push(event.message) })
+    expect(inbox.stageTransientTurn(message)).toBe(true)
+    expect(inbox.remove(message.id)).toBe(true)
+    expect(inbox.remove(message.id)).toBe(false)
+    expect(discarded).toEqual([message])
+    expect(inbox.claim('next-turn', 2)).toEqual([])
+    expect(session.snapshotEvents()).toEqual([])
+  })
+
   it('retains inbox reads after the shared registration is released', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

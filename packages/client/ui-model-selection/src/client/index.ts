@@ -29,7 +29,7 @@ import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
 import { orderModelProviders } from './provider-order.ts'
-import { compactMenuModels, modelRouteHint } from './catalog.ts'
+import { compactMenuModels, modelRouteHints } from './catalog.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { BeginModelSwitchObservation, ModelDirectoryState } from './directory.ts'
@@ -55,8 +55,9 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>, comp
   for (const group of orderModelProviders(directory.groups)) {
     const name = group.id === 'deepseek-account' ? t('provider.account') : group.name
     const entries = compact ? compactMenuModels(group, directory.current) : group.models
+    const hints = modelRouteHints(compact ? { ...group, models: entries } : group)
     for (const model of entries) {
-      const route = compact ? undefined : modelRouteHint(group, model)
+      const route = hints.get(model.id)
       rows.push({
         id: rowId(group.id, model.id),
         label: route === undefined ? model.name : `${model.name} · ${route}`,

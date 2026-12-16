@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { appendFile, lstat, readFile, readdir, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const run = promisify(execFile)
@@ -62,20 +62,21 @@ function verifyAssets(release, files, complete) {
 
 /**
  * Resume only matching uploads and publish a manual draft after provider digest confirmation.
- * @param options - Verified source, installer directory, GitHub API and upload adapter.
+ * @param options - Verified source, installer directory, updater manifest, GitHub API and upload adapter.
  * @returns Public release URL and the installed asset names.
  */
-export async function publishRelease({ spec, directory, github, upload }) {
+export async function publishRelease({ spec, directory, manifest, github, upload }) {
   const files = new Map()
-  for (const name of await readdir(directory)) {
-    const path = join(directory, name)
+  const artifacts = await readdir(directory)
+  if (artifacts.length === 0) throw new Error('No verified release files')
+  if (artifacts.includes('latest.json') || basename(manifest) !== 'latest.json') throw new Error('Invalid updater manifest path')
+  for (const [name, path] of [...artifacts.map(name => [name, join(directory, name)]), ['latest.json', manifest]]) {
     const stat = await lstat(path)
     if (!stat.isFile() || stat.size === 0) throw new Error('Invalid release file')
     const hash = createHash('sha256')
     for await (const bytes of createReadStream(path)) hash.update(bytes)
-    files.set(name, { bytes: stat.size, sha256: hash.digest('hex') })
+    files.set(name, { path, bytes: stat.size, sha256: hash.digest('hex') })
   }
-  if (files.size === 0) throw new Error('No verified release files')
   const prefix = `/repos/${spec.repository}`
   const existingSource = await tagSource(github, prefix, spec.tag)
   if (existingSource !== null && existingSource !== spec.source) throw new Error('Release tag moved or identifies another source')
@@ -84,7 +85,7 @@ export async function publishRelease({ spec, directory, github, upload }) {
     if (spec.eventName === 'release') throw new Error('Published release disappeared')
     release = await github('POST', `${prefix}/releases`, {
       tag_name: spec.tag, target_commitish: spec.source, name: `Verboo Code ${spec.version}`,
-      body: await readFile(join(directory, 'RELEASE.md'), 'utf8'), draft: true, prerelease: spec.version.includes('-'),
+      body: await readFile(join(directory, 'RELEASE.md'), 'utf8'), draft: true, prerelease: true, make_latest: 'false',
     })
   }
   if (release?.tag_name !== spec.tag || !Number.isSafeInteger(release.id) || release.id <= 0 || typeof release.draft !== 'boolean') throw new Error('Release metadata does not match the requested tag')
@@ -93,7 +94,7 @@ export async function publishRelease({ spec, directory, github, upload }) {
   if (confirmedTag !== spec.source && !(confirmedTag === null && release.draft && release.target_commitish === spec.source)) throw new Error('Release tag source is unconfirmed')
   const byID = `${prefix}/releases/${release.id}`
   const missing = verifyAssets(release, files, false)
-  if (missing.length) await upload(spec.tag, missing.map(name => join(directory, name)))
+  if (missing.length) await upload(spec.tag, missing.map(name => files.get(name).path))
   release = await github('GET', byID)
   verifyAssets(release, files, true)
   const uploadedTag = await tagSource(github, prefix, spec.tag)
@@ -157,7 +158,8 @@ async function main() {
   await run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], {
     env: { ...process.env, VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true' },
   })
-  const result = await publishRelease({ spec, directory, github,
+  const manifest = process.env.VERBOO_UPDATE_FEED_PATH ?? join(dirname(directory), 'update-feed', 'latest.json')
+  const result = await publishRelease({ spec, directory, manifest, github,
     upload: (tag, files) => run('gh', ['release', 'upload', tag, ...files, '--repo', spec.repository], { maxBuffer: 1 << 20 }),
   })
   await writeFile(join(process.env.RUNNER_TEMP, 'verboo-release-result.json'), JSON.stringify(result, null, 2) + '\n')

@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PlanId, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { TrialModal, TrialDock, TrialPromptNotice } from '../src/client/Trial.tsx'
-import type { TrialSnapshot } from '../src/client/trial-model.ts'
+import { TrialModel, type TrialSnapshot } from '../src/client/trial-model.ts'
 import type { OpenAiStatus, PreferenceSnapshot } from '../src/client/contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ProductSnapshot } from '../src/client/model.ts'
@@ -347,12 +348,51 @@ describe('trial conversion interface', () => {
     expect(screen.queryByRole('button', { name: pt.trialUpgrade })).toBeNull()
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol), pt.trialExhaustedDescription)
 
-    f.state.paidGroupIds = [groupId]
+    f.state.paidGroupIds = ['max' as PlanId]
     view.rerender(<TrialPromptNotice {...props} />)
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
   })
 
-  it('selects the trial for the accepted model group and hides it after payment', () => {
+  it('removes the composer offer and empty meter when Max access arrives through the plans read', async () => {
+    const f = fixture('en')
+    const account = createSnapshotStore<ProductSnapshot>({
+      ...f.product,
+      view: { status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } },
+    })
+    const model = new TrialModel({
+      status: async () => ({ ok: true, data: {
+        asOf: new Date().toISOString(), trials: [], inferenceBlocks: [{ slug: 'pro', reason: 'balance' }],
+      } }),
+      offer: vi.fn(), confirm: vi.fn(), payment: vi.fn(), resume: vi.fn(), open: vi.fn(), refreshPlans: vi.fn(),
+    }, account)
+    await model.refresh()
+    const props = {
+      ...f.props,
+      useTrial: <T,>(select: (state: TrialSnapshot) => T): T => select(model.state.getSnapshot()),
+      useStaminaModel: select => select({ current: { provider: 'deepseek-account', model: 'pro/deepseek-v4.1-flash-1017' } }),
+    } as ComponentProps<typeof TrialDock>
+    const setTrialPromptBlock = vi.fn()
+    const renderComposer = () => <>
+      <TrialPromptNotice {...props as ComponentProps<typeof TrialPromptNotice>} setTrialPromptBlock={setTrialPromptBlock} />
+      <TrialDock {...props} />
+    </>
+    const view = render(renderComposer())
+    expect(screen.getByText(en.trialBalancePaused)).toBeTruthy()
+    expect(screen.getByRole('meter', { name: en.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
+    expect(setTrialPromptBlock).toHaveBeenCalledWith(expect.any(Symbol), en.trialBalancePaused)
+
+    account.set({ ...account.getSnapshot(), plans: { catalog: [], subscriptions: [{
+      id: 'manual-max', planId: 'max' as PlanId, name: 'Max', status: 'active', renewsAt: null,
+      cancelAtEnd: false, canUpgrade: false, billing: null,
+    }] } })
+    model.adopt()
+    view.rerender(renderComposer())
+    expect(screen.queryByText(en.trialBalancePaused)).toBeNull()
+    expect(screen.queryByRole('meter', { name: en.trialFreeBalance })).toBeNull()
+    expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
+  })
+
+  it('hides the Pro trial notice and dialog when the account has Max', () => {
     const f = fixture()
     const groupId = 'pro' as PlanId
     f.state.notices = []
@@ -375,9 +415,12 @@ describe('trial conversion interface', () => {
     f.state.paidGroupIds = []
     view.rerender(<TrialDock {...props} />)
     expect(screen.getByRole('complementary')).toBeTruthy()
-    f.state.paidGroupIds = [groupId]
+    f.state.paidGroupIds = ['max' as PlanId]
     view.rerender(<TrialDock {...props} />)
     expect(screen.queryByRole('complementary')).toBeNull()
+    expect(f.state.open).toBe(true)
+    render(<TrialModal {...f.props} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('waits for an authenticated window and only quotes published monthly USD offers', () => {

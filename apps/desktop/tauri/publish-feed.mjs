@@ -1,60 +1,19 @@
-/**
- * Publish the update feed the installed application reads.
- *
- * The feed cannot live on `releases/latest`: every Verboo release is a
- * prerelease, and that URL never resolves to one. It is committed to a dedicated
- * branch instead, which resolves for any version and keeps the download URLs of
- * the published installers unchanged.
- */
+/** Keep the legacy updater feed aligned with the GitHub release marked Latest. */
 
-import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
- * Break a release version into the parts that order it.
- * @param version - `major.minor.patch` with an optional prerelease segment.
- * @returns Major, minor, patch, release rank, and the prerelease counter.
- */
-export function releaseOrder(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version ?? '')
-  if (match === null) throw new Error(`update feed: invalid version ${String(version)}`)
-  const prerelease = match[4]
-  return [
-    Number(match[1]),
-    Number(match[2]),
-    Number(match[3]),
-    prerelease === undefined ? 1 : 0,
-    prerelease === undefined ? 0 : Number(/(\d+)$/.exec(prerelease)?.[1] ?? 0),
-  ]
-}
-
-/**
- * Decide whether a candidate version may replace the published one.
- * @param candidate - Version about to be published.
- * @param published - Version the feed carries, or null when it carries none.
- * @returns Whether the feed advances.
- */
-export function advances(candidate, published) {
-  if (published === null) return true
-  const left = releaseOrder(candidate)
-  const right = releaseOrder(published)
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) return left[index] > right[index]
-  }
-  return false
-}
-
-/**
  * Commit the verified feed to its branch.
- * @param options.feed - The verified `latest.json` content.
+ * @param options.feed - The verified manifest for the release marked Latest.
  * @param options.repository - `owner/name` the release belongs to.
  * @param options.source - Exact source SHA the release was built from.
  * @param options.branch - Branch holding the feed.
  * @param options.github - GitHub API adapter.
+ * @param options.confirmLatest - Recheck the selected release before updating the current branch.
  * @returns The published version, branch, commit and public URL.
  */
-export async function publishFeed({ feed, repository, source, branch, github }) {
+export async function publishFeed({ feed, repository, source, branch, github, confirmLatest }) {
   if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(repository ?? '') || !/^[a-f0-9]{40}$/.test(source ?? '')) {
     throw new Error('update feed: repository and exact source SHA are required')
   }
@@ -74,10 +33,9 @@ export async function publishFeed({ feed, repository, source, branch, github }) 
   const current = await github('GET', `${path}?ref=${branch}`)
   if (current !== null && current.content !== undefined) {
     const published = JSON.parse(Buffer.from(current.content, 'base64').toString('utf8'))?.version ?? null
-    // A re-run of an older release must not move the feed backwards, and an
-    // identical version is already published.
-    if (!advances(version, published)) throw new Error(`update feed: ${version} does not advance ${String(published)}`)
+    if (published === version) return null
   }
+  await confirmLatest()
   const written = await github('PUT', path, {
     message: `chore(update-feed): publish ${version}`,
     content: Buffer.from(`${JSON.stringify(feed, null, 2)}\n`).toString('base64'),
@@ -88,11 +46,37 @@ export async function publishFeed({ feed, repository, source, branch, github }) 
   return { version, branch, commit: written.commit?.sha ?? null, url: `https://raw.githubusercontent.com/${repository}/${branch}/latest.json` }
 }
 
-/** Read the GitHub environment and publish the feed file named on the command line. */
+/** Sync the legacy endpoint only from the published GitHub Latest release.
+ * @param options - GitHub release adapter, public asset reader and target branch.
+ * @returns The published feed or null while Latest has no update manifest.
+ */
+export async function syncLatest({ repository, branch, github, download }) {
+  if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(repository ?? '')) throw new Error('update feed: invalid repository')
+  const prefix = `/repos/${repository}`
+  const latest = await github('GET', `${prefix}/releases/latest`)
+  if (latest === null) return null
+  if (latest.draft !== false || latest.prerelease !== false) throw new Error('update feed: GitHub Latest is not a published production release')
+  const tag = latest.tag_name
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag ?? '')) throw new Error('update feed: invalid Latest tag')
+  if (!latest.assets?.some(asset => asset.name === 'latest.json' && asset.state === 'uploaded')) return null
+  const feed = await download(`https://github.com/${repository}/releases/download/${tag}/latest.json`)
+  if (feed?.version !== tag.slice(1)) throw new Error('update feed: Latest manifest does not match the release tag')
+  const source = (await github('GET', `${prefix}/commits/${tag}`))?.sha
+  return publishFeed({
+    feed, repository, source, branch, github,
+    async confirmLatest() {
+      const confirmed = await github('GET', `${prefix}/releases/latest`)
+      if (confirmed?.id !== latest.id || confirmed?.tag_name !== tag || confirmed.draft !== false || confirmed.prerelease !== false) {
+        throw new Error('update feed: GitHub Latest changed during publication')
+      }
+    },
+  })
+}
+
+/** Read GitHub release metadata and publish the compatibility feed for older clients. */
 async function main() {
   const token = process.env.GH_TOKEN
   if (!token) throw new Error('GitHub release token is required')
-  const path = resolve(process.argv[2] ?? 'update-feed/latest.json')
   const github = async (method, endpoint, body) => {
     const response = await fetch(`https://api.github.com${endpoint}`, {
       method,
@@ -105,13 +89,18 @@ async function main() {
     if (!response.ok) throw new Error(`update feed request failed: HTTP ${response.status}`)
     return response.json()
   }
-  console.log(JSON.stringify(await publishFeed({
-    feed: JSON.parse(await readFile(path, 'utf8')),
+  const download = async url => {
+    const response = await fetch(url, { signal: AbortSignal.timeout(20_000) })
+    if (!response.ok) throw new Error(`update manifest request failed: HTTP ${response.status}`)
+    return response.json()
+  }
+  const published = await syncLatest({
     repository: process.env.GITHUB_REPOSITORY,
-    source: process.env.GITHUB_SHA,
     branch: process.env.VERBOO_UPDATE_FEED_BRANCH ?? 'update-feed',
     github,
-  })))
+    download,
+  })
+  console.log(JSON.stringify(published ?? { updated: false }))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

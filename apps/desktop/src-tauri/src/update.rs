@@ -6,6 +6,7 @@
 
 use crate::locale;
 use crate::update_logic as logic;
+use crate::update_channel as channel;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ mod windows;
 
 use logic::{APPLIED_FILE, DECLINED_FILE, UPDATED_WINDOW, UPDATE_WINDOW};
 
-fn config_file(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
+pub(super) fn config_file(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
     app.path()
         .app_config_dir()
         .ok()
@@ -532,6 +533,9 @@ pub async fn update_restart(
         if inner.snapshot.phase != "ready" {
             return Err("update_not_ready".into());
         }
+        if !inner.downloaded.as_ref().is_some_and(|staged| channel::permits(&app, &staged.update.raw_json)) {
+            return Err("update_not_ready".into());
+        }
         inner.snapshot = UpdateSnapshot {
             phase: "installing",
             percent: None,
@@ -851,6 +855,9 @@ fn install_pending_inner(app: &tauri::AppHandle) -> bool {
         let Some((manifest, bytes)) = read_cache(&root)? else {
             return Ok(None);
         };
+        if !channel::permits(app, &manifest) {
+            return Ok(None);
+        }
         let updater = app.updater().map_err(|_| "update_cache_invalid")?;
         let Some(update) = updater
             .restore_update(manifest)
@@ -923,13 +930,7 @@ async fn download_in_background(app: tauri::AppHandle) -> Result<(), String> {
             return Ok(());
         }
     }
-    let Some(update) = app
-        .updater()
-        .map_err(|_| "update_check_failed")?
-        .check()
-        .await
-        .map_err(|_| "update_check_failed")?
-    else {
+    let Some(update) = channel::check(&app).await.map_err(|_| "update_check_failed")? else {
         set_snapshot(&app, "idle", None);
         return Ok(());
     };
@@ -982,7 +983,9 @@ async fn download_in_background(app: tauri::AppHandle) -> Result<(), String> {
             return Err("update_cache_too_large");
         }
         update.verify(&bytes).map_err(|error| update_failure_code(&error))?;
-        write_cache(&root, &update.raw_json, &bytes)?;
+        if channel::permits(&app, &update.raw_json) {
+            write_cache(&root, &update.raw_json, &bytes)?;
+        }
         Ok(true)
     }.await;
     {
@@ -995,6 +998,11 @@ async fn download_in_background(app: tauri::AppHandle) -> Result<(), String> {
             return Ok(());
         }
         result?;
+        if !channel::permits(&app, &update.raw_json) {
+            drop(inner);
+            set_snapshot(&app, "idle", None);
+            return Ok(());
+        }
         inner.downloaded = Some(Downloaded { update });
     }
     set_snapshot(&app, "ready", Some(100));
@@ -1090,7 +1098,7 @@ fn try_adopt_cache(
         }
         Err(code) => return Err(code),
     };
-    let Some(downloaded) = staged else {
+    let Some(downloaded) = staged.filter(|downloaded| channel::permits(app, &downloaded.update.raw_json)) else {
         return Ok(CacheAdoption::NoNew);
     };
     app.state::<Background>()
@@ -1313,6 +1321,17 @@ pub fn show_applied(app: &tauri::AppHandle) {
         if let Some(path) = config_file(app, APPLIED_FILE) {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+/// Withdraw a staged Beta offer as soon as the user opts out.
+pub(super) fn drop_disabled_beta(app: &tauri::AppHandle) {
+    let state = app.state::<Background>();
+    let Ok(mut inner) = state.0.lock() else { return; };
+    if inner.downloaded.as_ref().is_some_and(|staged| channel::is_beta(&staged.update.raw_json)) {
+        inner.downloaded = None;
+        drop(inner);
+        set_snapshot(app, "idle", None);
     }
 }
 

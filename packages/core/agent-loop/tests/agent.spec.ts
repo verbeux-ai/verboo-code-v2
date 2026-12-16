@@ -53,6 +53,20 @@ describe('Agent', () => {
     await agent.whenIdle()
   })
 
+  it('refuses an automatic follow-up outside a live, unpaused turn', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]))
+    const agent = await ctx.agentLoop.create(SessionId('transient-off-turn'), { provider: 'mock', model: 'mock' })
+    const followup = createUserMessage({ content: [{ type: 'text', text: 'automatic' }], source: { kind: 'test' } })
+    expect(agent.followupTransient?.(followup)).toBe(false)
+    ctx.on('agent/turn-stopping', () => {
+      agent.cancel({ kind: 'user' })
+      expect(agent.followupTransient?.(followup)).toBe(false)
+    })
+    send(agent, 'run')
+    await agent.whenIdle()
+    expect(agent.inbox.nextTurn).toEqual([])
+  })
+
   it('inject() preserves an unknown producer source', async () => {
     const ctx = await harness(new MockAdapter([textResponse('ok')]))
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })

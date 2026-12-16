@@ -21,6 +21,7 @@ import type {
   PiAiModelProfile,
   ResolvedPiAiProviderProfile,
 } from '@deepseek-ai/dsh-llm-pi-ai'
+import { outputRecovery } from './output-recovery.ts'
 import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
@@ -39,6 +40,7 @@ const retryableCodes = [...normalRetry.retryableCodes, 'MALFORMED_RESPONSE']
 const resumeReplayCodes = new Set([...retryableCodes, CONTEXT_WINDOW_EXCEEDED_CODE])
 const number = z.number().positive().optional()
 const listing = z.object({
+  capabilities: z.object({ included_access: z.boolean().optional() }).optional().catch(undefined),
   data: z
     .array(
       z
@@ -51,6 +53,9 @@ const listing = z.object({
           context_window: number,
           contextWindow: number,
           max_output_tokens: number,
+          output_recovery: z.boolean().optional().catch(false),
+          included_access: z.boolean().optional().catch(false),
+          trial_only: z.boolean().optional().catch(false),
           max_tokens: number,
           maxOutputTokens: number,
           vision: z.boolean().optional(),
@@ -113,12 +118,36 @@ export function parseModels(
   value: unknown,
   deployment: Deployment,
 ): PiAiModelProfile[] {
+  return accountModels(value, deployment)
+}
+
+interface CatalogAccess {
+  recovery: Set<string>
+  included: Set<string>
+  trialOnly: Set<string>
+  hasPlan: boolean
+}
+
+function accountModels(
+  value: unknown, deployment: Deployment, access?: CatalogAccess, verifiedPlan = false,
+): PiAiModelProfile[] {
   const response = listing.safeParse(value)
   if (!response.success) throw new AccountRequestError('contract_error')
+  const { data, capabilities } = response.data
+  const hasPlan = capabilities?.included_access === true || data.some(row => row.included_access === true)
+  if (access !== undefined) access.hasPlan = hasPlan
+  const hideTrial = deployment.hideTrialForSubscribers && (hasPlan || verifiedPlan)
   const ids = new Set<string>()
-  return response.data.data.map((row) => {
+  const visible = data.filter((row) => {
     if (ids.has(row.id)) throw new AccountRequestError('contract_error')
     ids.add(row.id)
+    const trialOnly = row.trial_only === true && row.included_access !== true
+    if (trialOnly) access?.trialOnly.add(row.id)
+    return !hideTrial || !trialOnly
+  })
+  return visible.map((row) => {
+    if (row.output_recovery === true) access?.recovery.add(row.id)
+    if (row.included_access === true) access?.included.add(row.id)
     const efforts = reasoningEffortsOf(row.reasoning)
     const contextWindow =
       row.contextWindow ??
@@ -204,10 +233,11 @@ function tokenResolutionFailure(error: unknown): LlmError {
 
 /** The shared transport with discovery and each prepared request bound to one account credential. */
 class VerbooAdapter extends PiAiAdapter {
-  private loaded: { sessionId: string; freshUntil: number; staleUntil: number } | undefined
+  private loaded: (CatalogAccess & { sessionId: string; freshUntil: number; staleUntil: number }) | undefined
   private pending: { sessionId: string; generation: AbortSignal; work: Promise<boolean> } | undefined
   private readonly lifetime = new AbortController()
   private generation = new AbortController()
+  private verifiedTrialPlan: { sessionId: PlatformSession['sessionId']; hasPlan: boolean } | undefined
   private blockedLogin: PlatformSession['sessionId']
   private readonly trialBlocks = new Map<string, TrialInferenceBlock['reason']>()
 
@@ -218,6 +248,8 @@ class VerbooAdapter extends PiAiAdapter {
   constructor(
     private readonly ctx: Context,
     private readonly deployment: Deployment,
+    private readonly recovery: ReturnType<typeof outputRecovery>,
+    private readonly recoveryTokens: number,
   ) {
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
     const state = { profiles: new Map<string, ResolvedPiAiProviderProfile>() }
@@ -270,6 +302,7 @@ class VerbooAdapter extends PiAiAdapter {
       prepareHeaders: (request, headers) => {
         const requestId = randomUUID()
         headers.set('X-Request-Id', requestId)
+        if (request.purpose === undefined && recovery.active(request.sessionId)) headers.set('X-Verboo-Output-Recovery', 'v1')
         ctx.logger.info('Verboo model request: %o', {
           requestId, provider: request.provider, model: request.model,
           ...request.sessionId === undefined ? {} : { sessionId: request.sessionId },
@@ -314,6 +347,17 @@ class VerbooAdapter extends PiAiAdapter {
       if (login !== this.blockedLogin) return undefined
       for (const slug of paidSlugs ?? []) this.trialBlocks.delete(slug)
       return [...this.trialBlocks].map(([slug, reason]) => ({ slug, reason }))
+    })
+    ctx.on('verboo-account/trial-plan-status', (sessionId, hasPlan) => {
+      if (!this.deployment.hideTrialForSubscribers) return
+      const previous = this.verifiedTrialPlan
+      if (previous?.sessionId === sessionId && previous.hasPlan === hasPlan) return
+      this.verifiedTrialPlan = { sessionId, hasPlan }
+      const catalog = this.loaded
+      if (catalog?.sessionId === sessionId && catalog.hasPlan !== hasPlan) {
+        catalog.freshUntil = 0
+        ctx.emit('llm/models-updated', PROVIDER)
+      }
     })
     ctx.on('credentials/record-updated', (key) => {
       if (key !== 'verboo-account/default') return
@@ -432,11 +476,13 @@ class VerbooAdapter extends PiAiAdapter {
         observe(context, 'catalog', 'failed', new AccountRequestError('request_cancelled'))
         return false
       }
-      const models = parseModels(response, this.deployment)
+      const access: CatalogAccess = { recovery: new Set(), included: new Set(), trialOnly: new Set(), hasPlan: false }
+      const verified = this.verifiedTrialPlan
+      const models = accountModels(response, this.deployment, access, verified?.sessionId === session.sessionId && verified.hasPlan)
       this.replace(models, session.sessionId)
       const now = Date.now()
       const maxAge = this.deployment.catalogMaxAgeMs
-      this.loaded = { sessionId: session.sessionId, freshUntil: now + maxAge, staleUntil: now + 2 * maxAge }
+      this.loaded = { ...access, sessionId: session.sessionId, freshUntil: now + maxAge, staleUntil: now + 2 * maxAge }
       observe(context, 'catalog', 'succeeded')
       return true
     } catch (error) {
@@ -480,6 +526,7 @@ class VerbooAdapter extends PiAiAdapter {
         'Entre na sua conta Verboo para continuar.',
         'ACCOUNT_SIGN_IN_REQUIRED',
       )
+    this.assertVisibleModel(model)
     return super.resolveModel(provider, model, signal)
   }
   override async prepareCall(
@@ -493,10 +540,11 @@ class VerbooAdapter extends PiAiAdapter {
         'ACCOUNT_SIGN_IN_REQUIRED',
         { retainUnsentInput: true },
       )
+    this.assertVisibleModel(model)
     const prepared = this.preparePiAiCall(provider, model)
     return {
       ...prepared,
-      stream: options => this.streamTrial(beforeDispatch => prepared.stream(options, beforeDispatch), options, model),
+      stream: options => this.accountStream(options, prepared.stream),
     }
   }
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -505,8 +553,31 @@ class VerbooAdapter extends PiAiAdapter {
         'Entre na sua conta Verboo para continuar.',
         'ACCOUNT_SIGN_IN_REQUIRED',
       )
+    this.assertVisibleModel(options.model)
     const prepared = this.preparePiAiCall(options.provider, options.model)
-    yield* this.streamTrial(beforeDispatch => prepared.stream(options, beforeDispatch), options, options.model)
+    yield* this.accountStream(options, prepared.stream)
+  }
+
+  private assertVisibleModel(model: string): void {
+    const catalog = this.loaded
+    if (!this.deployment.hideTrialForSubscribers || !catalog?.trialOnly.has(model)) return
+    const verified = this.verifiedTrialPlan
+    if (catalog.hasPlan || (verified?.sessionId === catalog.sessionId && verified.hasPlan)) {
+      throw new LlmError('Choose a model in your active plan.', 'UNKNOWN_MODEL', { retainUnsentInput: true })
+    }
+  }
+
+  private accountStream(
+    options: GenerateOptions,
+    stream: (options: GenerateOptions, beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>,
+  ) {
+    this.assertVisibleModel(options.model)
+    const current = this.loaded
+    const grant = current && current.freshUntil > Date.now() && current.recovery.has(options.model)
+      ? { login: current.sessionId, limit: Math.min(this.recoveryTokens, options.maxTokens ?? Infinity) }
+      : undefined
+    return this.recovery.stream(options, grant, stream)
+      ?? this.streamTrial(beforeDispatch => stream(options, beforeDispatch), options, options.model)
   }
 
   private async *streamTrial(
@@ -533,6 +604,7 @@ class VerbooAdapter extends PiAiAdapter {
     let resume: { deadline: number; failure: LlmFailure } | undefined
     for (let attempt = 0; ; attempt++) {
       await this.assertTrialLogin(login, options.signal)
+      this.assertVisibleModel(model)
       if (resume !== undefined && performance.now() >= resume.deadline) {
         yield { type: 'finish', reason: { kind: 'error', failure: resume.failure } }
         return
@@ -570,17 +642,30 @@ class VerbooAdapter extends PiAiAdapter {
           if (chunk.reason.kind === 'error' && !hadOutput) {
             const failure = chunk.reason.failure
             const catalogue = this.loaded
+            const trialPending = failure.code === trialFailures.pending.code
+            const checkAlternative = trialPending && attempt === 0
+              && this.deployment.trialConflictGuidance && chatSession !== undefined
             if (catalogue !== undefined && catalogue.sessionId === login && catalogue.freshUntil !== 0 &&
-              (failure.code === trialFailures.planUnavailable.code || failure.code === trialFailures.authorizationConflict.code)) {
+              (checkAlternative || failure.code === trialFailures.planUnavailable.code
+                || failure.code === trialFailures.authorizationConflict.code)) {
+              const alternative = checkAlternative && slug !== undefined && catalogue.freshUntil > Date.now()
+                && [...catalogue.included].some(route => route !== model && route.slice(route.indexOf('/')) === model.slice(separator))
               catalogue.freshUntil = 0
               this.ctx.emit('llm/models-updated', PROVIDER)
+              if (alternative) {
+                await this.assertTrialLogin(login, options.signal)
+                yield { type: 'finish', reason: {
+                  kind: 'error', failure: { ...failure, ...trialFailures.planAlternative },
+                } }
+                return
+              }
             }
             if (login !== undefined && login === this.blockedLogin && slug !== undefined) {
               if (failure.code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
               if (failure.code === trialFailures.balance.code && !this.trialBlocks.has(slug)) this.trialBlocks.set(slug, 'balance')
             }
             const configuredDelay = delays[attempt]
-            if (failure.code === trialFailures.pending.code && configuredDelay !== undefined) {
+            if (trialPending && configuredDelay !== undefined) {
               const now = performance.now()
               if (resumeWindow > 0) resume = { deadline: resume?.deadline ?? now + resumeWindow, failure }
               const delayMs = resume === undefined
@@ -701,7 +786,7 @@ class VerbooAdapter extends PiAiAdapter {
  */
 export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(config)
-  const adapter = new VerbooAdapter(ctx, deployment)
+  const adapter = new VerbooAdapter(ctx, deployment, outputRecovery(ctx, config), Config(config).outputRecoveryTokens)
   ctx.llm.registerConfigurableProviders([
     {
       provider: PROVIDER,

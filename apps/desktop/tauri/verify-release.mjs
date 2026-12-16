@@ -125,6 +125,9 @@ const platformNote = omitted.length
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
 const highlights = [
+  'A barra superior e a lateral compartilham o mesmo fundo em tela dividida. As pastas mantêm o estado escolhido após reiniciar o app.',
+  'O app preserva o rascunho quando o modelo salvo fica indisponível e orienta como escolher outro.',
+  'Janelas da mesma conta compartilham a renovação das credenciais do ChatGPT.',
   'No trial, o Desktop aguarda até um minuto pela confirmação de uso '
     + 'e retoma automaticamente a mesma mensagem quando ela pode ser enviada.',
   'A janela principal no Linux abre com dados de navegação isolados, inclusive após atualizar de versões anteriores.',
@@ -146,8 +149,8 @@ const releaseNotes = [
   '',
 ].join('\n')
 await writeFile(join(directory, 'RELEASE.md'), releaseNotes)
-// The feed is a published index rather than a release asset, so it stays out of
-// the verified directory: publication regenerates it from the same manifests.
+// Generate the update manifest from the verified platform manifests. The
+// publisher attaches it alongside the installers after verification.
 const feedPath = process.env.VERBOO_UPDATE_FEED_PATH ?? join(dirname(directory), 'update-feed', 'latest.json')
 await mkdir(dirname(feedPath), { recursive: true })
 await writeFile(feedPath, JSON.stringify(feed, null, 2) + '\n')

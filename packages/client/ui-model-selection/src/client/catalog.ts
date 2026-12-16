@@ -13,37 +13,41 @@ function planFromRoute(id: string): string | undefined {
 
 /**
  * Disambiguate equal display names within one provider's model list.
- * @param group - all routes offered by the provider.
- * @param model - the option to label.
- * @returns the plan slug or route ID when the name alone is ambiguous.
+ * @param group - available options to label.
+ * @returns plan slugs or route IDs keyed by the ambiguous options.
  */
-export function modelRouteHint(group: ModelProviderGroup, model: ModelCatalogModel): string | undefined {
-  if (!group.models.some(other => other.id !== model.id && other.name === model.name)) return undefined
-  return group.id === 'deepseek-account' ? planFromRoute(model.id) : model.id
+export function modelRouteHints(group: ModelProviderGroup): ReadonlyMap<string, string> {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  const hints = new Map<string, string>()
+  for (const model of group.models) {
+    if (seen.has(model.name)) duplicates.add(model.name)
+    seen.add(model.name)
+  }
+  for (const model of group.models) {
+    if (!duplicates.has(model.name)) continue
+    const hint = group.id === 'deepseek-account' ? planFromRoute(model.id) : model.id
+    if (hint !== undefined) hints.set(model.id, hint)
+  }
+  return hints
 }
 
 /**
- * Present one option per public model name in the Verboo account catalog.
+ * Compact equal names within each plan while keeping different plans selectable.
  * @param group - provider catalog with the exact selectable routes.
  * @param current - the conversation's accepted model route, when set.
- * @returns entries in catalog order, preferring the current route and then its plan.
+ * @returns entries in catalog order, preserving the accepted route within each plan.
  */
 export function compactMenuModels(group: ModelProviderGroup, current: ModelSelection | null): readonly ModelCatalogModel[] {
   if (group.id !== 'deepseek-account') return group.models
   const selected = current?.provider === group.id ? current.model : undefined
-  const plan = selected === undefined ? undefined : planFromRoute(selected)
-  const byName = new Map<string, ModelCatalogModel>()
-  const rank = (model: ModelCatalogModel): number => {
-    if (model.id === selected) return 2
-    return plan !== undefined && planFromRoute(model.id) === plan ? 1 : 0
-  }
+  const byPlanAndName = new Map<string, ModelCatalogModel>()
   for (const model of group.models) {
-    // Unnamed routes can all have the provider name as a placeholder.
     const name = model.name === group.name ? model.id : model.name
-    const previous = byName.get(name)
-    if (previous === undefined || rank(model) > rank(previous)) byName.set(name, model)
+    const key = JSON.stringify([planFromRoute(model.id), name])
+    if (!byPlanAndName.has(key) || model.id === selected) byPlanAndName.set(key, model)
   }
-  return [...byName.values()]
+  return [...byPlanAndName.values()]
 }
 
 /** Observable lifecycle of the shared model catalog. */

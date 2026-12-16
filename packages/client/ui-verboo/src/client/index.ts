@@ -1011,14 +1011,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       )
     },
   })
-  const getSupportIdentity = async (signal: AbortSignal) => {
-    const result = await ctx.remote.verboo.getSupportIdentity(signal)
-    return result.ok && result.value.ok ? result.value.data.ssoToken : undefined
-  }
-  const requestSupportWelcome = async (signal: AbortSignal) => {
-    const result = await ctx.remote.verboo.requestSupportWelcome(signal)
-    return result.ok && result.value.ok ? result.value.data : undefined
-  }
   const billingFace = (): ProductInjected & BillingInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, billingPanel: billing.state },
@@ -1164,7 +1156,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     })
   })
   const projectDisclosure = ctx.configForms.get<Pick<Config, 'collapsedProjectFolders'>>('ui-verboo')
-  const supportOnboarding = ctx.configForms.get<{ step: string }>('ui-settings-account')
   ctx.slots.inject('sidebar', () =>
     ctx.slots.register(
       { name: 'sidebar', locale: 'verboo',
@@ -1178,8 +1169,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
-            getSupportIdentity,
-            requestSupportWelcome,
+            openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]
               return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])
@@ -1193,7 +1183,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, supportOnboarding, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,
@@ -1380,22 +1370,26 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     },
   }), 'Verboo: /plugin')
   ctx.slots.inject('main', function* () {
-    const analyticsFace = (): ProductInjected & AnalyticsActions => ({
-      ...face(),
-      subscriptions: async (signal) => {
-        const result = await ctx.remote.verboo.getUsageSubscriptions(signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      summary: async (period, group, signal) => {
-        const result = await ctx.remote.verboo.getUsageSummary(period, group, signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      activity: async (signal) => {
-        const result = await ctx.remote.verboo.getUsageActivity(signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      speed: signal => ctx.remote.verboo.watchUsageSpeed(signal),
-    })
+    const analyticsFace = (): ProductInjected & AnalyticsActions & Pick<TrialInjected, 'hooks'> => {
+      const base = face()
+      return {
+        ...base,
+        hooks: { ...base.hooks, trial: trial.state },
+        subscriptions: async (signal) => {
+          const result = await ctx.remote.verboo.getUsageSubscriptions(signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        summary: async (period, group, signal) => {
+          const result = await ctx.remote.verboo.getUsageSummary(period, group, signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        activity: async (signal) => {
+          const result = await ctx.remote.verboo.getUsageActivity(signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        speed: signal => ctx.remote.verboo.watchUsageSpeed(signal),
+      }
+    }
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
@@ -1414,7 +1408,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     )
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.plan', locale: 'verboo',
-        inject: () => ({ ...billingFace(), refreshUsageWindows: () => { allowance.refresh() } }) },
+        inject: () => {
+          const base = billingFace()
+          return { ...base, hooks: { ...base.hooks, trial: trial.state }, refreshUsageWindows: () => { allowance.refresh() } }
+        } },
       PlanPage,
     )
     yield ctx.slots.register(

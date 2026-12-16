@@ -14,6 +14,8 @@ export interface DesktopUpdateBridge {
   setPaused(paused: boolean): Promise<void>
   cancel(): Promise<void>
   retry(): Promise<void>
+  getBeta?(): Promise<boolean>
+  setBeta?(enabled: boolean): Promise<void>
 }
 
 declare global {

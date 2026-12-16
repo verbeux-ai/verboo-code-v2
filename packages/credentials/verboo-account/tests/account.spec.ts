@@ -74,6 +74,8 @@ async function fixture(
     trialAccountingRetryMs?: number
     trialAccountingResumeWindowMs?: number
     trialConflictGuidance?: boolean
+    hideTrialForSubscribers?: boolean
+    routerBaseURL?: string
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-account-'))
@@ -113,6 +115,8 @@ async function fixture(
     catalogGate: null as Promise<void> | null,
     catalogEmpty: false,
     catalogRoute: 'max/qwen3.6-27b',
+    catalogAlternatives: [] as { id: string; included_access?: boolean; trial_only?: boolean }[],
+    catalogHasPlan: false,
     catalogName: 'Qwen fixture',
   }
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -180,6 +184,7 @@ async function fixture(
       }
       res.end(
         JSON.stringify({
+          ...(state.catalogHasPlan ? { capabilities: { included_access: true } } : {}),
           data: state.catalogEmpty ? [] : [
             {
               id: state.catalogRoute,
@@ -187,6 +192,7 @@ async function fixture(
               context_length: 65536,
               max_output_tokens: 4096,
             },
+            ...state.catalogAlternatives,
           ],
         }),
       )
@@ -293,6 +299,7 @@ async function fixture(
   }
   const credentialsPath = join(home, 'credentials.yaml')
   const configPath = join(home, 'cordis.yml')
+  const routerBaseURL = options.routerBaseURL ?? `${origin}/router/v1`
   await writeFile(
     configPath,
     [
@@ -309,14 +316,14 @@ async function fixture(
       '- name: cordis:account',
       '  config:',
       `    apiOrigin: ${origin}`,
-      `    routerBaseURL: ${origin}/router/v1`,
+      `    routerBaseURL: ${routerBaseURL}`,
       '    allowLoopbackHttp: true',
       `    attemptTimeoutMs: ${options.attemptTimeoutMs ?? 5000}`,
       `    requestTimeoutMs: ${options.requestTimeoutMs ?? 1000}`,
       '- name: cordis:models',
       '  config:',
       `    apiOrigin: ${origin}`,
-      `    routerBaseURL: ${origin}/router/v1`,
+      `    routerBaseURL: ${routerBaseURL}`,
       '    allowLoopbackHttp: true',
       `    requestTimeoutMs: ${options.requestTimeoutMs ?? 1000}`,
       ...(options.catalogMaxAgeMs === undefined ? [] : [`    catalogMaxAgeMs: ${options.catalogMaxAgeMs}`]),
@@ -330,6 +337,7 @@ async function fixture(
       ...(options.trialConflictGuidance === undefined ? [] : [
         `    trialConflictGuidance: ${String(options.trialConflictGuidance)}`,
       ]),
+      ...(options.hideTrialForSubscribers ? ['    hideTrialForSubscribers: true'] : []),
       '',
     ].join('\n'),
   )
@@ -1568,6 +1576,117 @@ it('waits and retries a confirmed pending-usage refusal in the same stream', asy
   expect(performance.now() - start).toBeGreaterThanOrEqual(1950)
   expect(app.state.inferences).toBe(2)
   expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])
+})
+
+it.each([
+  { alternative: 'max/qwen3.6-27b', included: true, offersPlan: true },
+  { alternative: 'max/qwen3.6-27b', included: false, offersPlan: false },
+  { alternative: 'max/other-model', included: true, offersPlan: false },
+])('handles a blocked Pro route with an alternative $alternative (included=$included)', async ({ alternative, included, offersPlan }) => {
+  const app = await fixture({ trialConflictGuidance: true, trialAccountingRetryMs: 10 })
+  await app.login()
+  const provider = 'deepseek-account'
+  app.state.catalogRoute = 'pro/qwen3.6-27b'
+  app.state.catalogAlternatives.push({ id: alternative, included_access: included })
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceStatuses.push(503)
+  const observeCatalog = vi.fn()
+  app.ctx.on('llm/models-updated', observeCatalog)
+  const sessionId = 'mixed-plan-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const collect = async (model: string) => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream({
+      provider, model, sessionId,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Keep this message' }] }],
+    })) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+
+  const end = await collect(app.state.catalogRoute)
+  expect(observeCatalog).toHaveBeenCalledExactlyOnceWith(provider)
+  if (offersPlan) {
+    expect(end).toMatchObject({ type: 'finish', reason: {
+      kind: 'error', failure: { code: 'VERBOO_TRIAL_PLAN_ALTERNATIVE', status: 503 },
+    } })
+    expect(app.state.inferences).toBe(1)
+    expect(app.state.dispatchedInferences).toBe(0)
+    expect(await collect(alternative)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  } else {
+    expect(end).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  }
+  const sent = app.requests.filter(request => request.path === '/router/v1/chat/completions')
+  const bodies = sent.map((request): unknown => JSON.parse(request.body))
+  expect(bodies).toMatchObject([
+    { model: app.state.catalogRoute, messages: [{ role: 'user', content: 'Keep this message' }] },
+    { model: offersPlan ? alternative : app.state.catalogRoute, messages: [{ role: 'user', content: 'Keep this message' }] },
+  ])
+  expect(app.state.dispatchedInferences).toBe(1)
+})
+
+it('removes a trial route after an active plan is confirmed and keeps already prepared turns from sending', async () => {
+  const app = await fixture({ hideTrialForSubscribers: true })
+  await app.login()
+  const provider = 'deepseek-account'
+  const trial = 'pro/qwen3.6-27b'
+  app.state.catalogAlternatives.push({ id: trial, trial_only: true })
+
+  expect(await app.ctx.llm.listModels(provider)).toMatchObject([
+    { id: app.state.catalogRoute }, { id: trial },
+  ])
+  const old = await app.ctx.llm.prepareCall({ provider, model: trial })
+  app.state.catalogHasPlan = true
+  const sessionId = (await app.ctx.deepseekAccount.getPlatformSession())?.sessionId
+  if (sessionId === undefined) throw new Error('Expected a Verboo session')
+  const updated = vi.fn()
+  app.ctx.on('llm/models-updated', updated)
+  app.ctx.emit('verboo-account/trial-plan-status', sessionId, true)
+  expect(updated).toHaveBeenCalledExactlyOnceWith(provider)
+  expect(await app.ctx.llm.listModels(provider)).toMatchObject([{ id: app.state.catalogRoute }])
+  await expect(app.ctx.llm.prepareCall({ provider, model: trial })).rejects.toMatchObject({
+    code: 'UNKNOWN_MODEL', retainUnsentInput: true,
+  })
+
+  const chunks: StreamChunk[] = []
+  for await (const chunk of old.stream({ ...old.config, messages: [] })) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'UNKNOWN_MODEL' } },
+  })
+  expect(app.state.inferences).toBe(0)
+
+  const paid = await app.ctx.llm.prepareCall({ provider, model: app.state.catalogRoute })
+  const paidChunks: StreamChunk[] = []
+  for await (const chunk of paid.stream({ ...paid.config, messages: [] })) paidChunks.push(chunk)
+  expect(paidChunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(app.state.dispatchedInferences).toBe(1)
+})
+
+const accountingFixtureURL = process.env.VERBOO_DESKTOP_TRIAL_TEST_URL
+it.skipIf(!accountingFixtureURL)('resumes through the PostgreSQL trial accounting fixture', async () => {
+  if (!accountingFixtureURL) throw new Error('Missing loopback accounting fixture')
+  const url = new URL(accountingFixtureURL)
+  expect(url.protocol).toBe('http:')
+  expect(url.hostname).toBe('127.0.0.1')
+  const app = await fixture({
+    routerBaseURL: accountingFixtureURL, trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 1000,
+  })
+  await app.login()
+  const sessionId = 'resume-accounting-chat' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({
+    ...prepared.config, sessionId, messages: [{ role: 'user', content: [{ type: 'text', text: 'Resume this message' }] }],
+  })) chunks.push(chunk)
+  if (process.env.VERBOO_DESKTOP_TRIAL_TEST_INTERRUPTED === '1') {
+    const code = 'VERBOO_TRIAL_RESUME_UNCONFIRMED'
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
+    const policy = prepared.retryPolicy
+    if (policy.mode !== 'normal') throw new Error('Expected the account route to use bounded retries')
+    expect(policy.retryableCodes).not.toContain(code)
+  } else {
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'Resposta local' }))
+    expect(chunks.find(chunk => chunk.type === 'usage')).toMatchObject({ usage: { inputTokens: 4, outputTokens: 3 } })
+  }
 })
 
 it('stops after two retries when trial usage is still pending', async () => {

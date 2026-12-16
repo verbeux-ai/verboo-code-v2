@@ -118,7 +118,7 @@ it('keeps the effort caption in sync with the compact slider', () => {
   expect(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' })).toBeTruthy()
 })
 
-it('shows one public name per Verboo model and selects it on the current plan', async () => {
+it('exposes the same Verboo model on both plans and selects the plan clicked', async () => {
   const provider = 'deepseek-account'
   const groups = [{ id: provider, name: 'Verboo Code', models: [
     { id: 'testes/deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
@@ -136,13 +136,14 @@ it('shows one public name per Verboo model and selects it on the current plan', 
   fireEvent.click(screen.getByRole('button', { name: /选择模型，当前 GLM-5.3-Flash/ }))
   fireEvent.click(screen.getByRole('button', { name: 'GLM-5.3-Flash' }))
   expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual([
-    'DeepSeek V4 Pro', 'GLM-5.3-Flash', 'Qwen3.8 27B',
+    'DeepSeek V4 Protestes', 'GLM-5.3-Flashtestes', 'DeepSeek V4 Promax',
+    'GLM-5.3-Flashmax', 'GLM-5.3-Flashjunior', 'Qwen3.8 27B',
   ])
-  expect(screen.getByRole('menuitemradio', { name: 'GLM-5.3-Flash', checked: true })).toBeTruthy()
+  expect(screen.getByRole('menuitemradio', { name: 'GLM-5.3-Flash · max', checked: true })).toBeTruthy()
   expect(screen.queryByRole('group')).toBeNull()
-  expect(screen.queryByRole('searchbox')).toBeNull()
-  await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Pro' })) })
-  expect(select).toHaveBeenCalledWith({ provider, model: 'max/deepseek-v4-pro' }, 'model_selected')
+  expect(screen.getByRole('searchbox')).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: 'GLM-5.3-Flash · testes' })) })
+  expect(select).toHaveBeenCalledWith({ provider, model: 'testes/glm-5.3-flash' }, 'model_selected')
 })
 
 describe('ModelSelect attachment capability', () => {

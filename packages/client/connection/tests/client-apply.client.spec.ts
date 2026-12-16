@@ -312,6 +312,27 @@ describe('connection client apply', () => {
     }
   })
 
+  it('starts and keeps a transport-owned Host connected when the browser reports offline', async () => {
+    const browser = new BrowserNetworkProbe()
+    browser.setOnline(false)
+    vi.stubGlobal('window', browser)
+    ;(globalThis as Win).location = { hostname: '127.0.0.1' }
+    ;(globalThis as Win).__DSH_TRANSPORT__ = { ownsHost: true }
+    const handle = await mount()
+    installGeneration(handle)
+    const loop = handle.start({})
+    try {
+      await vi.waitFor(() => { expect(handle.state.getSnapshot()).toBe('connected') })
+      const generation = handle.generation.getSnapshot()
+      browser.setOnline(true)
+      browser.setOnline(false)
+      expect(handle.state.getSnapshot()).toBe('connected')
+      expect(handle.generation.getSnapshot()).toBe(generation)
+    } finally {
+      loop.stop()
+    }
+  })
+
   it('does not announce a generation synchronously stopped by a generation subscriber', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost' }
     const handle = await mount()

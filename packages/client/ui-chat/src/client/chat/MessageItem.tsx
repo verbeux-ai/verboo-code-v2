@@ -59,6 +59,7 @@ function failureMessage(
   if (code === 'VERBOO_TRIAL_BALANCE') return t('message.failure.trialBalance')
   if (code === 'VERBOO_TRIAL_EXHAUSTED') return t('message.failure.trialExhausted')
   if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING') return t('message.failure.trialPending')
+  if (code === 'VERBOO_TRIAL_PLAN_ALTERNATIVE') return t('message.failure.trialPlanAlternative')
   if (code === 'VERBOO_TRIAL_RESUME_UNCONFIRMED') return t('message.failure.trialResumeUnconfirmed')
   if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE') return t('message.failure.trialImageUnavailable')
   if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return t('message.failure.trialImageLimitsExceeded')
@@ -163,9 +164,17 @@ function TurnErrorItem({ node, t }: {
 }
 
 /** Persistent, turn-positioned notice for a turn ended at the output-token cap. */
-function TurnMaxTokensItem({ t }: {
+function TurnMaxTokensItem({ t, recovery }: {
+  recovery?: 'running' | 'resumed' | undefined
   t: ChatViewSlotProps['t']
 }) {
+  if (recovery) {
+    return (
+      <div className={css.turnErrorRow} role="status">
+        <span className={css.turnErrorMessage}>{t(recovery === 'running' ? 'message.maxTokens.running' : 'message.maxTokens.resumed')}</span>
+      </div>
+    )
+  }
   return (
     <div className={css.turnErrorRow} role="status">
       <StateDot state="warning" className={css.turnErrorDot} />
@@ -427,8 +436,8 @@ export const TurnErrorNodeView = memo(function TurnErrorNodeView({
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */
-export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView({ t }: ChatNodeViewProps<'turn-max-tokens'>) {
-  return <TurnMaxTokensItem t={t} />
+export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView({ node, t }: ChatNodeViewProps<'turn-max-tokens'>) {
+  return <TurnMaxTokensItem t={t} recovery={node.data.recovery} />
 })
 
 /** Explicit unknown-surface keyed Chat renderer. */
