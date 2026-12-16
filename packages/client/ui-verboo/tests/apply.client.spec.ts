@@ -19,6 +19,9 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
@@ -67,7 +70,9 @@ const consent: ProductAnalyticsStatus = { consent: { subjectId: subject, decisio
   decidedAt: '2000-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', referenceProof: proof }, pending: 0, lost: 0, failure: 'none' }
 
 function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialRevision) {
-  mock.stream('account/watch', openStream([accountUpdate({ ...account, status: 'credential-stored', credentialRevision })]))
+  mock.stream('account/watch', openStream([accountUpdate({
+    ...account, status: 'credential-stored', ...credentialRevision === undefined ? {} : { credentialRevision },
+  })]))
     .unary('account/getProfile', ok({ status: 'ready', value: profile }))
     .unary('account/signOut', ok(account))
     .unary('models/initializeDefaultModel', ok(undefined))

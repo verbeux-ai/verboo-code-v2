@@ -1142,7 +1142,8 @@ it('requires consent and sends only a completed root response through the real s
   await ctx.verbooAnalytics.status()
   const beforeResponses = events.filter(event => event.name === 'product_response_completed').length
   const beforeTools = events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool').length
-  const account = ctx.deepseekAccount as AnonymousAccount
+  const account = ctx.deepseekAccount
+  if (!(account instanceof AnonymousAccount)) throw new Error('Expected the fixture account')
   let release!: () => void
   const barrier = new Promise<void>((resolve) => { release = resolve })
   let captured = false
@@ -1390,7 +1391,8 @@ it('does not attribute delayed opening or login observations to a replacement ac
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
   await ctx.loader.await()
   await ctx.verbooAnalytics.status() // Settle the initial anonymous synchronization.
-  const account = ctx.deepseekAccount as AnonymousAccount
+  const account = ctx.deepseekAccount
+  if (!(account instanceof AnonymousAccount)) throw new Error('Expected the fixture account')
   const session = (user: string) => ({ origin, token: `token-${user}`,
     userId: brandString<AccountUserId>(`user-${user}`), sessionId: brandString<AccountSessionId>(`session-${user}`) })
   account.getPlatformSession.mockResolvedValue(session('a'))

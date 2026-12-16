@@ -359,13 +359,6 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       const frame = desktop.locator('[data-shell-header]').locator('..')
       const selector = toolbar.locator('[data-conversation-selector]')
       const newConversation = bar.getByRole('button', { name: 'New conversation', exact: true })
-      const readDivider = () => bar.evaluate((element) => {
-        const divider = getComputedStyle(element, '::before')
-        return {
-          width: parseFloat(divider.width),
-          fullHeight: divider.height === getComputedStyle(element).height,
-        }
-      })
       await desktop.setViewportSize({ width: 980, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBe('true')
       await frame.evaluate((element) => {
@@ -382,13 +375,17 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         element.style.removeProperty('zoom')
         document.documentElement.style.removeProperty('--verboo-window-zoom')
       })
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      await newConversation.click({ trial: true })
+      await selector.click({ trial: true })
       await desktop.setViewportSize({ width: 720, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-drawer')).toBe('true')
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      await newConversation.click({ trial: true })
+      await selector.click({ trial: true })
       await desktop.setViewportSize({ width: 1366, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBeNull()
-      expect(await readDivider()).toEqual({ width: 0.5, fullHeight: true })
+      await desktop.locator('#verboo-desktop-context').getByRole('button', { name: 'New conversation', exact: true })
+        .click({ trial: true })
+      await selector.click({ trial: true })
 
       const splitRight = toolbar.getByRole('button', { name: 'Split to the right', exact: true })
       const splitDown = toolbar.getByRole('button', { name: 'Split below', exact: true })

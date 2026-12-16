@@ -47,7 +47,7 @@ it('uses a runtime fallback only while the checked route still owns the default'
   detached.model = 'mutated'
   expect(model.currentSelection()).toEqual(fallback)
   for (const change of [
-    { provider: 'other' }, { model: 'other' }, { reasoningEffort: ReasoningEffortId('high') },
+    { provider: 'other' }, { model: 'other' }, { reasoningEffort: brandString<ReasoningEffortId>('high') },
   ]) {
     await live.replace({ ...configured, ...change })
     expect(model.currentSelection()).toEqual({ ...configured, ...change })

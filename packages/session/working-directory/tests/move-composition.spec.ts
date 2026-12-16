@@ -172,7 +172,7 @@ describe('moved conversation real Loader composition', () => {
     // on, and the change is logged as the model-visible directory transition.
     expect(context.workingDirectory.get(agent.session)).toBe(destination)
     expect(agent.session.snapshotEvents()).toContainEqual(expect.objectContaining({
-      type: 'working-directory/change', data: { cwd: destination },
+      type: 'workspace-root/change', data: { cwd: destination },
     }))
     expect(context.sessionProjections.getProjections(agent.session).values.workingDirectory).toBe(destination)
     // The registry answers every project consumer through the same authority.
