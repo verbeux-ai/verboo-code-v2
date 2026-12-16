@@ -828,6 +828,7 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
   padding-inline:3px;
   place-items:center;
   border-radius:999px;
+  corner-shape:round;
   background:var(--verboo-accent-solid);
   color:var(--verboo-bg);
   font-size:10px;

@@ -76,7 +76,7 @@ export function SupportChatShortcut({ t, getSupportIdentity, requestSupportWelco
 
   const open = async () => {
     const current = chat.current
-    if (!current || opening) return
+    if (!current) return
     setOpening(true)
     const opened = await current.open(getSupportIdentity, { title, loading, unavailable }, welcomeThread)
     if (chat.current === current) {
