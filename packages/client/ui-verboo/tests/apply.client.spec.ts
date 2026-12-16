@@ -66,7 +66,7 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
   mock.stream('account/watch', openStream([{ ...account, status: 'credential-stored', credentialRevision }]))
     .unary('account/getProfile', ok({ status: 'ready', value: profile }))
     .unary('account/signOut', ok(account))
-    .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('models/initializeDefaultModel', ok(undefined))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
@@ -135,7 +135,7 @@ test('initializes the model after a Desktop sign-in and clears account data on s
   mock.stream('account/watch', openStream([]))
     .unary('account/getProfile', ok(profile))
     .unary('account/signOut', ok(account))
-    .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('models/initializeDefaultModel', ok(undefined))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
@@ -158,9 +158,10 @@ test('initializes the model after a Desktop sign-in and clears account data on s
       profile: profile.value,
       plans: { subscriptions: [], catalog: [] },
       initializingModel: false,
+      modelFailed: false,
     })
   })
-  expect(mock.remote.session.initializeDefaultModel).toHaveBeenCalledTimes(1)
+  expect(mock.remote.models.initializeDefaultModel).toHaveBeenCalledTimes(1)
   expect(mock.remote.account.getProfile).toHaveBeenCalledTimes(1)
   await vi.waitFor(() => { expect(document.querySelector('[data-verboo-onboarding]')).toBeNull() })
 
@@ -573,7 +574,7 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
     .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
     .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
       projections: { asOfSeq: -1, values: { modelSelection: { next: selected } } } })))
-    .unary('session/modelCatalog', catalog([verboo]))
+    .unary('models/catalog', catalog([verboo]))
     .unary('openaiAccountLogin/awaitLogin', ok({ signedIn: true }))
     .unary('openaiAccountLogin/signOut', ok(undefined))
     .unary('llmOpenaiAccount/discoverModels', () => discovery.promise)
@@ -588,20 +589,20 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
   expect(await directory.load()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
 
   try {
-    mock.unary('session/modelCatalog', catalog([verboo, chatgpt]))
+    mock.unary('models/catalog', catalog([verboo, chatgpt]))
     await expect(product.completeOpenAiSignIn('fixture-authenticated')).resolves.toBe(true)
     await vi.waitFor(() => {
       expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo, chatgpt], current: selected, status: 'ready' })
     })
 
     const discovered = { ...chatgpt, models: [supported] }
-    mock.unary('session/modelCatalog', catalog([verboo, discovered]))
+    mock.unary('models/catalog', catalog([verboo, discovered]))
     discovery.resolve(verdict)
     await vi.waitFor(() => {
       expect(directory.store.getSnapshot().groups).toEqual([verboo, discovered])
     })
 
-    mock.unary('session/modelCatalog', catalog([verboo]))
+    mock.unary('models/catalog', catalog([verboo]))
     await product.signOutOpenAi()
     expect(product.hooks.externalStatus.getSnapshot()).toEqual({ signedIn: false })
     await vi.waitFor(() => {
@@ -632,11 +633,11 @@ test('opens and completes an external account handoff without sending browser da
   expect(mock.remote.openaiAccountLogin.awaitLogin).toHaveBeenCalledWith(login.handle)
   await vi.waitFor(() => { expect(mock.remote.llmOpenaiAccount.discoverModels).toHaveBeenCalledOnce() })
   await client.flush()
-  const reads = mock.remote.session.initializeDefaultModel.mock.calls.length
+  const reads = mock.remote.models.initializeDefaultModel.mock.calls.length
   mock.unary('llmOpenaiAccount/discoverModels', missing)
   await expect(product.completeOpenAiSignIn(login.handle)).resolves.toBe(true)
   await client.flush()
-  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(reads)
+  expect(mock.remote.models.initializeDefaultModel.mock.calls).toHaveLength(reads)
   await expect(product.openAiStatus()).resolves.toEqual(status)
   await product.signOutOpenAi()
   product.refreshSubscriptionUsage()
@@ -1032,7 +1033,7 @@ test('routes the first desktop draft, plugin command and model selection through
     .unary('commands/list', ok([])).unary('skills/list', ok([]))
     .stream('job/list', openStream([]))
     .unary('verboo/pluginCatalog', ok([])).unary('verboo/listPlugins', ok({ ok: true, value: [] }))
-    .unary('session/modelCatalog', ok({ default: inherited, routableProviders: [provider], failures: [],
+    .unary('models/catalog', ok({ default: inherited, routableProviders: [provider], failures: [],
       groups: [{ id: provider, name: 'Verboo', models: [{ id: inherited.model, name: 'Basic' }, { id: chosen.model, name: 'Pro' }] }] }))
     .unary('session/selectModel', ok({ selected: chosen })).unary('verbooAnalytics/status', ok(consent))
     .unary('verbooAnalytics/feature', ok(undefined))
@@ -1296,7 +1297,7 @@ test('retries an unavailable desktop account and verifies the model before re-en
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
   mock.stream('account/watch', openStream([]))
-    .unary('account/getState', missing).unary('account/getProfile', missing).unary('session/initializeDefaultModel', missing)
+    .unary('account/getState', missing).unary('account/getProfile', missing).unary('models/initializeDefaultModel', missing)
   const client = await start()
   const product = onboarding(client)
   const state = () => product.hooks.product.getSnapshot()
@@ -1328,11 +1329,11 @@ test('retries an unavailable desktop account and verifies the model before re-en
   mock.unary('account/getProfile', ok({ status: 'ready', value: profile }))
   product.retryAccount()
   await vi.waitFor(() => { expect(state()).toMatchObject({ profile, accountFailed: false, modelFailed: true, initializingModel: false }) })
-  mock.unary('session/initializeDefaultModel', ok(undefined))
+  mock.unary('models/initializeDefaultModel', ok(undefined))
   product.retryModel()
   await vi.waitFor(() => { expect(state()).toMatchObject({ modelFailed: false, initializingModel: false }) })
-  expect(mock.remote.session.initializeDefaultModel).toHaveBeenCalledTimes(2)
-  expect(mock.remote.session.modelCatalog.mock.calls.length).toBeGreaterThan(1)
+  expect(mock.remote.models.initializeDefaultModel).toHaveBeenCalledTimes(2)
+  expect(mock.remote.models.catalog.mock.calls.length).toBeGreaterThan(1)
   const links = client.ctx.get('externalLinks')!
   const open = vi.spyOn(links, 'open').mockRejectedValue(new Error('Fixture documentation link unavailable'))
   product.help()

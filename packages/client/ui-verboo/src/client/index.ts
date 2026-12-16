@@ -88,6 +88,7 @@ export const inject = [
   'remote.account',
   'remote.openaiAccountLogin',
   'remote.llmOpenaiAccount',
+  'remote.models',
   'remote.session',
   'remote.verboo',
   'remote.verbooMcp',
