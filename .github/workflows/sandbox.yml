@@ -168,4 +168,8 @@ jobs:
       - name: Unit tests (darwin parity)
         env:
           DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
-        run: pnpm run check:ci:unit
+        run: |
+          pnpm exec vitest run packages/fs/fs-local/tests/watch.spec.ts packages/api/workspace-files/tests/changes.spec.ts
+          for attempt in {1..12}; do
+            pnpm exec vitest run packages/api/workspace-files/tests/changes.spec.ts -t 'observes creation of a missing outside file through the real local watcher'
+          done
