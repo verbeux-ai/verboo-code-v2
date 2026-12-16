@@ -101,11 +101,11 @@ jobs:
             t="$(echo "$raw" | xargs)" # trim surrounding whitespace
             [ -z "$t" ] && continue
             # Native-only: hosted arm64 Linux uses ubuntu-24.04-arm, while
-            # macos-26 is Apple Silicon. macos-15-intel is native x64.
+            # xcode-27 is Apple Silicon. macos-15-intel is native x64.
             case "$t" in
               node24-linux-x64)   runner=ubuntu-latest ;;
               node24-linux-arm64) runner=ubuntu-24.04-arm ;;
-              node24-macos-arm64) runner=macos-26 ;;
+              node24-macos-arm64) runner=xcode-27 ;;
               node24-macos-x64)   runner=macos-15-intel ;;
               node24-win-x64)     runner=windows-2025 ;;
               *)
@@ -485,16 +485,20 @@ jobs:
           PLATFORM: ${{ steps.runtime-posix.outputs.platform }}
         run: |
           set -euo pipefail
+          runtime="$EXE"
           case "$PLATFORM" in
             macos-arm64) macho_arch=arm64 ;;
-            macos-x64) macho_arch=x86_64 ;;
+            macos-x64)
+              macho_arch=x86_64
+              runtime="${EXE%/*}/$PLATFORM/node/bin/node"
+              ;;
             *) echo "::error::Unsupported macOS platform $PLATFORM"; exit 1 ;;
           esac
-          for payload in "$EXE" "$EXE-rg" "$EXE-spawn-helper"; do
+          for payload in "$runtime" "$EXE-rg" "$EXE-spawn-helper"; do
             lipo "$payload" -verify_arch "$macho_arch"
           done
           python3 scripts/check-macos-deployment-target.py \
-            --platform "$PLATFORM" "$EXE" "$EXE-rg" "$EXE-spawn-helper"
+            --platform "$PLATFORM" "$runtime" "$EXE-rg" "$EXE-spawn-helper"
 
       - name: Run wheel in a manylinux 2.28 container
         if: runner.os == 'Linux'

@@ -17,6 +17,8 @@ DeepSeek Harness 需要为 Python 库专门提供一种无需安装 Node、可�
 ### 打包路线：@yao-pkg/pkg 的 `--sea` 模式
 
 exe 使用 [@yao-pkg/pkg](https://github.com/yao-pkg/pkg)（vercel/pkg 归档后的活跃维护 fork）的 **`--sea`（enhanced SEA）模式**打包。相比 Node 原生 SEA，pkg 在其上增加 `/snapshot` 虚拟文件系统（VFS）与运行时模块钩子，将 ESM 入口原样交给 Node 默认的 ESM loader，不依赖任何 ESM→CJS 转译。
+
+Intel macOS wheel 内含启动程序和以校验和固定的官方 Node 可执行文件。Node SEA 不支持 macOS x64。启动程序会校验压缩的依赖树，并将其解包到 `DSH_RESOURCE_CACHE` 下以内容寻址的目录。多个并发启动可复用已完成的解包目录。安装后的命令路径和启动入口相同，无需安装系统 Node。
 > 实测（macos-arm64、node24 构建目标、pkg 6.21.0）：VFS 内裸包名 ESM 动态 `import()`（含顶层 `await`）、CJS 互操作、`node:sqlite`、集合外包名明确报错、VFS 外磁盘 ESM `import()` 全部通过，`import.meta.url` 原样为 `file:///snapshot/...`。
 
 `--sea` 要求构建目标 ≥ node22，exe 统一以 node24 为构建目标；每次 pkg 调用只打包一个构建目标，多平台各调用一次。
