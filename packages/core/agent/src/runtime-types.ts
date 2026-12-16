@@ -253,6 +253,14 @@ declare module './types.ts' {
     followup(message: UserMessage): void
 
     /**
+     * Stage a live-only follow-up behind the running turn. Human input takes
+     * priority and an interrupted or reopened agent discards pending work.
+     * @param message - follow-up content that requires live authorization.
+     * @returns whether the running agent accepted the follow-up.
+     */
+    followupTransient?(message: UserMessage): boolean
+
+    /**
    * Submit steering for the nearest step. An idle driver starts a turn;
    * a running driver consumes it at its next step boundary.
    * A rejected step leaves steering parked in the inbox until the next

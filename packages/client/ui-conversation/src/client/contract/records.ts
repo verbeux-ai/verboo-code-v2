@@ -152,6 +152,8 @@ export interface TurnErrorNode {
 
 /** Durable notice for a turn ended by the per-request output-token cap. */
 export interface TurnMaxTokensNode {
+  /** A continuation linked to this cut was admitted or returned final text. */
+  recovery?: 'running' | 'resumed'
   kind: 'turn-max-tokens'
   /** Seq of the owning turn/end event. */
   seq: number

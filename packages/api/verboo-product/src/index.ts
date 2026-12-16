@@ -135,6 +135,7 @@ const subscriptions = z.object({
         concurrencyRequestsOverride: plan.shape.concurrentRequests,
         concurrencyTier: z.object({ concurrentRequests: plan.shape.concurrentRequests }).nullish().catch(undefined),
         status: z.string(),
+        source: z.string().optional().catch(undefined),
         currentPeriodEnd: z.string().nullish(),
         cancelAtPeriodEnd: z.boolean(),
         management: z.object({
@@ -170,6 +171,7 @@ function projectSubscriptions(value: unknown): Subscription[] {
         name: s.group?.name ?? s.groupId,
         ...(s.group?.slug === undefined ? {} : { slug: s.group.slug }),
         status: s.status,
+        ...(s.source === 'free_tokens' ? { freeTokenTrial: true as const } : {}),
         renewsAt: s.currentPeriodEnd ?? null,
         cancelAtEnd: s.cancelAtPeriodEnd,
         canUpgrade: s.management.changePlan,
@@ -865,6 +867,7 @@ export class VerbooProduct extends TypertRemoteService {
       if (login === undefined) throw new AccountRequestError('authentication_invalid')
       const read = (path: string) => this.request(path, 'GET', undefined, signal, undefined, undefined, login)
       const status = trialStatus.parse(await read('/api/me/trial-status')).data
+      this.ctx.emit('verboo-account/trial-plan-status', login, status.paidGroupIds.length > 0)
       let inferenceBlocks = this.ctx.bail('verboo-account/trial-blocks', login) ?? []
       let exhaustedGroups: PlanId[] = []
       if (inferenceBlocks.length > 0 && (status.paidGroupIds.length > 0 || inferenceBlocks.some(block => block.reason === 'exhausted'))) {

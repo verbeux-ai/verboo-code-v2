@@ -4,6 +4,7 @@ import type {
   SteeringMessageNode, UserMessageNode,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
+import { recoveryParent } from './turn-max-tokens.ts'
 import type { InboxState } from './inbox.ts'
 import type { ProcessEvidenceState } from './turn-process.ts'
 import { chatNode, contextLocation } from './common.ts'
@@ -84,6 +85,7 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
   target: 'chat',
   match: (event) => {
     if (event.type === 'user/message') {
+      if (recoveryParent(event.data.source) !== undefined) return null
       return isAppendSurfaceEvent(event) && !isCompactionCheckpoint(event)
         ? { id: String(event.data.id), role: 'start' }
         : null

@@ -2727,6 +2727,7 @@ describe('ChatView', () => {
     ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'Este modelo não aceita imagens no trial.'],
     ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'Este modelo ou conteúdo da conversa não está disponível no trial.'],
     ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'O acesso atual do trial não permitiu enviar esta mensagem.'],
+    ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'No seletor, escolha o mesmo modelo no seu plano ativo'],
   ])('shows Portuguese trial guidance for %s without the raw failure', (code, guidance) => {
     const rawFailure = '409: internal route details'
     const h = makeHarness({ nodes: [user(1, 'try'), {

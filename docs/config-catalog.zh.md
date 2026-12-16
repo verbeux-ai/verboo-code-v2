@@ -4835,6 +4835,12 @@ export type ApprovalPolicy = 'ask' | 'never'
 ```ts config-catalog
 /** Public endpoints and bounded account request lifetimes. */
 export interface Config {
+  /** Admit one paid continuation for an interrupted Desktop answer. */
+  outputRecovery?: boolean
+  /** Permit one bounded, freshly validated read before the final answer. */
+  outputRecoveryRead?: boolean
+  /** Total additional output budget, shared by the read and its answer. */
+  outputRecoveryTokens?: number
   /** Origin of the Verboo account and OAuth API. */
   apiOrigin?: string
   /** Trusted inference gateway for account grant resolution. */
@@ -4863,6 +4869,8 @@ export interface Config {
   trialAccountingResumeWindowMs?: number
   /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
   trialConflictGuidance?: boolean
+  /** Hide trial-only model routes whenever the account has an active included plan. */
+  hideTrialForSubscribers?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->

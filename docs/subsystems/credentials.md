@@ -998,6 +998,24 @@ Read this login's blocked trial routes and release routes whose paid access was 
 
 Source: [`packages/credentials/verboo-account/src/trial-inference.ts`](../../packages/credentials/verboo-account/src/trial-inference.ts)
 
+<a id="verboo-accounttrial-plan-status--emit"></a>
+
+#### `verboo-account/trial-plan-status` — emit
+
+The account service verified whether this login has a plan.
+
+```ts cordis-catalog
+/**
+ * The account service verified whether this login has a plan.
+ * @param sessionId - local login identity.
+ * @param hasPlan - the trial status for this login confirms an active plan.
+ * @mode emit
+ */
+'verboo-account/trial-plan-status'(sessionId: AccountSessionId, hasPlan: boolean): void
+```
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
 <a id="verboo-accounttrial-retry-started--emit"></a>
 
 #### `verboo-account/trial-retry-started` — emit

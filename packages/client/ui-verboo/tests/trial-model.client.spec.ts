@@ -246,17 +246,31 @@ it('reconciles a response lost after the server started checkout without another
   expect(f.api.confirm).toHaveBeenCalledTimes(1)
 })
 
-it('suppresses the offer for the paid selected group without lending access to another group', async () => {
+it('closes trial offers for an account with a different active plan and ignores a late quote', async () => {
   const f = fixture()
+  f.model.selectGroup(plan, 'pro')
+  await f.model.refresh()
+  const quote = Promise.withResolvers<Result<TrialOffer>>()
+  vi.mocked(f.api.offer).mockReturnValueOnce(quote.promise)
+  const quoting = f.model.quote(plan)
+  expect(f.model.state.getSnapshot()).toMatchObject({ open: true, quoting: true })
+
   const paid = '00000000-0000-4000-8000-000000000009' as PlanId
   f.status.paidGroupIds = [paid]
+  f.status.inferenceBlocks = [{ slug: 'pro', reason: 'balance' }]
   await f.model.refresh()
-  expect(f.model.state.getSnapshot().open).toBe(false)
-  f.model.selectGroup(paid)
-  expect(f.model.state.getSnapshot().notices).toEqual([])
-  f.model.selectGroup(plan)
-  expect(f.model.state.getSnapshot().open).toBe(true)
-  expect(f.model.state.getSnapshot().notices[0]?.groupId).toBe(plan)
+  quote.resolve({ ok: true, data: f.offer })
+  await quoting
+  f.model.selectGroup(paid, 'max')
+  f.model.selectGroup(plan, 'pro')
+  f.model.show(true)
+  expect(f.model.state.getSnapshot()).toMatchObject({
+    open: false, notices: [], allNotices: [], inferenceBlocks: [], balancePaused: false, offer: null, quoting: false,
+  })
+
+  f.status.paidGroupIds = []
+  await f.model.refresh()
+  expect(f.model.state.getSnapshot()).toMatchObject({ open: true, balancePaused: true, notices: f.status.trials })
 })
 
 it('clears an in-flight quote when the composer resolves to the trial group', async () => {

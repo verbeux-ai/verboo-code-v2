@@ -50,7 +50,7 @@ function useComposerTrial(props: TrialComposerProps) {
   const model = props.useStaminaModel(s => s.current)
   const { group } = selectStaminaForModel(plans, model, undefined)
   const groupId = group?.id ?? undefined
-  const paid = groupId !== undefined && state.paidGroupIds?.includes(groupId)
+  const paid = (state.paidGroupIds?.length ?? 0) > 0
   const block = paid ? undefined : state.inferenceBlocks?.find(item => item.slug === group?.slug)
   const notice = paid ? undefined : groupId !== undefined
     ? (state.allNotices ?? state.notices).find(item => item.groupId === groupId)
@@ -157,7 +157,7 @@ export function TrialDock(
 export function TrialModal(props: TrialProps) {
   const state = props.useTrial(s => s)
   const product = props.useProduct(s => s)
-  const visible = state.open && product.profile !== null
+  const visible = state.open && !state.paidGroupIds?.length && product.profile !== null
   if (!visible || !product.profile) return null
   return (
     <OpenTrialModal

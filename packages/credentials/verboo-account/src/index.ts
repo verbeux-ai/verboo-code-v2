@@ -15,6 +15,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'verboo-account/trial-retry-started'(sessionId: NonNullable<GenerateOptions['sessionId']>): void
     /**
+     * The account service verified whether this login has a plan.
+     * @param sessionId - local login identity.
+     * @param hasPlan - the trial status for this login confirms an active plan.
+     * @mode emit
+     */
+    'verboo-account/trial-plan-status'(sessionId: AccountSessionId, hasPlan: boolean): void
+    /**
      * A new local OAuth attempt is starting.
      * @param attemptId - opaque local attempt identity.
      * @mode emit

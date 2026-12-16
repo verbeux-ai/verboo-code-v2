@@ -10,6 +10,10 @@ export const trialFailures = {
   balance: { code: 'VERBOO_TRIAL_BALANCE', message: 'The free trial balance cannot cover this request. View plans to continue.' },
   exhausted: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Your free trial has ended. View plans to continue with Verboo Code.' },
   pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'We couldn’t send your message. Try again in a moment.' },
+  planAlternative: {
+    code: 'VERBOO_TRIAL_PLAN_ALTERNATIVE',
+    message: 'The trial is temporarily blocked. Choose the same model under your active plan in the model picker, then try again.',
+  },
   resumeUnconfirmed: { code: 'VERBOO_TRIAL_RESUME_UNCONFIRMED', message: 'We couldn’t confirm the response after resuming.' },
   imageUnavailable: {
     code: 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE',

@@ -5913,6 +5913,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'login', description: 'current platform login.' }, { name: 'paidSlugs', description: 'routes with verified paid access from the product API.' }],
   },
   {
+    name: 'verboo-account/trial-plan-status',
+    mode: 'emit',
+    signature: '\'verboo-account/trial-plan-status\'(sessionId: AccountSessionId, hasPlan: boolean): void',
+    summary: 'The account service verified whether this login has a plan.',
+    description: 'The account service verified whether this login has a plan.',
+    parameters: [{ name: 'sessionId', description: 'local login identity.' }, { name: 'hasPlan', description: 'the trial status for this login confirms an active plan.' }],
+  },
+  {
     name: 'verboo-account/trial-retry-started',
     mode: 'emit',
     signature: '\'verboo-account/trial-retry-started\'(sessionId: NonNullable<GenerateOptions[\'sessionId\']>): void',
@@ -10174,7 +10182,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Subscription',
-    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: string;\n    } | null;\n}',
+    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    freeTokenTrial?: true;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: string;\n    } | null;\n}',
   },
   {
     name: 'SubscriptionAdditionalLimit',

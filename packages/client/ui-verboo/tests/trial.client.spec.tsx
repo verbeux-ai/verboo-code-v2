@@ -347,12 +347,12 @@ describe('trial conversion interface', () => {
     expect(screen.queryByRole('button', { name: pt.trialUpgrade })).toBeNull()
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol), pt.trialExhaustedDescription)
 
-    f.state.paidGroupIds = [groupId]
+    f.state.paidGroupIds = ['max' as PlanId]
     view.rerender(<TrialPromptNotice {...props} />)
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
   })
 
-  it('selects the trial for the accepted model group and hides it after payment', () => {
+  it('hides the Pro trial notice and dialog when the account has Max', () => {
     const f = fixture()
     const groupId = 'pro' as PlanId
     f.state.notices = []
@@ -375,9 +375,12 @@ describe('trial conversion interface', () => {
     f.state.paidGroupIds = []
     view.rerender(<TrialDock {...props} />)
     expect(screen.getByRole('complementary')).toBeTruthy()
-    f.state.paidGroupIds = [groupId]
+    f.state.paidGroupIds = ['max' as PlanId]
     view.rerender(<TrialDock {...props} />)
     expect(screen.queryByRole('complementary')).toBeNull()
+    expect(f.state.open).toBe(true)
+    render(<TrialModal {...f.props} />)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('waits for an authenticated window and only quotes published monthly USD offers', () => {

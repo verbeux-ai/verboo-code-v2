@@ -1374,22 +1374,26 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     },
   }), 'Verboo: /plugin')
   ctx.slots.inject('main', function* () {
-    const analyticsFace = (): ProductInjected & AnalyticsActions => ({
-      ...face(),
-      subscriptions: async (signal) => {
-        const result = await ctx.remote.verboo.getUsageSubscriptions(signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      summary: async (period, group, signal) => {
-        const result = await ctx.remote.verboo.getUsageSummary(period, group, signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      activity: async (signal) => {
-        const result = await ctx.remote.verboo.getUsageActivity(signal)
-        return result.ok ? result.value : { ok: false, code: 'request_failed' }
-      },
-      speed: signal => ctx.remote.verboo.watchUsageSpeed(signal),
-    })
+    const analyticsFace = (): ProductInjected & AnalyticsActions & Pick<TrialInjected, 'hooks'> => {
+      const base = face()
+      return {
+        ...base,
+        hooks: { ...base.hooks, trial: trial.state },
+        subscriptions: async (signal) => {
+          const result = await ctx.remote.verboo.getUsageSubscriptions(signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        summary: async (period, group, signal) => {
+          const result = await ctx.remote.verboo.getUsageSummary(period, group, signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        activity: async (signal) => {
+          const result = await ctx.remote.verboo.getUsageActivity(signal)
+          return result.ok ? result.value : { ok: false, code: 'request_failed' }
+        },
+        speed: signal => ctx.remote.verboo.watchUsageSpeed(signal),
+      }
+    }
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
@@ -1408,7 +1412,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     )
     yield ctx.slots.register(
       { name: 'main', key: 'verboo.plan', locale: 'verboo',
-        inject: () => ({ ...billingFace(), refreshUsageWindows: () => { allowance.refresh() } }) },
+        inject: () => {
+          const base = billingFace()
+          return { ...base, hooks: { ...base.hooks, trial: trial.state }, refreshUsageWindows: () => { allowance.refresh() } }
+        } },
       PlanPage,
     )
     yield ctx.slots.register(

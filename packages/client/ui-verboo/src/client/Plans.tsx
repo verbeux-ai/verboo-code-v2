@@ -13,11 +13,12 @@ import css from './Product.module.css'
 import plansCss from './Plans.module.css'
 import { CheckoutPanel, LimitedPlanBadge, SubscriptionPanel, canManageSubscription } from './PlanBilling.tsx'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TrialInjected } from './Trial.tsx'
 
 type PlanActions = Pick<ProductProps, 't'>
 type PricedPlan = Plan & { priceCents: number; currency: string }
 type PlanPageProps = Pick<PageProps, 'useProduct' | 'usePreferences' | 'useResource' | 't' | 'loadPlans' | 'billing' | 'start'>
-  & InjectFace<BillingInjected> & PlanUsageActions
+  & InjectFace<BillingInjected & Pick<TrialInjected, 'hooks'>> & PlanUsageActions
 const money = (amount: number, currency: string, locale: string) =>
   new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount / 100)
 const currentStatuses = ['active', 'trialing', 'past_due', 'incomplete', 'paused']
@@ -164,6 +165,7 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
  */
 export function PlanPage(props: PlanPageProps) {
   const plans = props.useProduct(s => s.plans)
+  const hasPlan = props.useTrial(s => (s.paidGroupIds?.length ?? 0) > 0)
   const failed = props.useProduct(s => s.plansFailed)
   const failureReason = props.useProduct(s => s.plansFailureReason)
   const loading = props.useProduct(s => s.loadingPlans)
@@ -187,11 +189,14 @@ export function PlanPage(props: PlanPageProps) {
     currencyOrder.indexOf(a.currency.toUpperCase()) - currencyOrder.indexOf(b.currency.toUpperCase()) || a.priceCents - b.priceCents,
   )
   const unpriced = catalog.filter(plan => plan.priceCents === null || plan.priceCents === 0 || plan.currency === null)
-  const owned = plans?.subscriptions.filter(subscription => !historical(subscription)) ?? []
+  const visible = plans?.subscriptions.filter(row =>
+    !hasPlan || (row.freeTokenTrial !== true && row.status !== 'trialing'),
+  ) ?? []
+  const owned = visible.filter(subscription => !historical(subscription))
   const subscription = owned.find(row => row.id === subscriptionId) ??
     owned.find(row => row.id === billing.selectedSubscription) ??
     owned.find(row => row.status === 'active' || row.status === 'trialing') ?? owned[0]
-  const history = plans?.subscriptions.filter(historical) ?? []
+  const history = visible.filter(historical)
   const activeCatalog = plans?.catalog.filter(plan => !plan.unavailable) ?? []
   const choose = (plan: Plan, trigger: HTMLButtonElement) => {
     purchaseTrigger.current = trigger
@@ -259,7 +264,7 @@ export function PlanPage(props: PlanPageProps) {
           {...{ inert: checkoutOpen ? undefined : '' }} aria-hidden={!checkoutOpen || undefined}>
           <div>
             {checkout !== null && <CheckoutPanel key={checkout.purchase?.id ?? checkout.selectedPlan?.id}
-              {...panel} state={checkout} expanded={checkoutOpen} subscriptions={plans.subscriptions} catalog={activeCatalog} />}
+              {...panel} state={checkout} expanded={checkoutOpen} subscriptions={visible} catalog={activeCatalog} />}
           </div>
         </div>
         <div id={`verboo-billing-${interval}-panel`} role={intervals.length > 1 ? 'tabpanel' : undefined}

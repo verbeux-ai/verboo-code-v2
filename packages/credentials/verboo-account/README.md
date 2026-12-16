@@ -33,10 +33,12 @@ Model discovery caches the validated catalog for the current login for ten minut
 
 The account route honors `x-should-retry: false` on HTTP 429 and 5xx. A structured HTTP 503 `free_tokens_accounting_pending` refusal permits two retries before inference in the same turn. `trialAccountingFirstRetryMs` and `trialAccountingFinalRetryMs` set the first and second delays, which default to 2,000 ms and 5,000 ms. Desktop conversations set `trialAccountingResumeWindowMs` to 60,000 ms and can make up to five serial retries with increasing delays. Only another confirmed pre-inference refusal permits another retry, and a server retry delay must fit within the window. Canceling the turn or changing the account stops resumption. The first conversational wait emits `verboo-account/trial-retry-started` so the Host can classify the eventual turn outcome. A structured free-token balance or exhaustion refusal holds the affected route during the live login. Verified paid access releases that route.
 
-Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refusals for image availability, model or content eligibility, and trial authorization. Model or content and authorization refusals expire the current login's model catalog and notify the picker to refresh. The turn ends with guidance and keeps its original message.
+Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refusals for image availability, model or content eligibility, and trial authorization. Model or content and authorization refusals expire the current login's model catalog and notify the picker to refresh. The turn ends with guidance and keeps its original message. A pre-inference trial accounting refusal refreshes the model picker. When the current account catalog confirms the same model on an active non-trial plan, the Desktop offers that choice and ends the blocked turn without retrying or switching routes automatically. Trial-only accounts keep the existing retry schedule. Desktop also enables `hideTrialForSubscribers` to hide routes marked trial-only when the catalog confirms active plan access. If a restored conversation still targets such a route, the draft stays editable while the user selects a model on the active plan.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+Desktop can enable one linked follow-up on a confirmed output cut with an active account grant (outputRecovery). Direct text recovery uses the existing history and a short continuation instruction. The extra input and output count toward usage and may affect cache reuse. The outputRecoveryTokens allowance is at most 8,192. With outputRecoveryRead enabled, one fresh read and its final answer each receive up to half the allowance. Incomplete edits produce a patch proposal only. After synchronous file tools (read, edit, and write), the Desktop requires a successful result for every call and checkpoints the session before dispatch. The paid continuation keeps system instructions, the original task, bounded excerpts of confirmed results, and any visible response tail. It asks for the remaining work in text only and sends no tool calls, raw arguments, or tool definitions. If the task or confirmed results cannot be represented in the compact text request, the original output remains available for manual recovery. Shell, delegations, external tools, failed or missing results, uncertain ownership, new human input, and restored queue items keep the existing manual recovery path.
 
 <details>
 <summary>Implementation internals</summary>
@@ -58,15 +60,15 @@ Account grants are encrypted before persistence and never returned over Remote. 
 
 #### What the model sees
 
-The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section.
+The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section. A paid Desktop continuation after file operations sends the original task and confirmed result excerpts in one user message.
 
 #### Token effect
 
-Authentication and local response validation add no input tokens. A malformed response retried through the agent loop sends the model request again and may consume additional input and output tokens; direct LLM streams remain single-attempt. Model choice determines the provider tokenizer and context limits.
+Authentication and local response validation add no input tokens. A malformed response retried through the agent loop sends the model request again and may consume additional input and output tokens; direct LLM streams remain single-attempt. Model choice determines the provider tokenizer and context limits. A continuation counts the input again and budgets up to 8,192 additional output tokens across its steps.
 
 #### KV Cache effect
 
-Stable tools and prompt prefixes remain unchanged; user submissions and tool results append to the existing Session.
+Stable tools and prompt prefixes remain unchanged; user submissions and tool results append to the existing Session. A shorter continuation with fewer tool definitions can change prefix reuse.
 
 ## Known Limitations and Deferred Work
 

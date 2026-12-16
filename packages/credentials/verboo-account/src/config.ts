@@ -3,6 +3,12 @@ import Schema from '@deepseek-ai/schemastery'
 
 /** Public endpoints and bounded account request lifetimes. */
 export interface Config {
+  /** Admit one paid continuation for an interrupted Desktop answer. */
+  outputRecovery?: boolean
+  /** Permit one bounded, freshly validated read before the final answer. */
+  outputRecoveryRead?: boolean
+  /** Total additional output budget, shared by the read and its answer. */
+  outputRecoveryTokens?: number
   /** Origin of the Verboo account and OAuth API. */
   apiOrigin?: string
   /** Trusted inference gateway for account grant resolution. */
@@ -31,10 +37,15 @@ export interface Config {
   trialAccountingResumeWindowMs?: number
   /** Surface structured trial conflicts and refresh the catalog after a plan or authorization refusal. */
   trialConflictGuidance?: boolean
+  /** Hide trial-only model routes whenever the account has an active included plan. */
+  hideTrialForSubscribers?: boolean
 }
 
 /** Validated defaults for the production Verboo deployment. */
 export const Config = Schema.object({
+  outputRecovery: Schema.boolean().default(false),
+  outputRecoveryRead: Schema.boolean().default(false),
+  outputRecoveryTokens: Schema.number().step(1).min(2).max(8192).default(8192),
   apiOrigin: Schema.string().default('https://code.verboo.ai'),
   routerBaseURL: Schema.string().default('https://code.verboo.ai/router/v1'),
   clientId: Schema.string().default('verboo-code-cli'),
@@ -57,6 +68,7 @@ export const Config = Schema.object({
   trialAccountingFinalRetryMs: Schema.number().step(1).min(1).max(30_000).default(5_000),
   trialAccountingResumeWindowMs: Schema.number().step(1).min(0).max(60_000).default(0),
   trialConflictGuidance: Schema.boolean().default(false),
+  hideTrialForSubscribers: Schema.boolean().default(false),
 })
 
 /** Resolved endpoints; no secret is configuration. */
@@ -74,6 +86,7 @@ export interface Deployment {
   trialAccountingFinalRetryMs: number
   trialAccountingResumeWindowMs: number
   trialConflictGuidance: boolean
+  hideTrialForSubscribers: boolean
 }
 
 /**

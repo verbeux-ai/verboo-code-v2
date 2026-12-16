@@ -1,7 +1,7 @@
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import { describe, expect, it, vi } from 'vitest'
-import { compactMenuModels, modelRouteHint, ModelCatalogDirectory } from '../src/client/catalog.ts'
+import { compactMenuModels, modelRouteHints, ModelCatalogDirectory } from '../src/client/catalog.ts'
 
 const catalog = (model: string): ModelCatalog => ({
   default: { provider: 'fixture', model },
@@ -157,17 +157,21 @@ describe('catalog model labels', () => {
   const account = { id: 'deepseek-account', name: 'Verboo', models: [basic, pro, withoutPlan, proPreferred, unnamed] }
 
   it('uses a route hint only when the full directory has duplicate display names', () => {
-    expect(modelRouteHint(account, pro)).toBe('pro')
-    expect(modelRouteHint(account, withoutPlan)).toBeUndefined()
-    expect(modelRouteHint(account, unnamed)).toBeUndefined()
-    expect(modelRouteHint({ ...account, id: 'other-provider' }, pro)).toBe(pro.id)
+    const hints = modelRouteHints(account)
+    expect(hints.get(pro.id)).toBe('pro')
+    expect(hints.get(withoutPlan.id)).toBeUndefined()
+    expect(hints.get(unnamed.id)).toBeUndefined()
+    expect(modelRouteHints({ ...account, id: 'other-provider' }).get(pro.id)).toBe(pro.id)
   })
 
-  it('keeps model names unique while preserving the current route or its plan for the Verboo menu', () => {
-    expect(compactMenuModels(account, null)).toEqual([basic, unnamed])
-    expect(compactMenuModels(account, { provider: account.id, model: withoutPlan.id })).toEqual([withoutPlan, unnamed])
-    expect(compactMenuModels(account, { provider: account.id, model: proPreferred.id })).toEqual([proPreferred, unnamed])
-    expect(compactMenuModels(account, { provider: account.id, model: 'pro/retired' })).toEqual([pro, unnamed])
+  it('keeps one model name per plan and retains the selected route within that plan', () => {
+    expect(compactMenuModels(account, null)).toEqual([basic, pro, withoutPlan, unnamed])
+    const standalone = { provider: account.id, model: withoutPlan.id }
+    expect(compactMenuModels(account, standalone)).toEqual([basic, pro, withoutPlan, unnamed])
+    const preferred = { provider: account.id, model: proPreferred.id }
+    expect(compactMenuModels(account, preferred)).toEqual([basic, proPreferred, withoutPlan, unnamed])
+    const retired = { provider: account.id, model: 'pro/retired' }
+    expect(compactMenuModels(account, retired)).toEqual([basic, pro, withoutPlan, unnamed])
     const external = { ...account, id: 'other-provider' }
     expect(compactMenuModels(external, null)).toBe(external.models)
   })

@@ -10,6 +10,7 @@ import type { ProductSnapshot } from '../src/client/model.ts'
 import { CheckoutPanel, SubscriptionPanel } from '../src/client/PlanBilling.tsx'
 import { PlanPage } from '../src/client/Plans.tsx'
 import { en, pt, zh } from '../src/client/locales.ts'
+import type { TrialSnapshot } from '../src/client/trial-model.ts'
 
 afterEach(() => {
   cleanup()
@@ -43,7 +44,12 @@ function fixture(locale = 'pt') {
     selectedPlan: null, recommendation: null, offer: null, purchase: null, selectedSubscription: null,
     changeOffer: null, change: null, invoices: null, lifecycle: null, cancellation: null, busy: false, notice: null,
   }
+  const trialState: TrialSnapshot = {
+    paidGroupIds: [], notices: [], open: false, loading: false, stale: false, quoting: false,
+    paying: false, offer: null, payment: null, error: null,
+  }
   const props: ComponentProps<typeof PlanPage> = {
+    useTrial: <T,>(select: (state: TrialSnapshot) => T) => select(trialState),
     useProduct: selector => selector(state),
     usePreferences: selector => selector({ locale, theme: 'system', languages: [],
       fontSizes: { text: 14, code: 13, terminal: 13 }, conversationWidth: 'standard', canSetConversationWidth: true }),
@@ -61,10 +67,24 @@ function fixture(locale = 'pt') {
       return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
     }),
   }
-  return { props, state, billingState }
+  return { props, state, billingState, trialState }
 }
 
 describe('subscription comparison', () => {
+  it('hides a free trial in the subscription switcher when Max is active', () => {
+    const { props, state, trialState } = fixture()
+    state.plans!.subscriptions = [
+      { ...subscription('active', 'Pro'), freeTokenTrial: true, billing: null },
+      subscription('active', 'Max'),
+    ]
+    const view = render(<PlanPage {...props} />)
+    expect(screen.getByRole('combobox', { name: pt.yourSubscriptions })).toBeTruthy()
+    trialState.paidGroupIds = [max.id]
+    view.rerender(<PlanPage {...props} />)
+    expect(screen.queryByRole('combobox', { name: pt.yourSubscriptions })).toBeNull()
+    expect(screen.getByRole('button', { name: pt.currentPlanNamed.replace('{name}', 'Max') }).hasAttribute('disabled')).toBe(true)
+  })
+
   it('orders prices within each currency, marks the current plan and hides catalog descriptions', () => {
     const { props, state } = fixture()
     state.plans!.catalog.push(plan('Lite', 9900))

@@ -10,6 +10,9 @@
     allowLoopbackHttp: !!js process.env.VERBOO_ALLOW_LOOPBACK_HTTP === '1'
     trialAccountingResumeWindowMs: 60000
     trialConflictGuidance: true
+    hideTrialForSubscribers: true
+    outputRecovery: !!js process.env.VERBOO_OUTPUT_RECOVERY !== '0'
+    outputRecoveryRead: !!js process.env.VERBOO_OUTPUT_RECOVERY_READ === '1'
 - id: verboo-product-analytics
   config:
     apiOrigin: !!js process.env.VERBOO_API_ORIGIN || 'https://code.verboo.ai'

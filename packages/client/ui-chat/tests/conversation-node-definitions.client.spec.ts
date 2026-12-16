@@ -3005,6 +3005,44 @@ describe('built-in conversation node Definitions', () => {
     expect(node(snapshot(failed), 'turn-error')).toBeDefined()
   })
 
+  it('links a private continuation to the original cut and requires final visible output', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'turn/end', { turn: 1, reason: { kind: 'max-tokens' } }),
+      at(3, 'turn/start', { turn: 2 }),
+      at(4, 'step/start', { turn: 2, step: 1 }),
+      at(5, 'user/message', {
+        ...textMessage('resume', 'private prompt'),
+        source: { kind: 'verboo-output-recovery', parentTurn: 1, root: 'human', form: 'instructions' },
+      }, { surfaceOp: 'append' }),
+    ])
+    expect(node(snapshot(value), 'turn-max-tokens')?.data).toMatchObject({ recovery: 'running' })
+    expect(node(snapshot(value), 'turn-trigger')).toBeUndefined()
+    value.append(at(6, 'assistant/message', { turn: 2, step: 1, message: assistantMessage('answer', 'continued') }, { surfaceOp: 'append' }))
+    value.append(at(7, 'step/end', { turn: 2, step: 1 }))
+    value.append(at(8, 'turn/end', { turn: 2, reason: { kind: 'completed' } }))
+    value.flush()
+    expect(node(snapshot(value), 'turn-max-tokens')?.data).toMatchObject({ recovery: 'resumed' })
+  })
+
+  it.each(['completed', 'blocked', 'max-tokens'] as const)('keeps a single warning after a continuation ending %s without text', (kind) => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'turn/end', { turn: 1, reason: { kind: 'max-tokens' } }),
+      at(3, 'turn/start', { turn: 2 }),
+      at(4, 'step/start', { turn: 2, step: 1 }),
+      at(5, 'user/message', {
+        ...textMessage('resume', 'private prompt'),
+        source: { kind: 'verboo-output-recovery', parentTurn: 1, root: 'human', form: 'instructions' },
+      }, { surfaceOp: 'append' }),
+      at(6, 'step/end', { turn: 2, step: 1 }),
+      at(7, 'turn/end', { turn: 2, reason: { kind } }),
+    ])
+    const warnings = snapshot(value).nodes.values().filter(item => item.kind === 'turn-max-tokens')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.data).not.toHaveProperty('recovery')
+  })
+
   it('keeps the max-tokens notice when the window starts after the owning turn/start', () => {
     const value = assembler([
       at(9, 'turn/end', { turn: 3, reason: { kind: 'max-tokens' } }),
@@ -3014,9 +3052,7 @@ describe('built-in conversation node Definitions', () => {
   })
 
   it('pins the max-tokens Definition edges the engine cannot reach', () => {
-    // The engine only hands start the single matched turn/end and never emits
-    // update Matches for this kind; these direct calls pin the declared
-    // behavior of both required Definition members anyway.
+    // Exercise invalid starts and unrelated updates independently of the event selector.
     const match = (seq: number, type: string, data: unknown) => ({
       event: { seq, time: seq * 1_000, type, data },
       role: 'start',

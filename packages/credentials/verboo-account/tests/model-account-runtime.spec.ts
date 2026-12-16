@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -7,6 +10,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
+import '../src/output-recovery.ts'
 import * as Models from '../src/models.ts'
 import { classifyTrialFailure, trialFailures } from '../src/trial-inference.ts'
 
@@ -81,7 +85,7 @@ class ModelAccountFixture extends DeepSeekAccount {
   }
 }
 
-async function fixture(trialAccountingResumeWindowMs = 0) {
+async function fixture(trialAccountingResumeWindowMs = 0, outputRecovery = false) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   let session: PlatformSession | null = initial
@@ -94,6 +98,7 @@ async function fixture(trialAccountingResumeWindowMs = 0) {
     routerBaseURL: origin + '/v1',
     catalogMaxAgeMs: 20_000,
     trialAccountingResumeWindowMs,
+    outputRecovery, outputRecoveryRead: outputRecovery,
     trialAccountingFirstRetryMs: 10,
     trialAccountingFinalRetryMs: 10,
   })
@@ -453,4 +458,270 @@ it('classifies a token renewal failure while binding the request', async () => {
     type: 'finish',
     reason: { kind: 'error', failure: { code: 'ACCOUNT_REFRESH_FAILED' } },
   })
+})
+
+it.each([
+  ['wire', 2], ['wire unavailable', 2],
+  ['post tool', 3], ['post tool trial', 2], ['post tool failed', 2],
+  ['post tool storage error', 2], ['post tool no storage', 2],
+  ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
+  ['post tool repeated action', 3], ['post tool cut', 3], ['post tool truncated JSON', 3],
+  ['post tool long result', 3], ['post tool oversized task', 2],
+  ['complete', 1], ['paid', 2], ['trial', 1], ['disabled', 1], ['reasoning', 2],
+  ['second cut', 2], ['empty', 1], ['queued', 2], ['cut edit', 2], ['read', 3],
+  ['malformed read', 2], ['write instead', 2], ['cut shell', 1], ['no grant', 1],
+  ['forbidden tool', 2], ['expired', 1], ['network error', 2],
+  ['same id', 2], ['new input after queue', 2], ['cancel', 1], ['restored', 0],
+] as const)('Desktop output recovery with %s', async (scenario, expected) => {
+  const { default: Sessions, SessionId } = await import('@deepseek-ai/dsh-session')
+  const { default: Projections } = await import('@deepseek-ai/dsh-session-projection')
+  const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+  const { default: Tools } = await import('@deepseek-ai/dsh-tools')
+  const { default: Agents } = await import('@deepseek-ai/dsh-agent')
+  const { default: Loop } = await import('@deepseek-ai/dsh-agent-loop')
+  const { createUserMessage, ToolCallId } = await import('@deepseek-ai/dsh-llm')
+  const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+  const postTool = scenario.startsWith('post tool')
+  const persisted = postTool && scenario !== 'post tool no storage'
+  const f = await fixture(0, scenario !== 'disabled')
+  f.http.mockResolvedValue({ data: [{ id: model, context_window: 65536, max_output_tokens: 8192,
+    ...scenario === 'no grant' ? {} : { output_recovery: scenario !== 'trial' && scenario !== 'post tool trial' } }] })
+  const ctx = f.ctx
+  await ctx.plugin(Sessions)
+  await ctx.plugin(Projections)
+  if (persisted) {
+    const root = await mkdtemp(join(tmpdir(), 'verboo-recovery-'))
+    onTestFinished(async () => { await rm(root, { force: true, recursive: true }) })
+    await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'), { root, compression: 'none' })
+  }
+  await ctx.plugin(SystemPrompt, { personaPrefix: '' })
+  await ctx.plugin(Tools)
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await ctx.plugin(Agents)
+  await ctx.plugin(Loop, { agents: [] })
+  const executed: string[] = []
+  for (const name of ['read', 'write', 'bash']) {
+    ctx.tools.register(defineContentToolFixture({
+      name, description: name, parameters: { file_path: { type: 'string' } },
+      async execute(args) {
+        executed.push(name)
+        if (scenario === 'post tool failed' || args.file_path === 'bad.txt') throw new Error('fixture tool failure')
+        const result = scenario === 'post tool long result'
+          ? 'file contents ' + 'x'.repeat(2_000) + 'unneeded tail'
+          : 'file contents'
+        return [{ type: 'text', text: result }]
+      },
+    }))
+  }
+  const agent = await ctx.agentLoop.create(SessionId('test'), { provider, model })
+  const ask = (value: string) => {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: value }], source: { kind: 'user' } }))
+  }
+  const headers: (string | null)[] = []
+  const idle = new Promise<void>((resolve) => {
+    ctx.on('agent/status', ({ status }) => { if (status === 'idle') resolve() })
+  })
+  if (postTool) {
+    const bodies: unknown[] = []
+    if (scenario === 'post tool storage error') {
+      ctx.on('session/flush', () => { throw new Error('fixture storage failure') })
+    }
+    if (scenario === 'post tool account changed') {
+      ctx.on('session/flush', () => { f.setSession(replacement) })
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      headers.push(request.headers.get('X-Verboo-Output-Recovery'))
+      bodies.push(await request.json())
+      const toolCall = {
+        index: 0, id: 'once', type: 'function', function: { name: scenario === 'post tool shell' ? 'bash' : 'write', arguments: '{"file_path":"a.txt"}' },
+      }
+      const first = headers.length === 1
+      const repeat = headers.length === 3 && scenario === 'post tool repeated action'
+      const calls = first && scenario === 'post tool mixed results'
+        ? [toolCall, { ...toolCall, index: 1, id: 'twice', function: { ...toolCall.function, arguments: '{"file_path":"bad.txt"}' } }]
+        : [toolCall]
+      if (headers.length === 3 && persisted) {
+        await using handle = await ctx.sessionPersistence.open(agent.id, 'read')
+        const saved = (await handle.read()).events
+        const result = saved.find(event => event.type === 'tool/result')
+        expect(result?.data.message).toMatchObject({ toolCallId: 'once' })
+        expect(saved.some(event => event.type === 'user/message'
+          && event.data.source.kind === 'verboo-output-recovery')).toBe(true)
+        expect(saved.some(event => event.type === 'agent/inbox/spliced'
+          && event.data.inserted.some(message => message.source.kind === 'verboo-output-recovery'))).toBe(false)
+        expect(JSON.stringify(saved)).not.toContain('Complete the remaining deliverable')
+      }
+      const truncated = headers.length === 2 && scenario === 'post tool truncated JSON'
+      const event = {
+        id: 'local-' + String(headers.length), object: 'chat.completion.chunk', model, created: 12345,
+        choices: [{
+          index: 0,
+          delta: first || repeat ? { role: 'assistant', tool_calls: calls }
+            : truncated ? { role: 'assistant', tool_calls: [{ ...toolCall, id: 'truncated',
+              function: { ...toolCall.function, arguments: '{"invalid_fragment"' } }] }
+              : { role: 'assistant', content: 'partial answer' },
+          finish_reason: first || repeat ? 'tool_calls' : headers.length === 2 || scenario === 'post tool cut' ? 'length' : 'stop',
+        }],
+      }
+      return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    })
+    const task = 'Finish the fixture in text.'
+    ask(scenario === 'post tool oversized task' ? task + 'x'.repeat(8_500) : task)
+    await idle
+    expect(headers).toEqual(expected === 3 ? [null, null, 'v1'] : [null, null])
+    expect(executed).toEqual(scenario === 'post tool mixed results' ? ['write', 'write']
+      : [scenario === 'post tool shell' ? 'bash' : 'write'])
+    if (expected === 3) {
+      expect(bodies[2]).not.toHaveProperty('tools')
+      const wire = JSON.stringify(bodies[2])
+      expect(wire.match(/"role":"user"/g)).toHaveLength(1)
+      expect(wire).toContain(task)
+      expect(wire).toContain('Complete the remaining deliverable')
+      expect(wire).toContain('Confirmed file results')
+      expect(wire).toContain('file contents')
+      if (scenario === 'post tool truncated JSON') expect(wire).not.toContain('Already visible answer')
+      else expect(wire).toContain('Already visible answer')
+      expect(wire).not.toMatch(/tool_call_id|invalid_fragment|unneeded tail/)
+      if (scenario === 'post tool long result') {
+        expect(wire).toContain(JSON.stringify({ truncated: true }).slice(1, -1).replaceAll('"', '\\"'))
+      }
+    }
+    const transcript = agent.session.snapshotEvents().flatMap((event) => {
+      if (event.type === 'tool/call') return [event.type]
+      if (event.type === 'tool/result') return [event.type]
+      if (event.type === 'turn/end') return [event.data.reason.kind]
+      return []
+    })
+    if (scenario === 'post tool' || scenario === 'post tool truncated JSON' || scenario === 'post tool long result') {
+      expect(transcript).toMatchInlineSnapshot(`
+        [
+          "tool/call",
+          "tool/result",
+          "max-tokens",
+          "completed",
+        ]
+      `)
+    } else if (scenario === 'post tool repeated action' || scenario === 'post tool storage error'
+      || scenario === 'post tool no storage' || scenario === 'post tool account changed' || scenario === 'post tool oversized task') {
+      expect(transcript).toEqual(['tool/call', 'tool/result', 'max-tokens', 'error'])
+    } else if (scenario === 'post tool mixed results') {
+      expect(transcript.filter(item => item === 'tool/result')).toHaveLength(2)
+      expect(transcript.at(-1)).toBe('max-tokens')
+    } else if (scenario === 'post tool cut') {
+      expect(transcript).toEqual(['tool/call', 'tool/result', 'max-tokens', 'max-tokens'])
+    } else {
+      expect(transcript).toEqual(['tool/call', 'tool/result', 'max-tokens'])
+    }
+    return
+  }
+  if (scenario === 'wire' || scenario === 'wire unavailable') {
+    // Keep the production adapter and SDK. Intercept only the last fetch before the network.
+    const bodies: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      headers.push(request.headers.get('X-Verboo-Output-Recovery'))
+      bodies.push(await request.json())
+      if (headers.length > 1 && scenario === 'wire unavailable') {
+        return Response.json({ error: { message: 'unavailable' } }, { status: 503 })
+      }
+      const first = headers.length === 1
+      const event = {
+        id: 'chatcmpl-local', object: 'chat.completion.chunk', model, created: 12345,
+        choices: [{ index: 0, delta: { role: 'assistant', content: first ? 'start' : 'end' }, finish_reason: first ? 'length' : 'stop' }],
+      }
+      return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    ask('go')
+    await idle
+    expect(headers).toEqual([null, 'v1'])
+    expect(bodies[1]).toMatchObject({ model, stream: true })
+    expect(JSON.stringify(bodies[1])).toMatch(/"max_(?:completion_)?tokens":8192/)
+    expect(JSON.stringify(bodies[1])).toContain('Continue exactly')
+    expect(bodies[1]).not.toHaveProperty('tools')
+    const transcript: string[] = []
+    for (const event of agent.session.snapshotEvents()) {
+      if (event.type === 'user/message') transcript.push(event.data.source.kind)
+      if (event.type === 'turn/end') transcript.push(event.data.reason.kind)
+    }
+    if (scenario === 'wire') {
+      expect(transcript).toMatchInlineSnapshot(`
+        [
+          "user",
+          "max-tokens",
+          "verboo-output-recovery",
+          "completed",
+        ]
+      `)
+    } else {
+      expect(transcript).toEqual(['user', 'max-tokens', 'verboo-output-recovery', 'error'])
+    }
+    expect(executed).toEqual([])
+    return
+  }
+  const readCase = ['read', 'write instead', 'malformed read', 'same id'].includes(scenario)
+  const toolCase = readCase || scenario === 'cut edit' || scenario === 'cut shell'
+  const finish: StreamChunk = { type: 'finish', reason: { kind: 'max-tokens' } }
+  const transport = mockPreparedTransport().mockImplementation(async function* (options) {
+    headers.push(f.options.prepareHeaders?.({ ...options, baseURL: origin }, new Headers()).get('X-Verboo-Output-Recovery') ?? null)
+    if (headers.length === 1) {
+      if (toolCase) {
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id: ToolCallId('old'), name: readCase ? 'read' : scenario === 'cut edit' ? 'edit' : 'bash', argumentsDelta: '{"invalid_fragment"' }
+      } else if (scenario === 'reasoning') {
+        yield { type: 'reasoning-delta', text: 'reason', index: 0 }
+      } else if (scenario !== 'empty') yield text
+      if (scenario === 'queued') ask('new message')
+      if (scenario === 'expired') f.setSession(replacement)
+      yield scenario === 'complete' ? stop : finish
+      return
+    }
+    if (headers.length === 2 && (readCase || scenario === 'forbidden tool')) {
+      const name = scenario === 'write instead' || scenario === 'forbidden tool' ? 'write' : 'read'
+      const args = scenario === 'malformed read' ? '{"file_path":' : '{"file_path":"a.txt"}'
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', name, id: ToolCallId(scenario === 'same id' ? 'old' : 'fresh'), arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    if (scenario === 'network error') throw new LlmError('failed', 'NETWORK')
+    yield text
+    yield scenario === 'second cut' ? finish : stop
+  })
+  if (scenario === 'new input after queue' || scenario === 'cancel') {
+    ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (message.source.kind !== 'verboo-output-recovery') return
+      if (scenario === 'cancel') agent.cancel({ kind: 'user' })
+      else ask('new human input')
+    })
+  }
+  if (scenario === 'restored') {
+    const root = createUserMessage({ content: [], source: { kind: 'user' } })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'stale' }],
+      source: { kind: 'verboo-output-recovery', form: 'notice', summary: 'Interrupted answer', parentTurn: 1, root: root.id } }))
+  } else ask('go')
+  await idle
+  if (scenario !== 'restored') {
+    const events = agent.session.snapshotEvents()
+    expect(events.some(event => event.type === 'agent/inbox/spliced'
+      && event.data.inserted.some(message => message.source.kind === 'verboo-output-recovery'))).toBe(false)
+  }
+  expect(transport, JSON.stringify(agent.session.snapshotEvents().filter(e => e.type === 'turn/end'))).toHaveBeenCalledTimes(expected)
+  expect(headers).toEqual(Array.from({ length: expected }, (_, i) => i && scenario !== 'queued' && scenario !== 'new input after queue' ? 'v1' : null))
+  expect(executed).toEqual(scenario === 'read' ? ['read'] : [])
+  if (headers[1] === 'v1') {
+    const second = transport.mock.calls[1]![0]
+    expect(second.maxTokens).toBe(readCase ? 4096 : 8192)
+    expect(second.tools?.map(t => t.name)).toEqual(readCase ? ['read'] : [])
+    expect(JSON.stringify(second.messages)).not.toContain('invalid_fragment')
+    expect(second.messages.some(m => m.source?.kind === 'verboo-output-recovery')).toBe(true)
+  }
+  if (scenario === 'read') {
+    const final = transport.mock.calls[2]![0]
+    expect(final.maxTokens).toBe(4096)
+    expect(final.tools).toEqual([])
+    expect(final.messages.some(m => m.role === 'tool')).toBe(true)
+  }
 })

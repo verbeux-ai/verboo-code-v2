@@ -209,11 +209,14 @@ export class TrialModel {
           return
         }
         this.latest = result.data
+        const paidGroupIds = result.data.paidGroupIds ?? []
+        const hasPlan = paidGroupIds.length > 0
+        if (hasPlan) this.quoteGeneration++
         this.patch({
           ...this.attention(result.data),
-          allNotices: result.data.trials,
-          paidGroupIds: result.data.paidGroupIds ?? [],
-          inferenceBlocks: result.data.inferenceBlocks,
+          allNotices: hasPlan ? [] : result.data.trials,
+          paidGroupIds,
+          inferenceBlocks: hasPlan ? [] : result.data.inferenceBlocks,
           stale: false,
         })
         if (
@@ -303,22 +306,22 @@ export class TrialModel {
     else void this.refresh()
   }
   private relevant(status: TrialStatus): TrialNotice[] {
-    if (this.selectedGroup !== null) {
-      if (status.paidGroupIds?.includes(this.selectedGroup)) return []
-      return status.trials.filter(
-        notice => notice.groupId === this.selectedGroup,
-      )
-    }
-    return status.paidGroupIds?.length ? [] : status.trials
+    return this.selectedGroup === null
+      ? status.trials
+      : status.trials.filter(notice => notice.groupId === this.selectedGroup)
   }
   private attention(status: TrialStatus): Partial<TrialSnapshot> {
+    if (status.paidGroupIds?.length) {
+      this.shown.clear()
+      this.shownBalanceRoutes.clear()
+      return { notices: [], balancePaused: false, open: false, offer: null, quoting: false }
+    }
     const balanceRoutes = new Set(status.inferenceBlocks?.filter(block => block.reason === 'balance').map(block => block.slug))
     for (const slug of this.shownBalanceRoutes) {
       if (!balanceRoutes.has(slug)) this.shownBalanceRoutes.delete(slug)
     }
     const slug = this.selectedSlug
-    const paid = this.selectedGroup !== null && status.paidGroupIds?.includes(this.selectedGroup)
-    const balancePaused = !paid && slug !== null && balanceRoutes.has(slug)
+    const balancePaused = slug !== null && balanceRoutes.has(slug)
     const notices = balancePaused && this.selectedGroup === null ? [] : this.relevant(status)
     const ended = notices.find(notice => notice.state === 'ended' && !this.shown.has(notice.id))
     if (ended) this.shown.add(ended.id)
@@ -333,7 +336,7 @@ export class TrialModel {
     return { notices, balancePaused }
   }
   /**
-   * Select the composer's server-routed group; unrelated paid access does not borrow trial state.
+   * Select the composer's server-routed group for trial notices on accounts without a plan.
    * @param group - focused group, or null when its plan has not resolved.
    * @param slug - focused routing slug, if the current selection is a Verboo model.
    */
@@ -355,6 +358,7 @@ export class TrialModel {
    * @param plans - open the plan comparison directly.
    */
   show(plans = false): void {
+    if (this.state.getSnapshot().paidGroupIds?.length) return
     this.patch({ open: true, openToPlans: plans, modalReason: 'manual' })
   }
   /**
@@ -523,8 +527,8 @@ export class TrialModel {
   /** Reopen the original provider destination; never creates a second payment. */
   async reopen(): Promise<void> {
     const generation = this.generation
-    const payment = this.state.getSnapshot().payment
-    if (!payment) return
+    const { payment, paidGroupIds } = this.state.getSnapshot()
+    if (!payment || paidGroupIds?.length) return
     try {
       let url = payment.url
       if (!url && payment.attemptId) {
