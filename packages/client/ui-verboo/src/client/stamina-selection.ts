@@ -1,5 +1,5 @@
 /** Bind the selected Verboo route to its server-owned group identity. */
-import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { PlanId, Plans, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 

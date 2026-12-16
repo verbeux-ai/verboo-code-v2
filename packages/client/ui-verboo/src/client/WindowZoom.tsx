@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-external-links/client'
 import css from './WindowZoom.module.css'
 
@@ -28,7 +28,7 @@ function ZoomControls({ zoom, t }: PropsLocale<'verboo'> & { zoom: Zoom }) {
   const [failed, setFailed] = useState(false)
   const current = useRef(DEFAULT)
   const pending = useRef(Promise.resolve())
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const hovered = useRef(false)
   const focused = useRef(false)
   const mounted = useRef(false)

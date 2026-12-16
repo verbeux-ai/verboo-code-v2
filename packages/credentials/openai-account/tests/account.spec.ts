@@ -166,7 +166,7 @@ describe('login', () => {
     callback.search = ''
     const next = login.beginLogin(callback.href, signal)
     callback.search = new URLSearchParams({ state: new URL(next.url).searchParams.get('state')!, code: 'fixture-code' }).toString()
-    const accepted = await fetch(callback)
+    const accepted = await fetch(callback, { headers: { 'sec-fetch-site': 'cross-site' } })
     expect(accepted.status).toBe(200)
     expect(await accepted.text()).toContain('Signed in')
   })

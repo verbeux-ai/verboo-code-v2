@@ -12,6 +12,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
 import Authorization from '@deepseek-ai/dsh-authorization'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
@@ -317,6 +318,7 @@ async function fixture(
   cleanups.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(configPath).href
   await ctx.plugin(Loader)
+  await ctx.plugin(Connection)
   Object.assign(ctx.loader.builtins, {
     include: Include,
     credentials: LocalCredentialProvider,
@@ -352,7 +354,7 @@ async function fixture(
       attempt.authorize.searchParams.get('state') ?? '',
     )
     callback.searchParams.set('code', 'fixture-code')
-    const response = await fetch(callback)
+    const response = await fetch(callback, { headers: { 'sec-fetch-site': 'cross-site' } })
     expect(response.status).toBe(200)
     expect(await response.text()).toContain('Verboo Code')
     await until(
@@ -652,18 +654,17 @@ it('allows the accepted OAuth grant to finish committing even if the dialog clos
 
 it('answers a callback without request metadata without exchanging a grant', async () => {
   const app = await fixture()
-  const registration = vi.spyOn(app.ctx.webServer, 'register')
   await app.begin()
-  const route = registration.mock.calls.find(([options]) => options.path === '/callback')?.[0]
-  if (route === undefined || !('handler' in route)) throw new Error('Expected a registered local callback')
+  const next = vi.fn(async () => undefined)
   const socket = new Socket()
   try {
     const request = new IncomingMessage(socket)
     request.method = 'GET'
     delete request.url
     const response = new ServerResponse(request)
-    await route.handler(request, response)
-    expect(response.statusCode).toBe(400)
+    await app.ctx.waterfall(app.ctx.webServer, 'webserver/request', request, response, next)
+    expect(next).toHaveBeenCalledOnce()
+    expect(response.headersSent).toBe(false)
     expect(app.state.exchanges).toBe(0)
   } finally {
     socket.destroy()

@@ -67,7 +67,7 @@ import { en as managerEn, ja as managerJa, es as managerEs, fr as managerFr, de 
 const MANAGER_NS = 'schedule.manager'
 const PANEL_ID = 'schedules' as MainPanelId
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Active Schedule catalog copy. */
     'schedule.catalog': ScheduleCatalogKey
@@ -232,6 +232,11 @@ export function apply(ctx: ClientContext): void {
       name: 'sidebar.context', key: PANEL_ID, locale: MANAGER_NS,
       inject: () => ({ onNewTask }),
     }, ScheduleSidebarActions))
+    // New and every recommendation open a new conversation with a request in its
+    // composer, appended to the draft of a reused blank conversation.
+    const startWithPrompt = (prompt: string): void => {
+      ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+    }
     yield ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
@@ -239,6 +244,7 @@ export function apply(ctx: ClientContext): void {
       store: createEditorStore(),
       inject: (): TaskManagerInjected => ({
         ...detail,
+        onUseRecommendation: startWithPrompt,
         onNewTask,
         onClearEnded: async () => {
           const outcome = await clearEnded()

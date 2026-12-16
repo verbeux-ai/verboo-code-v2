@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import { MenuSurface, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuSurface, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'

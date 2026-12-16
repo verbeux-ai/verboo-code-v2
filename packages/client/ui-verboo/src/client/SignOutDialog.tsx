@@ -1,4 +1,4 @@
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
 import css from './Product.module.css'
 

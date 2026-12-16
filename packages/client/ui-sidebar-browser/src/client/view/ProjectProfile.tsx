@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type { BrowserProfileServices } from '../tauri/preview.ts'
 import css from './Browser.module.css'
@@ -48,6 +48,7 @@ export function ProjectProfile({ services, workspace, tabId, visible, hasPage, b
     }
   }
 
+  const clearProfile = useCallback(() => { void update() }, [update])
   return <div className={css.preview}>
     <button type="button" className={`${css.tool} ${css.previewToggle}`} aria-controls={open ? id : undefined} aria-expanded={open}
       onClick={() => { setOpen(value => !value); setNotice(undefined) }}>{t('profile.title')}</button>
@@ -58,7 +59,7 @@ export function ProjectProfile({ services, workspace, tabId, visible, hasPage, b
         {t('profile.remember')}
       </label>
       {enabled && hasPage && <Button size="sm" variant="outline" disabled={saving || busy}
-        onClick={() => { void update() }}>{t('profile.clear')}</Button>}
+        onClick={clearProfile}>{t('profile.clear')}</Button>}
       {notice && <span role="status" className={css.previewStatus}>{t(`profile.${notice}`)}</span>}
     </div>}
   </div>

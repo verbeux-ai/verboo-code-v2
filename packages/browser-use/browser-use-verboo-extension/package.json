@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-browser-use-verboo-extension",
   "description": "Chrome Native Messaging provider for the Verboo Code browser extension",
-  "version": "0.2.2-alpha.3",
+  "version": "0.3.0-rc.2",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

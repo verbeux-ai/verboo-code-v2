@@ -1,7 +1,8 @@
 /** General Settings row for work-details presentation. */
 
+import { useCallback } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ChatKey } from '../locale.ts'
 import { COLLAPSE_TIMINGS, FOLDED_REPLIES, type CollapseTiming, type FoldedReplies } from '../presentation-policy.ts'
 import { PreferenceRow } from './PreferenceRow.tsx'
@@ -22,7 +23,7 @@ export interface TranscriptViewRowInjected {
 
 /** Full Settings-row props. */
 export type TranscriptViewRowProps =
-  PropsRuntime<'settings.general.item'>
+  PropsRuntime<'settings.general.group.display.item'>
   & PropsLocale<'chat'>
   & InjectFace<TranscriptViewRowInjected>
 
@@ -47,6 +48,10 @@ export function TranscriptViewRow({
 }: TranscriptViewRowProps) {
   const timing = useCollapseTiming(value => value)
   const replies = useFoldedReplies(value => value)
+  const selectTiming = useCallback((value: string) => { setCollapseTiming(value as CollapseTiming) },
+    [setCollapseTiming])
+  const selectReplies = useCallback((value: string) => { setFoldedReplies(value as FoldedReplies) },
+    [setFoldedReplies])
   return (
     <>
       <PreferenceRow
@@ -55,7 +60,7 @@ export function TranscriptViewRow({
         value={timing}
         selectedLabel={t(COLLAPSE_LABELS[timing])}
         options={COLLAPSE_TIMINGS.map(id => ({ id, label: t(COLLAPSE_LABELS[id]) }))}
-        onSelect={(value) => { setCollapseTiming(value as CollapseTiming) }}
+        onSelect={selectTiming}
       />
       <PreferenceRow
         title={t('settings.foldedReplies.title')}
@@ -63,7 +68,7 @@ export function TranscriptViewRow({
         value={replies}
         selectedLabel={t(FOLDED_REPLY_LABELS[replies])}
         options={FOLDED_REPLIES.map(id => ({ id, label: t(FOLDED_REPLY_LABELS[id]) }))}
-        onSelect={(value) => { setFoldedReplies(value as FoldedReplies) }}
+        onSelect={selectReplies}
       />
     </>
   )

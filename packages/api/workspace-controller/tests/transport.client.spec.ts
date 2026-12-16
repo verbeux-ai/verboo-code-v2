@@ -6,7 +6,7 @@
 
 import { describe, expect, onTestFinished, vi } from 'vitest'
 import { RemoteStreamCarrierError, type ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { frames, openStream, type RemoteMock, type StreamScript } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
@@ -14,7 +14,6 @@ import {
   ClientWorkspaceModel,
   createWorkspaceStateStream,
   WorkspaceArchiveError,
-  WorkspaceDeleteSessionError,
   WorkspaceController,
   WorkspaceCreateError,
   WorkspaceMoveSessionError,
@@ -22,6 +21,7 @@ import {
 } from '../src/client/index.ts'
 import type { WorkspaceFollowFrame, WorkspaceId } from '../src/types.ts'
 import { FOLLOW, baseline, err, followGenerations, workspace, workspaceWorld } from './remote/workspace.client.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const SELF = '@deepseek-ai/dsh-api-workspace-controller'
 /** The plugin as the web bundle composes it: itself plus the Gateway client, the Connection, and the Typert registry. */
@@ -34,7 +34,7 @@ const it = createClientTest({ roster: API_ROSTER })
 const COLD_BOOT_TIMEOUT_MS = 60_000
 
 const wid = (id: string): WorkspaceId => id as WorkspaceId
-const sid = (id: string): SessionId => SessionId(id)
+const sid = (id: string): SessionId => brandString<SessionId>(id)
 
 /** Boot the plugin with `follow` answering its state stream. */
 async function pluginClient(mock: RemoteMock, start: () => Promise<TestClient>, follow: StreamScript): Promise<TestClient> {
@@ -376,6 +376,8 @@ describe('WorkspaceController', () => {
     })
     await expect(controller.archiveSession(sid('session'))).resolves.toBeUndefined()
     await expect(controller.unarchiveSession(sid('session'))).resolves.toBeUndefined()
+    await expect(controller.archiveAllSessions(wid('one'))).resolves.toEqual([])
+    expect(mock.log.requests('workspace/archiveAllSessions')).toEqual([{ workspaceId: 'one' }])
     await expect(controller.pinSession(sid('session'))).resolves.toBeUndefined()
     await expect(controller.unpinSession(sid('session'))).resolves.toBeUndefined()
     await expect(controller.delete(wid('one'))).resolves.toBeUndefined()
@@ -436,18 +438,13 @@ describe('WorkspaceController', () => {
       name: 'WorkspaceArchiveError',
       rpcError: { code: 'workspace/session-active', details: { activity: [{ kind: 'probe' }, { kind: 'probe-items', items: [{ id: 'item-1' }] }] } },
     })
-    mock.remote.workspace.deleteSession.mockResolvedValueOnce(err(missingSession))
-    const deleteMissing = controller.deleteSession(sid('session'))
-    await expect(deleteMissing).rejects.toBeInstanceOf(WorkspaceDeleteSessionError)
-    await expect(deleteMissing).rejects.toThrow('workspace session delete failed: session/not-found: missing session')
-    // A committed deletion with stale accounting is its own code, not a
-    // generic failure: the conversation is gone and only cleanup is pending.
-    mock.remote.workspace.deleteSession.mockResolvedValueOnce(err(new RemoteError(
-      'workspace/delete-incomplete', 'prune failed', { sessionId: sid('session') },
-    )))
-    await expect(controller.deleteSession(sid('session'))).rejects.toMatchObject({
-      name: 'WorkspaceDeleteSessionError',
-      rpcError: { code: 'workspace/delete-incomplete', details: { sessionId: 'session' } },
+    const sessionsActive = new RemoteError('workspace/sessions-active', 'sessions are active', {
+      workspaceId: wid('one'), sessions: [{ sessionId: sid('session'), activity: [{ kind: 'probe' }] }],
+    })
+    mock.remote.workspace.archiveAllSessions.mockResolvedValueOnce(err(sessionsActive))
+    await expect(controller.archiveAllSessions(wid('one'))).rejects.toMatchObject({
+      name: 'WorkspaceArchiveError',
+      rpcError: { code: 'workspace/sessions-active', details: { sessions: [{ sessionId: 'session' }] } },
     })
     mock.remote.workspace.unarchiveSession.mockResolvedValueOnce(err(missingSession))
     await expect(controller.unarchiveSession(sid('session')))

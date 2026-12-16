@@ -47,7 +47,7 @@
       "path": "../ui-session"
     },
     {
-      "path": "../ui-workspace"
+      "path": "../ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../ui-theme/tsconfig.client.json"
@@ -68,13 +68,10 @@
       "path": "../../api/verboo-product"
     },
     {
-      "path": "../../api/account-controller"
-    },
-    {
       "path": "../../api/workspace-controller/tsconfig.client.json"
     },
     {
-      "path": "../../credentials/deepseek-account"
+      "path": "../../account/deepseek-account"
     },
     {
       "path": "../../util/brand"
@@ -92,7 +89,7 @@
       "path": "../ui-context-menu"
     },
     {
-      "path": "../ui-tool"
+      "path": "../ui-tool/tsconfig.client.json"
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"

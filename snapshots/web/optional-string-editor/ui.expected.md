@@ -2,8 +2,12 @@
 - button "Copy"
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
-- button "2 actions" [expanded]
-- button "Code Create a file with the optional editor"
+- button "Ran code and called tools" [expanded]
+- button "Context injection runtime-context"
+- button "Context injection skill-catalog"
+- button "Context injection time-context"
+- button "Edit file Create a file with the optional editor" [expanded]
+- button "Source code"
 - button "Tool call str_replace_editor · create"
 - paragraph: DONE
 - button "View changes to edited.txt": Edited edited.txt +1 -0

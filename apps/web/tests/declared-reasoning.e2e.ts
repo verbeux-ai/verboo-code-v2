@@ -35,8 +35,9 @@ describe.skipIf(MODE === 'record').each([
     scaffold = await launchWebScaffold({ extraOverlayPath: OVERLAY })
     // The whole reasoning offer is the profile: key = selectable level, value
     // = the wire spelling dispatch would send (`max: ultra` renames; the
-    // valueless `off` means "supported, send nothing"). The route sets no
-    // deployment default, so the pane leads with the provider-default entry.
+    // valueless `off` declares that the model can turn reasoning off). The
+    // route sets no deployment default, so the model starts at Off, which is
+    // the level a request that names no effort runs at.
     await scaffold.ctx.settings.update('llm-pi-ai', {
       providers: {
         'acme-gateway': {
@@ -77,23 +78,32 @@ describe.skipIf(MODE === 'record').each([
     await trigger.click()
     await page.getByRole('menuitem', { name: /推理等级/ }).click()
 
-    // Declared levels, nothing else: the provider-default entry (the route
-    // configures no `reasoning`), then Off/High/Max — minimal, low, medium,
-    // and xhigh were not declared and must not be offered.
-    const slider = page.getByRole('slider', { name: '推理等级' })
-    await slider.waitFor()
-    expect(await slider.getAttribute('min')).toBe('0')
-    expect(await slider.getAttribute('max')).toBe('3')
-    const labels = page.locator('[class*="effortScaleLabel"]')
-    expect(await labels.allTextContents()).toEqual(['Default', '关闭', '高', '最高'])
+    // Declared levels, nothing else: Off/High/Max — minimal, low, medium, and
+    // xhigh were not declared and must not be offered, and a model that
+    // declares Off has no provider-default entry.
+    const levels = page.getByRole('menuitemradio')
+    await expect.poll(async () => levels.allTextContents(), { timeout: 10_000 })
+      .toEqual(['Off', 'High', 'Max'])
     const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
 
-    await expect.poll(() => slider.evaluate(element => element === document.activeElement)).toBe(true)
-    await slider.press('ArrowRight')
-    await expect.poll(() => slider.getAttribute('aria-valuetext')).toBe('关闭')
-    await slider.press('ArrowRight')
-    await expect.poll(() => slider.getAttribute('aria-valuetext')).toBe('高')
+    // Keyboard: the clicked cell unmounts with its pane, so the drilled pane's
+    // checked row takes the focus it left behind. ↑↓ walk the rows from there
+    // and Tab settles the focused one exactly as Enter would.
+    await expect.poll(
+      () => levels.nth(0).evaluate(element => element === document.activeElement),
+      { timeout: 10_000 },
+    ).toBe(true)
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(
+      () => levels.nth(1).evaluate(element => element === document.activeElement),
+      { timeout: 10_000 },
+    ).toBe(true)
+
+    // Settling with Tab is the same gesture that saves the default selection, so
+    // the effort lands in the Agent default Settings section beside provider/model.
+    await page.keyboard.press('Tab')
+    await expect.poll(() => levels.count(), { timeout: 10_000 }).toBe(0)
     await expect.poll(
       async () => readFile(join(scaffold.harnessHome, 'profiles', 'scaffold', 'cordis.patch.yml'), 'utf8'),
       { timeout: 10_000 },

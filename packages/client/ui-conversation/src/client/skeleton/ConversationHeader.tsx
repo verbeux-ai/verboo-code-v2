@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import type { ConversationHeaderProps } from '../contract/slots.ts'
 import { conversationPhase } from '../contract/snapshot.ts'
 import css from './ConversationRoot.module.css'
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Keep the default main header on the same reusable Factory as embedded conversations. */
 export function ConversationHeaderAdapter({ renderFactorySlot }: PropsRenderFactories) {

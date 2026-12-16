@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type { PreviewAction, PreviewSnapshot, ProjectPreviewServices, Verification } from '../tauri/preview.ts'
 import { ProjectProfile } from './ProjectProfile.tsx'
@@ -48,7 +48,7 @@ function PreviewControls({ services, tabId, visible, currentUrl, navigate, t, wo
   const [expanded, setExpanded] = useState(false)
   const [state, setState] = useState<State>(EMPTY)
   const stateRef = useRef<State>(EMPTY)
-  const active = useRef<AbortController>()
+  const active = useRef<AbortController | undefined>(undefined)
   const page = useRef({ currentUrl, navigate })
   page.current = { currentUrl, navigate }
   const update = (next: State): void => { stateRef.current = next; setState(next) }
@@ -110,6 +110,10 @@ function PreviewControls({ services, tabId, visible, currentUrl, navigate, t, wo
   const command = snapshot?.command
   const canStart = command != null && !hasServer
   const busy = state.pending !== undefined
+  const startServer = useCallback(() => { if (command != null) void run({ type: 'start', command }, true) }, [run, command])
+  const checkServer = useCallback(() => { void run({ type: 'check' }, currentUrl !== snapshot?.url) }, [run, currentUrl, snapshot?.url])
+  const stopServer = useCallback(() => { void run({ type: 'stop' }, false) }, [run])
+  const inspectConfig = useCallback(() => { void run({ type: 'inspect' }, false) }, [run])
   return <section className={css.preview} aria-label={t('preview.title')}>
     <button type="button" className={`${css.tool} ${css.previewToggle}`} aria-expanded={expanded}
       onClick={() => { setExpanded(open => !open) }}>{t('preview.title')}</button>
@@ -120,17 +124,17 @@ function PreviewControls({ services, tabId, visible, currentUrl, navigate, t, wo
       </span>}
       {(canStart || hasServer) && <div className={css.previewActions}>
         {canStart && <Button size="sm" variant="primary" disabled={busy}
-          onClick={() => { void run({ type: 'start', command }, true) }}>{t('preview.start')}</Button>}
+          onClick={startServer}>{t('preview.start')}</Button>}
         {hasServer && <>
           {(!opening || state.pending === undefined) && <Button size="sm" variant="outline" disabled={busy}
-            onClick={() => { void run({ type: 'check' }, currentUrl !== snapshot.url) }}>
+            onClick={checkServer}>
             {t(currentUrl === snapshot.url ? 'preview.verify' : 'preview.open')}
           </Button>}
           <Button size="sm" variant="ghost" disabled={state.pending === 'stop'}
-            onClick={() => { void run({ type: 'stop' }, false) }}>{t('preview.stop')}</Button>
+            onClick={stopServer}>{t('preview.stop')}</Button>
         </>}
       </div>}
-      {status === 'stopped' && <Button size="sm" variant="outline" onClick={() => { void run({ type: 'inspect' }, false) }}>
+      {status === 'stopped' && <Button size="sm" variant="outline" onClick={inspectConfig}>
         {t('preview.reload-config')}
       </Button>}
     </div>}

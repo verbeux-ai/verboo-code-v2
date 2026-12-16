@@ -8,7 +8,7 @@
 import type { PluginCatalogMcp } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
 import { useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
-import { Button, Input, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { Connection, Toolkit } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type {

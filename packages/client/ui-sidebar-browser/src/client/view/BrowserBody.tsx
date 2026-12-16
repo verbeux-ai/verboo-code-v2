@@ -1,5 +1,5 @@
 /** Common browser chrome; a presentation adapter attaches the page inside its content container. */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   Button,
@@ -14,8 +14,8 @@ import {
   MenuSurface,
   SHIELD_OUTLINE_PATH,
   ICON_REGULAR_STROKE,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BrowserInjected } from '../browser/BrowserController.ts'
 import { emptyBrowserFrame } from '../browser/BrowserFrame.ts'
 import { currentBrowserTarget } from '../browser/BrowserPersistence.ts'
@@ -80,7 +80,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const captureGeneration = useRef(0)
   const [selectionNotice, setSelectionNotice] = useState<{ revision: number; text: string }>()
   const state = useBrowserState(tab.id)
-  const picker = useRef<AbortController>()
+  const picker = useRef<AbortController | undefined>(undefined)
   const [area, setArea] = useState<{ readonly revision: number; readonly id: string; readonly image?: string }>()
   const [change, setChange] = useState<{
     readonly revision: number
@@ -123,7 +123,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const error = frame.error
   const history = addressSearching && visits !== undefined ? searchBrowserVisits(visits, draft, Date.now()) : []
   const visit = frame.address === 'observed' && !frame.loading ? frame.target : undefined
-  const lastVisit = useRef<string>()
+  const lastVisit = useRef<string | undefined>(undefined)
   const selectedVisit = history[historyIndex]
   const selectedVisitId = selectedVisit === undefined ? undefined : `${historyId}-${historyIndex}`
   useLayoutEffect(() => {
@@ -148,9 +148,9 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
   const revealDownload = props.revealDownload
   const pickChangeTarget = props.pickChangeTarget
   const pickArea = props.pickArea
-  const cancelChange = (): void => {
+  const cancelChange = useCallback((): void => {
     picker.current?.abort()
-  }
+  }, [])
   const startChange = (pick: NonNullable<BrowserInjected['pickChangeTarget']>): void => {
     if (picker.current || !canQueueChange) return
     const controller = new AbortController()
@@ -167,11 +167,11 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       if (status !== 'cancelled') setSelectionNotice({ revision, text: status === 'sensitive' ? t('area.sensitive') : t(`selection.${status}`) })
     })
   }
-  const cancelArea = (): void => {
+  const cancelArea = useCallback((): void => {
     picker.current?.abort()
     picker.current = undefined
     setArea(undefined)
-  }
+  }, [])
   const startArea = async (pick: NonNullable<BrowserInjected['pickArea']>): Promise<void> => {
     if (picker.current) return
     const controller = new AbortController()
@@ -190,7 +190,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     cancelArea()
     if (result.status !== 'cancelled') setSelectionNotice({ revision, text: t(`area.${result.status}`) })
   }
-  const submitArea = async (question: string): Promise<'sent' | 'model' | 'failed'> => {
+  const submitArea = useCallback(async (question: string): Promise<'sent' | 'model' | 'failed'> => {
     const controller = picker.current
     if (!controller || !currentArea?.image || !props.submitAreaQuestion) return 'failed'
     const signal = AbortSignal.any([controller.signal, tab.signal])
@@ -198,14 +198,14 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       .catch(() => 'failed' as const)
     if (result === 'sent' && picker.current === controller) cancelArea()
     return result
-  }
-  const addChange = (element: PickedElement, instruction: string): boolean => {
+  }, [currentArea, props.submitAreaQuestion, tab.signal, cancelArea])
+  const addChange = useCallback((element: PickedElement, instruction: string): boolean => {
     if (picker.current?.signal.aborted !== false || !canQueueChange) return false
     const { x: _placement, ...source } = element
     props.actions.addChange({ id: randomUUID(), instruction, element: source })
     cancelChange()
     return true
-  }
+  }, [canQueueChange, props.actions, cancelChange])
   const inputActions = props.inputActions
   const selectingText = tab.visible && frame.address === 'observed' && !frame.loading
     && currentChange === undefined && currentArea === undefined
@@ -253,6 +253,15 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [captureSelection, inputActions, revision, selectingText, tab.id, tab.signal, t])
+
+  const revealCurrentDownload = useCallback((id: number) =>
+    revealDownload?.(tab.id, id) ?? Promise.resolve(false), [revealDownload, tab.id])
+  const navigatePreview = useCallback((url: string) => { loadUrl(tab.id, url) }, [loadUrl, tab.id])
+  const addDiagnostics = useCallback((quote: string) => inputActions.insertQuote(quote), [inputActions])
+  const addPickedChange = useCallback((instruction: string) =>
+    pickedElement !== undefined && addChange(pickedElement, instruction), [pickedElement, addChange])
+  const toggleControl = useCallback(() => { setManualControl?.(tab.id, control?.mode === 'agent') }, [setManualControl, tab.id, control?.mode])
+  const restoreTab = useCallback(() => { restore(tab.id) }, [restore, tab.id])
 
   return (
     <div className={css.root} onKeyDown={(event) => {
@@ -352,22 +361,22 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
         </div>)}
       </MenuSurface>}
       {downloadsOpen && revealDownload !== undefined && <BrowserDownloads entries={frame.downloads ?? []}
-        reveal={id => revealDownload(tab.id, id)} t={t} />}
+        reveal={revealCurrentDownload} t={t} />}
       {props.projectPreview !== undefined && workspace !== undefined && <div id={projectControlsId} hidden={!projectControlsOpen}>
         <ProjectPreview services={props.projectPreview} workspace={workspace}
           tabId={tab.id} visible={tab.visible} currentUrl={frame.target?.url} browserBusy={running}
-          navigate={(url) => { loadUrl(tab.id, url) }} t={t} />
+          navigate={navigatePreview} t={t} />
       </div>}
       {props.readDiagnostics !== undefined && frame.address === 'observed' && frame.target !== undefined && <BrowserDiagnostics
         tabId={tab.id} visible={tab.visible} url={frame.target.url} t={t} read={props.readDiagnostics}
-        add={quote => props.inputActions.insertQuote(quote)} />}
+        add={addDiagnostics} />}
       {currentChange !== undefined && (pickedElement === undefined
         ? <div className={css.handoff}><span role="status">{t('change.pick')}</span>
           <Button size="sm" onClick={cancelChange}>{t('change.cancel')}</Button></div>
         : <div className={css.changeTray} style={{ '--verboo-pick-anchor': `${pickedElement.x}%` } as React.CSSProperties}>
           <BrowserChangeRequest key={pickedElement.capturedAt} element={pickedElement} t={t}
             onCancel={cancelChange}
-            onAdd={instruction => addChange(pickedElement, instruction)} />
+            onAdd={addPickedChange} />
         </div>)}
       {currentArea && (currentArea.image === undefined
         ? <div className={css.handoff}><span role="status">{t('area.pick')}</span>
@@ -381,7 +390,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
             : control.lastAction === undefined ? t('control.reobserve') : t(`control.last-${control.lastAction}`)}</div>}
         </div>
         <Button type="button" variant="outline" size="sm" disabled={control.mode === 'taking' || control.mode === 'resuming'}
-          onClick={() => { setManualControl(tab.id, control.mode === 'agent') }}>
+          onClick={toggleControl}>
           {t(control.mode === 'agent' ? 'control.take' : 'control.resume')}
         </Button>
       </div>}
@@ -398,7 +407,7 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
           <p className={css.restoreLabel}>{t('restore.previous')}</p>
           <p className={css.restoreTitle}>{restoreTarget.title}</p>
           <p className={css.restoreUrl}>{restoreTarget.url}</p>
-          <Button variant="primary" size="sm" disabled={mountEpoch === 0} onClick={() => { restore(tab.id) }}>
+          <Button variant="primary" size="sm" disabled={mountEpoch === 0} onClick={restoreTab}>
             {t('restore.action')}
           </Button>
         </section>}

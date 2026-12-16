@@ -1,8 +1,8 @@
 Pin session
 Rename
+Mark as unread
 Fork session
 Move to project…
 Copy Session ID
-Show in folder
 Archive session
 Delete conversation

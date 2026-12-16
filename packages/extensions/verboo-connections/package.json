@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-verboo-connections",
-  "version": "0.2.2-alpha.3",
+  "version": "0.3.0-rc.2",
   "private": true,
   "description": "Use the current Verboo account’s Composio connections from Agent tools",
   "type": "module",

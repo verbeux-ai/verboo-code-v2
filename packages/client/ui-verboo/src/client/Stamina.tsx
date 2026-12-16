@@ -1,5 +1,5 @@
 /** Plan stamina exposes reserves and recovery while keeping inference rates private. */
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { staminaAddress } from './stamina-resource.ts'

@@ -274,6 +274,7 @@ class VerbooAdapter extends PiAiAdapter {
         return headers
       },
       classifyHttpFailure: async (status, headers, response) => {
+        if (status === 403) return 'AUTH_FORBIDDEN'
         const trialFailure = await classifyTrialFailure(response)
         if (trialFailure) return trialFailure
         if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') {
@@ -629,7 +630,7 @@ class VerbooAdapter extends PiAiAdapter {
     } catch (error: unknown) {
       for (const buffered of pending) yield buffered
       pending.length = 0
-      if (error instanceof LlmError && error.code === 'MALFORMED_RESPONSE') {
+      if (error instanceof LlmError && (error.code === 'MALFORMED_RESPONSE' || error.code === 'INVALID_TOOL_ARGUMENTS')) {
         throw new LlmError(
           'O modelo retornou uma chamada de ferramenta inválida. Tente novamente.',
           'MALFORMED_RESPONSE',

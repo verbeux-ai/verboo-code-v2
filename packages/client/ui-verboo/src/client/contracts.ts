@@ -5,7 +5,7 @@ import type {
   PropsLocale,
   PropsRenderSlots,
   PropsRuntime,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
@@ -175,7 +175,7 @@ export interface FirstUseInjected {
 export type FirstUseProps = PropsLocale<'verboo'> & InjectFace<FirstUseInjected>
 /** Locale and runtime context for the conversation intro renderer. */
 export type HeroProps = PropsLocale<'verboo'> & PropsRuntime<'conversation.hero.intro'>
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     verboo: Key
   }

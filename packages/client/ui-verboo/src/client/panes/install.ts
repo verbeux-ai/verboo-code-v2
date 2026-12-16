@@ -176,7 +176,7 @@ export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: 
     selectConversation: (id, sessionId) => {
       controller.select(id, sessionId)
     },
-    createConversation: (id, workspaceId) => controller.create(id, workspaceId),
+    createConversation: (id, workspaceId, adopt) => controller.create(id, workspaceId, adopt),
   })
   ctx.slots.inject('main', function* () {
     yield ctx.slots.register(

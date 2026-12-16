@@ -226,7 +226,16 @@ try {
     if (process.env.VERBOO_TAURI_SIDEBAR_AGENT === '1') {
       ctx.reflect.provide('desktopSidebarBrowser', { request: requestSidebar })
     }
-    const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`)
+    const base = new URL(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}/`)
+    const entries = []
+    ctx.emit(ctx.webServer, 'webserver/entry-url', base.href, entries)
+    const entry = entries.find(candidate => {
+      const url = URL.parse(candidate.url)
+      return url?.origin === base.origin && url.pathname === base.pathname
+        && url.searchParams.getAll('token').length === 1 && Boolean(url.searchParams.get('token'))
+    })
+    if (entry === undefined) throw new Error('desktop_authentication_entry_unavailable')
+    const url = entry.url
     send({ type: 'ready', url, computerUseProvider: ctx.computerUse?.providerName })
   }
 } catch (error) {

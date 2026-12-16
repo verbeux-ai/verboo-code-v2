@@ -1,8 +1,8 @@
 /** PDF page presentation; binary content and tab information come from the document owner. */
 import { useCallback, useEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent,
   type MouseEvent, type ReactNode } from 'react'
-import { Button, ChangeRequestForm, formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, ChangeRequestForm, formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import type { DocumentPreviewProps } from '../document/contract.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -73,6 +73,7 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode; rea
   const setPreference = useCallback((value: ZoomPreference): void => {
     actions.zoom(tab.id, value)
   }, [actions, tab.id])
+  const retry = useCallback(() => { setAttempt(value => value + 1) }, [])
 
   useEffect(() => { retainTab(tab.id, tab.signal) }, [retainTab, tab.id, tab.signal])
   useEffect(() => {
@@ -92,18 +93,10 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode; rea
       void session.dispose()
     }
   }, [data, tab.signal, attempt])
-  if (data === undefined) return <p className={css.status} role="alert">{t('unsupported')}</p>
-  if (load?.data !== data) return props.loading
-  if (load.kind === 'failed') {
-    return <div className={css.status} role="alert">
-      <span>{failureText(load.error, t)}</span>
-      <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
-    </div>
-  }
   const active = tab.visible && request?.data === data ? request : undefined
-  const cancel = (): void => { setRequest(undefined) }
+  const cancel = useCallback(() => { setRequest(undefined) }, [])
   const onPick = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>): void => {
-    if (active === undefined || active.pick || !(event.target instanceof Element)) return
+    if (data === undefined || active === undefined || active.pick || !(event.target instanceof Element)) return
     if ('key' in event ? event.key !== 'Enter' && event.key !== ' ' : event.button !== 0) return
     const surface = event.target.closest('[data-document-zoom-surface]')
     const page = Number(surface?.closest<HTMLElement>('[data-pdf-page]')?.dataset.pdfPage)
@@ -120,12 +113,24 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode; rea
       y: 'clientY' in event ? percent(event.clientY - box.top, box.height) : 50,
     } })
   }
-  const addChange = (pick: PdfPick, instruction: string): boolean => {
+  const addChange = useCallback((pick: PdfPick, instruction: string): boolean => {
     const source = t('change.source', { file: props.filePath ?? tab.title, page: pick.page, x: pick.x, y: pick.y })
     const excerpt = formatQuoteText(pick.text ? `${source}\n${pick.text}` : source)
     const accepted = props.inputActions.insertText(`\n\n${instruction}\n\n${excerpt}\n\n`, props.inputActions.captureInsertion('end'))
     if (accepted) cancel()
     return accepted
+  }, [t, props.filePath, tab.title, props.inputActions, cancel])
+  const toggleRequest = useCallback(() => {
+    if (active) cancel()
+    else if (data !== undefined) setRequest({ data })
+  }, [active, cancel, data])
+  if (data === undefined) return <p className={css.status} role="alert">{t('unsupported')}</p>
+  if (load?.data !== data) return props.loading
+  if (load.kind === 'failed') {
+    return <div className={css.status} role="alert">
+      <span>{failureText(load.error, t)}</span>
+      <Button size="sm" onClick={retry}>{t('retry')}</Button>
+    </div>
   }
   const picking = active !== undefined && !active.pick
   const pages = <section className={css.body} data-pdf-preview data-picking={picking} onMouseUp={onPick} onKeyDown={onPick}>
@@ -141,7 +146,7 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode; rea
   }}>
     <div className={css.requestBar}>
       <Button size="sm" variant="outline" aria-pressed={active !== undefined}
-        onClick={() => { if (active) cancel(); else setRequest({ data }) }}>{t('change.request')}</Button>
+        onClick={toggleRequest}>{t('change.request')}</Button>
       {active !== undefined && !active.pick && <span role="status">{t('change.pick')}</span>}
     </div>
     <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
@@ -174,12 +179,13 @@ function PdfPage({
   const [width, setWidth] = useState<number>()
   const [requested, setRequested] = useState(initiallyRequested)
   const [visible, setVisible] = useState(initiallyRequested)
-  const renderedZoom = useRef<number>()
+  const renderedZoom = useRef<number>(undefined)
   const pendingRender = useRef(Promise.resolve())
-  const textTask = useRef<ReturnType<ReturnType<typeof pdfTextRenderer>>>()
+  const textTask = useRef<ReturnType<ReturnType<typeof pdfTextRenderer>>>(undefined)
   const [state, setState] = useState<'loading' | 'ready'>('loading')
   const [failure, setFailure] = useState<{ readonly error: unknown }>()
   const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => { setAttempt(value => value + 1) }, [])
   useEffect(() => {
     // A zoomed canvas can remain visible after its narrower page wrapper has
     // scrolled out horizontally. Observe the displayed page once it is ready.
@@ -245,13 +251,14 @@ function PdfPage({
     }).catch((error: unknown) => { if (!renderSignal.aborted) setFailure({ error }) })
     return () => { lifetime.abort(); newText?.cancel() }
   }, [document, page, requested, visible, zoom, signal, attempt, onWidth])
+  const addPickedChange = useCallback((instruction: string) => pick !== undefined && onAdd(pick, instruction), [pick, onAdd])
   return <div ref={host} className={css.page} data-pdf-page={page}>
     {failure === undefined && state !== 'ready' && (requested
       ? <div className={css.placeholder} role="status" aria-label={t('rendering')} />
       : <div className={css.placeholder} />)}
     {failure !== undefined && <div className={css.status} role="alert">
       <span>{failureText(failure.error, t)}</span>
-      <Button size="sm" onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</Button>
+      <Button size="sm" onClick={retry}>{t('retry')}</Button>
     </div>}
     <div className={`${css.surface} ${zoomSurfaceClass}`} data-document-zoom-surface
       style={{ '--document-zoom-width': `${width ?? 0}px` } as CSSProperties}
@@ -263,7 +270,7 @@ function PdfPage({
         <div className={css.requestBubble}>
           <ChangeRequestForm title={t('change.request')} selection={pick.text || t('pageImage', { page })}
             placeholder={t('change.describe')} add={t('change.add')} cancel={t('change.cancel')}
-            unavailable={t('change.unavailable')} onCancel={onCancel} onAdd={instruction => onAdd(pick, instruction)} />
+            unavailable={t('change.unavailable')} onCancel={onCancel} onAdd={addPickedChange} />
         </div>
       </div>}
     </div>

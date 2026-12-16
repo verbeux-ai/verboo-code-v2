@@ -8,7 +8,7 @@
  * the two must not read as the same control.
  */
 import { Fragment, useState } from 'react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ProductProps } from './contracts.ts'
 import { CODEX_PROVIDER, subscriptionUsageAddress, subscriptionUsageState, subscriptionUsageVisible } from './subscription-usage-resource.ts'
 import type { StaminaModelProps } from './stamina-selection.ts'

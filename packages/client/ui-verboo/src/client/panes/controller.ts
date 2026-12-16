@@ -251,8 +251,9 @@ export class PaneController {
   /** Create a distinct blank through the existing Controller; superseded choices never replace another pane.
    * @param id - target pane.
    * @param workspaceId - selected project.
+   * @param adopt - transfer a draft after the destination is ready.
    * @returns completion. */
-  async create(id: string, workspaceId: WorkspaceId): Promise<void> {
+  async create(id: string, workspaceId: WorkspaceId, adopt?: (sessionId: SessionId) => void): Promise<void> {
     if (!leaves(this.state.getSnapshot().layout.root).some(p => p.id === id)) return
     const attempt = ++this.request
     this.state.update((s) => {
@@ -267,12 +268,14 @@ export class PaneController {
         !leaves(this.state.getSnapshot().layout.root).some(p => p.id === id)
       )
         return
+      adopt?.(sessionId)
       this.select(id, sessionId)
-    } catch (_error) {
+    } catch (error) {
       if (!this.disposed && attempt === this.request)
         this.state.update((s) => {
           s.failure = id
         })
+      if (adopt !== undefined) throw error
     } finally {
       if (!this.disposed && attempt === this.request)
         this.state.update((s) => {

@@ -19,9 +19,12 @@
     provider: deepseek-account
     model: pro/deepseek-v4.1-flash
     rememberSelection: false
+    resolveDesktopAccountModel: !!js process.env.VERBOO_TAURI_SIDEBAR_AGENT === '1'
 - id: ui-sidebar
   disabled: true
 - id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
   disabled: true
 - id: ui-settings-models
   disabled: true
@@ -39,10 +42,6 @@
     transcriptView: compact
     performanceUsage: compact
 - id: ui-plugin-manager
-  disabled: true
-- id: ui-settings-plugin-inventory
-  disabled: true
-- id: ui-settings-plugins
   disabled: true
 - id: ui-brand-official
   disabled: true

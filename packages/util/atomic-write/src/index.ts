@@ -1,5 +1,5 @@
 /**
- * Zero-dependency atomic file replacement and writer coordination.
+ * Atomic file replacement and writer coordination.
  * `writeFileAtomic` writes a random-suffix sibling with exclusive create and
  * the caller's permission bits, then renames it over the target, so readers
  * observe either the old or the new complete content and a replaced file ends
@@ -15,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { link, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 
 const WINDOWS_TRANSIENT_RENAME_ERRORS: ReadonlySet<string> = new Set(['EACCES', 'EBUSY', 'EPERM'])
 const WINDOWS_RENAME_RETRY_INITIAL_MS = 20
@@ -212,6 +213,24 @@ export interface FileLockOptions {
 }
 
 /**
+ * A {@link withFileLock} acquisition failure. `FILE_LOCK_TIMEOUT`: another
+ * writer still held the lock at the wait deadline and the operation did not
+ * start, so the caller may retry after that writer finishes.
+ */
+export class FileLockError extends HarnessError {
+  override readonly code: 'FILE_LOCK_TIMEOUT'
+  /** The contended `<filename>.lock` path. */
+  readonly lockPath: string
+
+  constructor(lockPath: string) {
+    super(`atomic-write: timed out waiting for the writer lock at ${lockPath}`, 'FILE_LOCK_TIMEOUT')
+    this.name = 'FileLockError'
+    this.code = 'FILE_LOCK_TIMEOUT'
+    this.lockPath = lockPath
+  }
+}
+
+/**
  * Hold the cross-process writer lock for `filename` around one operation. The
  * lock is a hard-linked sibling (`<filename>.lock`) containing a complete PID; paired with the
  * rename-based commit of {@link writeFileAtomic}, readers stay lock-free and
@@ -234,6 +253,7 @@ export interface FileLockOptions {
  * @param operation - the read-render-commit cycle to run while holding the lock.
  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
  * @returns the operation's result; the lock releases on both outcomes.
+ * @throws {FileLockError} `FILE_LOCK_TIMEOUT` when the lock is still held at the deadline.
  */
 export async function withFileLock<T>(
   filename: string,

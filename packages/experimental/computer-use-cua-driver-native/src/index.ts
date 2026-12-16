@@ -7,7 +7,8 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/types'
 import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client'
 import { z } from 'zod'
 import type { CuaDriver as NativeDriver } from '@trycua/cua-driver'
@@ -16,6 +17,9 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import { desktopComputerTool } from './desktop.ts'
 import { cursorSession, openCursorDriver } from './cursor-driver.ts'
+import { CuaDriverError } from './error.ts'
+
+export { CuaDriverError, type CuaDriverErrorCode } from './error.ts'
 
 /** Cordis plugin identity for the native Cua Driver provider. */
 export const name = 'experimental-computer-use-cua-driver-native'
@@ -66,7 +70,7 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
   }, { global: true })
   let ready: Promise<void> = Promise.resolve()
   const dispose = ctx.effect(function* () {
-    yield ctx.computerUse.register(ComputerUseProviderName('cua-driver-native'))
+    yield ctx.computerUse.register(brandString<ComputerUseProviderName>('cua-driver-native'))
     yield async () => {
       lifetime.abort()
       // apply() reports startup failure; teardown still owns its native handle.
@@ -178,9 +182,16 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
         async call(args, execution): Promise<unknown> {
           const combined = AbortSignal.any([execution.signal, lifetime.signal])
           combined.throwIfAborted()
-          const result = await activeDriver.callTool(tool.name, JSON.stringify(args), { signal: combined })
+          const result = await activeDriver.callTool(tool.name, JSON.stringify(args), { signal: combined }).catch((error: unknown) => {
+            combined.throwIfAborted()
+            throw new CuaDriverError(error instanceof Error ? error.message : String(error), 'CUA_DRIVER_FAILED', { cause: error })
+          })
           combined.throwIfAborted()
-          return JSON.parse(result.rawJson)
+          try {
+            return JSON.parse(result.rawJson) as unknown
+          } catch (error) {
+            throw new CuaDriverError(`Cua Driver tool "${tool.name}" returned a result that is not JSON`, 'CUA_DRIVER_INVALID_RESULT', { cause: error })
+          }
         },
       })
       inner.tools.register(definition)
@@ -202,6 +213,7 @@ export async function apply(ctx: Context, config: Config = Config({})): Promise<
       name: 'computer-use:cua-driver-native',
       order: inner.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
       text: GUIDANCE,
+      retirement: 'The instructions for computer-use:cua-driver-native no longer apply.',
     })
   }
 }

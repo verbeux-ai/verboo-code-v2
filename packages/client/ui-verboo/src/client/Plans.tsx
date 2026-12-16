@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
 import { initialBillingState, type BillingState } from './billing-model.ts'
@@ -12,7 +12,7 @@ import { PlanUsage, type PlanUsageActions } from './PlanUsage.tsx'
 import css from './Product.module.css'
 import plansCss from './Plans.module.css'
 import { CheckoutPanel, LimitedPlanBadge, SubscriptionPanel, canManageSubscription } from './PlanBilling.tsx'
-import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 type PlanActions = Pick<ProductProps, 't'>
 type PricedPlan = Plan & { priceCents: number; currency: string }
@@ -89,7 +89,7 @@ function SubscriptionEntry({ subscription, catalog, ...panel }: BillingPanels & 
     <SubscriptionRow subscription={subscription} locale={locale} t={t} expanded={expanded}
       panelId={panelId} manage={() => { manageSubscription(expanded ? null : subscription) }} />
     <div id={panelId} className={plansCss.panelMotion} data-open={expanded}
-      {...{ inert: expanded ? undefined : '' }} aria-hidden={!expanded || undefined}>
+      inert={!expanded} aria-hidden={!expanded || undefined}>
       <div>
         {visibleState !== null && <SubscriptionPanel {...panel} state={visibleState} subscription={subscription}
           expanded={expanded} statusLabel={t(subscriptionKey(subscription.status))} catalog={catalog} />}
@@ -256,7 +256,7 @@ export function PlanPage(props: PlanPageProps) {
             onChange={setSelectedInterval} />}
         </div>
         <div className={plansCss.panelMotion} data-open={checkoutOpen}
-          {...{ inert: checkoutOpen ? undefined : '' }} aria-hidden={!checkoutOpen || undefined}>
+          inert={!checkoutOpen} aria-hidden={!checkoutOpen || undefined}>
           <div>
             {checkout !== null && <CheckoutPanel key={checkout.purchase?.id ?? checkout.selectedPlan?.id}
               {...panel} state={checkout} expanded={checkoutOpen} subscriptions={plans.subscriptions} catalog={activeCatalog} />}
@@ -313,7 +313,7 @@ export function PlanPage(props: PlanPageProps) {
           <Glyph name="chevron-down" size={15} className={plansCss.disclosure} />
         </button>
         <div id={historyId} className={plansCss.panelMotion} data-open={historyOpen}
-          {...{ inert: historyOpen ? undefined : '' }} aria-hidden={!historyOpen || undefined}>
+          inert={!historyOpen} aria-hidden={!historyOpen || undefined}>
           <div>{history.map(renderSubscription)}</div>
         </div>
       </div>}

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import type { SessionActivity, WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 // Type-only: the refusal class this dialog reports in place.
 import type { WorkspaceMoveSessionError } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SessionMoveDialogInjected, SessionMoveDialogProps, SessionMoveRequest,
 } from '../contract/slots.ts'

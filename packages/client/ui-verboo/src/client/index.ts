@@ -14,10 +14,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {
-  AccountView,
+  AccountUpdate,
   AccountClientMetadata,
 } from '@deepseek-ai/dsh-deepseek-account/types'
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -30,7 +30,6 @@ import type {} from '@deepseek-ai/dsh-host-verboo-analytics/remote'
 import type { ProductAnalyticsStatus, ProductFeature, ProductModelDetails } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import { modelDimensions } from './model-dimensions.ts'
 import { captureFeatureConsent, type FeatureConsent } from './feature-consent.ts'
-export { Config } from '../config.ts'
 import { ExternalNavigation, ExternalNavigationError } from './navigation.ts'
 import { AnalyticsPage, type AnalyticsActions } from './Analytics.tsx'
 import { DesktopQuitHold } from './QuitHold.tsx'
@@ -325,7 +324,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         }
       },
       initializeModel: async () => {
-        const result = await ctx.remote.session.initializeDefaultModel()
+        const result = await ctx.remote.models.initializeDefaultModel()
         if (result.ok && globalThis.__VERBOO_DESKTOP__) ctx.modelDirectories.refreshCatalog()
         return result.ok
       },
@@ -522,7 +521,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const discovered = await ctx.remote.llmOpenaiAccount.discoverModels()
           if (discovered.ok) {
             ctx.modelDirectories.refreshCatalog()
-            await ctx.remote.session.initializeDefaultModel()
+            await ctx.remote.models.initializeDefaultModel()
           }
         } catch (_error) { /* Discovery failures leave the existing catalog available. */ }
       })()
@@ -1120,7 +1119,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     }
   }
   ctx.remoteAccess.whenAccess('account/watch', function* () {
-    const stream = ctx.remote.$stream<AccountView>({
+    const stream = ctx.remote.$stream<AccountUpdate>({
       name: 'verboo-account',
       open: signal => ctx.remote.account.watch(signal),
       ended: () => new Error('account_stream_ended'),
@@ -1135,18 +1134,18 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       for await (const frame of stream) {
         if (reader.ended) return
         const was = model.state.getSnapshot().view
-        model.adopt(frame.value)
+        model.adopt(frame.value.state)
         frame.accept()
         if (
-          frame.value.attempt &&
+          frame.value.state.attempt &&
           ['cancelled', 'expired', 'failed', 'succeeded'].includes(
-            frame.value.attempt.phase,
+            frame.value.state.attempt.phase,
           )
         )
           navigation.release()
         if (
-          frame.value.status === 'credential-stored' &&
-          frame.value.attempt?.phase === 'succeeded' &&
+          frame.value.state.status === 'credential-stored' &&
+          frame.value.state.attempt?.phase === 'succeeded' &&
           was?.attempt?.phase !== 'succeeded'
         )
           void model.initializeModel()

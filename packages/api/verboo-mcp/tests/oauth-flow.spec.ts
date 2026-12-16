@@ -13,6 +13,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import WebServer from '@deepseek-ai/dsh-host-webserver'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
@@ -77,11 +81,9 @@ class MemoryCredentials extends CredentialProvider {
 }
 
 /** What the fake authorization server issued and what it was asked for. */
-type Callback = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void
 
 interface Authority {
   origin: string
-  callback: Callback | undefined
   /** The PKCE challenge the authorization request carried. */
   challenge: string
   /** The `state` the authorization request carried. */
@@ -105,7 +107,7 @@ interface Authority {
  */
 async function authority(): Promise<Authority> {
   const issued: Authority = {
-    origin: '', callback: undefined, challenge: '', state: '', redirectUri: '', token: 'tok-abc-123', verifier: '',
+    origin: '', challenge: '', state: '', redirectUri: '', token: 'tok-abc-123', verifier: '',
     rejectExchange: false,
     reads: { resource: 0, server: 0 },
   }
@@ -122,12 +124,6 @@ async function authority(): Promise<Authority> {
   }
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', issued.origin)
-    if (url.pathname === OAUTH_CALLBACK_PATH && issued.callback !== undefined) {
-      void Promise.resolve(issued.callback(request, response)).catch((error: unknown) => {
-        response.destroy(error instanceof Error ? error : new Error('Fixture callback failed'))
-      })
-      return
-    }
     switch (`${request.method ?? ''} ${url.pathname}`) {
       case 'GET /.well-known/oauth-protected-resource':
         issued.reads.resource += 1
@@ -218,26 +214,23 @@ async function authority(): Promise<Authority> {
   return issued
 }
 
-/** Mount the service against a fake Host web server sharing the authority origin. */
-async function mount(issued: Authority) {
+/** Mount the service with the same web server that accepts callbacks in the app. */
+async function mount(_issued: Authority) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-verboo-mcp-flow-'))
   roots.push(root)
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(PersistedSessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
   await ctx.plugin(MemoryCredentials)
   await ctx.plugin(Storage)
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await (await ctx.plugin(McpServerManager, {})).await()
-  ctx.provide('webServer', {
-    getOrigin: () => issued.origin,
-    register: ({ handler }: { handler: Callback }) => {
-      issued.callback = handler
-      return () => { issued.callback = undefined }
-    },
-  })
+  await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
   await (await ctx.plugin(VerbooMcpServers, {})).await()
   onTestFinished(() => undefined)
   return { ctx, service: ctx.verbooMcp, credentials: ctx.get('credentials') as MemoryCredentials }
@@ -277,7 +270,7 @@ describe('browser sign-in against a real authorization server', () => {
 
     const wrongMethod = await fetch(callback, { method: 'POST' })
     expect(wrongMethod.status).toBe(405)
-    const answered = await fetch(callback)
+    const answered = await fetch(callback, { headers: { 'sec-fetch-site': 'cross-site' } })
     expect(answered.status).toBe(200)
     expect(answered.headers.get('cache-control')).toBe('no-store')
     expect(await answered.text()).toContain('remote')

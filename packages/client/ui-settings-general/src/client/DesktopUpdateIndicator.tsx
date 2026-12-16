@@ -1,8 +1,8 @@
 /** Desktop update affordance for the product sidebar footer. */
-import { useState } from 'react'
-import { IconDownloadOutlineRegular, IconLoadingOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useState } from 'react'
+import { IconDownloadOutlineRegular, IconLoadingOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './DesktopUpdateIndicator.module.css'
 import type { DesktopUpdatePresentation, DesktopUpdateView } from '../types.ts'
 
@@ -44,6 +44,7 @@ export function DesktopUpdateIndicator({
   const { presentation: state, failed, restarting } = view
   const idle = state === undefined
     || (state.phase === 'idle' && state.configurationError === undefined)
+  const closeConfirm = useCallback(() => { setConfirming(false) }, [])
   if (!failed && idle) return null
   const error = failed || state?.phase === 'error' || state?.configurationError !== undefined
   const busy = restarting || (state !== undefined && BUSY_PHASES.has(state.phase))
@@ -85,7 +86,7 @@ export function DesktopUpdateIndicator({
         open={confirming}
         title={t('desktop.update.confirmTitle')}
         closeLabel={t('desktop.update.confirmLater')}
-        onClose={() => { setConfirming(false) }}
+        onClose={closeConfirm}
         footer={
           <>
             <button type="button" className={css.secondary} onClick={() => { setConfirming(false) }}>

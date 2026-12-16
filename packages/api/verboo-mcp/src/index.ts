@@ -9,7 +9,6 @@
  *
  * @module @deepseek-ai/dsh-api-verboo-mcp
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import Schema from '@deepseek-ai/schemastery'
@@ -163,20 +162,25 @@ export default class VerbooMcpServers extends TypertRemoteService {
     // a web server simply offers no browser sign-in.
     const webServer = this.ctx.get('webServer')
     if (webServer !== undefined) {
-      yield webServer.register({
-        kind: 'exact',
-        path: OAUTH_CALLBACK_PATH,
-        handler: async (req: IncomingMessage, res: ServerResponse) => {
-          if (req.method !== 'GET') {
-            res.writeHead(405, { 'cache-control': 'no-store' }).end()
-            return
-          }
-          const url = new URL(String(req.url), 'http://127.0.0.1')
-          const answer = await answerCallback(this.ctx, url.searchParams)
-          res.writeHead(answer.status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-          res.end(answer.body)
-        },
+      // The provider redirects from an external site. Only the exact advertised
+      // callback and its pending OAuth state are handled ahead of API admission.
+      const unregister = this.ctx.on('webserver/request', async (req, res, next) => {
+        const redirect = new URL(OAUTH_CALLBACK_PATH, webServer.getOrigin())
+        const url = URL.parse(req.url ?? '/', redirect)
+        if (req.headers.host?.toLowerCase() !== redirect.host
+          || url?.origin !== redirect.origin || url.pathname !== redirect.pathname) {
+          await next()
+          return
+        }
+        if (req.method !== 'GET') {
+          res.writeHead(405, { 'cache-control': 'no-store' }).end()
+          return
+        }
+        const answer = await answerCallback(this.ctx, url.searchParams)
+        res.writeHead(answer.status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(answer.body)
       })
+      yield () => { unregister() }
     }
     const opening = this.ctx.storageDomain.open(mcpServerDomain)
     this.opening = opening
@@ -241,6 +245,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
         return { state: 'connecting', toolCount: 0, lastError: '', missing }
       case 'reconnecting':
         return { state: 'reconnecting', toolCount: 0, lastError: status.lastError, missing }
+      case 'waiting-authorization':
       case 'waiting-credentials':
         return { state: 'waiting-credentials', toolCount: 0, lastError: status.lastError, missing }
       case 'disabled':
@@ -608,6 +613,8 @@ export default class VerbooMcpServers extends TypertRemoteService {
       startupTimeoutMs: this.budgets.startupTimeoutMs,
       closeTimeoutMs: 5000,
       expandTemplates: false as const,
+      toolLoading: 'eager' as const,
+      catalogDescriptionMaxLength: 160,
       failOnStartupError: false as const,
     }
     if (definition.transport === 'stdio') {

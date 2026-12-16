@@ -3,23 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/workspace.md
 /workspaces:
-  en: 412a2d36650c44c4
-  zh: be425b67f09226e5
+  en: baf99ea44c0e6c20
+  zh: f8e0c4c263795963
 /workspaces/identity:
   en: d61a7e78bbc1fb56
   zh: 8397869f70cd5b28
 /workspaces/the-workspace-entity:
   en: ce5b65fb4d0b0c7b
-  zh: 1888cfa9d4f08e13
-/workspaces/project-assignment:
-  en: 5511454ec6628208
-  zh: f6d65b20b05bfad4
-/workspaces/moving-a-session-between-projects:
-  en: 567c513b2fd39635
-  zh: 8c2c3d1db3cbabff
+  zh: aa332a17810d583a
 /workspaces/the-registry-ctx-workspaceregistry:
-  en: 7d7b112342546b54
-  zh: d1987fad1fb3e89a
+  en: 73b54ccf836b7f46
+  zh: 7ee93ba8bb0a616a
 /workspaces/default-workspace-initialization:
   en: c4307480e504ba81
   zh: dc8a98e1b447b900
@@ -27,8 +21,11 @@
   en: 3f5ab940adbfab1e
   zh: f759cd34e3b06ca1
 /workspaces/archive-admission:
-  en: f4ae8ce5eb2ef329
-  zh: 333106e86263be40
+  en: 1826d1624b340fd0
+  zh: 9285a029df7862af
 /workspaces/consumers:
   en: 6b592294ff18b4d3
   zh: a48bec961b8182a9
+/workspaces/desktop-file-actions:
+  en: c36c4bcf16380d7d
+  zh: 64b4405477dcc8b4

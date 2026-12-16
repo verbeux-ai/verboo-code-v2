@@ -27,19 +27,21 @@
  * trigger and target row while they save. The effort rail and its caption
  * show the latest chosen level through the save.
  */
-import { MenuGroup, MenuSurface, observeStickyMenuGroups, useAnchoredPosition } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuGroup, MenuSurface, observeStickyMenuGroups, useAnchoredPosition } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent, type FocusEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
-  IconCloseFillRegular, IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, rankByName, StateDot, Tag, Toast,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+  IconCloseFillRegular, IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, StateDot, Tag, Toast,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { effortDescription, effortName } from './effort-levels.ts'
@@ -133,7 +135,7 @@ export function ModelSelect(
   })) : groups, [compact, groups, state.current])
   const showSearch = menuGroups.reduce((count, group) => count + group.models.length, 0) > 4
   const filteredGroups = useMemo(() => menuGroups.map(group => ({
-    ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
+    ...group, models: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })).search(showSearch ? query.trim() : ''),
   })).filter(group => group.models.length > 0), [menuGroups, query, showSearch])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
     provider: group.id, model: model.id,
@@ -549,6 +551,8 @@ export function ModelSelect(
     </div>
   )
 
+  const updateQuery = useCallback((event: React.ChangeEvent<HTMLInputElement>) => { changeQuery(event.target.value) }, [changeQuery])
+  const clearToast = useCallback(() => { setToast(null) }, [])
   return (
     <div
       ref={rootRef}
@@ -666,7 +670,7 @@ export function ModelSelect(
                         placeholder={t('search.placeholder')}
                         value={query}
                         readOnly={busy}
-                        onChange={(event) => { changeQuery(event.target.value) }}
+                        onChange={updateQuery}
                       />
                       {query !== '' && (
                         <button
@@ -808,7 +812,7 @@ export function ModelSelect(
           text={toast.text}
           icon={<IconWarningOutlineRegular />}
           anchor={rootRef.current?.closest<HTMLElement>('[data-composer-card]') ?? null}
-          onDone={() => { setToast(null) }}
+          onDone={clearToast}
         />
       )}
     </div>

@@ -7,8 +7,8 @@ import {
   Tooltip,
   useCollapseSettled,
   useModalLayer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -263,7 +263,7 @@ export function ProjectGroup({
       {disclosureFailed && <p className={css.error} role="alert">{props.t('actionFailed')}</p>}
       <div className={css.projectDisclosure} data-expanded={expanded}>
         <div className={css.projectDisclosureInner} id={listId} ref={listRef} aria-hidden={!expanded}
-          {...{ inert: expanded ? undefined : '' }}>
+          inert={!expanded}>
           <div className={css.sessionList}>
             {query === '' && (
               <button

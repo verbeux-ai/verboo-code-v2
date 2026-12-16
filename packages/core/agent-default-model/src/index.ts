@@ -10,7 +10,8 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-config-editor'
 
 declare module '@deepseek-ai/cordis' {
@@ -22,6 +23,8 @@ declare module '@deepseek-ai/cordis' {
 
 /** Default model selection supplied by plugin configuration. */
 export interface Config {
+  /** Select an available account route when the configured desktop model disappears. */
+  resolveDesktopAccountModel?: boolean
   /** Remember the last selected model as the default; false retains the configured route. */
   rememberSelection: Volatile<boolean>
   /** Registered provider route. */
@@ -39,7 +42,7 @@ function selection(settings: { provider: string; model: string; reasoningEffort?
     model: settings.model,
     ...settings.reasoningEffort === undefined
       ? {}
-      : { reasoningEffort: ReasoningEffortId(settings.reasoningEffort) },
+      : { reasoningEffort: brandString<ReasoningEffortId>(settings.reasoningEffort) },
   }
 }
 
@@ -52,6 +55,7 @@ export class AgentDefaultModelConfig extends Service {
   private runtimeFallback: { configured: ModelSelection; selected: ModelSelection } | undefined
 
   static Config = z.object({
+    resolveDesktopAccountModel: z.boolean(),
     rememberSelection: z.boolean().default(true).volatile(),
     provider: z.string().required().volatile(),
     model: z.string().required().volatile(),
@@ -65,9 +69,13 @@ export class AgentDefaultModelConfig extends Service {
   }
 
   /**
-   * Read the configured route before applying a temporary availability fallback.
-   * @returns a detached provider, model, and optional reasoning selection.
+   * @returns whether the catalog should resolve a missing account model at runtime.
    */
+  useAvailableAccountModel(): boolean {
+    return this.config.resolveDesktopAccountModel === true
+  }
+
+  /** Read the configured model before applying any live catalog fallback. */
   configuredSelection(): ModelSelection {
     const reasoningEffort = this.config.reasoningEffort.get()
     return selection({

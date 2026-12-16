@@ -1,3 +1,4 @@
 - menu "模型与推理等级":
-  - text: 推理等级 Default
-  - slider "推理等级": "0"
+  - menuitemradio "Off" [checked]
+  - menuitemradio "High"
+  - menuitemradio "Max"

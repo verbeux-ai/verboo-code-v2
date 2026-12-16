@@ -1,6 +1,7 @@
 - banner:
   - navigation "Session hierarchy": Use the ask_user_question tool to
   - text: Standard mode
+  - button "Session panel"
   - button "More actions"
   - button "Open right sidebar"
   - tablist:
@@ -11,8 +12,11 @@
 - button "Copy"
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
-- button "1 action" [expanded]
-- button "Think"
+- button "Asked questions" [expanded]
+- button "Context injection runtime-context"
+- button "Context injection skill-catalog"
+- button "Context injection time-context"
+- button "Think The user wants me to use the ask_user_question tool with specific parameters. Let me do exactly that."
 - button "Ask question 1/1 answered" [expanded]
 - term: Which color do you prefer?
 - definition: Blue Include accessibility notes
@@ -23,7 +27,7 @@
   - text: {{clock}}
   - button "Copy"
 - button "Analysis completed" [expanded]
-- button "Think"
+- button "Think The user answered \"Blue\". I should now reply with the single word DONE and stop."
 - paragraph: DONE
 - button "Copy"
 - button "Good response"

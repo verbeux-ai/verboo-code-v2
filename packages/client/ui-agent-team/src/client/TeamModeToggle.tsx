@@ -1,8 +1,8 @@
 /** Session-owned Agent Teams selection in the model and reasoning menu. */
 
-import { useState } from 'react'
-import { Button, IconInfoOutlineRegular, IconUsersOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { useCallback, useState } from 'react'
+import { Button, IconInfoOutlineRegular, IconUsersOutlineRegular, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-agent-team/client'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -40,8 +40,7 @@ function RootTeamModeToggle({
   const mode = useProjection('agentTeam')
   const modelSelection = useProjection('modelSelection')
   const [pending, setPending] = useState(false)
-  if (mode === undefined) return null
-  const select = (enabled: boolean): void => {
+  const select = useCallback((enabled: boolean): void => {
     if (!enabled && modelSelection !== undefined && modelSelection.lastUsed !== null) {
       dismiss()
       requestDisableConfirmation()
@@ -53,7 +52,8 @@ function RootTeamModeToggle({
     }, (error: unknown) => {
       reportFailure(t('mode.failed', { message: error instanceof Error ? error.message : String(error) }))
     }).finally(() => { setPending(false) })
-  }
+  }, [modelSelection, dismiss, requestDisableConfirmation, selectTeamMode, reportFailure, t])
+  if (mode === undefined) return null
   const disabled = locked || pending || modelSelection === undefined
   if (compact) {
     return (
@@ -78,7 +78,7 @@ function RootTeamModeToggle({
       <span className={css.label}>
         <span>{t('mode.label')}</span>
         <Tooltip label={t('mode.description')} side="top" delayMs={300} maxWidth={300} portal openOnClick>
-          <Button variant="ghost" size="sm" className={css.infoButton} aria-label={t('mode.infoLabel')}>
+          <Button variant="ghost" size="sm" className={css.infoButton} aria-label={t('mode.description')}>
             <IconInfoOutlineRegular size={11} aria-hidden="true" />
           </Button>
         </Tooltip>

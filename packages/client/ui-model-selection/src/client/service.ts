@@ -20,7 +20,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { WeakMapWithValues } from '@deepseek-ai/dsh-util-values'
 import { ModelCatalogDirectory } from './catalog.ts'
-import { ModelDirectory, type BeginModelChoiceObservation, type BeginModelSwitchObservation } from './directory.ts'
+import { ModelDirectory, modelSelectable, type BeginModelChoiceObservation, type BeginModelSwitchObservation } from './directory.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -36,7 +36,7 @@ interface LiveState {
 
 /** The `ctx.modelDirectories` session model-selection service. */
 export class ModelDirectoryResolver extends Service {
-  static inject = ['sessions', 'remote', 'remote.session']
+  static inject = ['sessions', 'remote', 'remote.session', 'remote.models', 'remote.subagents']
 
   /** Menu presentation selected by the active product composition. */
   readonly menuPresentation: SnapshotStore<{ compact: boolean }> = createSnapshotStore({ compact: false })
@@ -125,9 +125,16 @@ export class ModelDirectoryResolver extends Service {
     const existing = live.directories.get(binding)
     if (existing !== undefined) return existing
     const directory = new ModelDirectory(
-      this.ctx.remote.session,
+      { selectModel: ({ sessionId: _owner, ...selection }) => {
+        const address = sessions.subagentAddress(sessionId)
+        return address === undefined
+          ? this.ctx.remote.session.selectModel({ sessionId, ...selection })
+          : this.ctx.remote.subagents.selectModelByUser({
+            childSessionId: sessionId, ...selection,
+          })
+      } },
       sessionId,
-      () => sessions.subagentAddress(sessionId) === undefined,
+      () => modelSelectable(sessions.subagentAddress(sessionId)),
       this.catalog,
       binding.session.projections.faceOf('modelSelection'),
       () => binding.session.getSnapshot().blank,

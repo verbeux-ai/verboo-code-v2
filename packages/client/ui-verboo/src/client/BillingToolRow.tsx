@@ -1,6 +1,6 @@
 /** Transcript view of the recorded first-party billing tool result. */
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Glyph } from './Glyph.tsx'
 import type { Key } from './locales.ts'
 import css from './Plans.module.css'

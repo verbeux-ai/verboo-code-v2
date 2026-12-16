@@ -15,7 +15,8 @@ export class DesktopUpdateSource {
     this.unsubscribe = bridge?.subscribe((presentation) => {
       if (!this.live) return
       this.received = true
-      this.store.set({ ...this.store.getSnapshot(), presentation, failed: false })
+      const previous = this.store.getSnapshot()
+      this.store.set({ ...previous, presentation, failed: false })
     })
     void bridge?.status().then((presentation) => {
       if (this.live && !this.received) this.store.set({ ...this.store.getSnapshot(), presentation })

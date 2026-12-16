@@ -4,8 +4,8 @@ import type {
   InstalledPlugin, PluginCatalogEntry, PluginErrorCode, PluginPreview, PluginResult, PluginScope, PluginSource,
 } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
 import { ConnectionsPage, type McpCatalogPreset } from './Connections.tsx'

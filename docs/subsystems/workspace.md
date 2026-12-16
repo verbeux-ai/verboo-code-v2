@@ -2,7 +2,7 @@
 
 English | [中文](workspace.zh.md)
 
-A workspace is the persistent record of a directory the user works in: a stable id over a canonical path, a display title, and the ordered account of sessions that belong to it. The subsystem is one package ([dsh-workspace](../../packages/workspace/workspace), `ctx.workspaceRegistry`) — an optional host-side capability, not part of the agent-loop spine, and invisible to models (no tools, no prompt text, no session events). It stores its records through the [storage domain form](storage.md) and resolves each Session's project through one authority — a durable [project assignment](#project-assignment) when one exists, otherwise [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log) — so `storageDomain` and `sessionPersistence` are mandatory startup dependencies: an unavailable persistence peer leaves the plugin pending rather than being mistaken for an empty history. Design record: [domain KV storage Agent Note](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md); bootstrap and GUI ordering: [Workspace UI product-flow Agent Note](../../.agents/notes/archived/feature/2026-07-25-workspace-ui-product-flow.md); project moves: [move Agent Note](../../.agents/notes/implemented/architecture/2026-11-10-project-assignment-and-session-moves.md).
+A workspace is the persistent record of a directory the user works in: a stable id over a canonical path, a display title, and the ordered account of sessions that belong to it. The subsystem is one package ([dsh-workspace](../../packages/workspace/workspace), `ctx.workspaceRegistry`) — an optional host-side capability, not part of the agent-loop spine, and adds no model-visible surface of its own (no tools, no prompt text, no session events); the optional [listing tools](../../packages/session-query/tool-session-list) expose Workspace IDs, titles, and paths to models that are granted them. It stores its records through the [storage domain form](storage.md) and validates session membership against [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log), so `storageDomain` and `sessionPersistence` are mandatory startup dependencies: an unavailable persistence peer leaves the plugin pending rather than being mistaken for an empty history. Design record: [domain KV storage Agent Note](../../.agents/notes/implemented/architecture/2026-07-24-domain-kv-storage-and-workspace.md); bootstrap and GUI ordering: [Workspace UI product-flow Agent Note](../../.agents/notes/archived/feature/2026-07-25-workspace-ui-product-flow.md).
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
 
@@ -64,6 +64,12 @@ interface Workspace {
   readonly sessionIds: readonly SessionId[]
 
   /**
+   * List the stored headers of the current members.
+   * @returns a new array with one header per entry of {@link sessionIds}, in the same order.
+   */
+  getSessionHeaders(): readonly SessionHeader[]
+
+  /**
    * Replace the display title durably.
    * @param title - New title; any string, duplicates across workspaces allowed.
    * @returns resolution after durability.
@@ -119,55 +125,11 @@ interface Workspace {
 
 Ownership truth is the record's ordered `sessionIds`, never derived from session cwd. Membership validates the recorded header cwd against the workspace path; an existing candidate remains owned when its fully qualified cwd fails resolution or directory stat with `ENOENT`. This preserves missing-directory and dangling-symlink accounts without admitting new sessions. Failed writes reject (`insertSessionBefore` account errors as `WorkspaceMoveInvalidError`, storage failures as plain errors); every accepted mutation stamps `updatedAt` and durably prunes candidates that no longer pass the membership check.
 
-## Project assignment
-
-The `SessionHeader.cwd` is immutable, so it alone cannot express "this conversation now works in that project". A second, registry-owned fact decides that instead: the durable project assignment, stored in the domain's `session_projects` table keyed by Session id. Each row is a `projectPath` (the owning Workspace's canonical directory when the assignment was written) and an `assignedAt` instant. The table is optional by construction, so a unit written before it parses with no assignments at all.
-
-`WorkspaceRegistry.projectPathOf(sessionId)` is the single authority for "which project does this conversation belong to": the assignment when one exists, otherwise the canonical cwd of the immutable header. `candidateMatches`, `attachSession`, the history bootstrap, and every project-consuming package resolve through it, so exactly one answer exists at any moment. Two consequences follow. Membership reads a moved Session from the assignment rather than from its header, and the header keeps naming the directory the conversation was created in. A composition without the registry falls back to the header, which is why `sandbox-policy` and `workspace-files` read the service optionally instead of injecting it.
-
-## Moving a Session between projects
-
-`moveSession(sessionId, targetWorkspaceId, options?)` re-homes one conversation. It refuses a Session with running work exactly as archival does — the `workspace/session-activity` waterfall is asked once and any reported activity rejects with `WorkspaceActiveSessionError` before anything is written — and it refuses a destination that cannot own a Session: an unknown Workspace, or one whose directory is not currently an existing directory, rejects with `WorkspaceMoveTargetInvalidError`. A Session the registry does not know rejects with `WorkspaceUnknownSessionError`.
-
-```ts type-equiv
-/** Caller choices for {@link WorkspaceRegistry.moveSession}. */
-interface MoveSessionOptions {
-  /**
-   * Ask the composed providers to stop the session's running work instead of
-   * refusing the move because of it. Without this, any reported activity
-   * rejects with {@link WorkspaceActiveSessionError} and nothing is written.
-   */
-  readonly stopActivity?: boolean
-}
-```
-
-The accepted move writes the assignment under a `pendingMutation` marker naming `{ operation: 'move', sessionId, workspaceId }`, then detaches the Session from every other account, then prepends it to the destination. The assignment lands first because it is what makes membership resolve to the destination; the marker is cleared last, so an interruption anywhere in between is completed at the next startup or registry operation instead of leaving the Session unowned or double-booked. `validateStoredState` still fails loud on any account held by two Workspaces, and now also on an assignment whose `projectPath` disagrees with the record that accounts the Session.
-
-```ts type-equiv
-/** The project ownership that resulted from {@link WorkspaceRegistry.moveSession}. */
-interface SessionMoveOutcome {
-  /** The moved session. */
-  readonly sessionId: SessionId
-  /** The Workspace that owns the session after the move. */
-  readonly workspaceId: WorkspaceId
-  /** Canonical project directory the session works in after the move. */
-  readonly projectPath: string
-  /** The Workspace that owned the session before the move, when it had one. */
-  readonly previousWorkspaceId?: WorkspaceId
-  /** Canonical project directory the session worked in before the move, when one resolved. */
-  readonly previousProjectPath?: string
-}
-```
-
-A move onto the Workspace that already owns the Session is not an error and writes nothing. The transport surface is `workspace/moveSession` in the [Workspace Controller](../../packages/api/workspace-controller/src/types.ts), which maps the three refusals to `workspace/session-active`, `workspace/move-invalid`, and `session/not-found`, and answers with the outcome plus the destination row so a Client can reflect the move immediately.
-
-The conversation starts working in the destination on its next request, not during the move: the [working-directory](working-directory.md) owner listens for `agent/created`, compares `projectPathOf` with the recorded directory, and commits a `working-directory/change` when they differ. That commit is what reaches the model, the sandbox writable root, `@` file references, and the shells, so the move requires no header rewrite and no transcript relocation.
-
 ## The registry: `ctx.workspaceRegistry`
 
-`WorkspaceRegistry` ([signatures](#ctxworkspaceregistry--workspaceregistry)) owns registration and resolution. `create(path, title?)` requires a fully qualified path, canonicalizes it, rejects a nonexistent path (the original `ENOENT`) or a non-directory, returns the existing entity unchanged when the canonical path is already owned, and otherwise creates a record with `title ?? defaultWorkspaceTitle(path)` prepended to the durable registry order (different canonical paths may share a display title, and a path with no final segment uses its root spelling). `get(id)` and the ordered `list()` are synchronous cache reads; `resolveByPath(path)` applies the same fully qualified realpath canon without creating. `delete(id)` removes only the registration, order entry, and session account — the directory, user files, live sessions, and persisted logs are never touched, so those sessions become Ungrouped ([reference](../../packages/workspace/workspace/README.md)); unknown ids return `false`. Create and delete persist a pending-mutation marker before their two writes (record + order) can diverge; startup resolves exactly the marked mutation — by deleting the marked table row, which completes an interrupted delete and rolls back an interrupted create (the registration is re-creatable, so rollback is the safe direction) — and an unmarked order/table mismatch fails loud as corruption. A marked move is the exception to that rollback direction: it is completed, because [the assignment](#project-assignment) is the only writer of project membership.
+`WorkspaceRegistry` ([signatures](#ctxworkspaceregistry--workspaceregistry)) owns registration and resolution. `create(path, title?)` requires a fully qualified path, canonicalizes it, rejects a nonexistent path (the original `ENOENT`) or a non-directory, returns the existing entity unchanged when the canonical path is already owned, and otherwise creates a record with `title ?? defaultWorkspaceTitle(path)` prepended to the durable registry order (different canonical paths may share a display title, and a path with no final segment uses its root spelling). `get(id)` and the ordered `list()` are synchronous cache reads; `resolveByPath(path)` applies the same fully qualified realpath canon without creating. `delete(id)` removes only the registration, order entry, and session account — the directory, user files, live sessions, and persisted logs are never touched, so those sessions become Ungrouped ([reference](../../packages/workspace/workspace/README.md)); unknown ids return `false`. Create and delete persist a pending-mutation marker before their two writes (record + order) can diverge; startup resolves exactly the marked mutation — by deleting the marked table row, which completes an interrupted delete and rolls back an interrupted create (the registration is re-creatable, so rollback is the safe direction) — and an unmarked order/table mismatch fails loud as corruption.
 
-Sessions get their cwd at create time from whoever creates them, not from this registry — the API gateway resolves a new session's cwd from the chosen workspace's `path` (falling back to an explicit or default cwd), creates the session so the cwd lands in its immutable [`SessionHeader`](persistence.md#sessionheader--metadata-beside-the-log), then calls `attachSession`, which re-validates that project directory against the workspace path. A moved session attaches to the Workspace its [assignment](#project-assignment) names, so its stored header cwd takes no part. On the first successful start, the registry bootstraps history from persisted headers alone (`id`, `cwd`, `createdAt` — never event bodies), grouping sessions with a valid canonical cwd into per-directory workspaces, newest first; an assignment decides that grouping before the header does, and an explicit assignment needs no filesystem check. The initialized marker is written last so an interrupted bootstrap resumes safely. The bootstrap is one-time: cwd-less legacy sessions stay Ungrouped, and sessions created afterwards join a workspace only through `attachSession`.
+Sessions get their cwd at create time from whoever creates them, not from this registry — the API gateway resolves a new session's cwd from the chosen workspace's `path` (falling back to an explicit or default cwd), creates the session so the cwd lands in its immutable [`SessionHeader`](persistence.md#sessionheader--metadata-beside-the-log), then calls `attachSession`, which re-validates that stored header cwd against the workspace path. On the first successful start, the registry bootstraps history from persisted headers alone (`id`, `cwd`, `createdAt` — never event bodies), grouping sessions with a valid canonical cwd into per-directory workspaces, newest first; the initialized marker is written last so an interrupted bootstrap resumes safely. The bootstrap is one-time: cwd-less legacy sessions stay Ungrouped, and sessions created afterwards join a workspace only through `attachSession`.
 
 ## Default Workspace initialization
 
@@ -208,11 +170,17 @@ interface SessionActivity {
 }
 ```
 
-`SessionActivityItem` carries the family-specific `id` (a session, job, or schedule id) and an optional display `label`. `archiveSession(sessionId)` asks the waterfall once, after the existence check, and rejects a non-empty answer with `WorkspaceActiveSessionError` (`sessionId`, `activity`) without writing; the controller maps it to the `workspace/session-active` error, whose details carry the same two fields. `archiveSession(sessionId, { stopActivity: true })` — the `ArchiveSessionOptions` field the transport request exposes as `stopActivity` — skips the check, writes the archive, then dispatches `workspace/session-stop`; a rejecting provider is logged and the archive stays, and the stopped work is never awaited to settlement. An already archived id neither asks nor stops. The shipped providers, what they stop, and the `agent/pre-step` gate that keeps an archived Session from running a model step are documented with the [registry package](../../packages/workspace/workspace/README.md#api-behavior); the decision record is the [archive-stops-running-work Agent Note](../../.agents/notes/implemented/feature/2026-09-21-archive-stops-running-session-work.md).
+`SessionActivityItem` carries the family-specific `id` (a session, job, or schedule id) and an optional display `label`. `archiveSession(sessionId)` asks the waterfall once, after the existence check, and rejects a non-empty answer with `WorkspaceActiveSessionError` (`sessionId`, `activity`) without writing; the controller maps it to the `workspace/session-active` error, whose details carry the same two fields. `archiveSession(sessionId, { stopActivity: true })` — the `ArchiveSessionOptions` field the transport request exposes as `stopActivity` — skips the check, writes the archive, then dispatches `workspace/session-stop`; a rejecting provider is logged and the archive stays, and the stopped work is never awaited to settlement. An already archived id neither asks nor stops. The shipped providers, what they stop, and the `agent/pre-step` gate that keeps an archived Session from running a model step are documented with the [registry package](../../packages/workspace/workspace/README.md#api-behavior).
+
+`archiveAllSessions(workspaceId)` archives every unarchived Session a Workspace accounts in one durable write and drops their pins; the Workspace, its accounting slots, and already archived members stay unchanged, so each Session can be restored individually. It asks the waterfall once per candidate and, when any candidate is active, rejects with `WorkspaceActiveSessionsError` (`workspaceId`, `sessions`, each entry carrying `sessionId` and `activity`) without writing; the controller maps it to `workspace/sessions-active`. It never stops work. It resolves the newly archived ids in Workspace order, an empty list when none remained, or `undefined` for an unknown Workspace, which the controller reports as `workspace/not-found`. Deleting the Workspace afterwards leaves the archive set unchanged, so those Sessions stay hidden from the default list under Ungrouped.
 
 ## Consumers
 
 [`dsh-workspace-controller`](../../packages/api/workspace-controller) serves workspace CRUD to GUI clients over `ctx.workspaceRegistry`, and [`dsh-session-controller`](../../packages/api/session-controller) performs the create-session-then-attach flow above. [dsh-agent-instructions](../../packages/context/agent-instructions) is **not** a consumer despite the name: it discovers AGENTS.md-style instruction files under an agent's own cwd and never touches `ctx.workspaceRegistry` — the shared word refers to the user's working directory, not to this registry's entities.
+
+## Desktop file actions
+
+A Session-aware Client resolves relative paths against its current working directory before sending the Host path to `desktopFiles`. The service verifies the path mapping before opening the file, revealing it in the file manager, or querying its registered applications. See the [workspace files service](../../packages/api/workspace-files/README.md).
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -221,6 +189,46 @@ interface SessionActivity {
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxdesktopfiles--desktopfiles"></a>
+
+### `ctx.desktopFiles` — `DesktopFiles`
+
+Verified open, reveal, and file-association queries on the Host desktop.
+
+```ts cordis-catalog
+/**
+ * Report whether this deployment can hand a Host path to a native desktop.
+ * @returns true when the matching open operation is available.
+ */
+@Remote canOpen(): boolean
+
+/**
+ * Describe the serving desktop for authenticated file-action routes.
+ * @returns Host name, configured availability, and platform-specific file-manager behavior.
+ */
+hostDesktop(): { name: string; available: boolean; fileManager: 'finder' | 'explorer' | 'directory' | null }
+
+/**
+ * Verify one path through the composed filesystem and open it on the Host desktop.
+ * @param request - Host path, already resolved by a Session-aware caller, and the requested action.
+ * @param signal - caller lifetime; abort terminates the native command.
+ * @returns confirmation after the native opener accepts the path.
+ * @throws RemoteError when the request is invalid, has no verified Host mapping, is cancelled, or the opener fails.
+ */
+@Remote async open( request: DesktopFileOpenRequest, signal: AbortSignal, ): Promise<DesktopFileOpenValue>
+
+/**
+ * Query current file handlers on the serving desktop.
+ * @param request - file path in Host filesystem syntax.
+ * @param signal - caller lifetime, propagated to filesystem and desktop queries.
+ * @returns OS application names, icons, and default selection; empty when desktop opening is unavailable.
+ * @throws RemoteError when the path is invalid, the query is cancelled, or native discovery fails.
+ */
+@Remote async applications( request: { readonly path: string }, signal: AbortSignal, ): Promise<readonly NativeFileApplication[]>
+```
+
+Source: [`packages/api/workspace-files/src/desktop-files.ts`](../../packages/api/workspace-files/src/desktop-files.ts)
 
 <a id="ctxdirectorypicker--directorypicker-abstract-seam"></a>
 
@@ -312,6 +320,45 @@ Typed Remote control of transient Session-owned terminal processes.
 @Remote async create(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<WebTerminalInfo>
 
 /**
+ * Open a terminal for the Session's Agent under a caller-resolved sandbox policy; it appears in every
+ * window that watches the Session, passes to the person on the person's first typed input and returns
+ * to the Agent when the person hands it back.
+ * @param agent - Session owner whose Agent requests the terminal.
+ * @param request - title, directory, dimensions, sandbox policy and shell preference.
+ * @param signal - allocation cancellation; a committed terminal outlives it.
+ * @returns the Agent's handle for the committed terminal.
+ * @throws RemoteError `terminal/limit-reached` when the Session or Agent terminal limit is reached.
+ * @throws Error when the title is blank or longer than 120 characters.
+ */
+async openForAgent(agent: Agent, request: AgentTerminalRequest, signal: AbortSignal): Promise<AgentTerminal>
+
+/**
+ * Render a page of any terminal in the Agent's Session, including terminals the person opened.
+ * @param agent - Session owner.
+ * @param id - terminal identity.
+ * @param request - page position and byte bound.
+ * @returns rendered screen text, including output received before the call.
+ * @throws RemoteError `terminal/unavailable` when the terminal is missing or closes before the screen is read.
+ */
+readScreen(agent: Agent, id: WebTerminalId, request: TerminalScreenRequest): Promise<TerminalScreenPage>
+
+/**
+ * Observe whether a Session terminal's shell is running a command.
+ * @param agent - Session owner.
+ * @param id - terminal identity.
+ * @returns idle, busy, or unknown for unsupported shells and sandboxed launches.
+ */
+inspectActivity(agent: Agent, id: WebTerminalId): Promise<'idle' | 'busy' | 'unknown'>
+
+/**
+ * Stream the Session's retained terminals as whole sets, without resolving or activating an Agent.
+ * @param sessionId - watched Session identity.
+ * @param signal - stream cancellation.
+ * @returns the current set, then a new set after creation, removal or any published state change.
+ */
+@Remote({ mode: 'stream' }) async *watch(sessionId: SessionId, signal: AbortSignal): AsyncIterable<WebTerminalInfo[]>
+
+/**
  * Retain an existing terminal for a window without activating its Agent or taking input control.
  * @param sessionId - owning Session identity, including an inactive saved layout.
  * @param id - retained Host terminal identity.
@@ -336,6 +383,18 @@ Typed Remote control of transient Session-owned terminal processes.
  * @param title - nonempty display title, at most 120 characters.
  */
 @Remote rename(agent: Agent, id: WebTerminalId, title: string): void
+
+/**
+ * Return input control of an Agent terminal to its Agent at the person's request.
+ * @param agent - Session owner supplied by the Gateway.
+ * @param id - terminal identity.
+ * @param confirmed - the person accepted that a program other than the shell may receive the Agent's input.
+ * @returns `returned` once the Agent controls input; `needs-confirmation` when the shell does not own the
+ *   foreground, or the foreground cannot be observed, and `confirmed` is false; `unavailable` for a terminal the
+ *   person opened, one its Agent released, or one that is not running.
+ * @throws RemoteError `terminal/unavailable` when the terminal is missing or closed.
+ */
+@Remote handBack(agent: Agent, id: WebTerminalId, confirmed: boolean): Promise<TerminalHandBackOutcome>
 
 /**
  * Close an identity to future creation and kill its process range; repeated closes succeed.
@@ -403,13 +462,6 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('insertSessionBefore') insertSessionBefore(request: WorkspaceInsertSessionBeforeRequest): Promise<WorkspaceValue>
 
 /**
- * Move one Session to another Workspace, which becomes its project.
- * @param request - Session, destination Workspace, and whether to stop its running work.
- * @returns the resulting project ownership and the destination Workspace projection.
- */
-@Remote('moveSession') moveSession(request: WorkspaceMoveSessionRequest): Promise<WorkspaceMoveSessionValue>
-
-/**
  * Hide one known Session from Workspace grouping surfaces.
  * @param request - Session identity to archive.
  * @returns the complete resulting archive set.
@@ -424,11 +476,13 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('unarchiveSession') unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue>
 
 /**
- * Remove one Session permanently, transcript included.
- * @param request - Session identity to delete and whether to stop its running work.
- * @returns deletion confirmation.
+ * Hide every unarchived Session of one Workspace from grouping surfaces,
+ * keeping the Workspace. Refused as `workspace/sessions-active` without a
+ * write while any of them has running work.
+ * @param request - Workspace identity.
+ * @returns the complete resulting archive set and the Sessions this call archived.
  */
-@Remote('deleteSession') deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue>
+@Remote('archiveAllSessions') archiveAllSessions( request: WorkspaceArchiveAllSessionsRequest, ): Promise<WorkspaceArchiveAllSessionsValue>
 
 /**
  * Surface one known unarchived Session ahead of unpinned Sessions.
@@ -468,6 +522,15 @@ Host Remote file reads and workspace directory observations over the composed fi
 
 ```ts cordis-catalog
 /**
+ * Resolve the scope other Host services use to open the same `session/<id>/<path>` addresses:
+ * a live Session's sandbox workspace root, else a stored Session's cached directory, else its header directory.
+ * @param sessionId - Session identity received on the wire.
+ * @param signal - cancellation for the persistence read of a stored Session.
+ * @returns the scope, or undefined when no live or stored Session has that identity.
+ */
+scopeOf(sessionId: SessionId, signal?: AbortSignal): Promise<WorkspaceFileScope | undefined>
+
+/**
  * Read one page of lines from a UTF-8 file readable by the filesystem backend.
  * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
  * @param path - absolute path or path relative to the workspace root; files outside it are allowed.
@@ -497,7 +560,10 @@ Host Remote file reads and workspace directory observations over the composed fi
 @Remote async stat(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceFileStat>
 
 /**
- * List the direct children of one directory inside the Session's workspace.
+ * List the direct children of one directory of the Session's workspace: one
+ * that resolves inside the workspace root, or one whose path, as the backend
+ * spells it before following links, descends from the root by child names
+ * through a link that resolves outside it.
  * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
  * @param path - workspace path, absolute or relative to the workspace root.
  * @param signal - caller cancellation.
@@ -506,16 +572,35 @@ Host Remote file reads and workspace directory observations over the composed fi
 @Remote async list(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>
 
 /**
- * Watch one file or a directory's direct entries in the Session's filesystem.
- * Files use the backend's read authority; directories remain workspace-scoped.
+ * Search files and their inferred ancestor directories with packaged ripgrep.
+ * Native ignore rules apply unless disabled; VCS metadata, symlinks and empty
+ * directories are absent. Within the bounded set of listed files, matches
+ * sort by depth, then workspace-relative path.
  * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
- * @param path - target path; the Host determines its type and confines directories to the workspace.
+ * @param request - the query, literal exclusions, and hidden/ignore switches.
+ * @param signal - caller cancellation, forwarded to the subprocess; rejection preserves its reason.
+ * @returns matches capped by search.maxResults; incomplete marks excess rg files or exit 2.
+ * @throws RemoteError `gateway/bad-request`: the query is blank.
+ * @throws RemoteError `workspace-file/not-found`: the workspace root does not exist.
+ * @throws RemoteError `workspace-file/not-directory`: the workspace root is not a directory.
+ * @throws RemoteError `workspace-file/search-failed`: subprocess is missing, rg cannot launch or execute, or the search times out.
+ */
+@Remote async search( workspaceFileScope: WorkspaceFileScope, request: WorkspaceFileSearchRequest, signal: AbortSignal, ): Promise<WorkspaceFileSearchResult>
+
+/**
+ * Watch one file or a directory's direct entries in the Session's filesystem.
+ * Files use the backend's read authority; a directory passes the same workspace check as `list`.
+ * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
+ * @param path - target path; the Host determines its type and applies the workspace check to a directory.
  * @param signal - generation cancellation.
  * @returns `ready` once the target watch is active, then current metadata for queued and live invalidations.
- * @throws RemoteError when watching is unavailable or a directory is outside the workspace.
+ * @throws RemoteError when watching is unavailable, or a directory neither resolves inside the
+ *   workspace root nor has a path that descends from it.
  */
 @Remote({ mode: 'stream' }) changes(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame>
 ```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
 
@@ -602,9 +687,24 @@ insertBefore(id: WorkspaceId, beforeId?: WorkspaceId): Promise<readonly Workspac
  * resolves without writing, asking, or stopping.
  * @param sessionId - The session to archive.
  * @param options - Whether running work is stopped instead of refusing.
- * @returns resolution after durability and, with `stopActivity`, after every stop request was issued.
+ * @returns resolution after durability, any stop requests, and follow-up admission.
  */
 archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promise<void>
+
+/**
+ * Archive every unarchived Session the Workspace accounts, in one durable
+ * write that also drops those Sessions' pins. Archived members, the Workspace
+ * itself, and every accounting slot stay as they are, so each Session can be
+ * unarchived individually back to its position. The
+ * `workspace/session-activity` waterfall is asked once per candidate; when
+ * any candidate is active the call rejects with
+ * {@link WorkspaceActiveSessionsError} and writes nothing. A later Workspace
+ * deletion leaves the archive set unchanged.
+ * @param workspaceId - The Workspace whose Sessions are archived.
+ * @returns the newly archived Session ids in Workspace order (empty when none
+ *   remained), or `undefined` when no Workspace has that id.
+ */
+archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[] | undefined>
 
 /**
  * Unarchive one session durably by dropping it from the registry-global
@@ -617,37 +717,6 @@ archiveSession(sessionId: SessionId, options: ArchiveSessionOptions = {}): Promi
  * @returns resolution after durability.
  */
 unarchiveSession(sessionId: SessionId): Promise<void>
-
-/**
- * Delete one conversation permanently: its stored transcript and its place
- * in every registry-global set and workspace account.
- *
- * This is irreversible and distinct from archival, which keeps the log. The
- * requested end state is absence, so an id this registry knows nothing about
- * resolves without writing — a repeated or racing deletion, or one whose row
- * another surface already removed, is not an error.
- *
- * Running work is never silently discarded. Without `stopActivity` the
- * `workspace/session-activity` waterfall is asked once and any reported
- * activity rejects with {@link WorkspaceActiveSessionError} before anything
- * is written or deleted. With `stopActivity` every `workspace/session-stop`
- * provider is asked to stop that work before the transcript is removed, so a
- * turn cannot keep appending to a log that is about to disappear; a provider
- * failure is logged and the deletion proceeds, because the caller's request
- * is destructive by definition.
- *
- * Failure leaves no silent orphan. When the backend removal rejects, no
- * accounting is touched: the row stays visible and the caller may repeat the
- * deletion, which is safe. When removal succeeds but the registry write
- * fails, the rejection is an `AggregateError` naming the committed deletion
- * and the stale accounting; the in-memory projection already dropped the
- * session, so the row is gone from this process and startup reindexing drops
- * the dangling id.
- * @param sessionId - The session to delete.
- * @param options - Whether running work is stopped instead of refusing.
- * @returns resolution once the transcript is gone and the registry no longer accounts the session.
- */
-deleteSession(sessionId: SessionId, options: DeleteSessionOptions = {}): Promise<void>
 
 /**
  * Pin one session durably, prepending it to the registry-global pin set.
@@ -667,58 +736,6 @@ pinSession(sessionId: SessionId): Promise<void>
  * @returns resolution after durability.
  */
 unpinSession(sessionId: SessionId): Promise<void>
-
-/**
- * Move one session to another Workspace and make that Workspace its project.
- *
- * The immutable session header keeps the directory the session was created
- * in. What changes is the durable project assignment this registry owns: it
- * outranks the header for membership, for the directory executing tools use,
- * and for workspace-scoped file access, so the conversation afterwards
- * works in the destination project.
- *
- * The session must exist (live or in session persistence). The destination
- * must be a registered Workspace whose directory is currently an existing
- * directory. Without `stopActivity` the session must also be inactive: the
- * `workspace/session-activity` waterfall is asked once, and any reported
- * activity rejects with {@link WorkspaceActiveSessionError} before anything
- * is written. With `stopActivity` the stops are requested and never awaited
- * to settlement, because moving an idle-in-effect session is the caller's
- * stated intent.
- *
- * A session whose project already is the destination is not an error and
- * writes nothing. The assignment is written under a `pendingMutation`
- * marker: an interrupted move completes at the next startup or registry
- * operation, and no reachable state accounts the session in two Workspaces.
- * @param sessionId - The session to move.
- * @param targetWorkspaceId - The Workspace that becomes its project.
- * @param options - Whether running work is stopped instead of refusing.
- * @returns the resulting ownership, naming the previous project when one existed.
- */
-moveSession( sessionId: SessionId, targetWorkspaceId: WorkspaceId, options: MoveSessionOptions = {}, ): Promise<SessionMoveOutcome>
-
-/**
- * The Workspace currently accounting a session, if any.
- * @param sessionId - Session to locate.
- * @returns the owning Workspace id, or undefined when no record accounts it.
- */
-ownerOf(sessionId: SessionId): WorkspaceId | undefined
-
-/**
- * Resolve the project directory of one session: its explicit project
- * assignment when one exists, otherwise the canonical cwd of its immutable
- * header.
- *
- * This is the single authority for "which project does this conversation
- * work in". The assignment decides without touching the header or the
- * filesystem, so a moved session resolves to its destination project while
- * its header keeps the directory it was created in. The header fallback
- * reports only a canonical path that resolved to an existing directory when
- * the header was indexed.
- * @param sessionId - Session to resolve.
- * @returns the canonical project directory, or undefined when neither input resolves one.
- */
-projectPathOf(sessionId: SessionId): string | undefined
 
 /**
  * Resolve by canonical directory path without creating or mutating a
@@ -760,6 +777,26 @@ Ask the composed providers what still runs for a session before it is archived. 
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 
+<a id="workspacesession-archived--parallel"></a>
+
+#### `workspace/session-archived` — parallel
+
+Admit optional follow-up work after durable archival and any stop requests. Dispatched inside the registry's write queue: a listener registers its work and returns, and runs the work and any unbounded I/O afterwards. Listener failures are logged without undoing archival. Listeners own and drain their background work.
+
+```ts cordis-catalog
+/**
+ * Admit optional follow-up work after durable archival and any stop requests.
+ * Dispatched inside the registry's write queue: a listener registers its work
+ * and returns, and runs the work and any unbounded I/O afterwards. Listener
+ * failures are logged without undoing archival. Listeners own and drain their background work.
+ * @param request - newly archived Session; repeated archive requests do not dispatch.
+ * @mode parallel
+ */
+'workspace/session-archived'(request: SessionActivityRequest): Promise<void> | void
+```
+
+Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
+
 <a id="workspacesession-stop--parallel"></a>
 
 #### `workspace/session-stop` — parallel
@@ -782,6 +819,24 @@ Stop a session's running work because the caller archived it with `stopActivity`
  * @mode parallel
  */
 'workspace/session-stop'(request: SessionActivityRequest): Promise<void> | void
+```
+
+Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
+
+<a id="workspacesession-unarchiving--parallel"></a>
+
+#### `workspace/session-unarchiving` — parallel
+
+Cancel or settle archive follow-up work before making a Session available again. A rejection retains the archived state.
+
+```ts cordis-catalog
+/**
+ * Cancel or settle archive follow-up work before making a Session available again.
+ * A rejection retains the archived state.
+ * @param request - Session about to leave the archive set.
+ * @mode parallel
+ */
+'workspace/session-unarchiving'(request: SessionActivityRequest): Promise<void> | void
 ```
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)

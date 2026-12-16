@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Menu, MenuItemButton, Tooltip, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, MenuItemButton, Tooltip, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   InjectFace,
   PropsLocale,
@@ -10,7 +10,7 @@ import type {
   PropsRenderSlots,
   PropsRuntime,
   HostObservable,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -42,10 +42,10 @@ export interface PanesInjected {
   savePanes(): void
   choosePane(id: string | null): void
   selectConversation(id: string, sessionId: SessionId): void
-  createConversation(id: string, workspaceId: WorkspaceId): Promise<void>
+  createConversation(id: string, workspaceId: WorkspaceId, adopt?: (sessionId: SessionId) => void): Promise<void>
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** One explicit Session-scoped occurrence of the existing Conversation. */
     'verboo.pane': {
@@ -653,7 +653,7 @@ export function Pane(props: PaneProps) {
           choosePane(null)
         }}
         portal
-        getAnchorElement={getChooserAnchor}
+        anchorRef={{ current: getChooserAnchor() }}
         returnFocus={() => props.paneFocusTarget(pane.id)}
         listClassName={css.choiceMenu}
         anchor={null}
@@ -669,6 +669,7 @@ export function Pane(props: PaneProps) {
           variant: 'embedded',
           phase: settling ? 'settling' : hero ? 'hero' : 'active',
           hero,
+          onWorkspaceSelected: (workspaceId, adopt) => props.createConversation(pane.id, workspaceId, adopt),
         })
       )}
       {pane.sessionId !== null && loading && <PaneLoading key={pane.sessionId} label={t('loading')} />}

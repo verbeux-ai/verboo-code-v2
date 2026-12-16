@@ -29,7 +29,7 @@ export const ChatFlow = memo(function ChatFlow({
   entries, pendingInputs, lastInputTurn, deferCollapse,
   useSession, useChat, useChatNode, useChatNodeBottom, useChatNodeProcess, useChatGroup, usePresentation, useConnectionState,
   useStore, actions, renderSlot, renderFactorySlot, t, useGroupAction, useGroupHeaderAction,
-  cwd, openFile, inspectCall, forkAt, loadImage,
+  cwd, openFile, inspectCall, inspectRequest, forkAt, loadImage,
 }: ChatFlowSlotProps) {
   const rowVirtualizer = useMemo(() => new FlowRowVirtualizer(), [])
   useEffect(() => () => { rowVirtualizer.dispose() }, [rowVirtualizer])
@@ -51,10 +51,10 @@ export const ChatFlow = memo(function ChatFlow({
   const seatProps = useMemo(() => ({
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
-    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer,
+    cwd, openFile, inspectCall, inspectRequest, forkAt, loadImage, rowVirtualizer,
   }), [nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
-    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer])
+    cwd, openFile, inspectCall, inspectRequest, forkAt, loadImage, rowVirtualizer])
   const latestUserAuthoredKey = useMemo(() => {
     for (let index = entries.length - 1; index >= 0; index--) {
       const entry = entries[index]

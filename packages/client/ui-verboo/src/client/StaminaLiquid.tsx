@@ -1,6 +1,6 @@
 /** Server-confirmed stamina decorates Send/Stop without controlling submission. */
 import { useLayoutEffect, useRef } from 'react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'
 import { staminaAddress } from './stamina-resource.ts'

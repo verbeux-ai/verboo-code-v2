@@ -10,6 +10,9 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Transport } from '@modelcontextprotocol/client'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
@@ -139,8 +142,11 @@ async function mount(config: Record<string, unknown> = {}, stored: readonly Stor
   roots.push(root)
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(PersistedSessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
   await ctx.plugin(MemoryCredentials)
   await ctx.plugin(Storage)
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
@@ -365,8 +371,11 @@ describe('live fleet reconciliation', () => {
     roots.push(root)
     const first = new Context()
     contexts.push(first)
+    await first.plugin(PersistedSessionDataService)
+    await first.plugin(SessionProjectionRegistry)
     await first.plugin(SystemPrompt)
     await first.plugin(ToolRuntime)
+    first.tools.setRoot(new NativeToolRegistry())
     await first.plugin(MemoryCredentials)
     await first.plugin(Storage)
     await first.plugin(StorageJson, { root: join(root, 'storage') })
@@ -378,8 +387,11 @@ describe('live fleet reconciliation', () => {
 
     const second = new Context()
     contexts.push(second)
+    await second.plugin(PersistedSessionDataService)
+    await second.plugin(SessionProjectionRegistry)
     await second.plugin(SystemPrompt)
     await second.plugin(ToolRuntime)
+    second.tools.setRoot(new NativeToolRegistry())
     await second.plugin(MemoryCredentials)
     await second.plugin(Storage)
     await second.plugin(StorageJson, { root: join(root, 'storage') })

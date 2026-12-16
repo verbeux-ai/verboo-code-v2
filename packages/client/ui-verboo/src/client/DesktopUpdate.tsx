@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
 import type { DesktopUpdateState } from './update-source.ts'
 import { Glyph } from './Glyph.tsx'

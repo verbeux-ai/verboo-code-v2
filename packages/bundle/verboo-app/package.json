@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-verboo-app",
-  "version": "0.2.2-alpha.3",
+  "version": "0.3.0-rc.2",
   "private": true,
   "description": "Verboo Code desktop product layer over the upstream Web Harness",
   "type": "module",

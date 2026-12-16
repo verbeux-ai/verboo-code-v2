@@ -8,7 +8,6 @@
     "src"
   ],
   "references": [
-    { "path": "../ui-commands" },
     {
       "path": "../store"
     },
@@ -26,9 +25,6 @@
     },
     {
       "path": "../ui-primitives"
-    },
-    {
-      "path": "../../util/workspace-path"
     },
     {
       "path": "../ui-renderer"
@@ -52,7 +48,7 @@
       "path": "../ui-sidebar-right"
     },
     {
-      "path": "../ui-user-questions"
+      "path": "../ui-user-questions/tsconfig.client.json"
     },
     {
       "path": "../resources"
@@ -67,7 +63,13 @@
       "path": "../../util/crypto"
     },
     {
-      "path": "../../core/tool-executor-ptc"
+      "path": "../../core/tool-registry-ptc"
+    },
+    {
+      "path": "../ui-commands"
+    },
+    {
+      "path": "../../util/workspace-path"
     },
     {
       "path": "../ui-sidebar-documentpreview/tsconfig.client.json"

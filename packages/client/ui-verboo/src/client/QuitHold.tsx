@@ -1,7 +1,7 @@
 /** Native quit gesture; browser tabs retain their own application shortcuts. */
 import { useEffect, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import sadBoo from './assets/boo-sad.svg'
 import productCss from './Product.module.css'
 import css from './QuitHold.module.css'

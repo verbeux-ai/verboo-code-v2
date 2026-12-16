@@ -12,7 +12,7 @@
 
 import { Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -61,12 +61,30 @@ export class OpenAiAccountLogin extends TypertRemoteService {
     // One callback route serves every attempt: the state decides which one a
     // response belongs to, so the path stays fixed.
     ctx.effect(() => {
-      const unregister = ctx.get('webServer')?.register({ kind: 'exact', path: CALLBACK_PATH, handler: (req: IncomingMessage, res: ServerResponse) => {
-        // The server matched the callback path on this request's URL.
-        this.answerCallback(new URL(String(req.url), 'http://127.0.0.1'), res)
-      } })
+      const unregister = ctx.on('webserver/request', async (req, res, next) => {
+        const local = new URL(ctx.webServer.getOrigin())
+        const host = req.headers.host?.toLowerCase()
+        const url = URL.parse(req.url ?? '/', `${local.protocol}//${host ?? ''}/`)
+        if (req.method !== 'GET' || url?.pathname !== CALLBACK_PATH || url.host !== host) {
+          await next()
+          return
+        }
+        const state = url.searchParams.get('state') ?? ''
+        const attempt = this.findByState(state)?.[1]
+        const redirect = attempt === undefined ? null : URL.parse(attempt.redirectUri)
+        const target = redirect ?? local
+        if (target.origin !== url.origin || (redirect !== null && redirect.pathname !== url.pathname)) {
+          await next()
+          return
+        }
+        if (url.searchParams.getAll('state').length > 1 || url.searchParams.getAll('code').length > 1) {
+          res.writeHead(400, { 'cache-control': 'no-store' }).end()
+          return
+        }
+        this.answerCallback(url, res)
+      })
       return () => {
-        unregister?.()
+        unregister()
         for (const handle of this.pending.keys()) this.discard(handle)
       }
     }, 'OpenAI account: sign-in callback')

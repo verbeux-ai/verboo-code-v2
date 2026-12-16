@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { Modal, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FirstUseProps, FirstUseStep } from './contracts.ts'
 import { Glyph } from './Glyph.tsx'
 import boo from './assets/verboo-mascot.png'

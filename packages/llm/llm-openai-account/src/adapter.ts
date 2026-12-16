@@ -173,7 +173,7 @@ export async function* translatedChunks(chunks: AsyncIterable<StreamChunk>): Asy
     if (!(error instanceof LlmError)) throw error
     const failure = quotaFailure(error.failure)
     if (failure === error.failure) throw error
-    throw new LlmError(failure.message, failure.code, { ...failure, cause: error })
+    throw LlmError.fromFailure(failure, { cause: error })
   }
 }
 

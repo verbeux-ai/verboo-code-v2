@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProductProps } from './contracts.ts'
 import { Brand } from './Brand.tsx'
 import { Glyph } from './Glyph.tsx'

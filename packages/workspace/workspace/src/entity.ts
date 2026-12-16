@@ -9,7 +9,7 @@
  */
 
 import { stat } from 'node:fs/promises'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { WorkspaceRecord } from './spec.ts'
 import type { Workspace, WorkspaceId } from './types.ts'
@@ -28,8 +28,8 @@ export class WorkspaceMoveInvalidError extends Error {
 /**
  * The registry-owned machinery an entity mutates through. Entities never see
  * the registry itself — only the open table, the canonical session-path
- * index backing the `sessionIds` projection, and the project resolution used
- * by attach.
+ * index backing the `sessionIds` projection, its header index, and
+ * attach-time header reads.
  */
 export interface WorkspaceEntityHost {
   /**
@@ -62,6 +62,21 @@ export interface WorkspaceEntityHost {
    * does not resolve to an existing directory.
    */
   resolveProjectPath(id: SessionId): Promise<string>
+  readSessionHeader(id: SessionId): Promise<SessionHeader>
+
+  /**
+   * Read the indexed header of a session that {@link candidateMatches} accepted.
+   * @param id - Session currently returned by `sessionIds`.
+   * @returns the immutable indexed header.
+   */
+  sessionHeader(id: SessionId): SessionHeader
+
+  /**
+   * Publish a successfully validated canonical cwd to the projection index.
+   * @param id - Validated session id.
+   * @param path - Canonical existing directory from the immutable header cwd.
+   */
+  rememberSessionPath(id: SessionId, path: string): void
 }
 
 /** Chain-slot abort sentinel thrown by the update fn when the record needs no change; only `mutate` observes it. */
@@ -102,6 +117,11 @@ export class WorkspaceEntity implements Workspace {
 
   get sessionIds(): readonly SessionId[] {
     return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
+  }
+
+  /** Reads the registry's startup and attach-time header index without persistence I/O. */
+  getSessionHeaders(): readonly SessionHeader[] {
+    return this.sessionIds.map(id => this.host.sessionHeader(id))
   }
 
   async setTitle(title: string): Promise<void> {

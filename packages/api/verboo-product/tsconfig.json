@@ -22,7 +22,7 @@
       "path": "../../storage/storage-domain"
     },
     {
-      "path": "../../credentials/deepseek-account"
+      "path": "../../account/deepseek-account"
     },
     {
       "path": "../../typert/protocol"

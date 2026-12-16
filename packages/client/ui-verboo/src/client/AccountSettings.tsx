@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProfileSettings } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
 import css from './Product.module.css'

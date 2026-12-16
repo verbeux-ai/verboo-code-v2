@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-verboo",
   "description": "Verboo Code product interface: onboarding, navigation, plans and connections",
-  "version": "0.2.2-alpha.3",
+  "version": "0.3.0-rc.2",
   "publishConfig": {
     "access": "public"
   },
@@ -65,7 +65,6 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-api-account-controller": "workspace:*",
     "@deepseek-ai/dsh-api-remote-access": "workspace:*",
     "@deepseek-ai/dsh-api-remotes": "workspace:*",
     "@deepseek-ai/dsh-api-session-controller": "workspace:*",
@@ -106,8 +105,8 @@
     "@deepseek-ai/dsh-util-values": "workspace:*",
     "@iconify-json/lucide": "^1.2.95",
     "@testing-library/react": "^16.3.3",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "@deepseek-ai/dsh-host-verboo-analytics": "workspace:*"
   },
   "files": [

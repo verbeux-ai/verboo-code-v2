@@ -1,9 +1,9 @@
 /** Business-owned mappings into the keyed Workspace Toast slot. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RowToastActions, WorkspaceViewStoreHandle } from '../contract/slots.ts'
 import type { ArchiveToastInjected, ToastDisplayInjected } from '../contract/toast.ts'
-import type { WorkspaceKey } from '../locales.ts'
 import { ArchiveToastEntry, ToastEntry, WorkspaceToast } from './Toast.tsx'
 
 /** Register notice presentations with their business-owned display fields and actions.
@@ -16,20 +16,42 @@ export function registerToasts(
   viewStore: WorkspaceViewStoreHandle,
   actions: Pick<RowToastActions, 'undoArchive' | 'showArchived' | 'openForkSource'>,
 ): void {
-  const archiveFilterAction: ArchiveToastInjected['filterAction'] = (t, dismiss) => ({
-    prefix: t('toast.archivedOr'), label: t('toast.archivedFilter'),
-    onClick: () => { dismiss(); actions.showArchived() },
-  })
-  /** Both archive toasts differ only by their message; the undo action is one. */
-  const archiveToast = (textKey: WorkspaceKey): ArchiveToastInjected => ({
-    display: (notice, t, dismiss) => ({
-      text: t(textKey), tone: 'success', holdMs: 6000,
-      actions: [{ label: t('toast.archivedUndo'), onClick: () => { dismiss(); actions.undoArchive(notice.sessionId) } }],
+  // One mapping serves every archive notice: a single Session offers undo, while a Workspace
+  // archive reports only its count because each Session is restored individually.
+  const archiveInjected = (): ArchiveToastInjected => ({
+    display: (notice, t, dismiss) => {
+      switch (notice.kind) {
+        case 'archived':
+        case 'stoppedAndArchived':
+          return {
+            text: notice.message ?? t(`toast.${notice.kind}`), tone: notice.tone ?? 'success', holdMs: 6000,
+            actions: [{ label: t('toast.archivedUndo'), onClick: () => { dismiss(); actions.undoArchive(notice.sessionId) } }],
+          }
+        case 'workspaceSessionsArchived':
+          return {
+            text: t(notice.count === 1 ? 'toast.workspaceSessionsArchived.one' : 'toast.workspaceSessionsArchived.other', { n: notice.count }),
+            tone: 'success', holdMs: 6000,
+          }
+        /* v8 ignore next 2 -- closed-union backstop. */
+        default:
+          return assertNever(notice, 'archive notice')
+      }
+    },
+    filterAction: (notice, t, dismiss) => ({
+      prefix: t(notice.kind === 'workspaceSessionsArchived' ? 'toast.workspaceSessionsArchivedFilter' : 'toast.archivedOr'),
+      label: t('toast.archivedFilter'),
+      onClick: () => { dismiss(); actions.showArchived() },
     }),
-    filterAction: archiveFilterAction,
   })
   ctx.slots.registerFactory({ name: 'workspace.toast.content', scope: 'root' }, WorkspaceToast)
   ctx.slots.inject('workspace.toast', function* () {
+    yield ctx.slots.register({
+      name: 'workspace.toast', key: 'readingFailed', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'readingFailed'> => ({
+        display: (_notice, t) => ({ text: t('toast.readingFailed'), tone: 'warning' }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'readingFailed'>>)
+
     yield ctx.slots.register({
       name: 'workspace.toast', key: 'sessionIdCopied', locale: 'workspace',
       inject: (): ToastDisplayInjected<'sessionIdCopied'> => ({
@@ -89,14 +111,21 @@ export function registerToasts(
         }),
       }),
     }, ToastEntry<PropsRuntime<'workspace.toast', 'forkRequiresOpen'>>)
+    for (const key of ['archived', 'stoppedAndArchived', 'workspaceSessionsArchived'] as const) {
+      yield ctx.slots.register({
+        name: 'workspace.toast', key, locale: 'workspace', store: viewStore, inject: archiveInjected,
+      }, ArchiveToastEntry)
+    }
     yield ctx.slots.register({
-      name: 'workspace.toast', key: 'archived', locale: 'workspace', store: viewStore,
-      inject: (): ArchiveToastInjected => archiveToast('toast.archived'),
-    }, ArchiveToastEntry)
-    yield ctx.slots.register({
-      name: 'workspace.toast', key: 'stoppedAndArchived', locale: 'workspace', store: viewStore,
-      inject: (): ArchiveToastInjected => archiveToast('toast.stoppedAndArchived'),
-    }, ArchiveToastEntry)
+      name: 'workspace.toast', key: 'workspaceSessionsActive', locale: 'workspace',
+      inject: (): ToastDisplayInjected<'workspaceSessionsActive'> => ({
+        display: (notice, t) => ({
+          text: t(notice.count === 1 ? 'toast.workspaceSessionsActive.one' : 'toast.workspaceSessionsActive.other',
+            { n: notice.count }),
+          tone: 'warning', holdMs: 6000,
+        }),
+      }),
+    }, ToastEntry<PropsRuntime<'workspace.toast', 'workspaceSessionsActive'>>)
     yield ctx.slots.register({
       name: 'workspace.toast', key: 'deleted', locale: 'workspace',
       inject: (): ToastDisplayInjected<'deleted'> => ({

@@ -10,27 +10,41 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import { dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit'
+import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { dockPaneIds, findTabPane, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SidebarRightCloseHandler } from '../src/client/service.ts'
 import { createSidebarRightStore } from '../src/client/stores.ts'
 import { controllerHarness as harness, SESSION } from './controller-harness.client.ts'
 
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightTabParamsMap {
+    'test-preview': { source: string }
+  }
+}
+
 describe('SidebarRightController — opening', () => {
-  it('reports bounded opening categories and contains observer failures', () => {
-    const opened = vi.fn()
-    const h = harness(opened)
-    h.tabs.register({ id: 'test/terminal', kind: 'terminal', multiple: true, title: () => 'terminal' })
-    h.tabs.register({ id: 'test/files', kind: 'files', title: () => 'files' })
+  it('opens transient content directly in a float and reuses its occurrence when docking updated content', () => {
+    const h = harness()
+    h.tabs.register({ id: 'test/preview', kind: 'test-preview', title: () => 'Preview' })
     h.publish()
-    h.controller.openTab('terminal')
-    h.controller.openTab('files')
-    h.controller.openResource('dsh-resource://file/session/s-test/private-name.txt')
-    expect(opened.mock.calls).toEqual([['terminal_open'], ['files_open'], ['document_open']])
-    const broken = harness(() => { throw new Error('observer failed') })
-    broken.tabs.register({ id: 'test/files', kind: 'files', title: () => 'files' })
-    broken.publish()
-    expect(() => { broken.controller.openTab('files') }).not.toThrow()
+    const first = { source: 'first body' }
+    h.controller.openContent('test-preview', first, { key: 'a/b', destination: 'float' })
+    const tabId = h.tabOf('Preview')
+    const occurrence = h.controller.tabDomain.occurrence(SESSION, { id: tabId })
+    expect(findTabPane(h.layout(), tabId).host).toBe('float')
+    expect(h.layout().expanded).toBe(false)
+    expect(occurrence.navigation.getSnapshot().params).toEqual(first)
+    expect(JSON.stringify(h.layout())).not.toContain(first.source)
+
+    const updated = { source: 'updated body' }
+    h.controller.openContent('test-preview', updated, { key: 'a/b' })
+    expect(findTabPane(h.layout(), tabId).host).toBe('dock')
+    expect(h.layout().expanded).toBe(true)
+    expect(occurrence.navigation.getSnapshot().params).toEqual(updated)
+    expect(h.titles().filter(title => title === 'Preview')).toHaveLength(1)
+    h.controller.openContent('test-preview', first)
+    h.controller.openContent('test-preview', first)
+    expect(h.titles().filter(title => title === 'Preview')).toHaveLength(3)
   })
 
   it('keeps independently opened instances distinct when they return to the same pane', () => {
@@ -58,6 +72,8 @@ describe('SidebarRightController — opening', () => {
     expect(() => { controller.openTab('guide') }).toThrow('no session surface is mounted')
     expect(() => { controller.close('tab1' as TabId) }).toThrow('no session surface is mounted')
     expect(() => { controller.toggleExpanded() }).toThrow('no session surface is mounted')
+    expect(() => { controller.enterFullscreen() }).toThrow('no session surface is mounted')
+    expect(() => { controller.exitFullscreen() }).toThrow('no session surface is mounted')
     expect(() => { controller.focus('tab1' as TabId) }).toThrow('no session surface is mounted')
     expect(() => { controller.split() }).toThrow('no session surface is mounted')
     expect(() => { controller.float('tab1' as TabId) }).toThrow('no session surface is mounted')

@@ -25,7 +25,7 @@ export type {
 } from './links.ts'
 export type { ExternalLinkNoticeInjected, ExternalLinkNoticeState } from './notice.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Refusal copy for a destination the product could not open. */
     externalLinks: ExternalLinksKey

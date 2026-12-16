@@ -15,10 +15,9 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { AuthorizationSession } from '@deepseek-ai/dsh-authorization'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import {
-  DeepSeekAccount,
-  installAccountTaskCancellation,
-} from '@deepseek-ai/dsh-deepseek-account'
+import { AccountRemoteService } from '@deepseek-ai/dsh-deepseek-account'
+import { installAccountTaskCancellation, isRunningAccountTask } from './account-tasks.ts'
+import type { AccountUpdate, AccountNotification, AccountNotificationBatch, AccountNotificationId, AccountNotificationEvent } from '@deepseek-ai/dsh-deepseek-account/types'
 import type {
   AccountBonusBatch,
   AccountBonusOrderId,
@@ -79,11 +78,11 @@ interface Attempt {
   client: AccountClientMetadata
   context: Operation
   response?: ServerResponse
-  removeRoute?: () => Promise<void>
+  removeRoute?: () => boolean
 }
 
 /** Verboo's public PKCE client; encrypted grants remain exclusively on the Host. */
-export class VerbooAccount extends DeepSeekAccount {
+export class VerbooAccount extends AccountRemoteService {
   static inject = ['credentials', 'authorization']
   static Config = Config
   private readonly deployment: Deployment
@@ -93,6 +92,7 @@ export class VerbooAccount extends DeepSeekAccount {
   private attempt: Attempt | undefined
   private removing: Promise<AccountView> | undefined
   private readonly listeners = new Set<(identityOnly: boolean) => void>()
+  private readonly logoutLifetime = new AbortController()
   private lifetime = new AbortController()
   private readonly revocations = new Set<Promise<void>>()
   private profile: { sessionId: string; id: AccountUserId } | undefined
@@ -134,6 +134,7 @@ export class VerbooAccount extends DeepSeekAccount {
     ctx.effect(
       () => async () => {
         this.closed = true
+        this.logoutLifetime.abort()
         this.lifetime.abort()
         if (this.attempt !== undefined)
           await this.cancelSignIn(this.attempt.view.id)
@@ -145,7 +146,7 @@ export class VerbooAccount extends DeepSeekAccount {
     )
   }
 
-  override async getState(): Promise<AccountView> {
+  async getState(): Promise<AccountView> {
     const grant = await this.readGrant()
     return {
       ...(grant !== null
@@ -207,7 +208,7 @@ export class VerbooAccount extends DeepSeekAccount {
    * @param _source - Client surface initiating the authorization.
    * @returns the current sign-in observation without tokens.
    */
-  override async startSignIn(
+  async startSignIn(
     client: AccountClientMetadata,
     callbackOrigin: string,
     _source: 'web' | 'desktop',
@@ -305,7 +306,7 @@ export class VerbooAccount extends DeepSeekAccount {
         await attempt.running.catch((_error: unknown) => {
           /* Authorization already reported the sanitized outcome. */
         })
-        await attempt.removeRoute?.()
+        attempt.removeRoute?.()
       })
     this.changed()
     return this.getState()
@@ -336,52 +337,52 @@ export class VerbooAccount extends DeepSeekAccount {
     signal.addEventListener('abort', abort, { once: true })
     try {
       const installationId = await this.installation()
-      attempt.removeRoute = this.ctx.effect(
-        () =>
-          server.register({
-            kind: 'exact',
-            path: '/callback',
-            handler: (req, res) => {
-              const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-              const incomingState = url.searchParams.get('state') ?? ''
-              const validState =
-                Buffer.byteLength(state) === Buffer.byteLength(incomingState) &&
-                timingSafeEqual(Buffer.from(state), Buffer.from(incomingState))
-              const receivedCode = url.searchParams.get('code') ?? ''
-              const denied = url.searchParams.get('error')
-              if (
-                req.method !== 'GET' ||
-                url.searchParams.getAll('state').length !== 1 ||
-                !validState ||
-                (denied === null
-                  ? url.searchParams.getAll('code').length !== 1 ||
-                    !receivedCode ||
-                    receivedCode.length > 4096
-                  : url.searchParams.getAll('error').length !== 1 ||
-                    url.searchParams.has('code'))
-              ) {
-                res.writeHead(400, { 'cache-control': 'no-store' }).end()
-                return
-              }
-              if (
-                signal.aborted ||
-                attempt.response !== undefined ||
-                attempt.view.phase !== 'waiting-browser'
-              ) {
-                res.writeHead(410, { 'cache-control': 'no-store' }).end()
-                return
-              }
-              attempt.response = res
-              if (denied === 'access_denied') {
-                attempt.controller.abort()
-                code.reject(new AccountRequestError('request_cancelled'))
-              } else if (denied !== null)
-                code.reject(new AccountRequestError('unknown'))
-              else code.resolve(receivedCode)
-            },
-          }),
-        'Verboo OAuth callback',
-      )
+      const redirect = new URL(attempt.redirectUri)
+      // The external browser returns from another origin without the WebView's session.
+      // Bind this one route to the original loopback authority before checking the attempt state.
+      attempt.removeRoute = this.ctx.on('webserver/request', async (req, res, next) => {
+        const url = URL.parse(req.url ?? '/', redirect)
+        if (req.headers.host?.toLowerCase() !== redirect.host
+          || url?.origin !== redirect.origin || url.pathname !== redirect.pathname) {
+          await next()
+          return
+        }
+        const incomingState = url.searchParams.get('state') ?? ''
+        const validState =
+          Buffer.byteLength(state) === Buffer.byteLength(incomingState) &&
+          timingSafeEqual(Buffer.from(state), Buffer.from(incomingState))
+        const receivedCode = url.searchParams.get('code') ?? ''
+        const denied = url.searchParams.get('error')
+        if (
+          req.method !== 'GET' ||
+          url.searchParams.getAll('state').length !== 1 ||
+          !validState ||
+          (denied === null
+            ? url.searchParams.getAll('code').length !== 1 ||
+              !receivedCode ||
+              receivedCode.length > 4096
+            : url.searchParams.getAll('error').length !== 1 ||
+              url.searchParams.has('code'))
+        ) {
+          res.writeHead(400, { 'cache-control': 'no-store' }).end()
+          return
+        }
+        if (
+          signal.aborted ||
+          attempt.response !== undefined ||
+          attempt.view.phase !== 'waiting-browser'
+        ) {
+          res.writeHead(410, { 'cache-control': 'no-store' }).end()
+          return
+        }
+        attempt.response = res
+        if (denied === 'access_denied') {
+          attempt.controller.abort()
+          code.reject(new AccountRequestError('request_cancelled'))
+        } else if (denied !== null)
+          code.reject(new AccountRequestError('unknown'))
+        else code.resolve(receivedCode)
+      })
       signal.throwIfAborted()
       const url = new URL('/oauth/authorize', this.deployment.apiOrigin)
       for (const [key, value] of Object.entries({
@@ -465,7 +466,7 @@ export class VerbooAccount extends DeepSeekAccount {
   }
 
   /* jscpd:ignore-start -- each account provider implements the contract */
-  override async cancelSignIn(id: SignInAttemptId): Promise<AccountView> {
+  async cancelSignIn(id: SignInAttemptId): Promise<AccountView> {
     const attempt = this.attempt
     if (attempt?.view.id === id) {
       if (attempt.view.phase !== 'committing') {
@@ -494,7 +495,7 @@ export class VerbooAccount extends DeepSeekAccount {
       && (target.pathname === prefix || target.pathname.startsWith(`${prefix}/`))
   }
 
-  override async resolveToken(url: string): Promise<string | undefined> {
+  async resolveToken(url: string): Promise<string | undefined> {
     if (!this.routesToRouter(url)) return undefined
     const current = await this.readGrant()
     if (current === null) return undefined
@@ -502,7 +503,7 @@ export class VerbooAccount extends DeepSeekAccount {
     return this.refreshRejectedToken(url, current.accessToken)
   }
 
-  override async refreshRejectedToken(
+  async refreshRejectedToken(
     url: string,
     rejectedToken: string,
     signal?: AbortSignal,
@@ -567,7 +568,7 @@ export class VerbooAccount extends DeepSeekAccount {
     }
   }
 
-  override async rejectToken(token: string): Promise<void> {
+  async rejectToken(token: string): Promise<void> {
     const resultState = { rejected: false }
     await this.ctx.credentials.modifyRecord(KEY, async (record) => {
       if (record === undefined) return undefined
@@ -584,7 +585,7 @@ export class VerbooAccount extends DeepSeekAccount {
     this.ctx.emit('deepseek-account/signed-out')
   }
 
-  override signOut(_client: AccountClientMetadata): Promise<AccountView> {
+  signOut(_client: AccountClientMetadata): Promise<AccountView> {
     this.removing ??= (async () => {
       if (this.attempt) await this.cancelSignIn(this.attempt.view.id)
       const previous = await this.readGrant()
@@ -663,7 +664,7 @@ export class VerbooAccount extends DeepSeekAccount {
     }
   }
 
-  override async getProfile(
+  async getProfile(
     _client: AccountClientMetadata,
   ): Promise<AccountDetails['profile'] | null> {
     try {
@@ -688,25 +689,25 @@ export class VerbooAccount extends DeepSeekAccount {
     }
   }
 
-  override getBalance(
+  getBalance(
     _client: AccountClientMetadata,
   ): Promise<AccountDetails['balance'] | null> {
     return Promise.resolve(null)
   }
 
-  override getUnnotifiedBonuses(
+  getUnnotifiedBonuses(
     _client: AccountClientMetadata,
   ): Promise<AccountBonusBatch | null> {
     return Promise.resolve(null)
   }
-  override ackBonusNotified(
+  ackBonusNotified(
     _accountId: AccountUserId,
     _orderId: AccountBonusOrderId,
     _client: AccountClientMetadata,
   ): Promise<boolean> {
     return Promise.resolve(false)
   }
-  override async getPlatformSession(): Promise<PlatformSession | null> {
+  async getPlatformSession(): Promise<PlatformSession | null> {
     const grant = await this.readGrant()
     return grant === null
       ? null
@@ -718,7 +719,7 @@ export class VerbooAccount extends DeepSeekAccount {
             this.profile?.sessionId === grant.sessionId ? this.profile.id : null,
       }
   }
-  override async getDeviceIdentity(): Promise<{
+  async getDeviceIdentity(): Promise<{
     deviceId?: string
     userId?: AccountUserId
     osVersion: string
@@ -736,7 +737,7 @@ export class VerbooAccount extends DeepSeekAccount {
     }
   }
 
-  override async *watch(
+  async *watch(
     signal: AbortSignal,
     includeIdentityChanges = false,
   ): AsyncIterable<AccountView> {
@@ -772,8 +773,66 @@ export class VerbooAccount extends DeepSeekAccount {
     }
   }
 
+  /**
+   * Subscribe to live credential expiry without replay.
+   * @param signal - subscription lifetime; provider disposal also ends it.
+   * @returns expiry notifications emitted during the subscription.
+   */
+  async *watchExpiry(signal: AbortSignal): AsyncIterable<'session-expired'> {
+    const lifetime = AbortSignal.any([signal, this.logoutLifetime.signal])
+    let pending = 0
+    let wake: (() => void) | undefined
+    const stop = this.ctx.on('deepseek-account/session-expired', () => { pending++; wake?.() })
+    const abort = (): void => { wake?.() }
+    lifetime.addEventListener('abort', abort, { once: true })
+    try {
+      while (!lifetime.aborted) {
+        if (pending > 0) { pending--; yield 'session-expired'; continue }
+        await new Promise<void>((resolve) => { wake = resolve })
+      }
+    } finally {
+      stop()
+      lifetime.removeEventListener('abort', abort)
+    }
+  }
+
+
+  /** Expose only client-safe snapshots to the account Remote. */
+  async *watchState(signal: AbortSignal): AsyncIterable<AccountUpdate> {
+    let previous: AccountView | undefined
+    for await (const state of this.watch(signal)) {
+      const changed = previous !== undefined &&
+        (previous.status !== state.status || previous.credentialRevision !== state.credentialRevision)
+      previous = state
+      yield { type: changed ? 'credentials-changed' : 'snapshot', state }
+    }
+  }
+
+  /** Running Verboo tasks are interrupted when their account signs out. */
+  hasRunningAccountTasks(): boolean {
+    return this.ctx.get('agents')?.list().some(isRunningAccountTask) ?? false
+  }
+
+  /** Verboo's inference gateway owns request authorization, including refresh. */
+  resolveRequestCredential(_url: string): Promise<undefined> {
+    return Promise.resolve(undefined)
+  }
+
+  /** DeepSeek notification endpoints are unavailable for a Verboo grant. */
+  getNotifications(_client: AccountClientMetadata): Promise<AccountNotificationBatch | null> {
+    return Promise.resolve(null)
+  }
+
+  getNotificationContent(_id: AccountNotificationId, _client: AccountClientMetadata): Promise<AccountNotification | null> {
+    return Promise.resolve(null)
+  }
+
+  reportNotificationEvent(_id: AccountNotificationId, _event: AccountNotificationEvent, _client: AccountClientMetadata): Promise<boolean> {
+    return Promise.resolve(false)
+  }
+
   private isClosed(): boolean {
-    return this.closed || this.ctx.root.fiber.state === FiberState.UNLOADING
+    return this.closed || this.ctx[Context.root].fiber.state === FiberState.UNLOADING
   }
 
   private changed(identityOnly = false): void {

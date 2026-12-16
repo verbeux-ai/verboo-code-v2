@@ -5,8 +5,8 @@
  * handle to finish the exchange. Closing the dialog discards that handle.
  */
 import { useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, IconLoadingOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, IconLoadingOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpenAiStatus } from './contracts.ts'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { Key } from './locales.ts'

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Modal, ShortcutKeys, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, ShortcutKeys, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PageProps, ProductProps } from './contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { Glyph } from './Glyph.tsx'

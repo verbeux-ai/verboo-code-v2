@@ -1,6 +1,6 @@
 /** Opt-in diagnostics read the same account resource as the water indicator. */
 import { useState } from 'react'
-import type { PropsRuntime, HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { Config } from '../config.ts'
 import type { ProductProps } from './contracts.ts'

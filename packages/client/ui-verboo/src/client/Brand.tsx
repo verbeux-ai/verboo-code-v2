@@ -1,5 +1,5 @@
 import mascot from './assets/verboo-mascot.png'
-import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots'
+import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ProductProps } from './contracts.ts'
 import css from './Product.module.css'

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-api-verboo-mcp",
   "description": "User-defined MCP servers for Verboo Code: durable definitions, credential references and live status",
-  "version": "0.2.2-alpha.3",
+  "version": "0.3.0-rc.2",
   "publishConfig": {
     "access": "public"
   },
@@ -32,8 +32,7 @@
     "./remote": {
       "types": "./lib/typert.remote-client.d.ts",
       "default": "./lib/typert.remote-client.js"
-    },
-    "./locale/*.json": "./locale/*.json"
+    }
   },
   "files": [
     "locale/*.json",
@@ -43,11 +42,12 @@
     "lib/typert.host.js",
     "lib/typert.host.d.ts",
     "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts.map",
     "lib/typert.remote-client.d.ts"
   ],
   "license": "MIT",
   "dependencies": {
-    "zod": "4.4.3",
+    "zod": "4.6.6",
     "@deepseek-ai/schemastery": "workspace:~"
   },
   "peerDependencies": {
@@ -57,7 +57,8 @@
     "@deepseek-ai/dsh-mcp-client": "workspace:*",
     "@deepseek-ai/dsh-mcp-manager": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
-    "@deepseek-ai/dsh-typert-protocol": "workspace:*"
+    "@deepseek-ai/dsh-typert-protocol": "workspace:*",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -71,7 +72,10 @@
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
-    "@modelcontextprotocol/client": "2.2.0"
+    "@modelcontextprotocol/client": "2.2.0",
+    "@deepseek-ai/dsh-host-webserver": "workspace:*",
+    "@deepseek-ai/dsh-session-data-persisted": "workspace:*",
+    "@deepseek-ai/dsh-session-projection": "workspace:*"
   },
   "private": true
 }

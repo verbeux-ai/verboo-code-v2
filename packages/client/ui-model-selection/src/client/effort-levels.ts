@@ -9,7 +9,7 @@
  * wording, which is the only accurate text for a level it invented.
  */
 
-import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelReasoningEffort } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelKey } from './locales.ts'
 
 /** Level ids this vocabulary names, in escalation order. */

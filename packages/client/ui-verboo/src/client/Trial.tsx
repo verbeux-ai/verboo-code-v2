@@ -1,11 +1,11 @@
 /** Trial offers live beside the composer and in one dismissible, accessible app modal. */
 import { useEffect, useRef, useState } from 'react'
-import { Modal, Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal, Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   HostObservable,
   InjectFace,
   PropsRuntime,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PlanId, TrialNotice } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'

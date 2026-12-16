@@ -1,6 +1,6 @@
 /** Neutral editor surfaces with a restrained Verboo accent and one icon family. */
 import type { ThemeTokenOverrides } from '@deepseek-ai/dsh-client-ui-theme/client'
-import type { IconSymbolId } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IconSymbolId } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { glyphs, replacements } from './icons.generated.ts'
 const pair = (light: string, dark = light) => ({ light, dark })
 const systemFont = "'Verboo Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"

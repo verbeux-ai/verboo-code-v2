@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useSyncExternalStore } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { DesktopUpdateIndicator } from '../src/client/DesktopUpdateIndicator.tsx'
 import type { DesktopUpdateBridge, DesktopUpdatePresentation } from '../src/types.ts'
 import { DesktopUpdateSource } from '../src/client/desktop-update-source.ts'
@@ -90,9 +90,36 @@ it('renders nothing outside the desktop carrier', () => {
 
 it('stays silent until there is something to report', async () => {
   const f = fixture()
-  expect(f.view.container.innerHTML).toBe('')
-  await f.emit({ phase: 'idle' })
-  expect(f.view.container.innerHTML).toBe('')
+  try {
+    await f.emit(available)
+    await act(async () => { f.status.resolve({ phase: 'idle' }) })
+    fireEvent.click(screen.getByRole('button', { name: '新版本' }))
+    await act(async () => {})
+    expect(f.open).toHaveBeenCalledOnce()
+    f.view.rerender(<f.Indicator hidden />)
+    expect(screen.queryByRole('button')).toBeNull()
+    await f.emit({ phase: 'downloading', version: available.version, percent: 58 })
+    f.view.rerender(<f.Indicator />)
+    expect(screen.getByRole('button', { name: '58%' }).getAttribute('aria-disabled')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: '58%' }))
+    await act(async () => {})
+    expect(f.open).toHaveBeenCalledTimes(2)
+    await f.emit({ phase: 'error', version: available.version, failure: 'download' })
+    const retry = screen.getByRole('button', { name: '重试更新' })
+    fireEvent.focus(retry)
+    expect((await screen.findByRole('tooltip')).textContent).toBe('下载更新失败，请重试。')
+    f.view.rerender(<f.Indicator wide={false} />)
+    expect(screen.queryByRole('button')).toBeNull()
+  } finally { f.view.unmount(); f.status.resolve(available) }
+  expect(f.unsubscribe).toHaveBeenCalledOnce()
+})
+
+it('keeps bridge failures actionable and ignores status completion after unmount', async () => {
+  const f = fixture()
+  await act(async () => { f.status.reject(new Error('IPC unavailable')) })
+  f.open.mockRejectedValueOnce(new Error('IPC unavailable'))
+  fireEvent.click(screen.getByRole('button', { name: '重试更新' }))
+  await act(async () => {})
   f.view.unmount()
 })
 
@@ -267,4 +294,28 @@ it('ignores pending native read and restart completions after disposal', async (
   restarting.reject(new Error('bridge disconnected'))
   await f.emit({ phase: 'idle' })
   expect(f.source.store.getSnapshot()).toBe(last)
+})
+
+it('opens download status while the original download action remains pending and coalesces status clicks', async () => {
+  const f = fixture()
+  const download = Promise.withResolvers<undefined>()
+  const statusDialog = Promise.withResolvers<undefined>()
+  try {
+    await act(async () => { f.status.resolve(available) })
+    f.open.mockImplementationOnce(() => download.promise).mockImplementationOnce(() => statusDialog.promise)
+    fireEvent.click(screen.getByRole('button', { name: '新版本' }))
+    await f.emit({ phase: 'downloading', percent: 12, version: available.version })
+    const progress = screen.getByRole('button', { name: '12%' })
+    fireEvent.click(progress)
+    fireEvent.click(progress)
+    expect(f.open).toHaveBeenCalledTimes(2)
+    await act(async () => { download.resolve(undefined) })
+    expect(progress.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { statusDialog.resolve(undefined) })
+    expect(progress.getAttribute('aria-disabled')).toBe('false')
+  } finally {
+    f.view.unmount()
+    download.resolve(undefined)
+    statusDialog.resolve(undefined)
+  }
 })

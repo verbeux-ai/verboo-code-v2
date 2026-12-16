@@ -1,5 +1,6 @@
 - banner:
   - navigation "Session hierarchy": Quote history
+  - button "Session panel"
   - button "More actions"
   - button "Open right sidebar"
   - tablist:
@@ -113,8 +114,11 @@
 - status: Completed
 - button "Completed in {{duration}}" [expanded]
 - button "Analysis completed" [expanded]
-- button "Think"
-- paragraph: Quote fixture ready.
+- button "Think Settled reasoning source"
+- paragraph:
+  - text: Use
+  - code: demo_option
+  - text: to keep the original sample settings.
 - button "Copy"
 - button "Good response"
 - button "Bad response"
@@ -126,6 +130,7 @@
     - text: Settled reasoning source
 - button "Add files or run commands"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
+- 'button "Agent preset: Standard mode"': Standard mode
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message"
 - button "1 turns 1 steps"

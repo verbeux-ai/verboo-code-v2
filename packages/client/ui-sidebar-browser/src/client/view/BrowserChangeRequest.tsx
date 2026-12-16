@@ -1,4 +1,4 @@
-import { ChangeRequestForm } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ChangeRequestForm } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type { PickedElement } from '../tauri/picker.ts'
 

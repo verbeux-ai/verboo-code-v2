@@ -1,7 +1,4 @@
 # Native startup owns the chat window, after all user profile layers.
-- id: session-controller
-  config:
-    resolveDesktopAccountModel: true
 - id: verboo-product-analytics
   config:
     apiOrigin: !!js process.env.VERBOO_API_ORIGIN || 'https://code.verboo.ai'
@@ -17,6 +14,11 @@
     surfaceContext: true
 - id: ui-sidebar-browser
   disabled: false
+# The Verboo desktop provider owns the registry and permission prompt when enabled.
+- id: ui-cua
+  disabled: !!js "process.env.VERBOO_TAURI_COMPUTER_USE === '1' || (process.platform !== 'darwin' && process.platform !== 'win32')"
+- id: cua-runtime
+  disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE === '1'
 # The Desktop tool asks per action and is available in normal conversations.
 - insert:
     - id: desktop-cua-registry

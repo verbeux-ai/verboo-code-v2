@@ -227,7 +227,8 @@ test('serves authenticated application assets and disposes the same Host after r
   assert.ok(startupStyle?.includes('prefers-reduced-motion'))
   assert.equal(getStartupStyle(html), startupStyle)
   const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(match => match[1])
-  assert.ok(assets.length > 0)
+  assert.ok(assets.some(asset => asset.endsWith('.js')), 'the loaded document must have a JavaScript entry')
+  assert.ok(assets.some(asset => asset.endsWith('.css')), 'the loaded document must have a stylesheet')
   for (const asset of assets) {
     const response = await fetch(new URL(asset, origin), { headers: { cookie } })
     assert.equal(response.status, 200)
@@ -242,7 +243,6 @@ test('serves authenticated application assets and disposes the same Host after r
   const observation = {
     authenticationRequired: unauthorized.status,
     authenticatedPage: page.status,
-    javascriptAndStylesheets: assets.length,
     shutdownExit: code,
     events: events.map(event => event.type),
   }

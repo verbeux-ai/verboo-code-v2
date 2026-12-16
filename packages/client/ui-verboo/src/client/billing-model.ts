@@ -7,7 +7,7 @@ import type {
   Result, Subscription, SubscriptionCancellation, SubscriptionCardUpdate, SubscriptionInvoice, SubscriptionLifecycleProgress,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductSnapshot } from './model.ts'
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Key } from './locales.ts'
 
 /** Remote calls owned by the account currently presented in Plans. */
