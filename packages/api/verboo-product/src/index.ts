@@ -1656,7 +1656,12 @@ export class VerbooProduct extends TypertRemoteService {
   requestSupportWelcome(signal: AbortSignal): Promise<Result<{ conversationId?: string; pending?: boolean } | null>> {
     return this.result(async () => {
       const response = await this.request('/api/me/support/welcome', 'POST', undefined, signal, undefined, 18_000)
-      return response === null ? null : supportWelcome.parse(response).data
+      if (response === null) return null
+      const { conversationId, pending } = supportWelcome.parse(response).data
+      return {
+        ...(conversationId === undefined ? {} : { conversationId }),
+        ...(pending === undefined ? {} : { pending }),
+      }
     })
   }
 
