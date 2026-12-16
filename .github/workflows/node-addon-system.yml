@@ -56,8 +56,8 @@ jobs:
   native:
     name: ${{ matrix.platform }}
     needs: matrix
-    # Use the macOS 15 hosted pool for Apple Silicon CI capacity.
-    runs-on: ${{ matrix.platform == 'darwin-arm64' && 'macos-15' || matrix.runner }}
+    # Match the Apple Silicon pool used by the SDK and sandbox checks.
+    runs-on: ${{ matrix.platform == 'darwin-arm64' && 'xcode-27' || matrix.runner }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.matrix.outputs.ci) }}
