@@ -46,7 +46,7 @@ function fixture(root: UserMessage = prompt()) {
   const request = (messages: GenerateOptions['messages']): GenerateOptions => ({ ...route, sessionId: session.id, messages, signal })
   async function* complete(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
   const send = vi.fn((_request: GenerateOptions, _beforeDispatch?: () => Promise<void>): AsyncIterable<StreamChunk> => complete())
-  const emit = (event: SessionEvent) => ctx.emit('session/event', session, event)
+  const emit = (event: SessionEvent) => { ctx.emit('session/event', session, event) }
   const start = async () => {
     await dispatch.waterfall('agent/pre-step', { messages: [root], modelSelection: route, signal, turn: 1, step: 1 },
       async () => ({ kind: 'enter', messages: [root] }))
@@ -58,14 +58,17 @@ function fixture(root: UserMessage = prompt()) {
       async () => decision)
   const streamed = (messages: GenerateOptions['messages'], options?: Partial<GenerateOptions>) =>
     transport.stream({ ...request(messages), ...options }, grant, send)
-  const end = (kind: 'completed' | 'max-tokens') =>
+  const end = (kind: 'completed' | 'max-tokens') => {
     emit({ type: 'turn/end', time: 0, seq: SessionSeq(5), data: { turn: 1, reason: { kind } } })
+  }
   const receipt = (
     message: ReturnType<typeof createAssistantMessage> = partial(),
     records: SessionEvent<'assistant/message'>['data']['stream'] = [],
-  ) => emit({ type: 'assistant/message', time: 0, seq: SessionSeq(4), surfaceOp: 'append', data: {
-    turn: 1, step: 2, message, stream: [...records, { type: 'chunk', time: 0, chunk: cut }],
-  } })
+  ) => {
+    emit({ type: 'assistant/message', time: 0, seq: SessionSeq(4), surfaceOp: 'append', data: {
+      turn: 1, step: 2, message, stream: [...records, { type: 'chunk', time: 0, chunk: cut }],
+    } })
+  }
   const retry = () => dispatch.waterfall('agent/request-error', {
     turn: 1, step: 1, provider: route.provider, failure: { code: 'TIMEOUT', message: 'Fixture timeout' }, retryPolicy: undefined, signal,
   }, async () => ({ kind: 'retry' }))
@@ -169,7 +172,7 @@ it.each(['missing call', 'missing result', 'attachment', 'result attachment', 't
     wrote(f, result)
     if (cause === 'too many tools') {
       for (let index = 1; index < 25; index++) {
-        wrote(f, createToolResultMessage({ callId: ToolCallId('write-' + index), isError: false,
+        wrote(f, createToolResultMessage({ callId: ToolCallId('write-' + String(index)), isError: false,
           content: [{ type: 'text', text: 'Written' }] }), index)
       }
     }
