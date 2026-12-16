@@ -28,10 +28,18 @@ function fixture(root: UserMessage = prompt()) {
   let queued: UserMessage | undefined
   const enqueue = vi.fn((message: UserMessage) => { queued = message; return true })
   const remove = vi.fn((_id: UserMessage['id']) => { queued = undefined; return true })
-  const agent = {
-    ctx, id: session.id, session, followupTransient: enqueue,
-    model: { current: () => current }, inbox: { nextTurn: [], nextStep: [], remove },
-  } as unknown as Agent
+  const unexpected = (): never => { throw new Error('Unexpected recovery fixture operation') }
+  const agent: Agent = {
+    ctx, id: session.id, session, status: 'running', options: route,
+    model: { current: () => current, select: unexpected },
+    inbox: {
+      nextTurn: [], nextStep: [], remove,
+      clear: unexpected, append: unexpected, prepend: unexpected, replace: unexpected, splice: unexpected,
+    },
+    followupTransient: enqueue,
+    send: unexpected, followup: unexpected, steer: unexpected, inject: unexpected,
+    cancel: unexpected, whenIdle: unexpected, runMaintenance: unexpected,
+  }
   const dispatch = agentEvents(ctx, agent)
   const transport = outputRecovery(ctx, { outputRecovery: true, outputRecoveryRead: true })
   const signal = new AbortController().signal
