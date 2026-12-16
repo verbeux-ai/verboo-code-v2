@@ -1,8 +1,9 @@
 /** Assemble the Intel macOS wheel's runtime using Node's supported x64 Mach-O. */
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { chmod, copyFile, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { constants, createBrotliCompress } from 'node:zlib'
 import { c as tar } from 'tar'
@@ -31,8 +32,14 @@ export async function buildIntelMacCarrier(staging: string, resources: string, p
     portable: true,
     filter: path => !/(?:^|\/)node_modules\/@deepseek-ai\/libreoffice-kit(?:-[^/]+)?(?:\/|$)/u.test(path),
   }, ['package.json', ...modules, 'node_modules'])
-  await pipeline(contents, createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }), createWriteStream(archive))
-  for await (const chunk of createReadStream(archive)) digest.update(chunk)
+  const checksum = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      digest.update(chunk)
+      callback(null, chunk)
+    },
+  })
+  const compression = createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 8 } })
+  await pipeline(contents, compression, checksum, createWriteStream(archive))
   await downloadStandaloneNode(NODE, join(resources, 'node'), cache)
   await copyFile(join(import.meta.dirname, '../python/sdk-runtime/intel-macos-launcher.mjs'), join(resources, 'launch.mjs'))
   await writeFile(join(resources, 'closure.sha256'), `${digest.digest('hex')}\n`)
