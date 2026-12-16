@@ -100,11 +100,21 @@ export const inject = [
   'conversation',
   'uiConversation',
 ]
+type ClientConfigInput = {
+  [Key in keyof Config]?: Config[Key] | { get(): Config[Key] | undefined }
+}
+
 /**
  * Install product UI without changing the engine, Session persistence or chat transport.
  * @param ctx - product-scoped Client context.
+ * @param input - configured values sent by the Host.
  */
-export function apply(ctx: Context, config: Config = Config({})): void {
+export function apply(ctx: Context, input: ClientConfigInput = {}): void {
+  // Synced fields arrive as references. Plain values are used by in-process mounts.
+  const values = Object.fromEntries(Object.entries(input).map(([key, field]) => [
+    key, typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function' ? field.get() : field,
+  ]))
+  const config = Config(values)
   ctx.effect(
     () => ctx.locale.register('verboo', { en, pt, zh, ja, es, fr, de, ru }),
     'Verboo: dictionaries',
