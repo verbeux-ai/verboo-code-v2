@@ -4712,6 +4712,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the signed widget token or an account request error.',
       },
       {
+        signature: '@Remote requestSupportWelcome(signal: AbortSignal): Promise<Result<{ conversationId?: string; pending?: boolean } | null>>',
+        description: 'Request the current account\'s once-only welcome after onboarding.',
+        parameters: [{ name: 'signal', description: 'lifetime of the ready desktop support session.' }],
+        returns: 'the new conversation, pending status, or null when already handled.',
+      },
+      {
         signature: '@Remote billingInvoices(subscription: BillingSubscriptionId): Promise<Result<SubscriptionInvoice[]>>',
         description: 'Read invoices scoped to the selected subscription.',
         parameters: [{ name: 'subscription', description: 'exact subscription whose invoices are requested.' }],

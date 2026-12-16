@@ -105,6 +105,19 @@ it('rejects malformed support identities and requests without an authenticated a
   expect(signedOut.fetch).not.toHaveBeenCalled()
 })
 
+it('requests the authenticated dashboard welcome and returns the exact conversation', async () => {
+  const conversationId = 'conversation_01h455vb4pex5vsknk084sn02q'
+  const f = fixture(Response.json({ data: { conversationId } }),
+    Response.json({ data: { pending: true } }, { status: 202 }), new Response(null, { status: 204 }))
+  await expect(f.product.requestSupportWelcome(f.signal)).resolves.toEqual({ ok: true, data: { conversationId } })
+  await expect(f.product.requestSupportWelcome(f.signal)).resolves.toEqual({ ok: true, data: { pending: true } })
+  await expect(f.product.requestSupportWelcome(f.signal)).resolves.toEqual({ ok: true, data: null })
+  const [url, init] = f.fetch.mock.calls[0]!
+  expect(url).toBe('https://code.verboo.ai/api/me/support/welcome')
+  expect(init?.method).toBe('POST')
+  expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token')
+})
+
 async function mountBillingStorage(ctx: Context) {
   const root = await mkdtemp(join(tmpdir(), 'verboo-agent-billing-test-'))
   roots.push(root)

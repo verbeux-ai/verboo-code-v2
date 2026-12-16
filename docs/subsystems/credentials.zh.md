@@ -719,6 +719,12 @@ agentBilling(): Promise<Result<AgentBilling>>
  */
 @Remote getSupportIdentity(signal: AbortSignal): Promise<Result<{ ssoToken: string }>>
 
+/** Request the current account's once-only welcome after onboarding.
+ * @param signal - lifetime of the ready desktop support session.
+ * @returns the new conversation, pending status, or null when already handled.
+ */
+@Remote requestSupportWelcome(signal: AbortSignal): Promise<Result<{ conversationId?: string; pending?: boolean } | null>>
+
 /** Read invoices scoped to the selected subscription.
  * @param subscription - exact subscription whose invoices are requested.
  * @returns display fields and an optional safe invoice link.

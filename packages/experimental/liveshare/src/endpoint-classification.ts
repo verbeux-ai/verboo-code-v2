@@ -101,6 +101,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'llmOpenaiAccount/usage': 'owner-only',
   'verboo/getPlans': 'owner-only',
   'verboo/getSupportIdentity': 'owner-only',
+  'verboo/requestSupportWelcome': 'owner-only',
   'verboo/getProfileSettings': 'owner-only',
   'verboo/getStamina': 'owner-only',
   'verboo/getUsageActivity': 'owner-only',
