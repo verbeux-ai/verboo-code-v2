@@ -412,12 +412,15 @@ jobs:
         run: node apps/desktop/tauri/publish-feed.mjs
 
   changelog:
-    if: needs.publish.outputs.release_tag != ''
-    needs: publish
+    if: >-
+      !cancelled() && ((needs.publish.result == 'success' && needs.publish.outputs.release_tag != '')
+      || needs.sync-promoted-release.result == 'success')
+    needs: [publish, sync-promoted-release]
     permissions:
       contents: read
     uses: ./.github/workflows/verboo-desktop-changelog.yml
     with:
-      release_tag: ${{ needs.publish.outputs.release_tag }}
+      release_tag: ${{ needs.publish.outputs.release_tag || github.event.release.tag_name }}
     secrets:
       QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}
+      VERBOO_CODE_CI_API_KEY: ${{ secrets.VERBOO_CODE_CI_API_KEY }}

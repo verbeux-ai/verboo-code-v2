@@ -7,6 +7,10 @@ on:
         description: Published desktop tag to sync or retry.
         required: true
         type: string
+      review_only:
+        description: Review the English notes without writing to Quackback.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       release_tag:
@@ -15,6 +19,8 @@ on:
         type: string
     secrets:
       QUACKBACK_CHANGELOG_MCP_KEY:
+        required: true
+      VERBOO_CODE_CI_API_KEY:
         required: true
 
 permissions:
@@ -25,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  draft:
+  review-and-publish:
     if: github.repository == 'verbeux-ai/verboo-code-v2'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -36,9 +42,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.4.0
-      - name: Create the Quackback changelog draft
+      - name: Review and publish the English changelog
         env:
           GH_TOKEN: ${{ github.token }}
-          QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}
+          QUACKBACK_CHANGELOG_MCP_KEY: ${{ !inputs.review_only && secrets.QUACKBACK_CHANGELOG_MCP_KEY || '' }}
+          VERBOO_CODE_CI_API_KEY: ${{ secrets.VERBOO_CODE_CI_API_KEY }}
+          VERBOO_CHANGELOG_REVIEW_ONLY: ${{ inputs.review_only || false }}
           VERBOO_CHANGELOG_RELEASE_TAG: ${{ inputs.release_tag }}
         run: node apps/desktop/tauri/sync-release-changelog.mjs
