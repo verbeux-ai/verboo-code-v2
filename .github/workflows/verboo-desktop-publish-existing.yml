@@ -129,3 +129,4 @@ jobs:
       release_tag: ${{ needs.publish.outputs.release_tag }}
     secrets:
       QUACKBACK_CHANGELOG_MCP_KEY: ${{ secrets.QUACKBACK_CHANGELOG_MCP_KEY }}
+      VERBOO_CODE_CI_API_KEY: ${{ secrets.VERBOO_CODE_CI_API_KEY }}
