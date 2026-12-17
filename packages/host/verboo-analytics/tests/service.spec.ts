@@ -296,7 +296,7 @@ it('fences an in-flight consent refresh when another choice becomes locally auth
 })
 
 it('uses the last committed proof if the account changes before a new proof can be stored', async () => {
-  const f = await runtime()
+  const f = await runtime('desktop', readyConsent({ desktopTechnicalSupported: true }))
   const accountSession = {
     origin: fixtureOrigin, token: 'fixture-grant', userId: brandString<AccountUserId>('fixture-account'),
     sessionId: brandString<AccountSessionId>('fixture-account-session'),
@@ -321,7 +321,7 @@ it('uses the last committed proof if the account changes before a new proof can 
     .map(item => eventSchema.parse(JSON.parse(item.json)))
     .find(event => event.name === 'product_login_completed')
   await vi.waitFor(async () => {
-    expect(await queuedLogin()).toMatchObject({ consentProof: proof('2') })
+    expect(await queuedLogin()).toMatchObject({ consentProof: proof('2'), durationMs: expect.any(Number) })
   })
   expect((await f.identity()).owner).toBe(accountSession.userId)
 })
@@ -680,6 +680,106 @@ it.each(['desktop', 'cli'] as const)('omits an output ceiling outside a consente
     .some(event => event.feature === 'desktop_response_output_limit')).toBe(false)
 })
 
+it('reports a resumed interruption once and leaves its execution duration unknown', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopTechnicalSupported: true }))
+  const session = f.ctx.sessions.create(SessionId('fixture-interruption-reopened'))
+  const agent = { session } as never
+  f.ctx.emit('agent/created', { agent, source: 'resume' })
+  f.ctx.emit('session/interruption-observed', { sessionId: session.id, turn: 1, lastEventAt: Date.now() - 604800001 })
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'interrupted' } })
+  f.ctx.emit('agent/created', { agent, source: 'startup' })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.receipt.mock.calls.filter(([event]) => event.feature === 'desktop_turn_interrupted')).toHaveLength(0)
+  f.ctx.emit('session/interruption-observed', { sessionId: session.id, turn: 1, lastEventAt: Date.now() })
+  await vi.advanceTimersByTimeAsync(1_000)
+  f.ctx.emit('agent/created', { agent, source: 'resume' })
+  await vi.advanceTimersByTimeAsync(1_000)
+  const reports = f.receipt.mock.calls.filter(([event]) => event.feature === 'desktop_turn_interrupted')
+  expect(reports).toHaveLength(1)
+  expect(reports[0]![0]).toMatchObject({ outcome: 'failed', operationId: expect.any(String) })
+  expect(reports[0]![0]).not.toHaveProperty('durationMs')
+  expect(reports[0]![1]).not.toContain('Private input')
+})
+
+it('measures model attempts, bounded tool categories and blocked turn duration', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopTechnicalSupported: true, desktopResponseDiagnosticsSupported: true }))
+  const session = f.ctx.sessions.create(SessionId('fixture-technical-operations'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  const agent = { session } as never
+  const attemptId = 'fixture-attempt' as never
+  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 } })
+  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision: 0, index: 0, outcome: { kind: 'abandoned' } } })
+  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision: 1, index: 0, outcome: { kind: 'abandoned' } } })
+  for (const [index, eventType] of (['assistant/message', 'assistant/attempt'] as const).entries()) {
+    const revision = index + 2
+    f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId, revision, turn: 1, step: 1 } })
+    f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision, index: 0,
+      outcome: { kind: 'committed', eventType, seq: 2 as never },
+    } })
+  }
+  const names = ['bash', 'read', 'browser_open', 'mcp__fixture__example', 'schedule_create', 'private_custom_name']
+  for (const [index, name] of names.entries()) {
+    const callId = `fixture-tool-${index}` as never
+    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{"private":"command payload"}' })
+    session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+      callId, content: [{ type: 'text', text: 'Private tool output' }], isError: true,
+    }) }, { surfaceOp: 'append' })
+  }
+  session.append('turn/end', { turn: 1, reason: { kind: 'blocked' } })
+  session.append('turn/start', { turn: 2 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private second input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 2, step: 1 })
+  session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  session.append('turn/start', { turn: 3 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private third input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 3, step: 1 })
+  session.append('turn/end', { turn: 3, reason: { kind: 'max-tokens' } })
+  const observed = async () => {
+    const pending = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+    const delivered = f.receipt.mock.calls.map(([event]) => event)
+    return [...new Map([...pending, ...delivered].map(event => [event.eventId, event] as const)).values()]
+  }
+  await vi.waitFor(async () => {
+    expect((await observed()).filter(event => event.feature?.startsWith('desktop_turn_'))).toHaveLength(2)
+    expect((await observed()).some(event => event.feature === 'desktop_response_output_limit')).toBe(true)
+  })
+  const events = await observed()
+  const attempts = events.filter(event => event.feature === 'desktop_model_attempt')
+  expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed'])
+  expect(attempts.every(event => typeof event.durationMs === 'number')).toBe(true)
+  expect(events.find(event => event.feature === 'desktop_turn_blocked')).toMatchObject({ outcome: 'failed', durationMs: expect.any(Number) })
+  expect(events.find(event => event.feature === 'desktop_turn_cancelled')).toMatchObject({ outcome: 'cancelled', durationMs: expect.any(Number) })
+  expect(events.find(event => event.feature === 'desktop_response_output_limit')).toMatchObject({ outcome: 'completed', durationMs: expect.any(Number) })
+  const tools = events.filter(event => event.feature === 'tool')
+  expect(tools.map(event => event.toolCategory).sort()).toEqual(['browser','file','mcp','other','schedule','shell'])
+  expect(tools.every(event => event.outcome === 'failed' && typeof event.durationMs === 'number')).toBe(true)
+  expect(JSON.stringify(events)).not.toMatch(/Private|command payload|private_custom_name|mcp__fixture/)
+})
+
+it.each([
+  ['desktop', true, 'denied'], ['desktop', false, 'granted'], ['cli', true, 'granted'],
+] as const)('does not send interruption telemetry on %s with capability %s and decision %s', async (surface, capability, decision) => {
+  const f = await runtime(surface, readyConsent({ desktopTechnicalSupported: capability, decision }))
+  const session = f.ctx.sessions.create(SessionId('fixture-unavailable-interruption'))
+  f.ctx.emit('session/interruption-observed', { sessionId: session.id, turn: 1, lastEventAt: Date.now() })
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.receipt.mock.calls.some(([event]) => event.feature === 'desktop_turn_interrupted' || event.feature === 'desktop_turn_cancelled')).toBe(false)
+})
+
 it('isolates an optional storage failure from a live conversation', async () => {
   const f = await runtime()
   await vi.advanceTimersByTimeAsync(0)
@@ -837,6 +937,7 @@ it('requires consent and sends only a completed root response through the real s
   let supportsTurnErrorReason = false
   let supportsTrialTelemetry = false
   let supportsResponseDiagnostics = false
+  let supportsTechnical = false
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -862,6 +963,8 @@ it('requires consent and sends only a completed root response through the real s
           ? { desktopTrialTelemetrySupported: true } : {}),
         ...(supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1'
           ? { desktopResponseDiagnosticsSupported: true } : {}),
+        ...(supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1'
+          ? { desktopTechnicalSupported: true } : {}),
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
         ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
@@ -1034,9 +1137,10 @@ it('requires consent and sends only a completed root response through the real s
   expect(legacyError).toMatchObject({ errorCategory: 'service' })
   expect(legacyError).not.toHaveProperty('errorReason')
   supportsTurnErrorReason = true
+  supportsTechnical = true
   await ctx.verbooAnalytics.status()
   const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
-  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
+  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service', durationMs: expect.any(Number) })
   const stream = await observeFailure(7, 'PI_AI_ERROR', 'stream interrupted')
   expect(stream).toMatchObject({ errorReason: 'stream_interrupted', errorCategory: 'connection' })
   const timeout = await observeFailure(8, 'UNKNOWN', 'Verboo Code: request_timeout')
@@ -1066,6 +1170,9 @@ it('requires consent and sends only a completed root response through the real s
   await vi.waitFor(() => {
     const outcomes = events.filter(event => String(event.feature).startsWith('queue_item_')).map(event => event.feature).sort()
     expect(outcomes).toEqual(['queue_item_removed', 'queue_item_sent_automatically', 'queue_item_sent_now'])
+    const waits = events.filter(event => event.feature === 'desktop_queue_wait')
+    expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'completed'])
+    expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const legacyPending = await observeFailure(14, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
@@ -1124,13 +1231,17 @@ it('requires consent and sends only a completed root response through the real s
       { feature: 'desktop_trial_modal_cta_impression', operationId: ctaOperationId },
       { feature: 'desktop_trial_modal_cta_clicked', operationId: ctaOperationId },
     ])
-    const retries = events.filter(event => typeof event.feature === 'string' && event.feature.startsWith('desktop_trial_retry_'))
+    const retries = events.filter(event => typeof event.feature === 'string' &&
+      event.feature.startsWith('desktop_trial_retry_') && event.feature !== 'desktop_trial_retry_wait')
     expect(retries.map(({ feature, outcome, operationId }) => ({ feature, outcome, operationId }))).toEqual([
       { feature: 'desktop_trial_retry_recovered', outcome: 'completed', operationId: undefined },
       { feature: 'desktop_trial_retry_exhausted', outcome: 'failed', operationId: undefined },
       { feature: 'desktop_trial_retry_other_failure', outcome: 'failed', operationId: undefined },
       { feature: 'desktop_trial_retry_cancelled', outcome: 'cancelled', operationId: undefined },
     ])
+    const waits = events.filter(event => event.feature === 'desktop_trial_retry_wait')
+    expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed', 'failed'])
+    expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
   }, { timeout: 5000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
   const trialConflicts = [
@@ -1153,6 +1264,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(JSON.stringify(events)).not.toContain('SECRET TRIAL IMAGE LIMIT BODY')
 
   startRequest(26)
+  supportsTechnical = false
   supportsResponseDiagnostics = true
   await ctx.verbooAnalytics.status()
   session.append('turn/end', { turn: 26, reason: { kind: 'max-tokens' } })
@@ -1186,6 +1298,17 @@ it('requires consent and sends only a completed root response through the real s
       expect(event?.httpStatus).toBe(httpStatus)
     }
   }, { timeout: 5000 })
+  const legacyRetryTurn = 28 + diagnostics.length
+  startRequest(legacyRetryTurn)
+  ctx.emit('verboo-account/trial-retry-started', session.id)
+  session.append('turn/end', { turn: legacyRetryTurn, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  await vi.waitFor(() => {
+    expect(events).toContainEqual(expect.objectContaining({
+      eventId: responseOperationId(`trial-retry:${session.id}`, legacyRetryTurn),
+      feature: 'desktop_trial_retry_cancelled', outcome: 'cancelled',
+    }))
+  }, { timeout: 5000 })
+  expect(events.filter(event => event.feature === 'desktop_trial_retry_wait')).toHaveLength(4)
   const outputLimits = events.filter(event => event.feature === 'desktop_response_output_limit')
   expect(outputLimits).toEqual([expect.objectContaining({
     eventId: responseOperationId(`response-output-limit:${session.id}`, 27),

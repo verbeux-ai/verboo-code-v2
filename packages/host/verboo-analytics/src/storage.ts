@@ -28,6 +28,8 @@ export const eventSchema = z.object({
   feature: z.enum([
     ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
     'queue_item_sent_now', 'queue_item_removed',
+    'desktop_turn_interrupted', 'desktop_turn_cancelled', 'desktop_turn_blocked', 'desktop_model_attempt',
+    'desktop_queue_wait', 'desktop_trial_retry_wait',
   ]).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
@@ -37,6 +39,7 @@ export const eventSchema = z.object({
   ]).optional(),
   httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
+  toolCategory: z.enum(['shell', 'file', 'browser', 'mcp', 'schedule', 'other']).optional(),
   modelProvider: z.enum(['verboo', 'openai', 'deepseek', 'other']).optional(),
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
   modelEffort: z.enum(['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'other']).optional(),
@@ -51,6 +54,7 @@ const identitySchema = z.object({
   anonymousLink: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   linked: z.boolean(),
   observedLogin: z.string().max(100).nullable(),
+  observedInterruptions: z.array(z.uuid()).max(256).optional(),
 }).strict()
 
 const itemSchema = z.object({

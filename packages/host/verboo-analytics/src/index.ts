@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type {} from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-agent'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { productResponseProjection, type ProductResponseState } from './projection.ts'
 import { scheduleObservation, scheduleOutcome, type ScheduleObservation } from './schedule-observation.ts'
 import { observesSidebarOutcome, toolOutcome, type ToolOutcome } from './sidebar-outcome.ts'
@@ -59,6 +59,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopDetailedUsageSupported: z.boolean().optional(),
   desktopTrialTelemetrySupported: z.boolean().optional(),
   desktopResponseDiagnosticsSupported: z.boolean().optional(),
+  desktopTechnicalSupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -74,7 +75,7 @@ interface TurnOwner {
   owner: Promise<Owner | undefined>
   reference: OrderReference | undefined
   attempted: boolean
-  trialRetryStarted?: true
+  trialRetryStartedAt?: number
 }
 
 interface OrderReference {
@@ -85,6 +86,7 @@ interface OrderReference {
   detailedUsageSupported: boolean
   trialTelemetrySupported: boolean
   responseDiagnosticsSupported: boolean
+  technicalSupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -92,6 +94,27 @@ interface QueueCapture {
   startedAt: number
   reference: OrderReference
   steered: boolean
+}
+
+type ToolCategory = 'shell' | 'file' | 'browser' | 'mcp' | 'schedule' | 'other'
+
+interface ToolObservation {
+  sidebarTool: string | undefined
+  category: ToolCategory
+  startedAt: number
+}
+
+function toolCategory(name: string): ToolCategory {
+  if (name.startsWith('mcp__') || name.startsWith('mcp_')) return 'mcp'
+  if (name.startsWith('sidebar_browser_') || name.startsWith('browser_')) return 'browser'
+  if (name.startsWith('schedule_')) return 'schedule'
+  if (name.startsWith('shell_') || /^(bash|sh|pwsh|powershell|terminal|exec_command|write_stdin)$/.test(name)) return 'shell'
+  if (/^(read|write|edit|glob|grep|apply_patch|read_file|write_file|list_files)$/.test(name)) return 'file'
+  return 'other'
+}
+
+function durationMs(start: number, end: number): number {
+  return Math.min(604800000, Math.max(0, Math.trunc(end - start)))
 }
 
 // Never forward upstream messages or unknown provider-specific codes.
@@ -210,7 +233,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private readonly turnOwners = new WeakMap<Session, TurnOwner>()
   private readonly turnCheckpoints = new WeakMap<Session, TurnCheckpoint>()
   private readonly firstTextTurns = new WeakMap<Session, { turn: number; attemptId?: string; revision?: number; reported: boolean }>()
-  private readonly sidebarCalls = new WeakMap<Session, Map<string, string>>()
+  private readonly toolCalls = new WeakMap<Session, Map<string, ToolObservation>>()
+  private readonly modelAttempts = new WeakMap<Session, {
+    revision: number
+    startedAt: number
+    capture: TurnOwner
+  }>()
   private readonly scheduleCalls = new WeakMap<Session, Map<string, {
     feature: ScheduleObservation
     startedAt: number
@@ -236,7 +264,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       if (this.config.surface !== 'desktop') return
       const session = ctx.sessions.get(sessionId)
       const capture = session === undefined ? undefined : this.turnOwners.get(session)
-      if (capture?.attempted && capture.reference?.trialTelemetrySupported) capture.trialRetryStarted = true
+      if (capture?.attempted && capture.reference?.trialTelemetrySupported) capture.trialRetryStartedAt ??= Date.now()
     })
     ctx.on('verboo-account/login-started', (attemptId) => {
       // Snapshot only a response already received before OAuth starts; a later
@@ -262,6 +290,15 @@ export default class VerbooAnalytics extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     const projection = await this.ctx.sessionProjections.register(productResponseProjection)
+    this.ctx.on('agent/created', ({ agent, source }) => {
+      if (source !== 'resume') return undefined
+      const interruption = projection.stateOf(agent.session).interruptedTurn
+      if (interruption !== null) this.observeInterruption(agent.session.id, interruption.turn, interruption.lastEventAt)
+      return undefined
+    })
+    this.ctx.on('session/interruption-observed', ({ sessionId, turn, lastEventAt }) => {
+      this.observeInterruption(sessionId, turn, lastEventAt)
+    })
     this.ctx.on('session/event', (session, event) => {
       const facts = projection.stateOf(session)
       if (event.type === 'agent/inbox/spliced' && this.config.surface === 'desktop' && facts.root) {
@@ -285,7 +322,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         this.turnCheckpoints.set(session, { turn: event.data.turn, reference: this.lastReference })
         this.firstTextTurns.set(session, { turn: event.data.turn, reported: false })
         this.scheduleCalls.set(session, new Map())
-        if (this.config.surface === 'desktop') this.sidebarCalls.set(session, new Map())
+        if (this.config.surface === 'desktop') this.toolCalls.set(session, new Map())
         return
       }
       if (event.type === 'user/message' && event.data.source.kind === 'user' && facts.root && facts.turn !== null) {
@@ -313,12 +350,13 @@ export default class VerbooAnalytics extends TypertRemoteService {
         return
       }
       if (event.type === 'tool/call' && this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped && event.data.turn === facts.turn) {
-        const sidebar = this.sidebarCalls.get(session)
-        if (sidebar !== undefined && sidebar.size < 1000 && observesSidebarOutcome(event.data.name)) {
-          sidebar.set(event.data.callId, event.data.name)
+        const capture = this.turnOwners.get(session)
+        const tools = this.toolCalls.get(session)
+        const sidebarTool = observesSidebarOutcome(event.data.name) ? event.data.name : undefined
+        if (tools !== undefined && tools.size < 1000 && (sidebarTool !== undefined || capture?.reference?.technicalSupported)) {
+          tools.set(event.data.callId, { sidebarTool, category: toolCategory(event.data.name), startedAt: event.time })
         }
         const feature = scheduleObservation(event.data.name, event.data.arguments)
-        const capture = this.turnOwners.get(session)
         const calls = this.scheduleCalls.get(session)
         if (feature !== undefined && capture?.turn === facts.turn && calls !== undefined &&
           calls.size < 1000 && !calls.has(event.data.callId)) {
@@ -339,12 +377,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
           }
         }
         const capture = this.turnOwners.get(session)
-        const sidebar = this.sidebarCalls.get(session)
-        const sidebarTool = sidebar?.get(event.data.message.toolCallId)
-        sidebar?.delete(event.data.message.toolCallId)
+        const tools = this.toolCalls.get(session)
+        const observation = tools?.get(event.data.message.toolCallId)
+        tools?.delete(event.data.message.toolCallId)
         if (capture?.turn === event.data.turn) {
-          const outcome = toolOutcome(event.data.message, sidebarTool)
-          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, outcome, capture, sidebarTool !== undefined))
+          const outcome = toolOutcome(event.data.message, observation?.sidebarTool)
+          this.background(this.completedTool(session, event.seq, event.time, facts.startedAt, outcome, capture, observation))
         }
         return
       }
@@ -354,10 +392,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.turnCheckpoints.delete(session)
       this.firstTextTurns.delete(session)
       this.scheduleCalls.delete(session)
-      this.sidebarCalls.delete(session)
-      if (this.config.surface === 'desktop' && facts.root && facts.human && facts.stepped && capture?.turn === event.data.turn) {
+      this.toolCalls.delete(session)
+      this.modelAttempts.delete(session)
+      if (this.config.surface === 'desktop' && facts.root && facts.human && capture?.turn === event.data.turn) {
         const { reason, turn } = event.data
-        if (reason.kind === 'error') {
+        if (reason.kind === 'error' && facts.stepped) {
           const { code, message, status } = reason.error
           const failure = responseFailure(code, message)
           if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
@@ -367,17 +406,21 @@ export default class VerbooAnalytics extends TypertRemoteService {
             }
           }
           this.background(this.failedResponse(session, turn, facts.startedAt, event.time, capture, failure))
-        } else if (reason.kind === 'max-tokens' && capture.reference?.responseDiagnosticsSupported) {
+        } else if (reason.kind === 'max-tokens' && facts.stepped && capture.reference?.responseDiagnosticsSupported) {
           this.background(this.outputLimited(session, turn, facts.startedAt, event.time, capture))
+        } else if (capture.reference?.technicalSupported && (reason.kind === 'aborted' || reason.kind === 'blocked')) {
+          const feature = reason.kind === 'aborted' ? 'desktop_turn_cancelled' : 'desktop_turn_blocked'
+          this.background(this.technicalTiming(session, turn, feature,
+            reason.kind === 'aborted' ? 'cancelled' : 'failed', facts.startedAt, event.time, capture))
         }
       }
-      if (capture?.trialRetryStarted && capture.turn === event.data.turn) {
+      if (capture?.trialRetryStartedAt !== undefined && capture.turn === event.data.turn) {
         const reason = event.data.reason
         const feature = facts.completedTurn === event.data.turn ? 'desktop_trial_retry_recovered'
           : reason.kind === 'aborted' ? 'desktop_trial_retry_cancelled'
             : reason.kind === 'error' && reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' ? 'desktop_trial_retry_exhausted'
               : 'desktop_trial_retry_other_failure'
-        this.background(this.trialRetryOutcome(session, facts.startedAt, event.time, capture, feature))
+        this.background(this.trialRetryOutcome(session, facts.startedAt, capture.trialRetryStartedAt, event.time, capture, feature))
       }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
       if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
@@ -398,6 +441,21 @@ export default class VerbooAnalytics extends TypertRemoteService {
     this.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       if (this.config.surface !== 'desktop') return
       const session = agent.session
+      if (frame.type === 'start') {
+        const capture = this.turnOwners.get(session)
+        if (capture?.turn === frame.turn && capture.reference?.technicalSupported) {
+          this.modelAttempts.set(session, { revision: frame.revision, startedAt: Date.now(), capture })
+        }
+      } else if (frame.type === 'end') {
+        const attempt = this.modelAttempts.get(session)
+        if (attempt?.revision === frame.revision) {
+          this.modelAttempts.delete(session)
+          const outcome = frame.outcome.kind === 'abandoned' ? 'cancelled'
+            : frame.outcome.eventType === 'assistant/message' ? 'completed' : 'failed'
+          this.background(this.technicalTiming(session, frame.revision, 'desktop_model_attempt', outcome,
+            attempt.startedAt, Date.now(), attempt.capture))
+        }
+      }
       const state = this.firstTextTurns.get(session)
       if (state === undefined || state.reported) return
       if (frame.type === 'start') {
@@ -470,6 +528,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
       headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
       headers.set('X-Verboo-Analytics-Desktop-Response-Diagnostics', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Technical', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -500,6 +559,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
       desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopResponseDiagnosticsSupported,
+      desktopTechnicalSupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -512,6 +572,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         detailedUsageSupported: desktopDetailedUsageSupported === true,
         trialTelemetrySupported: desktopTrialTelemetrySupported === true,
         responseDiagnosticsSupported: desktopResponseDiagnosticsSupported === true,
+        technicalSupported: desktopTechnicalSupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -586,7 +647,9 @@ export default class VerbooAnalytics extends TypertRemoteService {
       !this.consentPrecedesReference(current.identity, reference) ||
       Date.parse(current.identity.consent.decidedAt) >= startedAt ||
       Date.parse(current.identity.consent.expiresAt) <= completedAt) return
-    await this.enqueue('product_login_completed', {}, completedAt, responseOperationId(`login:${sessionId}`, 0), startedAt, current, reference.proof)
+    await this.enqueue('product_login_completed',
+      reference.technicalSupported ? { durationMs: durationMs(startedAt, completedAt) } : {},
+      completedAt, responseOperationId(`login:${sessionId}`, 0), startedAt, current, reference.proof)
   }
 
   private async refresh(): Promise<void> {
@@ -682,9 +745,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
       // when multiple Hosts observe the same installation at the same time.
       if (name === 'product_first_open_observed' && state.installationFirstOpenEventId !== null && state.installationFirstOpenEventId !== undefined) return
       if (loginSessionId !== undefined && identity.observedLogin === loginSessionId) return
+      const resumedInterruption = details.feature === 'desktop_turn_interrupted'
+      if (resumedInterruption && identity.observedInterruptions?.includes(eventId)) return
       if (state.pending.some(item => item.eventId === eventId)) return
       if (state.pending.length === 1000) { state.lost++; this.failure = 'storage'; return }
       state.pending.push({ eventId, owner: identity.owner, json, attempts: 0, nextAttemptAt: 0 })
+      if (resumedInterruption) identity.observedInterruptions = [...(identity.observedInterruptions ?? []).slice(-255), eventId]
       if (name === 'product_first_open_observed') {
         identity.firstOpenEventId = eventId
         state.installationFirstOpenEventId = eventId
@@ -723,7 +789,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
   }
 
   private async trialRetryOutcome(
-    session: Session, startedAt: number, at: number, capture: TurnOwner, feature: ProductFeature,
+    session: Session, startedAt: number, retryStartedAt: number, at: number, capture: TurnOwner, feature: ProductFeature,
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
@@ -731,17 +797,25 @@ export default class VerbooAnalytics extends TypertRemoteService {
       : feature === 'desktop_trial_retry_cancelled' ? 'cancelled' : 'failed'
     const id = responseOperationId(`trial-retry:${session.id}`, capture.turn)
     await this.enqueue('product_feature_used', { feature, outcome }, at, id, startedAt, current.owner, current.reference.proof)
+    if (current.reference.technicalSupported) {
+      await this.technicalTiming(session, capture.turn, 'desktop_trial_retry_wait', outcome, retryStartedAt, at, capture)
+    }
   }
 
   private async completedTool(
-    session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner, fromSidebar: boolean,
+    session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner,
+    observation: ToolObservation | undefined,
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`tool:${session.id}`, seq)
-    await this.enqueue('product_feature_used', { feature: 'tool', outcome },
-      at, id, startedAt, current.owner, current.reference.proof)
-    if (fromSidebar) {
+    await this.enqueue('product_feature_used', { feature: 'tool', outcome,
+      ...(current.reference.technicalSupported && observation !== undefined ? {
+        toolCategory: observation.category, durationMs: durationMs(observation.startedAt, at),
+      } : {}),
+    },
+    at, id, startedAt, current.owner, current.reference.proof)
+    if (observation?.sidebarTool !== undefined) {
       const browserId = responseOperationId(`browser-tool:${session.id}`, seq)
       await this.enqueue('product_feature_used', { feature: 'browser', outcome },
         at, browserId, startedAt, current.owner, current.reference.proof)
@@ -774,6 +848,13 @@ export default class VerbooAnalytics extends TypertRemoteService {
       if (current === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome: 'completed' }, at,
         responseOperationId(`queue-outcome:${session.id}:${messageId}`, 0), item.startedAt, current.owner, current.reference.proof)
+      if (current.reference.technicalSupported) {
+        const id = responseOperationId(`queue-wait:${session.id}:${messageId}`, 0)
+        await this.enqueue('product_feature_used', {
+          feature: 'desktop_queue_wait', outcome: disposition === 'claimed' ? 'completed' : 'cancelled',
+          operationId: id, durationMs: durationMs(item.startedAt, at),
+        }, at, id, item.startedAt, current.owner, current.reference.proof)
+      }
     })())
   }
 
@@ -791,7 +872,36 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
     const id = responseOperationId(`response-output-limit:${session.id}`, turn)
-    await this.enqueue('product_feature_used', { feature: 'desktop_response_output_limit', outcome: 'completed' },
+    await this.enqueue('product_feature_used', { feature: 'desktop_response_output_limit', outcome: 'completed',
+      ...(current.reference.technicalSupported ? { durationMs: durationMs(startedAt, at) } : {}),
+    },
+    at, id, startedAt, current.owner, current.reference.proof)
+  }
+
+  private observeInterruption(sessionId: SessionId, turn: number, lastEventAt: number): void {
+    const reference = this.lastReference
+    const at = Date.now()
+    if (this.config.surface !== 'desktop' || !reference?.technicalSupported || at - lastEventAt > 604800000) return
+    this.background(this.interruptedTurn(sessionId, turn, at, reference))
+  }
+
+  private async interruptedTurn(sessionId: SessionId, turn: number, at: number, reference: OrderReference): Promise<void> {
+    const current = await this.currentCaptureOwner({ owner: this.owner(), reference })
+    if (current === undefined) return
+    const id = responseOperationId(`interrupted:${current.owner.identity.secret}:${sessionId}`, turn)
+    await this.enqueue('product_feature_used', { feature: 'desktop_turn_interrupted', outcome: 'failed', operationId: id },
+      at, id, at, current.owner, current.reference.proof)
+  }
+
+  private async technicalTiming(
+    session: Session, sequence: number,
+    feature: 'desktop_model_attempt' | 'desktop_turn_cancelled' | 'desktop_turn_blocked' | 'desktop_trial_retry_wait',
+    outcome: ToolOutcome, startedAt: number, at: number, capture: TurnOwner,
+  ): Promise<void> {
+    const current = await this.currentCaptureOwner(capture)
+    if (current === undefined) return
+    const id = responseOperationId(`${feature}:${session.id}:${capture.turn}`, sequence)
+    await this.enqueue('product_feature_used', { feature, outcome, operationId: id, durationMs: durationMs(startedAt, at) },
       at, id, startedAt, current.owner, current.reference.proof)
   }
 
@@ -811,6 +921,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
       ...(reasonSupported && errorReason !== undefined ? { errorReason } : {}),
       ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
+      ...(current.reference.technicalSupported ? { durationMs: durationMs(startedAt, at) } : {}),
     }, at, id, startedAt, current.owner, current.reference.proof)
   }
 

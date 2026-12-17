@@ -56,6 +56,14 @@ describe('eligible human response measurement', () => {
     expect(handle.stateOf(session).completedTurn).toBeNull()
   })
 
+  it('exposes an interrupted human turn restored from the log until a later turn starts', async () => {
+    const { session, handle } = await fixture()
+    response(session, { reason: { kind: 'interrupted' } })
+    expect(handle.stateOf(session).interruptedTurn).toEqual({ turn: 1, lastEventAt: expect.any(Number) })
+    session.append('turn/start', { turn: 2 })
+    expect(handle.stateOf(session).interruptedTurn).toBeNull()
+  })
+
   it('ignores automatic input and late observations from a superseded turn', async () => {
     const { session, handle } = await fixture()
     response(session)
