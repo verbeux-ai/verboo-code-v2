@@ -28,6 +28,27 @@ async function fixture() {
 }
 
 describe('HistoryController passive reads', () => {
+  it('observes the interrupted tail when opening cold Web history', async () => {
+    const f = await fixture()
+    f.session.append('turn/start', { turn: 1 })
+    const read = f.ctx.sessionQuery.observeSession.bind(f.ctx.sessionQuery)
+    vi.spyOn(f.ctx.sessionQuery, 'observeSession').mockImplementation(async (...args) => {
+      const live = await read(...args)
+      return { ...live, events: live.events, source: 'prepared' }
+    })
+    const observed = vi.fn()
+    f.ctx.on('session/interruption-observed', observed)
+    const open = f.web.follow({ address: f.address }, f.abort.signal)[Symbol.asyncIterator]()
+    expect(await open.next()).toMatchObject({ value: { type: 'snapshot' } })
+    await open.return?.()
+    expect(observed).not.toHaveBeenCalled()
+    const end = f.session.append('turn/end', { turn: 1, reason: { kind: 'interrupted' } })
+    const stream = f.web.follow({ address: f.address }, f.abort.signal)[Symbol.asyncIterator]()
+    expect(await stream.next()).toMatchObject({ value: { type: 'snapshot' } })
+    await stream.return?.()
+    expect(observed).toHaveBeenCalledExactlyOnceWith({ sessionId: f.session.id, turn: 1, lastEventAt: end.time })
+  })
+
   it('subscribes without reading an Observation and emits later durable events', async () => {
     const f = await fixture()
     const observe = vi.spyOn(f.ctx.sessionQuery, 'observeSession')

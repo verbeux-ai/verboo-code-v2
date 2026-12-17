@@ -1452,4 +1452,23 @@ Awaited parallel durability checkpoint: every listener runs and the caller await
 Types: [Scoped](scope.zh.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="sessioninterruption-observed--emit"></a>
+
+#### `session/interruption-observed` — emit
+
+A read-only Web snapshot exposed a recovered interrupted tail.
+
+```ts cordis-catalog
+/**
+ * A read-only Web snapshot exposed a recovered interrupted tail.
+ * @param interruption - bounded identity and the last committed event time of that turn.
+ * @mode emit
+ */
+'session/interruption-observed'(interruption: { sessionId: SessionId; turn: number; lastEventAt: number }): void
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 <!-- END GENERATED cordis-surface -->

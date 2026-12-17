@@ -5775,6 +5775,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'session', description: 'the session whose buffered events must reach durable storage.' }],
   },
   {
+    name: 'session/interruption-observed',
+    mode: 'emit',
+    signature: '\'session/interruption-observed\'(interruption: { sessionId: SessionId; turn: number; lastEventAt: number }): void',
+    summary: 'A read-only Web snapshot exposed a recovered interrupted tail.',
+    description: 'A read-only Web snapshot exposed a recovered interrupted tail.',
+    parameters: [{ name: 'interruption', description: 'bounded identity and the last committed event time of that turn.' }],
+  },
+  {
     name: 'settings/document-updated',
     mode: 'emit',
     signature: '\'settings/document-updated\'(ns: SettingsNamespace, revision: number): void',

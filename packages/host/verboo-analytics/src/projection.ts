@@ -12,6 +12,7 @@ const stateSchema = z.object({
   response: z.boolean(),
   modality: z.enum(['verboo_gateway', 'external']),
   completedTurn: z.number().int().nonnegative().nullable(),
+  interruptedTurn: z.object({ turn: z.number().int().nonnegative(), lastEventAt: z.number().nonnegative() }).nullable(),
   durationMs: z.number().int().nonnegative(),
 })
 
@@ -21,12 +22,12 @@ export type ProductResponseState = z.infer<typeof stateSchema>
 /** Host-only fold; only live eligible turn/end observations cause delivery. */
 export const productResponseProjection: ProjectionDefinition<'verbooProductResponse', ProductResponseState> = {
   key: 'verbooProductResponse',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: (header, inherited) => ({
     root: header.origin !== 'subagent' && (header.delegationDepth ?? 0) === 0,
     inherited, turn: null, startedAt: 0, human: false, stepped: false, response: false,
-    modality: 'external', completedTurn: null, durationMs: 0,
+    modality: 'external', completedTurn: null, interruptedTurn: null, durationMs: 0,
   }),
   apply: (state, event) => {
     if (!state.root || event.seq < state.inherited) return state
@@ -34,7 +35,7 @@ export const productResponseProjection: ProjectionDefinition<'verbooProductRespo
       case 'turn/start':
         return {
           ...state, turn: event.data.turn, startedAt: event.time,
-          human: false, stepped: false, response: false, completedTurn: null,
+          human: false, stepped: false, response: false, completedTurn: null, interruptedTurn: null,
         }
       case 'user/message':
         return event.data.source.kind === 'user' ? { ...state, human: true } : state
@@ -50,6 +51,8 @@ export const productResponseProjection: ProjectionDefinition<'verbooProductRespo
         if (event.data.turn !== state.turn) return state
         const eligible = state.human && state.stepped && state.response && event.data.reason.kind === 'completed'
         return { ...state, completedTurn: eligible ? state.turn : null,
+          interruptedTurn: state.human && state.stepped && event.data.reason.kind === 'interrupted'
+            ? { turn: event.data.turn, lastEventAt: event.time } : null,
           durationMs: Math.min(604800000, Math.max(0, Math.trunc(event.time - state.startedAt))), turn: null }
       }
       default:

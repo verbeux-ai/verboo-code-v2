@@ -75,6 +75,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'session/event'(this: Scoped<Session>, session: Session, event: SessionEvent): void
     /**
+     * A read-only Web snapshot exposed a recovered interrupted tail.
+     * @param interruption - bounded identity and the last committed event time of that turn.
+     * @mode emit
+     */
+    'session/interruption-observed'(interruption: { sessionId: SessionId; turn: number; lastEventAt: number }): void
+    /**
      * Awaited parallel durability checkpoint: every listener runs and the
      * caller awaits all of them, with no waterfall veto. Scope-filtered dispatch
      * (`@deepseek-ai/dsh-scope`) reuses the session's owner scope.

@@ -50,6 +50,13 @@ export class WebController {
       projections: projections(observation),
       ...history(observation, spec),
     }
+    if (observation.source === 'prepared' && request.address.kind === 'session') {
+      const tail = observation.events.at(-1)
+      if (tail?.type === 'turn/end' && tail.data.reason.kind === 'interrupted' &&
+        opening.records.some(record => record.event.seq === tail.seq)) {
+        this.ctx.emit('session/interruption-observed', { sessionId, turn: tail.data.turn, lastEventAt: tail.time })
+      }
+    }
     listener.setCursor(opening.cursor)
     if (assistantListener !== undefined) {
       const { baseline: assistantStream, ordinal } = assistantListener.snapshot()
