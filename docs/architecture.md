@@ -68,7 +68,7 @@ The Host binds `127.0.0.1` on an OS-assigned port and sends its authenticated bo
 
 Events provide extension points in three domains.
 
-- **Session events** are durable facts appended to the log and broadcast through `session/event`. Use one when the fact must survive a reload. Opening a cold Web history snapshot can emit the live observation `session/interruption-observed` when that page contains its recovered tail.
+- **Session events** are durable facts broadcast through `session/event`. Opening a recovered Web history tail can emit the live observation `session/interruption-observed`.
 - **Agent events** (`agent/*`) carry a live `Agent`: inbox, step, status, request, validation, continuation. Use one to observe or intercept work in flight.
 - **Capability events** attach policy and adapters to a seam (`fs/*`, `tools/*`, `telemetry/*`) without importing the loop.
 

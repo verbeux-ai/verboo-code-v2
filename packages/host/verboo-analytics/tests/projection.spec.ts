@@ -27,7 +27,7 @@ function response(
   if (options.step !== false) session.append('step/start', { turn: 1, step: 1 })
   if (options.human !== false) session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private prompt never exported' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('assistant/message', { turn: 1, step: 1, stream: [], ...(options.interrupted ? { interrupted: true } : {}), message: createMessage({ role: 'assistant', content: [{ type: 'text', text: options.text ?? 'Private response never exported' }], source: { kind: 'model', provider: options.provider ?? 'deepseek-account', model: 'private/model-name' } }) }, { surfaceOp: 'append' })
-  session.append('turn/end', { turn: 1, reason: options.reason ?? { kind: 'completed' } })
+  return session.append('turn/end', { turn: 1, reason: options.reason ?? { kind: 'completed' } })
 }
 
 describe('eligible human response measurement', () => {
@@ -58,8 +58,8 @@ describe('eligible human response measurement', () => {
 
   it('exposes an interrupted human turn restored from the log until a later turn starts', async () => {
     const { session, handle } = await fixture()
-    response(session, { reason: { kind: 'interrupted' } })
-    expect(handle.stateOf(session).interruptedTurn).toEqual({ turn: 1, lastEventAt: expect.any(Number) })
+    const end = response(session, { reason: { kind: 'interrupted' } })
+    expect(handle.stateOf(session).interruptedTurn).toEqual({ turn: 1, lastEventAt: end.time })
     session.append('turn/start', { turn: 2 })
     expect(handle.stateOf(session).interruptedTurn).toBeNull()
   })

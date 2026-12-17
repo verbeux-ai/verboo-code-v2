@@ -321,7 +321,9 @@ it('uses the last committed proof if the account changes before a new proof can 
     .map(item => eventSchema.parse(JSON.parse(item.json)))
     .find(event => event.name === 'product_login_completed')
   await vi.waitFor(async () => {
-    expect(await queuedLogin()).toMatchObject({ consentProof: proof('2'), durationMs: expect.any(Number) })
+    const login = await queuedLogin()
+    expect(login).toMatchObject({ consentProof: proof('2') })
+    expect(typeof login?.durationMs).toBe('number')
   })
   expect((await f.identity()).owner).toBe(accountSession.userId)
 })
@@ -700,7 +702,8 @@ it('reports a resumed interruption once and leaves its execution duration unknow
   await vi.advanceTimersByTimeAsync(1_000)
   const reports = f.receipt.mock.calls.filter(([event]) => event.feature === 'desktop_turn_interrupted')
   expect(reports).toHaveLength(1)
-  expect(reports[0]![0]).toMatchObject({ outcome: 'failed', operationId: expect.any(String) })
+  expect(reports[0]![0].outcome).toBe('failed')
+  expect(typeof reports[0]![0].operationId).toBe('string')
   expect(reports[0]![0]).not.toHaveProperty('durationMs')
   expect(reports[0]![1]).not.toContain('Private input')
 })
@@ -756,9 +759,16 @@ it('measures model attempts, bounded tool categories and blocked turn duration',
   const attempts = events.filter(event => event.feature === 'desktop_model_attempt')
   expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed'])
   expect(attempts.every(event => typeof event.durationMs === 'number')).toBe(true)
-  expect(events.find(event => event.feature === 'desktop_turn_blocked')).toMatchObject({ outcome: 'failed', durationMs: expect.any(Number) })
-  expect(events.find(event => event.feature === 'desktop_turn_cancelled')).toMatchObject({ outcome: 'cancelled', durationMs: expect.any(Number) })
-  expect(events.find(event => event.feature === 'desktop_response_output_limit')).toMatchObject({ outcome: 'completed', durationMs: expect.any(Number) })
+  const expectedTurnOutcomes = [
+    ['desktop_turn_blocked', 'failed'],
+    ['desktop_turn_cancelled', 'cancelled'],
+    ['desktop_response_output_limit', 'completed'],
+  ] as const
+  for (const [feature, outcome] of expectedTurnOutcomes) {
+    const event = events.find(event => event.feature === feature)
+    expect(event?.outcome).toBe(outcome)
+    expect(typeof event?.durationMs).toBe('number')
+  }
   const tools = events.filter(event => event.feature === 'tool')
   expect(tools.map(event => event.toolCategory).sort()).toEqual(['browser','file','mcp','other','schedule','shell'])
   expect(tools.every(event => event.outcome === 'failed' && typeof event.durationMs === 'number')).toBe(true)
@@ -1140,7 +1150,8 @@ it('requires consent and sends only a completed root response through the real s
   supportsTechnical = true
   await ctx.verbooAnalytics.status()
   const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
-  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service', durationMs: expect.any(Number) })
+  expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
+  expect(typeof catalogue?.durationMs).toBe('number')
   const stream = await observeFailure(7, 'PI_AI_ERROR', 'stream interrupted')
   expect(stream).toMatchObject({ errorReason: 'stream_interrupted', errorCategory: 'connection' })
   const timeout = await observeFailure(8, 'UNKNOWN', 'Verboo Code: request_timeout')
