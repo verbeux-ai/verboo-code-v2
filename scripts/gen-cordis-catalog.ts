@@ -294,6 +294,7 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
  */
 export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'agent/request': 'deprecated compatibility hook — packages/core/agent/README.md documents migration',
+  'chat/turn-notice-visible': 'client-face visibility observation — packages/client/ui-chat/src/client/contract/slots.ts owns the event',
   'command/executed': 'client-face local command acknowledgment — packages/client/ui-commands/README.md owns the API',
   'connection/reset': 'client-face transport signal — packages/api/session-controller/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
@@ -1012,6 +1013,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ProductAnalyticsSubject: 'Product analytics identities are owned by packages/host/verboo-analytics/README.md and src/types.ts',
   ProductFeature: 'Product feature categories are owned by packages/host/verboo-analytics/README.md and src/types.ts',
   ProductModelDetails: 'Bounded product model dimensions are owned by packages/host/verboo-analytics/src/types.ts',
+  ProductIssue: 'Bounded issue observations are documented by packages/host/verboo-analytics/src/types.ts',
+  TurnNoticeObservation: 'Renderer-local terminal notice observations are documented by packages/client/ui-chat/src/client/contract/slots.ts',
   Result: 'Product projections are owned by packages/api/verboo-product/README.md and src/types.ts',
   AgentBilling: 'The host billing contract is documented in packages/api/verboo-product/src/agent-billing.ts',
   BillingInterval: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',

@@ -218,7 +218,12 @@ export interface ChatFlowInjected {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    /** Emitted once per mount when a terminal turn notice intersects the visible viewport. */
+    /**
+     * Emitted once per mount when a terminal turn notice intersects the visible viewport.
+     * @mode emit
+     * @param sessionId - conversation whose turn contains the notice.
+     * @param notice - renderer-local observation used to classify the notice.
+     */
     'chat/turn-notice-visible'(sessionId: SessionId, notice: TurnNoticeObservation): void
   }
 }

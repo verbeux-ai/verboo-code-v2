@@ -24,6 +24,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { createMessage, createToolResultMessage, LlmAttemptId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
+import { productIssueReason } from '../src/issue-reason.ts'
 import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
 
 vi.mock(import('node:os'), async (importOriginal) => {
@@ -1304,6 +1305,7 @@ it('requires consent and sends only a completed root response through the real s
     ['MODEL_UNSUPPORTED', 'model_unavailable', 'request', undefined],
     ['ACCOUNT_REQUEST_RETRY_STOPPED', undefined, 'rate_limit', 429],
     ['AUTH_FORBIDDEN', undefined, 'authentication', 429],
+    ['INVALID_REQUEST', undefined, 'request', undefined],
     ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending', 'service', 503],
   ] as const
   const expectedDiagnostics = diagnostics.map(([code, errorReason, errorCategory, httpStatus], index) => ({
@@ -1761,6 +1763,11 @@ it('deduplicates the first observed opening across simultaneous Hosts sharing cr
   await delay(1200)
   const firstOpenIds = new Set(events.filter(event => event.name === 'product_first_open_observed').map(event => event.eventId))
   expect(firstOpenIds.size).toBe(1)
+})
+
+it('classifies fixed timeout codes and retains unknown code-free failures', () => {
+  expect(productIssueReason('REQUEST_TIMEOUT', 'fixture detail')).toBe('request_timeout')
+  expect(productIssueReason(undefined, 'fixture detail')).toBe('unclassified')
 })
 
 it('correlates an attachment failure and a visible notice, with no raw diagnostic or duplicate', async () => {

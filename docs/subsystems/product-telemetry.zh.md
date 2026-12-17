@@ -100,6 +100,15 @@ Host-owned consent, response observation and receipt-checked product outbox.
 @Remote async choose(decision: 'granted' | 'denied'): Promise<ProductConsentResult>
 
 /**
+ * Save a renderer observation using the current signed grant and discrete reasons.
+ * @param issue - local occurrence identity and allowlisted diagnostic reason.
+ * @param subjectId - consent owner observed when the notice became visible.
+ * @param consentRevision - grant revision observed at the same time.
+ * @param consentProof - signed reference observed by the renderer.
+ */
+@Remote async desktopIssue( issue: ProductIssue, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>
+
+/**
  * Observe one allowlisted feature without tool names, arguments or page data.
  * @param feature - fixed product category.
  * @param outcome - fixed observation outcome.

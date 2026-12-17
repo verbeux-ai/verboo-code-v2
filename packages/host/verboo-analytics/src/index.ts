@@ -121,58 +121,48 @@ function durationMs(start: number, end: number): number {
   return Math.min(604800000, Math.max(0, Math.trunc(end - start)))
 }
 
-// Never forward upstream messages or unknown provider-specific codes.
-const responseErrorCategories = new Map([
-  ['AUTH', 'authentication'],
-  ['AUTH_FORBIDDEN', 'authentication'],
-  ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
-  ['ACCOUNT_REFRESH_FAILED', 'authentication'],
-  ['ACCOUNT_TOKEN_INVALID', 'authentication'],
-  ['INVALID_CREDENTIAL', 'authentication'],
-  ['QUOTA', 'quota'],
-  ['ACCOUNT_QUOTA', 'quota'],
-  ['RATE_LIMIT', 'rate_limit'],
-  ['TRANSPORT', 'connection'],
-  ['STREAM_CLOSED', 'connection'],
-  ['TIMEOUT', 'timeout'],
-  ['SERVER', 'service'],
-  ['INVALID_RESPONSE', 'service'],
-  ['MALFORMED_RESPONSE', 'service'],
-  ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'],
-  ['INVALID_REQUEST', 'request'],
-  ['EMPTY_RESPONSE', 'empty_response'],
-  ['TOOL_ACTIVATION_FAILED', 'tools'],
-])
-
 type ResponseFailure = {
   errorCategory: string
   errorReason?: z.infer<typeof eventSchema>['errorReason']
   httpStatus?: number
 }
 
-function responseFailure(code: string, message: string): ResponseFailure {
-  if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
-  if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', errorReason: 'trial_request_too_large', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return { errorCategory: 'request', errorReason: 'trial_image_limits_exceeded', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', errorReason: 'trial_exhausted', httpStatus: 402 }
-  if (code === 'CONTEXT_WINDOW_EXCEEDED') return { errorCategory: 'request', errorReason: 'context_window_exceeded' }
-  if (code === 'UNKNOWN_MODEL' || code === 'UNSUPPORTED_MODEL' || code === 'MODEL_UNSUPPORTED') {
-    return { errorCategory: 'request', errorReason: 'model_unavailable' }
+function responseFailure(code: string, issueReason: ReturnType<typeof productIssueReason>): ResponseFailure {
+  switch (issueReason) {
+    case 'model_listing_failed':
+      return { errorCategory: 'service', errorReason: issueReason }
+    case 'trial_request_too_large':
+      return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 422 }
+    case 'trial_image_limits_exceeded':
+      return { errorCategory: 'request', errorReason: issueReason, httpStatus: 422 }
+    case 'trial_exhausted':
+      return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 402 }
+    case 'context_window_exceeded':
+    case 'model_unavailable':
+      return { errorCategory: 'request', errorReason: issueReason }
+    case 'trial_accounting_pending':
+      return { errorCategory: 'service', errorReason: issueReason, httpStatus: 503 }
+    case 'request_timeout':
+      return { errorCategory: 'timeout', errorReason: issueReason }
+    case 'stream_interrupted':
+      return { errorCategory: 'connection', errorReason: issueReason }
+    case 'request':
+      if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
+        return { errorCategory: issueReason, httpStatus: 409 }
+      }
+      return { errorCategory: issueReason }
+    case 'authentication':
+    case 'quota':
+    case 'rate_limit':
+    case 'connection':
+    case 'timeout':
+    case 'service':
+    case 'empty_response':
+    case 'tools':
+      return { errorCategory: issueReason }
+    default:
+      return { errorCategory: 'unknown' }
   }
-  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' || code === 'VERBOO_TRIAL_PLAN_ALTERNATIVE') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
-  if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
-    return { errorCategory: 'request', httpStatus: 409 }
-  }
-  // Some account errors reach the turn with UNKNOWN. Match only the fixed
-  // public timeout wording. The exception text is never part of the payload.
-  if (code.toLowerCase() === 'request_timeout' ||
-    (code === 'UNKNOWN' && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) {
-    return { errorCategory: 'timeout', errorReason: 'request_timeout' }
-  }
-  if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) {
-    return { errorCategory: 'connection', errorReason: 'stream_interrupted' }
-  }
-  return { errorCategory: responseErrorCategories.get(code) ?? 'unknown' }
 }
 
 function positiveOrder(value: string | undefined): bigint | undefined {
@@ -411,14 +401,14 @@ export default class VerbooAnalytics extends TypertRemoteService {
         const { reason, turn } = event.data
         if (reason.kind === 'error' && (facts.stepped || capture.reference?.issueTrackingSupported)) {
           const { code, message, status } = reason.error
-          const failure = responseFailure(code, message)
+          const issueReason = productIssueReason(code, message)
+          const failure = responseFailure(code, issueReason)
           if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
             failure.httpStatus = status
             if (failure.errorCategory === 'unknown') {
               failure.errorCategory = status === 429 ? 'rate_limit' : status >= 500 ? 'service' : 'request'
             }
           }
-          const issueReason = productIssueReason(code, message)
           this.background(this.failedResponse(session, turn, facts.startedAt, event.time, capture, failure, issueReason))
         } else if (reason.kind === 'max-tokens' && facts.stepped && capture.reference?.responseDiagnosticsSupported) {
           this.background(this.outputLimited(session, turn, facts.startedAt, event.time, capture))

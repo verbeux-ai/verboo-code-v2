@@ -2,7 +2,7 @@
 import type { ProductIssueReason } from './types.ts'
 
 const issueCodes = new Map<string, ProductIssueReason>([
-  ['MODEL_LISTING_FAILED', 'model_listing_failed'], ['request_timeout', 'request_timeout'],
+  ['MODEL_LISTING_FAILED', 'model_listing_failed'],
   ['VERBOO_TRIAL_BALANCE', 'trial_request_too_large'], ['VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'trial_image_limits_exceeded'],
   ['VERBOO_TRIAL_EXHAUSTED', 'trial_exhausted'], ['CONTEXT_WINDOW_EXCEEDED', 'context_window_exceeded'],
   ['UNKNOWN_MODEL', 'model_unavailable'], ['UNSUPPORTED_MODEL', 'model_unavailable'], ['MODEL_UNSUPPORTED', 'model_unavailable'],
@@ -37,7 +37,8 @@ export function productIssueReason(code: string | undefined, message: string): P
     const attachment = fixedLocalAttachmentFailures.get(message)
     if (attachment !== undefined) return attachment
   }
-  if ((code === undefined || code === 'UNKNOWN') && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim())) return 'request_timeout'
+  if (code?.toLowerCase() === 'request_timeout' ||
+    ((code === undefined || code === 'UNKNOWN') && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) return 'request_timeout'
   if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) return 'stream_interrupted'
   return issueCodes.get(code ?? '') ?? 'unclassified'
 }
