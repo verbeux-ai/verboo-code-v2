@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { PRODUCT_FEATURES, type ProductAnalyticsSubject } from './types.ts'
+import { PRODUCT_FEATURES, PRODUCT_ISSUE_REASONS, type ProductAnalyticsSubject } from './types.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 
 /** Stored preference response is checked before it can authorize collection. */
@@ -29,7 +29,7 @@ export const eventSchema = z.object({
     ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
     'queue_item_sent_now', 'queue_item_removed',
     'desktop_turn_interrupted', 'desktop_turn_cancelled', 'desktop_turn_blocked', 'desktop_model_attempt',
-    'desktop_queue_wait', 'desktop_trial_retry_wait',
+    'desktop_queue_wait', 'desktop_trial_retry_wait', 'desktop_notice_shown', 'desktop_renderer_error', 'desktop_issue_tracking_ready',
   ]).optional(),
   errorCategory: z.enum(['authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service',
     'request', 'empty_response', 'tools', 'unknown']).optional(),
@@ -37,6 +37,7 @@ export const eventSchema = z.object({
     'model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending',
     'trial_image_limits_exceeded', 'trial_request_too_large', 'trial_exhausted', 'context_window_exceeded', 'model_unavailable',
   ]).optional(),
+  issueReason: z.enum(PRODUCT_ISSUE_REASONS).optional(),
   httpStatus: z.number().int().min(400).max(599).optional(),
   durationMs: z.number().int().min(0).max(604800000).optional(),
   toolCategory: z.enum(['shell', 'file', 'browser', 'mcp', 'schedule', 'other']).optional(),
@@ -55,6 +56,7 @@ const identitySchema = z.object({
   linked: z.boolean(),
   observedLogin: z.string().max(100).nullable(),
   observedInterruptions: z.array(z.uuid()).max(256).optional(),
+  observedIssues: z.array(z.uuid()).max(512).optional(),
 }).strict()
 
 const itemSchema = z.object({

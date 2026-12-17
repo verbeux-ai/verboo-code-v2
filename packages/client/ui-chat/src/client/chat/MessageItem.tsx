@@ -1,11 +1,11 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
+  ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, TurnNoticeObservation, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
 import { CompactionItem } from './CompactionItem.tsx'
@@ -144,15 +144,51 @@ function ModelRetryItem({ node, active, t }: {
   )
 }
 
+type NoticeObserver = (notice: TurnNoticeObservation) => void
+
+function useVisibleNotice(notice: TurnNoticeObservation | undefined, observeNotice: NoticeObserver | undefined) {
+  const anchor = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = anchor.current
+    if (observeNotice === undefined || notice === undefined || element === null ||
+      typeof IntersectionObserver !== 'function') return
+    let visible = false
+    let reported = false
+    const report = () => {
+      if (!visible || reported || !element.isConnected || document.visibilityState !== 'visible') return
+      reported = true
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', report)
+      observeNotice(notice)
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries.at(-1)
+      visible = entry?.isIntersecting === true && entry.intersectionRatio > 0
+      report()
+    })
+    observer.observe(element)
+    document.addEventListener('visibilitychange', report)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', report)
+    }
+  }, [notice, observeNotice])
+  return anchor
+}
+
 /** Persistent, turn-positioned feedback for a terminal failure. */
-function TurnErrorItem({ node, t }: {
+function TurnErrorItem({ node, t, observeNotice }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
+  observeNotice?: NoticeObserver | undefined
 }) {
+  const { turn, code, message } = node
+  const notice = useMemo(() => ({ kind: 'error' as const, turn, code, message }), [turn, code, message])
+  const anchor = useVisibleNotice(notice, observeNotice)
   const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
     && !node.code.startsWith('VERBOO_TRIAL_')
   return (
-    <div className={css.turnErrorRow} role="status">
+    <div ref={anchor} className={css.turnErrorRow} role="status">
       <StateDot state="error" className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
         <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
@@ -164,10 +200,14 @@ function TurnErrorItem({ node, t }: {
 }
 
 /** Persistent, turn-positioned notice for a turn ended at the output-token cap. */
-function TurnMaxTokensItem({ t, recovery }: {
+function TurnMaxTokensItem({ t, recovery, turn, observeNotice }: {
   recovery?: 'running' | 'resumed' | undefined
   t: ChatViewSlotProps['t']
+  turn: number
+  observeNotice?: NoticeObserver | undefined
 }) {
+  const notice = useMemo(() => recovery === undefined ? { kind: 'output-limit' as const, turn } : undefined, [recovery, turn])
+  const anchor = useVisibleNotice(notice, observeNotice)
   if (recovery) {
     return (
       <div className={css.turnErrorRow} role="status">
@@ -176,7 +216,7 @@ function TurnMaxTokensItem({ t, recovery }: {
     )
   }
   return (
-    <div className={css.turnErrorRow} role="status">
+    <div ref={anchor} className={css.turnErrorRow} role="status">
       <StateDot state="warning" className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
         <span className={css.maxTokensTitle}>{t('message.maxTokens')}</span>
@@ -414,8 +454,8 @@ export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeVi
 
 /** Terminal turn-error keyed Chat renderer. */
 export const TurnErrorNodeView = memo(function TurnErrorNodeView({
-  node, t, renderFactorySlot, loadImage,
-}: ChatNodeViewProps<'turn-error'>) {
+  node, t, renderFactorySlot, loadImage, observeNotice,
+}: ChatNodeViewProps<'turn-error'> & { observeNotice?: NoticeObserver }) {
   return (
     <>
       {node.data.unsentInput?.map(message => (
@@ -430,14 +470,16 @@ export const TurnErrorNodeView = memo(function TurnErrorNodeView({
           actions={text => <MessageIconActions text={text} clock="start" className={css.actions} t={t} />}
         />
       ))}
-      <TurnErrorItem node={node.data} t={t} />
+      <TurnErrorItem node={node.data} t={t} observeNotice={observeNotice} />
     </>
   )
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */
-export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView({ node, t }: ChatNodeViewProps<'turn-max-tokens'>) {
-  return <TurnMaxTokensItem t={t} recovery={node.data.recovery} />
+export const TurnMaxTokensNodeView = memo(function TurnMaxTokensNodeView({
+  node, t, observeNotice,
+}: ChatNodeViewProps<'turn-max-tokens'> & { observeNotice?: NoticeObserver }) {
+  return <TurnMaxTokensItem t={t} recovery={node.data.recovery} turn={node.data.turn} observeNotice={observeNotice} />
 })
 
 /** Explicit unknown-surface keyed Chat renderer. */

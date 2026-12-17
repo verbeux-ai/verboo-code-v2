@@ -27,7 +27,9 @@ import type { FirstUseInjected, OpenAiStatus, ProductInjected, PreferenceSnapsho
 import { en, pt, zh, ja, es, fr, de, ru } from './locales.ts'
 import { Config } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-host-verboo-analytics/remote'
-import type { ProductAnalyticsStatus, ProductFeature, ProductModelDetails } from '@deepseek-ai/dsh-host-verboo-analytics/types'
+import { productIssueReason } from '@deepseek-ai/dsh-host-verboo-analytics/issue-reason'
+import { observeDesktopIssues } from './desktop-issues.ts'
+import type { ProductAnalyticsStatus, ProductFeature, ProductIssue, ProductModelDetails } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import { modelDimensions } from './model-dimensions.ts'
 import { captureFeatureConsent, type FeatureConsent } from './feature-consent.ts'
 export { Config } from '../config.ts'
@@ -547,6 +549,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }
   const externalStatus = createSnapshotStore<OpenAiStatus>({ signedIn: false })
   const analyticsStatus = createSnapshotStore<ProductAnalyticsStatus | null>(null)
+  if (globalThis.__VERBOO_DESKTOP__) {
+    const reportIssue = (issue: ProductIssue): void => {
+      const consent = captureProductConsent()
+      if (consent === undefined) return
+      void (async () => {
+        try {
+          await ctx.remote.verbooAnalytics.desktopIssue(issue, consent.subjectId, consent.revision, consent.proof)
+        } catch (_error: unknown) { /* Optional measurement must leave notice rendering available. */ }
+      })()
+    }
+    ctx.on('chat/turn-notice-visible', (sessionId, notice) => {
+      reportIssue({ kind: 'turn', sessionId, turn: notice.turn,
+        reason: notice.kind === 'output-limit' ? 'output_limit' : productIssueReason(notice.code, notice.message) })
+    })
+    ctx.effect(() => observeDesktopIssues(reportIssue), 'Verboo: visible Desktop alerts and renderer errors')
+  }
   let analyticsOwner: string | undefined
   let analyticsRevision = 0
   ctx.effect(() => {

@@ -24,7 +24,13 @@ export function QuestionToolRow({
   const expandable = bodyRaw != null || output != null || askQuestion != null
   const open = expanded && expandable
   return (
-    <div className={css.root} data-variant="others" data-tool="ask_user_question" data-state={state}>
+    <div
+      className={css.root}
+      data-variant="others"
+      data-tool="ask_user_question"
+      data-state={state}
+      data-verboo-issue={state === 'error' ? 'tools' : undefined}
+    >
       {state === 'running' && <span className={css.visuallyHidden}>{t('row.running')}</span>}
       <DisclosureRow
         rowClassName={css.row} leadingClassName={css.leading} titleClassName={css.title}

@@ -70,7 +70,7 @@ export function Onboarding(props: ProductProps) {
                 <>
                   {state.accountFailed ? (
                     <>
-                      <p className={css.error} role="alert">
+                      <p className={css.error} role="alert" data-verboo-issue="signin_failed">
                         {props.t('accountLoadFailed')}
                       </p>
                       <button
@@ -99,7 +99,7 @@ export function Onboarding(props: ProductProps) {
               ) : pending ? (
                 <>
                   {browserOpenFailed ? (
-                    <p className={css.error} role="alert">{props.t('authBrowserFailed')}</p>
+                    <p className={css.error} role="alert" data-verboo-issue="signin_failed">{props.t('authBrowserFailed')}</p>
                   ) : (
                     <div className={css.waiting} role="status">
                       {waitingForBrowser ? <Glyph name="arrow-up-right" /> : <Glyph name="loader-circle" className={css.spin} />}
@@ -127,7 +127,7 @@ export function Onboarding(props: ProductProps) {
                 </button>
               )}
               {state.accountFailed && !stored && (
-                <p className={css.error} role="alert">
+                <p className={css.error} role="alert" data-verboo-issue="signin_failed">
                   {props.t('unavailable')}{' '}
                   <button className={css.textButton} onClick={props.retryAccount}>
                     {props.t('retry')}
@@ -135,7 +135,7 @@ export function Onboarding(props: ProductProps) {
                 </p>
               )}
               {failed && (
-                <p className={css.error} role="alert">
+                <p className={css.error} role="alert" data-verboo-issue="signin_failed">
                   {props.t(phase === 'expired'
                     ? 'authExpired'
                     : state.view?.attempt?.errorCode === 'storage'

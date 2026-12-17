@@ -90,7 +90,7 @@ export function DesktopUpdate({ state, t, install, setPaused, cancel, retry }: {
         </div>}
       </div>
     )}
-    {failure !== null && <p role="alert" className={css.desktopUpdateFailure}>
+    {failure !== null && <p role="alert" data-verboo-issue="update_failed" className={css.desktopUpdateFailure}>
       {t(failure === 'other-instance' ? 'updateOtherInstance' : 'updateError')}
     </p>}
     <Modal open={confirm} onClose={() => { setConfirm(false) }} title={t('updateConfirmTitle')}
