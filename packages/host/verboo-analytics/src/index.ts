@@ -232,10 +232,15 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private readonly openedOwners = new Set<string>()
   private readonly turnOwners = new WeakMap<Session, TurnOwner>()
   private readonly turnCheckpoints = new WeakMap<Session, TurnCheckpoint>()
-  private readonly firstTextTurns = new WeakMap<Session, { turn: number; attemptId?: string; revision?: number; reported: boolean }>()
+  private readonly firstTextTurns = new WeakMap<Session, {
+    turn: number
+    attempt?: { id: string; startRevision: number }
+    reported: boolean
+  }>()
   private readonly toolCalls = new WeakMap<Session, Map<string, ToolObservation>>()
   private readonly modelAttempts = new WeakMap<Session, {
-    revision: number
+    id: string
+    startRevision: number
     startedAt: number
     capture: TurnOwner
   }>()
@@ -295,7 +300,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       const interruption = projection.stateOf(agent.session).interruptedTurn
       if (interruption !== null) this.observeInterruption(agent.session.id, interruption.turn, interruption.lastEventAt)
       return undefined
-    })
+    }, { global: true })
     this.ctx.on('session/interruption-observed', ({ sessionId, turn, lastEventAt }) => {
       this.observeInterruption(sessionId, turn, lastEventAt)
     })
@@ -427,7 +432,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     })
     this.ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       this.finishQueueItem(agent.session, message.id, 'claimed')
-    })
+    }, { global: true })
     this.ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       if (!this.queuedItems.get(agent.session)?.has(message.id)) return
       // Editing or promoting a queue item can remove and reinsert the same ID
@@ -437,38 +442,40 @@ export default class VerbooAnalytics extends TypertRemoteService {
           [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(item => item.id === message.id)) return
         this.finishQueueItem(agent.session, message.id, 'discarded')
       })
-    })
+    }, { global: true })
     this.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       if (this.config.surface !== 'desktop') return
       const session = agent.session
       if (frame.type === 'start') {
         const capture = this.turnOwners.get(session)
         if (capture?.turn === frame.turn && capture.reference?.technicalSupported) {
-          this.modelAttempts.set(session, { revision: frame.revision, startedAt: Date.now(), capture })
+          this.modelAttempts.set(session, { id: frame.attemptId, startRevision: frame.revision, startedAt: Date.now(), capture })
         }
       } else if (frame.type === 'end') {
         const attempt = this.modelAttempts.get(session)
-        if (attempt?.revision === frame.revision) {
+        if (attempt?.id === frame.attemptId && frame.revision > attempt.startRevision) {
           this.modelAttempts.delete(session)
           const outcome = frame.outcome.kind === 'abandoned' ? 'cancelled'
             : frame.outcome.eventType === 'assistant/message' ? 'completed' : 'failed'
-          this.background(this.technicalTiming(session, frame.revision, 'desktop_model_attempt', outcome,
+          this.background(this.technicalTiming(session, attempt.startRevision, 'desktop_model_attempt', outcome,
             attempt.startedAt, Date.now(), attempt.capture))
         }
       }
       const state = this.firstTextTurns.get(session)
       if (state === undefined || state.reported) return
       if (frame.type === 'start') {
-        if (frame.turn === state.turn) { state.attemptId = frame.attemptId; state.revision = frame.revision }
+        if (frame.turn === state.turn) state.attempt = { id: frame.attemptId, startRevision: frame.revision }
         return
       }
-      if (frame.type !== 'chunk' || frame.attemptId !== state.attemptId || frame.revision !== state.revision || frame.chunk.type !== 'text-delta' || frame.chunk.text.length === 0) return
+      // A revision orders individual frames. Only the attempt ID stays fixed.
+      if (frame.type !== 'chunk' || frame.attemptId !== state.attempt?.id || frame.revision <= state.attempt.startRevision ||
+        frame.chunk.type !== 'text-delta' || frame.chunk.text.length === 0) return
       const facts = projection.stateOf(session)
       const capture = this.turnOwners.get(session)
       if (!facts.root || !facts.human || !facts.stepped || facts.turn !== state.turn || capture?.turn !== state.turn) return
       state.reported = true
       this.background(this.firstText(session, state.turn, facts.startedAt, frame.time, capture))
-    })
+    }, { global: true })
     this.ctx.effect(() => {
       const timer = setInterval(() => { this.background(this.tick()) }, this.config.retryIntervalMs)
       timer.unref()

@@ -21,7 +21,8 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createMessage, createToolResultMessage, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { createMessage, createToolResultMessage, LlmAttemptId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
 import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
 
@@ -634,7 +635,7 @@ it.each(['desktop', 'cli'] as const)('does not observe a reopened or unauthorize
   session.append('turn/start', { turn: 2 })
   const agent = { session } as never
   const startFrame = { type: 'start', attemptId: 'current' as never, revision: 1, turn: 2, step: 1 } as const
-  const chunk = { type: 'chunk', attemptId: startFrame.attemptId, revision: 1, index: 0,
+  const chunk = { type: 'chunk', attemptId: startFrame.attemptId, revision: 2, index: 0,
     time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'Private partial response' } } as const
   f.ctx.emit('agent/assistant-stream', { agent, frame: { ...startFrame, turn: 1 } })
   f.ctx.emit('agent/assistant-stream', { agent, frame: startFrame })
@@ -715,15 +716,19 @@ it('measures model attempts, bounded tool categories and blocked turn duration',
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
-  const agent = { session } as never
-  const attemptId = 'fixture-attempt' as never
-  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 } })
-  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision: 0, index: 0, outcome: { kind: 'abandoned' } } })
-  f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision: 1, index: 0, outcome: { kind: 'abandoned' } } })
+  const dispatch = agentEvents(f.ctx, { session } as Agent)
+  const attemptId = LlmAttemptId('fixture-abandoned-attempt')
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 } })
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId: LlmAttemptId('stale-attempt'), revision: 2,
+    index: 0, outcome: { kind: 'abandoned' },
+  } })
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId, revision: 1, index: 0, outcome: { kind: 'abandoned' } } })
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId, revision: 3, index: 0, outcome: { kind: 'abandoned' } } })
   for (const [index, eventType] of (['assistant/message', 'assistant/attempt'] as const).entries()) {
-    const revision = index + 2
-    f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId, revision, turn: 1, step: 1 } })
-    f.ctx.emit('agent/assistant-stream', { agent, frame: { type: 'end', attemptId, revision, index: 0,
+    const revision = 4 + index * 3
+    const id = LlmAttemptId(`fixture-${eventType}`)
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId: id, revision, turn: 1, step: 1 } })
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId: id, revision: revision + 2, index: 0,
       outcome: { kind: 'committed', eventType, seq: 2 as never },
     } })
   }
@@ -1026,17 +1031,20 @@ it('requires consent and sends only a completed root response through the real s
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
-  const agent = { session } as never
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'start', attemptId: 'attempt' as never, revision: 1, turn: 1, step: 1 } })
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 1, index: 0,
+  const dispatch = agentEvents(ctx, { session } as Agent)
+  const attemptId = LlmAttemptId('attempt')
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId, revision: 1, turn: 1, step: 1 } })
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 2, index: 0,
     time: Date.now(), chunk: { type: 'reasoning-delta', index: 0, text: 'SECRET THINKING' } } })
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 2, index: 1,
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId: LlmAttemptId('stale-attempt'), revision: 3, index: 0,
     time: Date.now() + 200_000, chunk: { type: 'text-delta', index: 1, text: 'SECRET STALE TEXT' } } })
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 1, index: 1,
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 1, index: 1,
+    time: Date.now() + 200_000, chunk: { type: 'text-delta', index: 1, text: 'SECRET EARLY TEXT' } } })
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 3, index: 1,
     time: Date.now(), chunk: { type: 'text-delta', index: 1, text: '' } } })
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 1, index: 1,
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 4, index: 2,
     time: Date.now(), chunk: { type: 'text-delta', index: 1, text: 'SECRET FIRST TEXT' } } })
-  ctx.emit('agent/assistant-stream', { agent, frame: { type: 'chunk', attemptId: 'attempt' as never, revision: 1, index: 2,
+  dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 5, index: 3,
     time: Date.now(), chunk: { type: 'text-delta', index: 1, text: 'SECRET MORE TEXT' } } })
   const toolResults = [
     { name: 'sidebar_browser_open', status: 'unavailable', outcome: 'failed' },
