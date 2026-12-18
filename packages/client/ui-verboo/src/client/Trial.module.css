@@ -49,14 +49,21 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--verboo-muted);
   cursor: pointer;
 }
-.gaugeButton:hover, .gaugeButton[aria-expanded="true"] {
+.gaugeButton[aria-expanded="true"] {
   background: color-mix(in srgb, var(--verboo-accent) 5%, transparent);
   color: var(--verboo-ink);
+}
+@media (hover: hover) {
+  .gaugeButton:hover {
+    background: color-mix(in srgb, var(--verboo-accent) 5%, transparent);
+    color: var(--verboo-ink);
+  }
+  .gaugePanel button:hover, .conversion button:hover { text-decoration: underline; }
 }
 .gaugeTrack { color: color-mix(in srgb, var(--verboo-trial-gauge-empty) 55%, transparent); }
 .gaugeNeedle { transform-origin: 12px 17px; }
@@ -102,7 +109,6 @@
   cursor: pointer;
   font: inherit;
 }
-.gaugePanel button:hover, .conversion button:hover { text-decoration: underline; }
 .visuallyHidden {
   position: absolute;
   width: 1px;

@@ -1789,3 +1789,67 @@ export const pt = {
   'clock.md': '{m}/{d}',
   'clock.ymd': '{y}-{m}-{d}',
 } satisfies Record<keyof typeof en, string>
+
+const desktopChatDictionaries = { zh, en, ja, es, fr, de, ru, pt }
+
+const browserChatLabels = {
+  zh: {
+    'chat.deepDiving': '深度求索中',
+    'chat.deepDivingFor': '深度求索中，用时 {duration} ···',
+    'message.think': '思考',
+  },
+  en: {
+    'chat.deepDiving': 'Deep diving',
+    'chat.deepDivingFor': 'Deep diving for {duration} ···',
+    'message.think': 'Think',
+  },
+  ja: {
+    'chat.deepDiving': '深掘り中',
+    'chat.deepDivingFor': '{duration} の間深く分析中 ···',
+    'message.think': '思考',
+  },
+  es: {
+    'chat.deepDiving': 'Razonamiento profundo',
+    'chat.deepDivingFor': 'Razonando a fondo durante {duration} ···',
+    'message.think': 'pensar',
+  },
+  fr: {
+    'chat.deepDiving': 'Réflexion approfondie',
+    'chat.deepDivingFor': 'Réflexion approfondie depuis {duration} ···',
+    'message.think': 'Pensez',
+  },
+  de: {
+    'chat.deepDiving': 'Gründliches Nachdenken',
+    'chat.deepDivingFor': 'Gründliches Nachdenken seit {duration} ···',
+    'message.think': 'Denken Sie nach',
+  },
+  ru: {
+    'chat.deepDiving': 'Глубокое размышление',
+    'chat.deepDivingFor': 'Глубокое размышление в течение {duration} ···',
+    'message.think': 'Подумайте',
+  },
+  pt: {
+    'chat.deepDiving': 'Raciocínio profundo',
+    'chat.deepDivingFor': 'Raciocínio profundo há {duration} ···',
+    'message.think': 'Pense',
+  },
+}
+
+/**
+ * Select chat labels for a native Desktop window or a regular browser.
+ * @param desktop - whether the Verboo Desktop presentation is active.
+ * @returns the localized chat dictionaries for the current surface.
+ */
+export function chatDictionaries(desktop: boolean) {
+  if (desktop) return desktopChatDictionaries
+  return {
+    zh: { ...zh, ...browserChatLabels.zh },
+    en: { ...en, ...browserChatLabels.en },
+    ja: { ...ja, ...browserChatLabels.ja },
+    es: { ...es, ...browserChatLabels.es },
+    fr: { ...fr, ...browserChatLabels.fr },
+    de: { ...de, ...browserChatLabels.de },
+    ru: { ...ru, ...browserChatLabels.ru },
+    pt: { ...pt, ...browserChatLabels.pt },
+  }
+}

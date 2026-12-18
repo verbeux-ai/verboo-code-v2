@@ -118,11 +118,13 @@ Settings → General → Work details offers four modes for choosing how much to
 
 | Behavior | Compact | Standard | Detailed | Verbose |
 |---|---|---|---|---|
-| Process-group header | Summary and live task detail | Summary and live task detail | Hidden in running Turns; retained in historical Turns | Hidden |
+| Process-group header | Category summary | Summary and live task detail | Hidden in running Turns; retained in historical Turns | Hidden |
 | Process-group body | Initially collapsed | Initially collapsed | Directly visible without a group-level height cap in running Turns; manual disclosure in historical Turns | Directly visible without a group-level height cap in running and historical Turns |
-| Settled reasoning preview | First line | First line | First line | First line |
+| Settled reasoning preview | Hidden | First line | First line | First line |
 | Individual reasoning and tool bodies | Manual expansion | Manual expansion | Manual expansion | Manual expansion |
 | Eligible completed Turn | Initially collapsed | Initially collapsed | Initially collapsed | Always open; duration/status header cannot collapse it |
+
+In Verboo Desktop, Compact also shows the live task detail as a short caption and previews the first non-empty reasoning line after settlement.
 
 ### Defaults and saving preferences
 
@@ -152,7 +154,7 @@ Settings → General → Replies after collapse appears directly below Collapse 
 
 ### Group-title rules
 
-A closed group's header names the first three categories from its ranked summary, without displaying counts. A group without categories uses the thinking label. A running header names its live tool category, otherwise thinking; Compact and Standard append a short caption from the live command or reasoning. Live titles remain visible for at least 150ms, retaining only the newest pending title.
+A closed group's header names the first three categories from its ranked summary, without displaying counts. A group without categories uses the thinking label. A running header names its live tool category, otherwise thinking; Standard appends live detail. Live titles remain visible for at least 150ms, retaining only the newest pending title.
 
 All three stages share the tool-name classification below. A preparing Tool node uses its category's preparation label: read files for `read`, read images for `read_image`, write files for `write`, edit files for `edit` and `apply_patch`, and update the plan for `todo_write` and goal tools. Standard mode appends available argument detail using the same readers as dispatched calls. It contributes one call and renders one non-expandable row. A named live delta can create this node; historical calls start directly from tool/call without replaying preparation.
 
@@ -177,8 +179,8 @@ The labels below describe recorded activity, not successful outcomes. For exampl
 
 | Group state | Title composition |
 |---|---|
-| Not closed, with a running tool | Use the live category, not the highest-count category. Compact and Standard append nonempty detail with ` · `. |
-| Not closed, without a running tool | Use the analysis label even when completed-tool counts are nonzero. Compact and Standard may append running reasoning detail. |
+| Not closed, with a running tool | Use the live category, not the highest-count category. Standard appends nonempty detail with ` · `; Compact omits detail. |
+| Not closed, without a running tool | Use the analysis label even when completed-tool counts are nonzero. Standard may append running reasoning detail. |
 | Closed, zero categories | Use the completed-analysis label. |
 | Closed, one category | Use its closed label without a count. |
 | Closed, two categories | Join ranked labels with “and”. Chinese removes the second leading `已` only when both labels start with it. |

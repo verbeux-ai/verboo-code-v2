@@ -170,7 +170,7 @@ export function TrialGauge(props: PropsRuntime<'conversation.input.left'> & Tria
       <button ref={trigger} type="button" className={css.gaugeButton} aria-label={props.t('trialGaugeTitle')}
         aria-expanded={mode !== null} aria-controls={mode === null ? undefined : panelId}
         onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) setMode(value => value ?? 'preview') }}
-        onClick={() => setMode(value => value === 'open' ? null : 'open')}>
+        onClick={() => { setMode(value => value === 'open' ? null : 'open') }}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"
           className={css.gaugeGraphic} style={{ color: gaugeColor }}>
           <path d={TRIAL_GAUGE_ARC} stroke="currentColor" strokeWidth="2" className={css.gaugeTrack} />
@@ -215,7 +215,7 @@ export function TrialDock(
         : remaining > 0 && remaining <= 0.5 ? remaining <= 0.1 ? 'low' : 'midpoint'
           : props.trialSessionId !== undefined && props.trialSessionId === state.revisitedSession ? 'revisited' : null
     if (stage !== null) return <TrialConversion key={`${balance.subscriptionId ?? balance.groupId}:${stage}`}
-      stage={stage} grant={balance.subscriptionId} onPlans={() => openComposerTrialPlans(props, notice, slug)}
+      stage={stage} grant={balance.subscriptionId} onPlans={() => { openComposerTrialPlans(props, notice, slug) }}
       begin={props.beginTrialComposerCta} t={props.t} />
     if (notice?.state !== 'ended') return null
   }
@@ -254,7 +254,7 @@ const conversions = {
 function TrialConversion({ stage, grant, onPlans, begin, t }: {
   stage: keyof typeof conversions
   grant: string | undefined
-  onPlans(): void
+  onPlans(this: void): void
   begin: TrialComposerProps['beginTrialComposerCta']
   t: TrialProps['t']
 }) {

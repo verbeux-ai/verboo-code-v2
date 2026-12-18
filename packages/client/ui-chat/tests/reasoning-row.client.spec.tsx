@@ -177,7 +177,9 @@ describe('ReasoningRow', () => {
     const reset = createSnapshotStore(0)
     const useDisclosure = bindDisclosure(reset)
     const mode = createSnapshotStore<TranscriptViewMode>('standard')
-    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all')))
+    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(
+      mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all'), true,
+    ))
     const view = render(<ReasoningRow renderSlot={renderSlot} useDisclosure={useDisclosure}
       text={'First line\n\nDetailed body'} running={false} usePresentation={usePresentation} t={t} />)
     const root = view.container.querySelector('[data-variant="think"]')!
@@ -205,7 +207,9 @@ describe('ReasoningRow', () => {
 
   it('retains the Compact reasoning preview through settlement', () => {
     const mode = createSnapshotStore<TranscriptViewMode>('compact')
-    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all')))
+    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(
+      mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all'), true,
+    ))
     const props = { text: 'First line\n', usePresentation, t }
     const view = render(<ReasoningRow renderSlot={renderSlot} useDisclosure={useDisclosure} {...props} running />)
     const summary = view.getByText('First line')
