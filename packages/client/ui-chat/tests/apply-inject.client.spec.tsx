@@ -167,7 +167,7 @@ describe('Chat inject API', () => {
       expect(t('message.think')).toBe(reasoning)
       expect(t('chat.deepDiving')).toBe(running)
       expect(injected.hooks.presentation.getSnapshot()).toMatchObject({
-        mode: 'compact', liveProcessDetail: desktop, settledReasoningPreview: desktop,
+        mode: 'compact', liveProcessTitle: desktop ? 'detail' : 'label', settledReasoningPreview: desktop,
       })
     } finally {
       try { await runtime?.dispose() } finally { vi.unstubAllGlobals() }

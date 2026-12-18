@@ -35,6 +35,11 @@ interface LiveProcessTitle {
   readonly preparing: boolean
 }
 
+interface DisplayedProcessTitle {
+  readonly title: LiveProcessTitle
+  readonly detailRevision: number
+}
+
 const PROCESS_ICONS: Record<ProcessTitleActivity, ReactNode> = {
   thinking: <IconThinkOutlineRegular />,
   read: <IconBrowseOutlineRegular size={14} />,
@@ -56,17 +61,22 @@ function sameLiveProcessTitle(left: LiveProcessTitle, right: LiveProcessTitle): 
   return left.activity === right.activity && left.detail === right.detail && left.preparing === right.preparing
 }
 
-function useStableLiveProcessTitle(desired: LiveProcessTitle, active: boolean): LiveProcessTitle {
-  const [displayed, setDisplayed] = useState(desired)
+function useStableLiveProcessTitle(desired: LiveProcessTitle, active: boolean): DisplayedProcessTitle {
+  const [displayed, setDisplayed] = useState<DisplayedProcessTitle>(() => ({ title: desired, detailRevision: 0 }))
   const displayedRef = useRef(displayed)
   const desiredRef = useRef(desired)
   const displayedAtRef = useRef(Date.now())
   useEffect(() => {
     desiredRef.current = desired
-    if (!active || sameLiveProcessTitle(displayedRef.current, desired)) return
+    if (!active || sameLiveProcessTitle(displayedRef.current.title, desired)) return
     const remaining = PROCESS_TITLE_MINIMUM_MS - (Date.now() - displayedAtRef.current)
     const commit = (): void => {
-      const next = desiredRef.current
+      const title = desiredRef.current
+      const previous = displayedRef.current
+      const continuesDetail = previous.title.activity === title.activity && previous.title.detail !== ''
+        && title.detail.startsWith(previous.title.detail)
+      // Appended fragments update the current text without restarting its animation.
+      const next = { title, detailRevision: previous.detailRevision + (continuesDetail ? 0 : 1) }
       displayedRef.current = next
       displayedAtRef.current = Date.now()
       setDisplayed(next)
@@ -78,7 +88,7 @@ function useStableLiveProcessTitle(desired: LiveProcessTitle, active: boolean): 
     const timer = setTimeout(commit, remaining)
     return () => { clearTimeout(timer) }
   }, [active, desired.activity, desired.detail, desired.preparing])
-  return active ? displayed : desired
+  return active ? displayed : { title: desired, detailRevision: displayed.detailRevision }
 }
 
 
@@ -100,8 +110,8 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
   readonly toggle: () => void
 }) {
   const data = useChatGroup(groupKey, group => group?.data)
-  const detailed = usePresentation(policy => data?.closed === false && policy.liveProcessDetail)
-  const live = useStableLiveProcessTitle({
+  const titleStyle = usePresentation(policy => data?.closed === false ? policy.liveProcessTitle : 'label')
+  const { title: live, detailRevision } = useStableLiveProcessTitle({
     activity: data?.summary.running ?? 'thinking',
     detail: data?.summary.runningDetail ?? '',
     preparing: data?.summary.preparing === true,
@@ -110,23 +120,28 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
   const label = data.closed ? processTitle(data.summary, t)
     : live.preparing ? t(`message.stepProcess.prepare.${live.activity === 'thinking' ? 'tools' : live.activity}`)
       : t(`message.stepProcess.${live.activity}`)
-  const detail = detailed && !data.closed ? live.detail : ''
+  const title = titleStyle === 'detail' ? live.detail : label
+  const caption = titleStyle === 'label-and-detail' ? live.detail : ''
   const activity = data.closed ? data.summary.counts[0]?.kind ?? 'thinking' : live.activity
+  const animate = titleStyle === 'detail'
   return (
     <button type="button" className={css.title} aria-expanded={open} aria-controls={bodyId}
+      aria-label={title === '' ? label : undefined}
       data-process-activity={activity} onClick={(event) => { event.currentTarget.focus(); toggle() }}>
       <span className={css.leading} aria-hidden="true">
-        <span className={css.activityIcon} data-step-process-icon>{PROCESS_ICONS[activity]}</span>
+        <span key={animate ? activity : undefined} className={css.activityIcon} data-step-process-icon
+          data-animate-activity={animate || undefined}>{PROCESS_ICONS[activity]}</span>
         <span className={css.chevron} data-step-process-chevron>
           {open ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
         </span>
       </span>
-      <TextShimmer active={!data.closed} contentClassName={css.label}>
-        <TextShimmer>{label}</TextShimmer>
-        {detail !== '' && <TextShimmer className={css.caption}>
-          {`${t('message.turnProcess.separator')}${detail}`}
+      {title !== '' && <TextShimmer key={animate ? detailRevision : undefined}
+        className={animate ? css.enterActivity : undefined} active={!data.closed} contentClassName={css.label}>
+        <TextShimmer>{title}</TextShimmer>
+        {caption !== '' && <TextShimmer className={css.caption}>
+          {`${t('message.turnProcess.separator')}${caption}`}
         </TextShimmer>}
-      </TextShimmer>
+      </TextShimmer>}
     </button>
   )
 })

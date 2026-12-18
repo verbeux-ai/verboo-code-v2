@@ -16,8 +16,8 @@ export interface ChatPresentationPolicy {
   readonly foldCompletedTurns: boolean
   /** Collapsible group headers for all Turns, historical Turns only, or no Turns. */
   readonly stepGrouping: 'collapsed' | 'history' | 'none'
-  /** Show the running command, path, query, or reasoning detail in group titles. */
-  readonly liveProcessDetail: boolean
+  /** Visible content beside the activity icon in a running group header. */
+  readonly liveProcessTitle: 'label' | 'label-and-detail' | 'detail'
   /** Whether a settled reasoning row previews its first line beside the Think title. */
   readonly settledReasoningPreview: boolean
 }
@@ -27,28 +27,28 @@ const POLICIES: Readonly<Record<TranscriptViewMode, Omit<ChatPresentationPolicy,
     mode: 'compact',
     foldCompletedTurns: true,
     stepGrouping: 'collapsed',
-    liveProcessDetail: false,
+    liveProcessTitle: 'label',
     settledReasoningPreview: false,
   },
   standard: {
     mode: 'standard',
     foldCompletedTurns: true,
     stepGrouping: 'collapsed',
-    liveProcessDetail: true,
+    liveProcessTitle: 'label-and-detail',
     settledReasoningPreview: true,
   },
   detailed: {
     mode: 'detailed',
     foldCompletedTurns: true,
     stepGrouping: 'history',
-    liveProcessDetail: true,
+    liveProcessTitle: 'label-and-detail',
     settledReasoningPreview: true,
   },
   verbose: {
     mode: 'verbose',
     foldCompletedTurns: false,
     stepGrouping: 'none',
-    liveProcessDetail: false,
+    liveProcessTitle: 'label',
     settledReasoningPreview: true,
   },
 }
@@ -71,7 +71,7 @@ const TIMING_POLICIES = {
 }
 
 function desktopCompact(policy: ChatPresentationPolicy): ChatPresentationPolicy {
-  return { ...policy, liveProcessDetail: true, settledReasoningPreview: true }
+  return { ...policy, liveProcessTitle: 'detail', settledReasoningPreview: true }
 }
 
 const DESKTOP_COMPACT_POLICIES = {

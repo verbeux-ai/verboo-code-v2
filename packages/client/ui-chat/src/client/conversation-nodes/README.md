@@ -124,7 +124,7 @@ Settings → General → Work details offers four modes for choosing how much to
 | Individual reasoning and tool bodies | Manual expansion | Manual expansion | Manual expansion | Manual expansion |
 | Eligible completed Turn | Initially collapsed | Initially collapsed | Initially collapsed | Always open; duration/status header cannot collapse it |
 
-In Verboo Desktop, Compact also shows the live task detail as a short caption and previews the first non-empty reasoning line after settlement.
+In Verboo Desktop, a running Compact group shows the current action or reasoning beside its icon. The icon appears on its own until detail is available. A replacement fades in without restarting the animation as text streams in. The transition respects reduced motion. Settled reasoning rows preview their first non-empty line.
 
 ### Defaults and saving preferences
 
