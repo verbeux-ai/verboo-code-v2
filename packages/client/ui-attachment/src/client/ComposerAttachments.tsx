@@ -99,7 +99,11 @@ export function ComposerAttachments({
                 <span className={css.imageName}>{name}</span>
               </> : <img src={attachment.previewUrl} alt={name} />
               return (
-                <div className={css.imageItem} title={compact ? name : undefined}>
+                <div
+                  className={css.imageItem}
+                  title={compact ? name : undefined}
+                  data-verboo-issue={upload?.status === 'error' ? 'attachment_upload_failed' : undefined}
+                >
                   {refusal !== undefined
                     ? (
                       <Tooltip label={refusal} side="top" delayMs={300} portal openOnClick>

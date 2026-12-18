@@ -44,6 +44,7 @@ export function FileCard({
       title={name}
       data-compact={compact || undefined}
       data-state={state}
+      data-verboo-issue={retryable ? 'attachment_upload_failed' : undefined}
     >
       <span className={css.icon} aria-hidden>
         {state === 'uploading'

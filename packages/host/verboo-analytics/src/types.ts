@@ -74,3 +74,21 @@ export interface ProductModelDetails {
 
 /** Safe result for preference changes; no upstream messages cross Remote. */
 export type ProductConsentResult = { ok: true; status: ProductAnalyticsStatus } | { ok: false; code: 'unavailable' | 'storage' | 'account_changed' }
+
+/** Causes approved for operational analytics, independent of displayed text. */
+export const PRODUCT_ISSUE_REASONS = [
+  'attachment_metadata_mismatch', 'attachment_integrity_failed', 'attachment_missing', 'attachment_read_failed',
+  'model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending',
+  'trial_image_limits_exceeded', 'trial_request_too_large', 'trial_exhausted', 'context_window_exceeded', 'model_unavailable',
+  'authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service', 'request', 'empty_response', 'tools',
+  'output_limit', 'process_interrupted', 'account_signed_out', 'ui_alert', 'renderer_exception', 'renderer_rejection',
+  'update_failed', 'attachment_upload_failed', 'signin_failed', 'connection_failed', 'unclassified',
+] as const
+
+/** Bounded reason carried by a visible notice or a renderer failure. */
+export type ProductIssueReason = typeof PRODUCT_ISSUE_REASONS[number]
+
+/** Local observation passed to Host; no raw exception detail crosses Remote. */
+export type ProductIssue =
+  | { kind: 'turn'; sessionId: string; turn: number; reason: ProductIssueReason }
+  | { kind: 'interface' | 'renderer'; id: string; reason: ProductIssueReason }

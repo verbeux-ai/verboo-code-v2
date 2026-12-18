@@ -24,6 +24,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { createMessage, createToolResultMessage, LlmAttemptId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
+import { productIssueReason } from '../src/issue-reason.ts'
 import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
 
 vi.mock(import('node:os'), async (importOriginal) => {
@@ -1304,6 +1305,7 @@ it('requires consent and sends only a completed root response through the real s
     ['MODEL_UNSUPPORTED', 'model_unavailable', 'request', undefined],
     ['ACCOUNT_REQUEST_RETRY_STOPPED', undefined, 'rate_limit', 429],
     ['AUTH_FORBIDDEN', undefined, 'authentication', 429],
+    ['INVALID_REQUEST', undefined, 'request', undefined],
     ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending', 'service', 503],
   ] as const
   const expectedDiagnostics = diagnostics.map(([code, errorReason, errorCategory, httpStatus], index) => ({
@@ -1761,4 +1763,73 @@ it('deduplicates the first observed opening across simultaneous Hosts sharing cr
   await delay(1200)
   const firstOpenIds = new Set(events.filter(event => event.name === 'product_first_open_observed').map(event => event.eventId))
   expect(firstOpenIds.size).toBe(1)
+})
+
+it('classifies fixed timeout codes and retains unknown code-free failures', () => {
+  expect(productIssueReason('REQUEST_TIMEOUT', 'fixture detail')).toBe('request_timeout')
+  expect(productIssueReason(undefined, 'fixture detail')).toBe('unclassified')
+})
+
+it('correlates an attachment failure and a visible notice, with no raw diagnostic or duplicate', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true }))
+  const session = f.ctx.sessions.create(SessionId('private-session'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private prompt' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'error', error: {
+    code: 'UNKNOWN', message: 'Stored attachment metadata does not match its reference.',
+  } } })
+  const visible = { kind: 'turn', sessionId: session.id, turn: 1, reason: 'attachment_metadata_mismatch' } as const
+  await f.analytics.desktopIssue(visible, subject, 1, proof('2'))
+  await f.analytics.desktopIssue(visible, subject, 1, proof('2'))
+  await f.analytics.desktopIssue({ ...visible, turn: 2 }, subject, 2, proof('2'))
+  const observations = async () => (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  await vi.waitFor(async () => {
+    expect((await observations()).filter(event => event.feature === 'desktop_response_error')).toHaveLength(1)
+  })
+  const events = await observations()
+  const failure = events.find(event => event.feature === 'desktop_response_error')
+  const shown = events.filter(event => event.feature === 'desktop_notice_shown')
+  expect(failure).toMatchObject({ outcome: 'failed', issueReason: 'attachment_metadata_mismatch' })
+  expect(failure?.operationId).toEqual(expect.any(String))
+  expect(shown).toHaveLength(1)
+  expect(shown[0]).toMatchObject({ operationId: failure?.operationId, outcome: 'completed', issueReason: 'attachment_metadata_mismatch' })
+  expect(JSON.stringify(events)).not.toMatch(/Private prompt|private-session|Stored attachment metadata/)
+})
+
+it('leaves issue-specific measurements disabled with an older collector', async () => {
+  const f = await runtime()
+  await f.analytics.desktopIssue({ kind: 'interface', id: randomUUID(), reason: 'ui_alert' }, subject, 1, proof('2'))
+  const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect(events.map(event => event.feature)).not.toContain('desktop_notice_shown')
+})
+
+it('uses the same opaque operation for an output-limit warning and a recovered interruption', async () => {
+  const f = await runtime('desktop', readyConsent({
+    desktopIssueTrackingSupported: true, desktopResponseDiagnosticsSupported: true, desktopTechnicalSupported: true,
+  }))
+  const session = f.ctx.sessions.create(SessionId('fixture-correlated-notice'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+  f.ctx.emit('session/interruption-observed', { sessionId: session.id, turn: 2, lastEventAt: Date.now() })
+  await f.analytics.desktopIssue({ kind: 'turn', sessionId: session.id, turn: 1, reason: 'output_limit' }, subject, 1, proof('2'))
+  await f.analytics.desktopIssue({ kind: 'turn', sessionId: session.id, turn: 2, reason: 'process_interrupted' }, subject, 1, proof('2'))
+  await f.analytics.desktopIssue({ kind: 'turn', sessionId: '', turn: -1, reason: 'unclassified' }, subject, 1, proof('2'))
+  await f.analytics.desktopIssue({ kind: 'renderer', id: randomUUID(), reason: 'renderer_rejection' }, subject, 1, proof('2'))
+  const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+  expect(events.filter(event => event.feature === 'desktop_notice_shown')).toHaveLength(2)
+  for (const [feature, reason] of [
+    ['desktop_response_output_limit', 'output_limit'],
+    ['desktop_turn_interrupted', 'process_interrupted'],
+  ] as const) {
+    const occurrence = events.find(event => event.feature === feature)
+    expect(occurrence?.operationId).toEqual(expect.any(String))
+    expect(events).toContainEqual(expect.objectContaining({
+      feature: 'desktop_notice_shown', issueReason: reason, operationId: occurrence?.operationId,
+    }))
+  }
+  expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_renderer_error', issueReason: 'renderer_rejection' }))
 })

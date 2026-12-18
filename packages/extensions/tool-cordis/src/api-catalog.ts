@@ -4392,6 +4392,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'confirmed preference, or a fixed failure without credentials.',
       },
       {
+        signature: '@Remote async desktopIssue( issue: ProductIssue, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>',
+        description: 'Save a renderer observation using the current signed grant and discrete reasons.',
+        parameters: [{ name: 'issue', description: 'local occurrence identity and allowlisted diagnostic reason.' }, { name: 'subjectId', description: 'consent owner observed when the notice became visible.' }, { name: 'consentRevision', description: 'grant revision observed at the same time.' }, { name: 'consentProof', description: 'signed reference observed by the renderer.' }],
+      },
+      {
         signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>',
         description: 'Observe one allowlisted feature without tool names, arguments or page data.',
         parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random per-opening correlation for the two trial CTA observations.' }],
@@ -8465,6 +8470,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProductFeature',
     declaration: 'export type ProductFeature = typeof PRODUCT_FEATURES[number];',
+  },
+  {
+    name: 'ProductIssue',
+    declaration: 'export type ProductIssue = {\n    kind: \'turn\';\n    sessionId: string;\n    turn: number;\n    reason: ProductIssueReason;\n} | {\n    kind: \'interface\' | \'renderer\';\n    id: string;\n    reason: ProductIssueReason;\n};',
+  },
+  {
+    name: 'ProductIssueReason',
+    declaration: 'export type ProductIssueReason = typeof PRODUCT_ISSUE_REASONS[number];',
   },
   {
     name: 'ProductModelDetails',

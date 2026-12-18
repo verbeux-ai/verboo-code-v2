@@ -216,6 +216,23 @@ export interface ChatFlowInjected {
   }
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Emitted once per mount when a terminal turn notice intersects the visible viewport.
+     * @mode emit
+     * @param sessionId - conversation whose turn contains the notice.
+     * @param notice - renderer-local observation used to classify the notice.
+     */
+    'chat/turn-notice-visible'(sessionId: SessionId, notice: TurnNoticeObservation): void
+  }
+}
+
+/** Renderer observation of a terminal notice; text stays inside the client. */
+export type TurnNoticeObservation =
+  | { kind: 'error'; turn: number; code: string | undefined; message: string }
+  | { kind: 'output-limit'; turn: number }
+
 /** Stable sources and capabilities bound to one rendered Chat Node. */
 export interface ChatNodeHookContext {
   readonly turnData: ConversationLocationDataStore<ConversationTurnDataMap> | undefined

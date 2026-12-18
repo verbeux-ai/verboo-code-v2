@@ -15,7 +15,9 @@ import { productResponseProjection, type ProductResponseState } from './projecti
 import { scheduleObservation, scheduleOutcome, type ScheduleObservation } from './schedule-observation.ts'
 import { observesSidebarOutcome, toolOutcome, type ToolOutcome } from './sidebar-outcome.ts'
 import { AnalyticsStorageStore, consentSchema, eventSchema, type AnalyticsIdentity, type AnalyticsStorage } from './storage.ts'
-import type { ProductAnalyticsStatus, ProductAnalyticsSubject, ProductConsentResult, ProductFeature, ProductModelDetails, ProductSurface } from './types.ts'
+import { productIssueReason } from './issue-reason.ts'
+import { PRODUCT_ISSUE_REASONS } from './types.ts'
+import type { ProductAnalyticsStatus, ProductAnalyticsSubject, ProductConsentResult, ProductFeature, ProductIssue, ProductModelDetails, ProductSurface } from './types.ts'
 export type * from './types.ts'
 
 /** Public collector configuration; all destination credentials stay on the server. */
@@ -60,6 +62,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopTrialTelemetrySupported: z.boolean().optional(),
   desktopResponseDiagnosticsSupported: z.boolean().optional(),
   desktopTechnicalSupported: z.boolean().optional(),
+  desktopIssueTrackingSupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -87,6 +90,7 @@ interface OrderReference {
   trialTelemetrySupported: boolean
   responseDiagnosticsSupported: boolean
   technicalSupported: boolean
+  issueTrackingSupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -117,58 +121,48 @@ function durationMs(start: number, end: number): number {
   return Math.min(604800000, Math.max(0, Math.trunc(end - start)))
 }
 
-// Never forward upstream messages or unknown provider-specific codes.
-const responseErrorCategories = new Map([
-  ['AUTH', 'authentication'],
-  ['AUTH_FORBIDDEN', 'authentication'],
-  ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
-  ['ACCOUNT_REFRESH_FAILED', 'authentication'],
-  ['ACCOUNT_TOKEN_INVALID', 'authentication'],
-  ['INVALID_CREDENTIAL', 'authentication'],
-  ['QUOTA', 'quota'],
-  ['ACCOUNT_QUOTA', 'quota'],
-  ['RATE_LIMIT', 'rate_limit'],
-  ['TRANSPORT', 'connection'],
-  ['STREAM_CLOSED', 'connection'],
-  ['TIMEOUT', 'timeout'],
-  ['SERVER', 'service'],
-  ['INVALID_RESPONSE', 'service'],
-  ['MALFORMED_RESPONSE', 'service'],
-  ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'],
-  ['INVALID_REQUEST', 'request'],
-  ['EMPTY_RESPONSE', 'empty_response'],
-  ['TOOL_ACTIVATION_FAILED', 'tools'],
-])
-
 type ResponseFailure = {
   errorCategory: string
   errorReason?: z.infer<typeof eventSchema>['errorReason']
   httpStatus?: number
 }
 
-function responseFailure(code: string, message: string): ResponseFailure {
-  if (code === 'MODEL_LISTING_FAILED') return { errorCategory: 'service', errorReason: 'model_listing_failed' }
-  if (code === 'VERBOO_TRIAL_BALANCE') return { errorCategory: 'quota', errorReason: 'trial_request_too_large', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return { errorCategory: 'request', errorReason: 'trial_image_limits_exceeded', httpStatus: 422 }
-  if (code === 'VERBOO_TRIAL_EXHAUSTED') return { errorCategory: 'quota', errorReason: 'trial_exhausted', httpStatus: 402 }
-  if (code === 'CONTEXT_WINDOW_EXCEEDED') return { errorCategory: 'request', errorReason: 'context_window_exceeded' }
-  if (code === 'UNKNOWN_MODEL' || code === 'UNSUPPORTED_MODEL' || code === 'MODEL_UNSUPPORTED') {
-    return { errorCategory: 'request', errorReason: 'model_unavailable' }
+function responseFailure(code: string, issueReason: ReturnType<typeof productIssueReason>): ResponseFailure {
+  switch (issueReason) {
+    case 'model_listing_failed':
+      return { errorCategory: 'service', errorReason: issueReason }
+    case 'trial_request_too_large':
+      return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 422 }
+    case 'trial_image_limits_exceeded':
+      return { errorCategory: 'request', errorReason: issueReason, httpStatus: 422 }
+    case 'trial_exhausted':
+      return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 402 }
+    case 'context_window_exceeded':
+    case 'model_unavailable':
+      return { errorCategory: 'request', errorReason: issueReason }
+    case 'trial_accounting_pending':
+      return { errorCategory: 'service', errorReason: issueReason, httpStatus: 503 }
+    case 'request_timeout':
+      return { errorCategory: 'timeout', errorReason: issueReason }
+    case 'stream_interrupted':
+      return { errorCategory: 'connection', errorReason: issueReason }
+    case 'request':
+      if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
+        return { errorCategory: issueReason, httpStatus: 409 }
+      }
+      return { errorCategory: issueReason }
+    case 'authentication':
+    case 'quota':
+    case 'rate_limit':
+    case 'connection':
+    case 'timeout':
+    case 'service':
+    case 'empty_response':
+    case 'tools':
+      return { errorCategory: issueReason }
+    default:
+      return { errorCategory: 'unknown' }
   }
-  if (code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' || code === 'VERBOO_TRIAL_PLAN_ALTERNATIVE') return { errorCategory: 'service', httpStatus: 503, errorReason: 'trial_accounting_pending' }
-  if (code === 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' || code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE' || code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') {
-    return { errorCategory: 'request', httpStatus: 409 }
-  }
-  // Some account errors reach the turn with UNKNOWN. Match only the fixed
-  // public timeout wording. The exception text is never part of the payload.
-  if (code.toLowerCase() === 'request_timeout' ||
-    (code === 'UNKNOWN' && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) {
-    return { errorCategory: 'timeout', errorReason: 'request_timeout' }
-  }
-  if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) {
-    return { errorCategory: 'connection', errorReason: 'stream_interrupted' }
-  }
-  return { errorCategory: responseErrorCategories.get(code) ?? 'unknown' }
 }
 
 function positiveOrder(value: string | undefined): bigint | undefined {
@@ -213,6 +207,10 @@ export function responseOperationId(sessionId: string, turn: number): string {
   b[8] = (b.readUInt8(8) & 63) | 128
   const s = b.toString('hex')
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`
+}
+
+function issueOperationId(owner: Owner, sessionId: string, turn: number): string {
+  return responseOperationId(`desktop-issue:${owner.identity.secret}:${sessionId}`, turn)
 }
 
 /** Host-owned consent, response observation and receipt-checked product outbox. */
@@ -401,16 +399,17 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.modelAttempts.delete(session)
       if (this.config.surface === 'desktop' && facts.root && facts.human && capture?.turn === event.data.turn) {
         const { reason, turn } = event.data
-        if (reason.kind === 'error' && facts.stepped) {
+        if (reason.kind === 'error' && (facts.stepped || capture.reference?.issueTrackingSupported)) {
           const { code, message, status } = reason.error
-          const failure = responseFailure(code, message)
+          const issueReason = productIssueReason(code, message)
+          const failure = responseFailure(code, issueReason)
           if (status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599) {
             failure.httpStatus = status
             if (failure.errorCategory === 'unknown') {
               failure.errorCategory = status === 429 ? 'rate_limit' : status >= 500 ? 'service' : 'request'
             }
           }
-          this.background(this.failedResponse(session, turn, facts.startedAt, event.time, capture, failure))
+          this.background(this.failedResponse(session, turn, facts.startedAt, event.time, capture, failure, issueReason))
         } else if (reason.kind === 'max-tokens' && facts.stepped && capture.reference?.responseDiagnosticsSupported) {
           this.background(this.outputLimited(session, turn, facts.startedAt, event.time, capture))
         } else if (capture.reference?.technicalSupported && (reason.kind === 'aborted' || reason.kind === 'blocked')) {
@@ -536,6 +535,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
       headers.set('X-Verboo-Analytics-Desktop-Response-Diagnostics', '1')
       headers.set('X-Verboo-Analytics-Desktop-Technical', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Issues', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -566,7 +566,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
       desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopResponseDiagnosticsSupported,
-      desktopTechnicalSupported,
+      desktopTechnicalSupported, desktopIssueTrackingSupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -580,6 +580,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         trialTelemetrySupported: desktopTrialTelemetrySupported === true,
         responseDiagnosticsSupported: desktopResponseDiagnosticsSupported === true,
         technicalSupported: desktopTechnicalSupported === true,
+        issueTrackingSupported: desktopIssueTrackingSupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -732,7 +733,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
 
   private async enqueue(
     name: z.infer<typeof eventSchema>['name'], details: Record<string, string | number>, occurrence: number, eventId: string,
-    startedAt: number, owner: Owner, consentProof: string,
+    startedAt: number, owner: Owner, consentProof: string, observedIssue?: string,
   ): Promise<void> {
     if (!allowed(owner.identity)) return
     const consent = owner.identity.consent
@@ -754,10 +755,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
       if (loginSessionId !== undefined && identity.observedLogin === loginSessionId) return
       const resumedInterruption = details.feature === 'desktop_turn_interrupted'
       if (resumedInterruption && identity.observedInterruptions?.includes(eventId)) return
+      if (observedIssue !== undefined && identity.observedIssues?.includes(observedIssue)) return
       if (state.pending.some(item => item.eventId === eventId)) return
       if (state.pending.length === 1000) { state.lost++; this.failure = 'storage'; return }
       state.pending.push({ eventId, owner: identity.owner, json, attempts: 0, nextAttemptAt: 0 })
       if (resumedInterruption) identity.observedInterruptions = [...(identity.observedInterruptions ?? []).slice(-255), eventId]
+      if (observedIssue !== undefined) identity.observedIssues = [...(identity.observedIssues ?? []).slice(-511), observedIssue]
       if (name === 'product_first_open_observed') {
         identity.firstOpenEventId = eventId
         state.installationFirstOpenEventId = eventId
@@ -881,6 +884,9 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const id = responseOperationId(`response-output-limit:${session.id}`, turn)
     await this.enqueue('product_feature_used', { feature: 'desktop_response_output_limit', outcome: 'completed',
       ...(current.reference.technicalSupported ? { durationMs: durationMs(startedAt, at) } : {}),
+      ...(current.reference.issueTrackingSupported ? {
+        issueReason: 'output_limit', operationId: issueOperationId(current.owner, session.id, turn),
+      } : {}),
     },
     at, id, startedAt, current.owner, current.reference.proof)
   }
@@ -896,8 +902,13 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const current = await this.currentCaptureOwner({ owner: this.owner(), reference })
     if (current === undefined) return
     const id = responseOperationId(`interrupted:${current.owner.identity.secret}:${sessionId}`, turn)
-    await this.enqueue('product_feature_used', { feature: 'desktop_turn_interrupted', outcome: 'failed', operationId: id },
-      at, id, at, current.owner, current.reference.proof)
+    await this.enqueue('product_feature_used', {
+      feature: 'desktop_turn_interrupted', outcome: 'failed',
+      ...(current.reference.issueTrackingSupported
+        ? { issueReason: 'process_interrupted', operationId: issueOperationId(current.owner, sessionId, turn) }
+        : { operationId: id }),
+    },
+    at, id, at, current.owner, current.reference.proof)
   }
 
   private async technicalTiming(
@@ -914,6 +925,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
 
   private async failedResponse(
     session: Session, turn: number, startedAt: number, at: number, capture: TurnOwner, failure: ResponseFailure,
+    issueReason: ProductIssue['reason'],
   ): Promise<void> {
     const current = await this.currentCaptureOwner(capture)
     if (current === undefined) return
@@ -926,10 +938,42 @@ export default class VerbooAnalytics extends TypertRemoteService {
         : current.reference.responseDiagnosticsSupported
     await this.enqueue('product_feature_used', {
       feature: 'desktop_response_error', outcome: 'failed', errorCategory,
+      ...(current.reference.issueTrackingSupported
+        ? { issueReason, operationId: issueOperationId(current.owner, session.id, turn) } : {}),
       ...(reasonSupported && errorReason !== undefined ? { errorReason } : {}),
       ...(current.reference.detailedUsageSupported && httpStatus !== undefined ? { httpStatus } : {}),
       ...(current.reference.technicalSupported ? { durationMs: durationMs(startedAt, at) } : {}),
     }, at, id, startedAt, current.owner, current.reference.proof)
+  }
+
+  /**
+   * Save a renderer observation using the current signed grant and discrete reasons.
+   * @param issue - local occurrence identity and allowlisted diagnostic reason.
+   * @param subjectId - consent owner observed when the notice became visible.
+   * @param consentRevision - grant revision observed at the same time.
+   * @param consentProof - signed reference observed by the renderer.
+   */
+  @Remote
+  async desktopIssue(
+    issue: ProductIssue, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string,
+  ): Promise<void> {
+    const reference = this.lastReference
+    if (this.config.surface !== 'desktop' || !reference?.issueTrackingSupported || !PRODUCT_ISSUE_REASONS.includes(issue.reason)) return
+    const at = Date.now()
+    const current = await this.currentCaptureOwner({ owner: this.owner(), reference })
+    if (current === undefined || current.owner.identity.consent?.subjectId !== subjectId ||
+      current.owner.identity.consent.revision !== consentRevision) return
+    if (issue.kind === 'turn' && (!Number.isSafeInteger(issue.turn) || issue.turn < 0 ||
+      issue.sessionId.length === 0 || issue.sessionId.length > 128)) return
+    const operationId = issue.kind === 'turn'
+      ? issueOperationId(current.owner, issue.sessionId, issue.turn)
+      : responseOperationId(`desktop-interface-issue:${current.owner.identity.secret}:${issue.id}`, 0)
+    const rendererFailure = issue.kind === 'renderer'
+    const observedIssue = responseOperationId(`desktop-observation:${operationId}`, rendererFailure ? 1 : 0)
+    await this.enqueue('product_feature_used', {
+      feature: rendererFailure ? 'desktop_renderer_error' : 'desktop_notice_shown',
+      outcome: rendererFailure ? 'failed' : 'completed', issueReason: issue.reason, operationId,
+    }, at, randomUUID(), at, current.owner, consentProof, observedIssue)
   }
 
   private consentPrecedesReference(identity: GrantedIdentity, reference: OrderReference): boolean {
@@ -948,6 +992,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
       await this.enqueue('product_first_open_observed', {}, now, id, now, owner, reference.proof)
     }
     await this.enqueue('product_opened', {}, now, randomUUID(), now, owner, reference.proof)
+    if (this.config.surface === 'desktop' && reference.issueTrackingSupported) {
+      await this.enqueue('product_feature_used', { feature: 'desktop_issue_tracking_ready', outcome: 'completed' },
+        now, randomUUID(), now, owner, reference.proof)
+    }
     if (this.config.surface === 'desktop' && owner.sessionId !== undefined) {
       await this.enqueue('product_authenticated_observed', {}, now, randomUUID(), now, owner, reference.proof)
     }

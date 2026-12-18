@@ -271,6 +271,7 @@ declare const userChainDispatch: PropsRenderSlots<'conversation.chat.user.before
 type UserChainRenderer = typeof userChainDispatch<'conversation.chat.user.before'>
 type UserChainState = { readonly renderer: UserChainRenderer | undefined }
 type HarnessStandardProps = ChatViewSlotProps & PropsRenderFactories & Pick<React.ComponentProps<typeof AssistantNodeView>, 'fileMentions'>
+  & Pick<React.ComponentProps<typeof TurnErrorNodeView>, 'observeNotice'>
 
 function isImageOwner(owner: object): owner is MessageImagesOwnerProps {
   return 'images' in owner && Array.isArray(owner.images)
@@ -2766,6 +2767,46 @@ describe('ChatView', () => {
       '已达到输出 token 上限回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
     ])
     expect(view.queryByText('本轮运行失败')).toBeNull()
+  })
+
+  it('observes a visible output-limit notice once and leaves automatic recovery out', () => {
+    const observed = new Map<Element, IntersectionObserverCallback>()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) { observed.set(element, this.callback) }
+      unobserve(element: Element) { observed.delete(element) }
+      disconnect() {}
+    })
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      const h = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), turnMaxTokens(3)] })
+      const report = vi.fn()
+      h.props.observeNotice = report
+      const view = render(<h.ChatView {...h.props} />)
+      const status = view.getByText('已达到输出 token 上限').closest('[role="status"]')!
+      const callback = observed.get(status)!
+      expect(callback).toBeTypeOf('function')
+      Reflect.apply(callback, undefined, [[{ target: status, isIntersecting: true, intersectionRatio: 1 }]])
+      expect(report).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'output-limit', turn: 1 })
+      view.unmount()
+
+      const recovered = makeHarness({ nodes: [user(1, 'try'), assistant(2, 'truncated'), {
+        ...turnMaxTokens(3), recovery: 'resumed',
+      }] })
+      recovered.props.observeNotice = report
+      const recoveredView = render(<recovered.ChatView {...recovered.props} />)
+      const recoveredStatus = recoveredView.getByText('回答已继续').closest('[role="status"]')!
+      expect(observed.has(recoveredStatus)).toBe(false)
+      expect(report).toHaveBeenCalledOnce()
+      recoveredView.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      visibility.mockRestore()
+    }
   })
 
   it('removes Inspect when trajectory is unavailable and restores it with the view', () => {

@@ -30,6 +30,7 @@
     "paths": {
       "@deepseek-ai/dsh-host-verboo-analytics": ["./packages/host/verboo-analytics/src/index.ts"],
       "@deepseek-ai/dsh-host-verboo-analytics/types": ["./packages/host/verboo-analytics/src/types.ts"],
+      "@deepseek-ai/dsh-host-verboo-analytics/issue-reason": ["./packages/host/verboo-analytics/src/issue-reason.ts"],
       "@deepseek-ai/dsh-api-verboo-product": ["./packages/api/verboo-product/src/index.ts"],
       "@deepseek-ai/dsh-api-verboo-mcp": ["./packages/api/verboo-mcp/src/index.ts"],
       "@deepseek-ai/dsh-api-verboo-mcp/types": ["./packages/api/verboo-mcp/src/types.ts"],

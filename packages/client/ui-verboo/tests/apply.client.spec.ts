@@ -671,6 +671,7 @@ test('holds product telemetry to the captured account and current consent', asyn
   onTestFinished(() => { vi.unstubAllGlobals() })
   authenticated(mock)
   mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
+  mock.unary('verbooAnalytics/desktopIssue', ok(undefined))
   mock.remote.settings.mutate.mockImplementation(async (ns, operations) => {
     const value = Object.fromEntries(operations.flatMap(operation => operation.op === 'set'
       ? [[String(operation.path[0]), operation.value]] : []))
@@ -710,7 +711,20 @@ test('holds product telemetry to the captured account and current consent', asyn
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('stop_button', 'started', subject, 3, proof, undefined, undefined)
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('message_queue_enter', 'started', subject, 3, proof,
     { provider: 'verboo', model: 'verboo/basic', effort: 'high' }, undefined)
+  const issue = mock.remote.verbooAnalytics.desktopIssue
+  issue.mockRejectedValueOnce(new Error('Fixture diagnostics transport was unavailable'))
+  client.ctx.emit('chat/turn-notice-visible', id, {
+    kind: 'error', turn: 2, code: undefined, message: 'Stored attachment metadata does not match its reference.',
+  })
+  client.ctx.emit('chat/turn-notice-visible', id, { kind: 'output-limit', turn: 3 })
+  expect(issue.mock.calls).toEqual([
+    [{ kind: 'turn', sessionId: id, turn: 2, reason: 'attachment_metadata_mismatch' }, subject, 3, proof],
+    [{ kind: 'turn', sessionId: id, turn: 3, reason: 'output_limit' }, subject, 3, proof],
+  ])
+  mock.unary('verbooAnalytics/status', ok({ ...consent, consent: null }))
   await expect(product.signOut()).resolves.toBe(true)
+  client.ctx.emit('chat/turn-notice-visible', id, { kind: 'output-limit', turn: 4 })
+  expect(issue).toHaveBeenCalledTimes(2)
   retired('completed')
   staleMessage?.()
   await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().profile).toBeNull() })
