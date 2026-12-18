@@ -316,7 +316,10 @@ export class TrialModel {
       return undefined
     }
   }
-  /** Only a return to a previously answered trial session can show its plans suggestion. */
+  /**
+   * Show the plans suggestion when returning to a previously answered trial session.
+   * @param session - The focused session, or null when the composer has no session.
+   */
   focusSession(session: SessionId | null): void {
     if (session === this.focusedSession) return
     this.focusedSession = session
@@ -331,7 +334,10 @@ export class TrialModel {
       if (this.storage?.getItem(key) === this.focusedSession) this.storage.removeItem(key)
     } catch { /* The return suggestion is optional. */ }
   }
-  /** Remember a visible, completed answer under the current account and grant. */
+  /**
+   * Remember a visible, completed answer under the current account and grant.
+   * @param session - The session that displayed the completed answer.
+   */
   recordTrialAnswer(session: SessionId): void {
     const { freeTokenBalance } = this.state.getSnapshot()
     if (freeTokenBalance === undefined || freeTokenBalance.exhausted || freeTokenBalance.groupId !== this.selectedGroup) return
