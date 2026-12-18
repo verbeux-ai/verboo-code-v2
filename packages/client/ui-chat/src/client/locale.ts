@@ -1840,7 +1840,7 @@ const browserChatLabels = {
  * @param desktop - whether the Verboo Desktop presentation is active.
  * @returns the localized chat dictionaries for the current surface.
  */
-export function chatDictionaries(desktop: boolean) {
+export function chatDictionaries(desktop: boolean): typeof desktopChatDictionaries {
   if (desktop) return desktopChatDictionaries
   return {
     zh: { ...zh, ...browserChatLabels.zh },

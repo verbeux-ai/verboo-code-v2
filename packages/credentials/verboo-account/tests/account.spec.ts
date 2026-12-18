@@ -1646,10 +1646,12 @@ it('recovers the Desktop trial after six refusals without switching to an availa
   expect(accountRetryStarted).toHaveBeenCalledExactlyOnceWith(sessionId)
   expect(app.state.inferences).toBe(7)
   expect(app.state.dispatchedInferences).toBe(1)
-  expect(app.requests.filter(request => request.path === '/router/v1/chat/completions')
-    .map(request => JSON.parse(request.body) as unknown)).toMatchObject(
-    Array.from({ length: 7 }, () => ({ model: app.state.catalogRoute })),
-  )
+  const attempts = app.requests.filter(request => request.path === '/router/v1/chat/completions')
+  expect(attempts).toHaveLength(7)
+  for (const attempt of attempts) {
+    const body: unknown = JSON.parse(attempt.body)
+    expect(body).toMatchObject({ model: app.state.catalogRoute })
+  }
 })
 
 it('removes a trial route after an active plan is confirmed and keeps already prepared turns from sending', async () => {
