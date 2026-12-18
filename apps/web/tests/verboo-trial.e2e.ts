@@ -45,7 +45,19 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
       if (req.url === '/api/me/subscriptions') data = [{ id: PLAN, groupId: completed ? MAX : PLAN, group: completed ? { name: 'Max', slug: 'max' } : { name: 'Pro', slug: 'pro' }, status: completed ? 'active' : 'trialing', cancelAtPeriodEnd: false, management: { changePlan: false }, billing: null }]
       else if (req.url?.startsWith('/api/marketplace')) data = catalog
       else if (req.url === '/api/me/stamina') data = []
-      else if (req.url === '/api/me/trial-status') data = { asOf: new Date().toISOString(), paidGroupIds: completed ? [MAX] : [], trials: completed ? [] : [{ id: 'tokens:' + PLAN, groupId: PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true, tokensRemaining: ended ? 0 : tokensRemaining, tokenLimit: 1000 }] }
+      else if (req.url === '/api/me/trial-status') {
+        const balance = { groupId: PLAN, tokensRemaining: ended ? 0 : tokensRemaining, tokenLimit: 1000 }
+        data = {
+          asOf: new Date().toISOString(),
+          paidGroupIds: completed ? [MAX] : [],
+          ...(completed ? {} : {
+            freeTokenBalance: { ...balance, subscriptionId: PLAN, accountingBlocked: balanceRefused, exhausted: ended },
+          }),
+          trials: completed ? [] : [{
+            ...balance, id: 'tokens:' + PLAN, source: 'free_tokens', state: ended ? 'ended' : 'ending', hasSavedCard: true,
+          }],
+        }
+      }
       else if (req.url === '/api/me/free-tokens/activation') {
         savedCardReads++
         data = { token: 'host-only-activation', attemptId: ATTEMPT, groupId: PLAN, amountCents: 4900, renewalAmountCents: 4900, currency: 'usd', billingInterval: 'month', expiresAt: new Date(Date.now() + 300000).toISOString(), card: { brand: 'visa', last4: '4242' } }
@@ -110,15 +122,27 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     const openNavigation = page.getByRole('button', { name: /^(Open navigation|Abrir navegação)$/ })
     if (await openNavigation.isVisible()) await openNavigation.click()
     await page.locator('[data-verboo-session="trial-history"]').getByRole('button').first().click()
-    await page.locator('[data-verboo-trial-notice]').waitFor()
-    const dock = page.locator('[data-verboo-trial-notice]')
-    const meter = dock.getByRole('meter', { includeHidden: true })
+    const modelPicker = page.getByRole('button', { name: /^(Select model|Selecione o modelo)/ })
+    await modelPicker.click()
+    const controls = page.locator('[data-model-quick-controls]')
+    const models = controls.locator('[data-model-menu-current]')
+    await models.click()
+    await page.getByRole('menuitemradio', { name: 'Fixture model', exact: true }).click()
+    await expect.poll(() => models.textContent()).toContain('Fixture model')
+    await page.keyboard.press('Escape')
+    await controls.waitFor({ state: 'hidden' })
+
+    const gauge = page.locator('[data-verboo-trial-gauge]')
+    await gauge.waitFor()
+    await page.locator('[data-trial-conversion="midpoint"]').waitFor()
+    const meter = gauge.getByRole('meter', { includeHidden: true })
+    const gaugeButton = gauge.getByRole('button').first()
+    const fill = gauge.locator('svg path[pathLength="100"]')
     expect(await meter.getAttribute('aria-valuenow')).toBe('20')
-    const fill = meter.locator('[data-verboo-trial-fill]')
-    expect(await fill.locator('span').count()).toBe(10)
+    expect(await fill.getAttribute('stroke-dashoffset')).toBe('80')
     await fill.evaluate((el) => {
       el.addEventListener('transitionrun', (event) => {
-        if ((event as TransitionEvent).propertyName === 'clip-path') el.setAttribute('data-animated', '')
+        if ((event as TransitionEvent).propertyName === 'stroke-dashoffset') el.setAttribute('data-animated', '')
       }, { once: true })
     })
     expect(await page.getByRole('dialog').count()).toBe(0)
@@ -130,15 +154,6 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     const mode = webSnapshotMode()
     const expected = join(ROOT, 'apps/web/tests/expected/verboo-trial')
     if (mode === 'refresh') await mkdir(expected, { recursive: true })
-    const modelPicker = page.getByRole('button', { name: /^(Select model|Selecione o modelo)/ })
-    await modelPicker.click()
-    const controls = page.locator('[data-model-quick-controls]')
-    const models = controls.locator('[data-model-menu-current]')
-    await models.click()
-    await page.getByRole('menuitemradio', { name: 'Fixture model', exact: true }).click()
-    await expect.poll(() => models.textContent()).toContain('Fixture model')
-    await page.keyboard.press('Escape')
-    await controls.waitFor({ state: 'hidden' })
     balanceRefused = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const balanceDialog = page.getByRole('dialog', { name: 'Você não precisa parar por aqui.' })
@@ -148,7 +163,10 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await balanceDialog.waitFor({ state: 'hidden' })
     const balanceNotice = page.locator('[data-verboo-trial-prompt-notice]')
     await balanceNotice.getByText('Sua conversa está salva. Escolha um plano e continue de onde parou.').waitFor()
-    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('0')
+    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('12')
+    await gaugeButton.click()
+    await gauge.getByRole('status').waitFor()
+    await gaugeButton.press('Escape')
     balanceRefused = false
     ended = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -169,8 +187,8 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await page.screenshot({ path: join(artifacts, 'exhausted-boo.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: /^(Maybe later|Agora não)$/ }).click()
     await dialog.waitFor({ state: 'hidden' })
-    await dock.getByRole('button', { name: /^(View plans|Ver planos)$/ }).click()
-    await choose.click()
+    await page.locator('[data-trial-conversion="exhausted"]')
+      .getByRole('button', { name: /^(Subscribe now|Assine agora)$/ }).click()
     const maxCheckout = dialog.getByRole('button', { name: /^(Continue with card|Continuar com cartão).*119/ })
     await maxCheckout.waitFor()
     const lite = dialog.getByRole('button', { name: /^Lite\s*(Limited|Limitado)/ })

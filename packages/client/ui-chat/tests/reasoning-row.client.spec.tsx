@@ -177,7 +177,9 @@ describe('ReasoningRow', () => {
     const reset = createSnapshotStore(0)
     const useDisclosure = bindDisclosure(reset)
     const mode = createSnapshotStore<TranscriptViewMode>('standard')
-    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all')))
+    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(
+      mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all'), true,
+    ))
     const view = render(<ReasoningRow renderSlot={renderSlot} useDisclosure={useDisclosure}
       text={'First line\n\nDetailed body'} running={false} usePresentation={usePresentation} t={t} />)
     const root = view.container.querySelector('[data-variant="think"]')!
@@ -186,7 +188,7 @@ describe('ReasoningRow', () => {
     for (const next of ['compact', 'standard', 'detailed', 'verbose', 'compact'] as const) {
       act(() => { mode.set(next) })
       expect(view.getByText('First line')).toBe(summary)
-      expect(root.hasAttribute('data-preview')).toBe(next !== 'compact')
+      expect(root.hasAttribute('data-preview')).toBe(true)
       expect(root.querySelector('[data-markdown-variant]')).toBeNull()
     }
     fireEvent.click(toggle)
@@ -203,16 +205,18 @@ describe('ReasoningRow', () => {
     expect(view.getByRole('button')).toBe(toggle)
   })
 
-  it('keeps a running preview enabled in Compact and hides it on settlement without removing it', () => {
+  it('retains the Compact reasoning preview through settlement', () => {
     const mode = createSnapshotStore<TranscriptViewMode>('compact')
-    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all')))
+    const usePresentation = bindSnapshotSelector(derivePresentationPolicy(
+      mode, createSnapshotStore<CollapseTiming>('completion'), createSnapshotStore<FoldedReplies>('all'), true,
+    ))
     const props = { text: 'First line\n', usePresentation, t }
     const view = render(<ReasoningRow renderSlot={renderSlot} useDisclosure={useDisclosure} {...props} running />)
     const summary = view.getByText('First line')
     const root = view.container.querySelector('[data-variant="think"]')!
     expect(root.hasAttribute('data-preview')).toBe(true)
     view.rerender(<ReasoningRow renderSlot={renderSlot} useDisclosure={useDisclosure} {...props} running={false} />)
-    expect(root.hasAttribute('data-preview')).toBe(false)
+    expect(root.hasAttribute('data-preview')).toBe(true)
     expect(view.getByText('First line')).toBe(summary)
   })
 
@@ -227,7 +231,7 @@ describe('ReasoningRow', () => {
         t={t} blocks={[reasoning]} streaming loadImage={unusedImageLoader} />,
     )
     expect(view.getByRole('button').getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     view.rerender(
       <AssistantMarkdown renderSlot={renderSlot} useDisclosure={useDisclosure} useGroupAction={useSearchableHidden}
         usePresentation={useDetailedPresentation}
@@ -241,7 +245,7 @@ describe('ReasoningRow', () => {
     )
     expect(view.getByRole('button').getAttribute('aria-expanded')).toBe('true')
     expect(view.getByText(/Check persistence/)).toBeTruthy()
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(view.getByRole('button').getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -320,7 +324,7 @@ describe('ReasoningRow', () => {
     expect(row.getAttribute('aria-expanded')).toBe('true')
     expect(view.getByText(/Check persistence/)).toBeTruthy()
 
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(row.getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -349,7 +353,7 @@ describe('ReasoningRow', () => {
     expect(view.getByText('Comparing checkout and merge bases')).toBeTruthy()
     expect(view.queryByText('**Comparing checkout and merge bases**')).toBeNull()
 
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(view.getByText('Comparing checkout and merge bases').tagName).toBe('STRONG')
     expect(view.container.querySelector('[class*="thinkBody"]')?.textContent).not.toContain('**')
   })
@@ -376,7 +380,7 @@ describe('ReasoningRow', () => {
     expect(compact?.querySelectorAll('h1, h2, h3, h4, h5, h6')).toHaveLength(6)
     expect(compact?.querySelector('p')?.textContent).toBe('Reasoning body.')
 
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(view.getByText('# Section 1').tagName).toBe('SPAN')
     expect(view.queryByRole('heading')).toBeNull()
   })
@@ -392,7 +396,7 @@ describe('ReasoningRow', () => {
         loadImage={unusedImageLoader}
       />,
     )
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     const heading = view.getByRole('heading', { name: 'Investigation' })
     const emphasis = view.getByText('Check persistence')
     const text = first + Array.from({ length: 8 }, (_, index) => `Paragraph ${index}.`).join('\n\n')
@@ -420,7 +424,7 @@ describe('ReasoningRow', () => {
         loadImage={unusedImageLoader}
       />,
     )
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(view.getAllByText(/Inspect the session/)).toHaveLength(1)
     expect(view.queryByText('IN')).toBeNull()
     expect(view.container.querySelector('[class*="ioCard"]')).toBeNull()
@@ -442,7 +446,7 @@ describe('ReasoningRow', () => {
     )
     // Collapsed: no `data-open`, so the sticky rule's gate never matches.
     expect(view.container.querySelector('[data-variant="think"] [data-open]')).toBeNull()
-    fireEvent.click(view.getByText('思考'))
+    fireEvent.click(view.getByText('推理'))
     expect(
       view.container.querySelector(
         '[data-variant="think"][data-expanded] [data-open] [data-disclosure-header]',

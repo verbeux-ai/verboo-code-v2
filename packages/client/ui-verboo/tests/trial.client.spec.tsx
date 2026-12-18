@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PlanId, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
-import { TrialModal, TrialDock, TrialPromptNotice } from '../src/client/Trial.tsx'
+import { TrialModal, TrialDock, TrialGauge, TrialPromptNotice } from '../src/client/Trial.tsx'
 import { TrialModel, type TrialSnapshot } from '../src/client/trial-model.ts'
 import type { OpenAiStatus, PreferenceSnapshot } from '../src/client/contracts.ts'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import type { AccountProfile } from '@deepseek-ai/dsh-deepseek-account/types'
 import { en, pt, zh } from '../src/client/locales.ts'
-afterEach(cleanup)
+afterEach(() => { cleanup(); sessionStorage.clear() })
 function fixture(locale = 'pt') {
   const state: TrialSnapshot = {
     notices: [{ id: 'trial' as TrialId, groupId: 'pro' as never, source: 'free_tokens', state: 'ended', tokensRemaining: 0, tokenLimit: 5000000 }],
@@ -100,7 +100,7 @@ function fixture(locale = 'pt') {
       ],
     },
   }
-  type TrialFixture = ComponentProps<typeof TrialModal> & Pick<ComponentProps<typeof TrialDock>, 'useStaminaModel'>
+  type TrialFixture = ComponentProps<typeof TrialModal> & Pick<ComponentProps<typeof TrialDock>, 'useStaminaModel' | 'beginTrialComposerCta'>
   const props: TrialFixture = {
     useTrial: <T,>(select: (s: TrialSnapshot) => T): T => select(state),
     useProduct: <T,>(select: (s: typeof product) => T): T => select(product),
@@ -117,6 +117,7 @@ function fixture(locale = 'pt') {
       (dictionary as Record<string, string>)[key]?.replace(/\{(\w+)\}/g, (_, name: string) => params[name] ?? name) ??
       key) as TrialFixture['t'],
     selectTrialGroup: vi.fn(),
+    beginTrialComposerCta: vi.fn(),
     trackTrialModalShown: vi.fn(),
     trackTrialModalPlansClicked: vi.fn(),
     start: vi.fn(),
@@ -242,21 +243,207 @@ describe('trial conversion interface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retomar pagamento' }))
     expect(f.props.reopenTrial).toHaveBeenCalledOnce()
   })
-  it('shows a partial balance segment beside the composer without a modal', () => {
+  it('shows the same gauge and plans entry from the first turn even without an attention notice', () => {
     const f = fixture()
     f.state.open = false
-    f.state.notices[0]!.state = 'ending'
-    f.state.notices[0]!.tokensRemaining = 800000
-    render(<TrialDock {...(f.props as ComponentProps<typeof TrialDock>)} />)
+    f.state.notices = []
+    f.state.freeTokenBalance = {
+      groupId: 'pro' as PlanId, tokenLimit: 10_000_000, tokensRemaining: 10_000_000,
+      exhausted: false, accountingBlocked: false,
+    }
+    render(<TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />)
     const meter = screen.getByRole('meter', { name: pt.trialFreeBalance })
-    expect(meter.getAttribute('aria-valuenow')).toBe('16')
-    const fill = meter.querySelector<HTMLElement>('[data-verboo-trial-fill]')
-    expect(fill?.children).toHaveLength(10)
-    expect(fill?.style.clipPath).toBe('inset(0 84% 0 0)')
-    expect(screen.queryByText(/800.000 tokens restantes/)).toBeNull()
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
-    expect(f.props.showTrial).toHaveBeenCalledOnce()
+    expect(meter.getAttribute('aria-valuenow')).toBe('100')
+    const gauge = screen.getByRole('button', { name: pt.trialGaugeTitle })
+    fireEvent.click(gauge)
+    expect(screen.getByText('100% do trial')).toBeTruthy()
+    fireEvent.keyDown(gauge, { key: 'Escape' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(gauge)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialViewPlans }))
+    expect(f.props.selectPanel).toHaveBeenCalledWith('verboo.plan')
+    expect(f.props.showTrial).not.toHaveBeenCalled()
+  })
+
+  it('uses the web conversion stages and keeps each dismissal scoped to the grant and stage', () => {
+    const f = fixture()
+    const balance = {
+      groupId: 'pro' as PlanId, subscriptionId: 'grant' as TrialId, tokenLimit: 100, tokensRemaining: 60,
+      exhausted: false, accountingBlocked: false,
+    }
+    f.state.notices = []
+    f.state.freeTokenBalance = balance
+    const composer = (trialSessionId = 'reopened') =>
+      <TrialDock {...f.props as ComponentProps<typeof TrialDock>} trialSessionId={trialSessionId} />
+    const view = render(composer())
+    expect(screen.queryByRole('complementary')).toBeNull()
+    f.state.revisitedSession = 'reopened'
+    view.rerender(composer())
+    expect(screen.getByText(pt.trialRevisitedText)).toBeTruthy()
+    view.rerender(composer('another'))
+    expect(screen.queryByText(pt.trialRevisitedText)).toBeNull()
+    balance.tokensRemaining = 50
+    view.rerender(composer())
+    expect(screen.getByText('Curtindo o Verboo Code?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialDismissConversion }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    view.unmount()
+    const remounted = render(composer())
+    expect(screen.queryByRole('complementary')).toBeNull()
+    balance.tokensRemaining = 10
+    remounted.rerender(composer())
+    expect(screen.getByText(pt.trialLowText)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: pt.trialLowAction }))
+    expect(f.props.selectPanel).toHaveBeenCalledWith('verboo.plan')
+    balance.tokensRemaining = 0
+    balance.exhausted = true
+    remounted.rerender(composer())
+    expect(screen.getByText('Você que escolhe quando parar.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Assine agora' })).toBeTruthy()
+  })
+
+  it('opens the gauge with mouse, keyboard or touch and closes it when focus leaves', () => {
+    const f = fixture()
+    f.state.stale = true
+    f.state.freeTokenBalance = {
+      groupId: 'pro' as PlanId, subscriptionId: 'gauge-grant' as TrialId, tokenLimit: 100, tokensRemaining: 0,
+      exhausted: true, accountingBlocked: false,
+    }
+    const trackClick = vi.fn()
+    vi.mocked(f.props.beginTrialComposerCta).mockReturnValue(trackClick)
+    const meter = () => <TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />
+    const view = render(<>{meter()}<button type="button">Outside</button></>)
+    const gauge = screen.getByRole('button', { name: pt.trialGaugeTitle })
+    const outside = screen.getByRole('button', { name: 'Outside' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(gauge, { key: 'Enter' })
+    fireEvent.pointerOver(gauge, { pointerType: 'touch' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.pointerOver(gauge, { pointerType: 'mouse' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerOver(gauge, { pointerType: 'mouse' })
+    fireEvent.pointerOut(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(gauge)
+    fireEvent.pointerOut(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerDown(gauge)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialStale }))
+    expect(f.props.refreshTrial).toHaveBeenCalledOnce()
+    fireEvent.pointerDown(outside)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+
+    const matches = vi.spyOn(gauge, 'matches').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    try {
+      act(() => { gauge.focus() })
+      expect(gauge.getAttribute('aria-expanded')).toBe('false')
+      act(() => { outside.focus(); gauge.focus() })
+    } finally { matches.mockRestore() }
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    const plans = screen.getByRole('button', { name: pt.trialViewPlans })
+    act(() => { plans.focus() })
+    fireEvent.pointerOut(plans)
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    act(() => { outside.focus() })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(gauge)
+    fireEvent.keyDown(gauge, { key: 'Escape' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(gauge, { key: 'Escape' })
+    fireEvent.click(gauge)
+    fireEvent.click(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(gauge)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialViewPlans }))
+    expect(f.props.beginTrialComposerCta).toHaveBeenCalledOnce()
+    expect(trackClick).toHaveBeenCalledOnce()
+    expect(f.props.showTrial).toHaveBeenCalledWith(true)
+
+    f.state.paidGroupIds = ['pro' as PlanId]
+    view.rerender(meter())
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
+  it('waits for a visible document before recording the gauge impression', () => {
+    const f = fixture()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const click = vi.fn()
+    vi.mocked(f.props.beginTrialComposerCta).mockReturnValue(click)
+    try {
+      render(<TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />)
+      fireEvent.click(screen.getByRole('button', { name: pt.trialGaugeTitle }))
+      expect(f.props.beginTrialComposerCta).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent.click(screen.getByRole('button', { name: pt.trialViewPlans }))
+      expect(f.props.beginTrialComposerCta).toHaveBeenCalledOnce()
+      expect(click).toHaveBeenCalledOnce()
+    } finally { visibility.mockRestore() }
+  })
+
+  it('preserves a positive displayed balance during a 503 accounting hold', () => {
+    const f = fixture()
+    f.state.notices = []
+    f.state.freeTokenBalance = {
+      groupId: 'pro' as PlanId, tokenLimit: 10_000_000, tokensRemaining: 497_784,
+      exhausted: false, accountingBlocked: true,
+    }
+    render(<>
+      <TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />
+      <TrialDock {...f.props as ComponentProps<typeof TrialDock>} />
+    </>)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialGaugeTitle }))
+    expect(screen.getByRole('meter', { name: pt.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('5')
+    const gauge = screen.getByRole('button', { name: pt.trialGaugeTitle })
+    expect(gauge.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 24 24')
+    expect(gauge.querySelector('path[pathLength]')?.getAttribute('d')).toBe('M 2.5 17 A 9.5 9.5 0 0 1 21.5 17')
+    expect(gauge.querySelector('path[pathLength]')?.getAttribute('stroke-dashoffset')).toBe('95')
+    expect(gauge.querySelector('g')?.style.transform).toBe('rotate(-81deg)')
+    expect(screen.getByText('5% do trial')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe(pt.trialGaugePending)
+    expect(screen.queryByText(pt.trialLowText)).toBeNull()
+    expect(screen.queryByText(pt.trialExhaustedAction)).toBeNull()
+  })
+
+  it('scopes trial balance to the selected plan and can dismiss with unavailable storage', () => {
+    const f = fixture()
+    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('Fixture storage is unavailable')
+    })
+    const balance = {
+      groupId: 'pro' as PlanId, tokenLimit: 100, tokensRemaining: 50, exhausted: false, accountingBlocked: false,
+    }
+    try {
+      f.state.notices = []
+      f.state.freeTokenBalance = balance
+      let model: string | undefined = 'max/fixture'
+      const props = () => ({
+        ...f.props,
+        useStaminaModel: select => select({
+          current: model === undefined ? null : { provider: 'deepseek-account', model },
+        }),
+      } as ComponentProps<typeof TrialDock>)
+      const view = render(<TrialDock {...props()} />)
+      expect(screen.queryByRole('complementary')).toBeNull()
+      model = 'pro/fixture'
+      f.state.freeTokenBalance = { ...balance, subscriptionId: 'storage-unavailable' as TrialId }
+      view.rerender(<TrialDock {...props()} />)
+      expect(screen.getByText(pt.trialMidpointText)).toBeTruthy()
+      f.state.freeTokenBalance = balance
+      view.rerender(<TrialDock {...props()} />)
+      expect(screen.getByText(pt.trialMidpointText)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: pt.trialDismissConversion }))
+      expect(screen.queryByRole('complementary')).toBeNull()
+
+      model = undefined
+      delete f.state.freeTokenBalance
+      f.state.notices = [{ id: 'legacy' as TrialId, groupId: balance.groupId, source: 'trial', state: 'ended' }]
+      view.rerender(<TrialDock {...props()} />)
+      fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+      expect(f.props.selectTrialGroup).toHaveBeenCalledWith(null, undefined)
+    } finally { storage.mockRestore() }
   })
 
   it('opens the Boo invitation on a balance hold and offers plans with the current trial', () => {
@@ -305,19 +492,19 @@ describe('trial conversion interface', () => {
     expect(f.props.quoteTrial).not.toHaveBeenCalled()
   })
 
-  it('shows the exhausted token balance and keeps its meter empty for ended grants', () => {
+  it('keeps the exhausted shortcut and the meter empty after the trial ends', () => {
     const f = fixture()
     f.state.open = false
     const notice = f.state.notices[0]!
-    const view = render(<TrialDock {...f.props as ComponentProps<typeof TrialDock>} />)
-    expect(screen.getByText(pt.trialFreeTokensEnded)).toBeTruthy()
-    const meter = () => screen.getByRole('meter', { name: pt.trialFreeBalance })
-    expect(meter().getAttribute('aria-valuenow')).toBe('0')
-    expect(meter().querySelector<HTMLElement>('[data-verboo-trial-fill]')?.style.clipPath).toBe('inset(0 100% 0 0)')
+    const view = render(<>
+      <TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />
+      <TrialDock {...f.props as ComponentProps<typeof TrialDock>} />
+    </>)
+    expect(screen.getByText(pt.trialExhaustedText)).toBeTruthy()
+    expect(screen.getByRole('meter', { name: pt.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
     notice.tokensRemaining = 30
     view.rerender(<TrialDock {...f.props as ComponentProps<typeof TrialDock>} />)
     expect(screen.getByText(pt.trialEnded)).toBeTruthy()
-    expect(meter().getAttribute('aria-valuenow')).toBe('0')
   })
 
   it('blocks Send and routes the plans action when the selected trial cannot fund a request', () => {
@@ -340,7 +527,7 @@ describe('trial conversion interface', () => {
     expect(f.props.selectPanel).toHaveBeenCalledWith('verboo.plan')
     const dockProps = { ...f.props, useStaminaModel } as ComponentProps<typeof TrialDock>
     const dock = render(<TrialDock {...dockProps} />)
-    expect(screen.getByRole('meter', { name: pt.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
+    expect(screen.queryByRole('meter', { name: pt.trialFreeBalance })).toBeNull()
     dock.unmount()
 
     f.state.inferenceBlocks = [{ slug: 'pro', reason: 'exhausted' }]
@@ -353,7 +540,7 @@ describe('trial conversion interface', () => {
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
   })
 
-  it('removes the composer offer and empty meter when Max access arrives through the plans read', async () => {
+  it('removes the balance hold when Max access arrives through the plans read', async () => {
     const f = fixture('en')
     const account = createSnapshotStore<ProductSnapshot>({
       ...f.product,
@@ -378,7 +565,7 @@ describe('trial conversion interface', () => {
     </>
     const view = render(renderComposer())
     expect(screen.getByText(en.trialBalancePaused)).toBeTruthy()
-    expect(screen.getByRole('meter', { name: en.trialFreeBalance }).getAttribute('aria-valuenow')).toBe('0')
+    expect(screen.queryByRole('meter', { name: en.trialFreeBalance })).toBeNull()
     expect(setTrialPromptBlock).toHaveBeenCalledWith(expect.any(Symbol), en.trialBalancePaused)
 
     account.set({ ...account.getSnapshot(), plans: { catalog: [], subscriptions: [{

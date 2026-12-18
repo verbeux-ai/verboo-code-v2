@@ -153,6 +153,27 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
 }
 
 describe('Chat inject API', () => {
+  it.each([
+    { bridge: undefined, desktop: false, reasoning: '思考', running: '深度求索中' },
+    { bridge: {}, desktop: true, reasoning: '推理', running: '处理中' },
+  ])('selects the chat presentation for Desktop=$desktop', async ({ bridge, desktop, reasoning, running }) => {
+    vi.stubGlobal('__VERBOO_DESKTOP__', bridge)
+    let runtime: SlotTestRuntime | undefined
+    try {
+      const b = await bench()
+      runtime = b.runtime
+      const t = runtime.ctx.locale.bind('chat')
+      const { injected } = b.chatViewApi(b.rootReference)
+      expect(t('message.think')).toBe(reasoning)
+      expect(t('chat.deepDiving')).toBe(running)
+      expect(injected.hooks.presentation.getSnapshot()).toMatchObject({
+        mode: 'compact', liveProcessDetail: desktop, settledReasoningPreview: desktop,
+      })
+    } finally {
+      try { await runtime?.dispose() } finally { vi.unstubAllGlobals() }
+    }
+  })
+
   it('routes text gestures from each Chat view to the registered consumer with its own Session', async () => {
     const b = await bench()
     try {

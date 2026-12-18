@@ -124,6 +124,8 @@ Settings → General → Work details offers four modes for choosing how much to
 | Individual reasoning and tool bodies | Manual expansion | Manual expansion | Manual expansion | Manual expansion |
 | Eligible completed Turn | Initially collapsed | Initially collapsed | Initially collapsed | Always open; duration/status header cannot collapse it |
 
+In Verboo Desktop, Compact also shows the live task detail as a short caption and previews the first non-empty reasoning line after settlement.
+
 ### Defaults and saving preferences
 
 Work details uses the Host setting `ui-chat.transcriptView`. The client reads it according to these rules:

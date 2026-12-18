@@ -738,6 +738,20 @@ it('shows a trial as exhausted only on the subscription route that was refused',
   } })
 })
 
+it('retains the confirmed trial balance before any attention notice', async () => {
+  const balance = {
+    groupId: '00000000-0000-4000-8000-000000000020',
+    subscriptionId: '00000000-0000-4000-8000-000000000021',
+    tokenLimit: 10_000_000, tokensRemaining: 497_784, exhausted: false, accountingBlocked: true,
+  }
+  const f = fixture(Response.json({
+    data: { asOf: new Date().toISOString(), trials: [], freeTokenBalance: balance },
+  }))
+  await expect(f.product.getTrialStatus(f.signal)).resolves.toMatchObject({
+    ok: true, data: { trials: [], freeTokenBalance: balance },
+  })
+})
+
 it('leaves trial holds private when the account is signed out', async () => {
   const f = fixture()
   f.account.getPlatformSession.mockResolvedValue(null)

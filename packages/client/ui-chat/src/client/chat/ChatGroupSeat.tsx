@@ -111,7 +111,6 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
     : live.preparing ? t(`message.stepProcess.prepare.${live.activity === 'thinking' ? 'tools' : live.activity}`)
       : t(`message.stepProcess.${live.activity}`)
   const detail = detailed && !data.closed ? live.detail : ''
-  const title = detail === '' ? label : `${label}${t('message.turnProcess.separator')}${detail}`
   const activity = data.closed ? data.summary.counts[0]?.kind ?? 'thinking' : live.activity
   return (
     <button type="button" className={css.title} aria-expanded={open} aria-controls={bodyId}
@@ -122,8 +121,11 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
           {open ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
         </span>
       </span>
-      <TextShimmer active={!data.closed}>
-        <TextShimmer className={css.label}>{title}</TextShimmer>
+      <TextShimmer active={!data.closed} contentClassName={css.label}>
+        <TextShimmer>{label}</TextShimmer>
+        {detail !== '' && <TextShimmer className={css.caption}>
+          {`${t('message.turnProcess.separator')}${detail}`}
+        </TextShimmer>}
       </TextShimmer>
     </button>
   )

@@ -70,19 +70,37 @@ const TIMING_POLICIES = {
   'next-input': { all: withTiming('next-input', 'all'), final: withTiming('next-input', 'final') },
 }
 
+function desktopCompact(policy: ChatPresentationPolicy): ChatPresentationPolicy {
+  return { ...policy, liveProcessDetail: true, settledReasoningPreview: true }
+}
+
+const DESKTOP_COMPACT_POLICIES = {
+  completion: {
+    all: desktopCompact(TIMING_POLICIES.completion.all.compact),
+    final: desktopCompact(TIMING_POLICIES.completion.final.compact),
+  },
+  'next-input': {
+    all: desktopCompact(TIMING_POLICIES['next-input'].all.compact),
+    final: desktopCompact(TIMING_POLICIES['next-input'].final.compact),
+  },
+}
+
 /**
  * Resolve a stable policy for one detail mode, collapse timing, and folded-reply choice.
  * @param mode - persisted work-details mode.
  * @param collapseTiming - persisted timing; defaults to immediate completion folding.
  * @param foldedReplies - persisted folded-reply choice; defaults to keeping every reply visible.
+ * @param desktop - whether the Verboo Desktop presentation is active.
  * @returns the same policy object for the same choices.
  */
 export function presentationPolicyFor(
   mode: TranscriptViewMode,
   collapseTiming: CollapseTiming = 'completion',
   foldedReplies: FoldedReplies = DEFAULT_FOLDED_REPLIES,
+  desktop = false,
 ): ChatPresentationPolicy {
-  return TIMING_POLICIES[collapseTiming][foldedReplies][mode]
+  return desktop && mode === 'compact' ? DESKTOP_COMPACT_POLICIES[collapseTiming][foldedReplies]
+    : TIMING_POLICIES[collapseTiming][foldedReplies][mode]
 }
 
 /**
@@ -90,15 +108,17 @@ export function presentationPolicyFor(
  * @param mode - live work-details mode.
  * @param collapseTiming - live Host-backed collapse timing.
  * @param foldedReplies - live Host-backed folded-reply choice.
+ * @param desktop - whether the Verboo Desktop presentation is active.
  * @returns observable policy whose subscriptions follow all three preferences.
  */
 export function derivePresentationPolicy(
   mode: ObservableSnapshot<TranscriptViewMode>,
   collapseTiming: ObservableSnapshot<CollapseTiming>,
   foldedReplies: ObservableSnapshot<FoldedReplies>,
+  desktop = false,
 ): ObservableSnapshot<ChatPresentationPolicy> {
   return {
-    getSnapshot: () => presentationPolicyFor(mode.getSnapshot(), collapseTiming.getSnapshot(), foldedReplies.getSnapshot()),
+    getSnapshot: () => presentationPolicyFor(mode.getSnapshot(), collapseTiming.getSnapshot(), foldedReplies.getSnapshot(), desktop),
     subscribe: (listener) => {
       const unsubscribeMode = mode.subscribe(listener)
       const unsubscribeTiming = collapseTiming.subscribe(listener)

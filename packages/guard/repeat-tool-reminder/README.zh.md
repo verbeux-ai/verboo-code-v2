@@ -38,7 +38,7 @@ kind: "package-reference"
 ```yaml
 - name: '@deepseek-ai/dsh-repeat-tool-reminder'
   config:
-    thresholds: [3, 5, 8]        # remind at 3, 5, and 8 consecutive repeats
+    thresholds: [3, 5, 8]        # remind at 3, 5, and 8 calls or two-call cycles
     include: []                  # track every tool; list patterns to track only some
     exclude: [todo_write]        # never track these tools
     argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
@@ -78,7 +78,7 @@ guard 建立在四项承诺之上：
 
 ### 检测：重复链
 
-每个 agent 的链以「`(tool name, canonical arguments)`」为键——同一工具且规范化后参数相同（忽略属性顺序）的两次调用计为连续，换成另一条受跟踪调用则把计数重置为 1。链保存在 `WeakMap<Agent, Chain>` 中。
+每个 agent 的链以「`(tool name, canonical arguments)`」为键——同一工具且规范化后参数相同（忽略属性顺序）的两次调用计为连续，换成另一条受跟踪调用则把计数重置为 1。检测器保留最近两次调用的标识。当两个不同调用以相同参数交替出现，并完成第 3、5 或 8 个循环时，会提醒模型比较结果，然后依据新证据继续或改用其他方法。每个 agent 的状态保存在 `WeakMap<Agent, Chain>` 中。
 
 - **不受跟踪的调用对链透明。** 被 `include`／`exclude` 排除的调用既不递增也不重置计数器，因此 `grep X → todo_write → grep X` 在 `todo_write` 被排除时仍算作连续两次 `grep X`——穿插进循环的记录类工具不能掩盖循环。
 - **被拒绝的调用也计数。** 检测位于 `tools/post-execute`，被 `tools/pre-execute` 监听器拒绝的调用同样会经过它；模型反复尝试被拒绝的调用，恰恰是需要打破的循环。

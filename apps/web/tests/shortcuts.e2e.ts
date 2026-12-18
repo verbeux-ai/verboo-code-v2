@@ -86,7 +86,12 @@ describe('web e2e: shortcut reference', () => {
       await badge.hover({ position: { x: 12, y: 12 } })
       expect(await boundRow.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(restingColor)
       expect(await boundRow.evaluate(element => getComputedStyle(element).borderRadius)).toBe('12px')
-      expect(await badge.boundingBox()).toEqual(await boundRow.boundingBox())
+      const covering = await badge.evaluate((element) => {
+        const row = element.closest('li')
+        const dimensions = ({ x, y, width, height }: DOMRect) => ({ x, y, width, height })
+        return { badge: dimensions(element.getBoundingClientRect()), row: row === null ? null : dimensions(row.getBoundingClientRect()) }
+      })
+      expect(covering.badge).toEqual(covering.row)
       await badge.click()
       await boundRow.getByRole('group').waitFor()
       expect(await searchSurfaceStyle()).toEqual(focusedSearchSurface)
