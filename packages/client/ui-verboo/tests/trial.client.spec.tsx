@@ -334,11 +334,16 @@ describe('trial conversion interface', () => {
     fireEvent.pointerDown(outside)
     expect(gauge.getAttribute('aria-expanded')).toBe('false')
 
-    const matches = vi.spyOn(gauge, 'matches').mockReturnValueOnce(true)
-    try { act(() => { gauge.focus() }) } finally { matches.mockRestore() }
+    const matches = vi.spyOn(gauge, 'matches').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    try {
+      act(() => { gauge.focus() })
+      expect(gauge.getAttribute('aria-expanded')).toBe('false')
+      act(() => { outside.focus(); gauge.focus() })
+    } finally { matches.mockRestore() }
     expect(gauge.getAttribute('aria-expanded')).toBe('true')
     const plans = screen.getByRole('button', { name: pt.trialViewPlans })
     act(() => { plans.focus() })
+    fireEvent.pointerOut(plans)
     expect(gauge.getAttribute('aria-expanded')).toBe('true')
     act(() => { outside.focus() })
     expect(gauge.getAttribute('aria-expanded')).toBe('false')
@@ -400,6 +405,45 @@ describe('trial conversion interface', () => {
     expect(screen.getByRole('status').textContent).toBe(pt.trialGaugePending)
     expect(screen.queryByText(pt.trialLowText)).toBeNull()
     expect(screen.queryByText(pt.trialExhaustedAction)).toBeNull()
+  })
+
+  it('scopes trial balance to the selected plan and can dismiss with unavailable storage', () => {
+    const f = fixture()
+    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('Fixture storage is unavailable')
+    })
+    const balance = {
+      groupId: 'pro' as PlanId, tokenLimit: 100, tokensRemaining: 50, exhausted: false, accountingBlocked: false,
+    }
+    try {
+      f.state.notices = []
+      f.state.freeTokenBalance = balance
+      let model: string | undefined = 'max/fixture'
+      const props = () => ({
+        ...f.props,
+        useStaminaModel: select => select({
+          current: model === undefined ? null : { provider: 'deepseek-account', model },
+        }),
+      } as ComponentProps<typeof TrialDock>)
+      const view = render(<TrialDock {...props()} />)
+      expect(screen.queryByRole('complementary')).toBeNull()
+      model = 'pro/fixture'
+      f.state.freeTokenBalance = { ...balance, subscriptionId: 'storage-unavailable' as TrialId }
+      view.rerender(<TrialDock {...props()} />)
+      expect(screen.getByText(pt.trialMidpointText)).toBeTruthy()
+      f.state.freeTokenBalance = balance
+      view.rerender(<TrialDock {...props()} />)
+      expect(screen.getByText(pt.trialMidpointText)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: pt.trialDismissConversion }))
+      expect(screen.queryByRole('complementary')).toBeNull()
+
+      model = undefined
+      delete f.state.freeTokenBalance
+      f.state.notices = [{ id: 'legacy' as TrialId, groupId: balance.groupId, source: 'trial', state: 'ended' }]
+      view.rerender(<TrialDock {...props()} />)
+      fireEvent.click(screen.getByRole('button', { name: pt.trialUpgrade }))
+      expect(f.props.selectTrialGroup).toHaveBeenCalledWith(null, undefined)
+    } finally { storage.mockRestore() }
   })
 
   it('opens the Boo invitation on a balance hold and offers plans with the current trial', () => {

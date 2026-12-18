@@ -151,6 +151,9 @@ describe('trial attention lifetime', () => {
     f.saved.delete(key)
     f.model.recordTrialAnswer(session)
     expect(f.saved.has(key)).toBe(false)
+    delete f.status.freeTokenBalance
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
   })
 
   it('opens on real exhaustion, stays dismissed through polling and returns on app launch', async () => {

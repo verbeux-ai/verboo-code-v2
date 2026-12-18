@@ -1231,6 +1231,7 @@ test('routes the first desktop draft, plugin command and model selection through
     reply(3, [{ type: 'text', text: 'Checking' }, { type: 'tool-call', id: ToolCallId('trial-tool'), name: 'fixture', arguments: '{}' }]),
     { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
     { type: 'turn/start', data: { turn: 4 } },
+    { type: 'step/start', data: { turn: 4, step: 1 } },
     reply(4, [{ type: 'text', text: 'Completed answer' }]),
     { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
   ] as const
@@ -1258,6 +1259,22 @@ test('routes the first desktop draft, plugin command and model selection through
   originalCta?.()
   expect(observeTrialPlans().filter(([feature]) => feature.endsWith('_clicked'))).toHaveLength(1)
   const renewedCta = trial.beginTrialComposerCta()
+
+  mock.unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: trialNotices } }))
+  trial.refreshTrial()
+  await vi.waitFor(() => { expect(trial.hooks.trial.getSnapshot().freeTokenBalance).toBeUndefined() })
+  const readsWithoutBalance = mock.remote.verboo.getTrialStatus.mock.calls.length
+  const nextSeq = events.length + 2
+  eventSource.append({ type: 'event', event: {
+    type: 'turn/start', seq: SessionSeq(nextSeq), time: Date.now(), data: { turn: 6 },
+  } })
+  eventSource.settleAssistant(LlmAttemptId('completed-without-trial'), { type: 'event', event: {
+    ...reply(6, [{ type: 'text', text: 'Completed without a token grant' }]), seq: SessionSeq(nextSeq + 1), time: Date.now(),
+  } })
+  eventSource.append({ type: 'event', event: {
+    type: 'turn/end', seq: SessionSeq(nextSeq + 2), time: Date.now(), data: { turn: 6, reason: { kind: 'completed' } },
+  } })
+  expect(mock.remote.verboo.getTrialStatus.mock.calls).toHaveLength(readsWithoutBalance)
 
   mock.streams.push('workspace/follow', { type: 'remove', workspaceId })
   await vi.waitFor(() => { expect(client.ctx.workspaces.list.getSnapshot().items).toEqual([]) })
