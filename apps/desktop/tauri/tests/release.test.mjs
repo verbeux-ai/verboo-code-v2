@@ -90,7 +90,9 @@ test('publishes checksums only for the complete exact-source installer set', asy
   assert.equal(checksums.length, 19)
   const notes = await readFile(join(f.directory, 'RELEASE.md'), 'utf8')
   assert.match(notes, new RegExp(source))
-  assert.match(notes, /No trial, o Desktop aguarda até um minuto pela confirmação de uso e retoma automaticamente a mesma mensagem/)
+  assert.match(notes, /O Desktop respeita os limites de imagem informados por cada modelo do trial/)
+  assert.match(notes, /O app respeita o intervalo de retentativa informado pelo servidor/)
+  assert.match(notes, /Respostas em andamento podem continuar quando o token de acesso expira/)
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
     'darwin-aarch64', 'darwin-aarch64-app', 'darwin-x86_64', 'darwin-x86_64-app',
