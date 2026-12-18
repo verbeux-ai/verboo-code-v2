@@ -911,7 +911,16 @@ it('rejects forged callbacks and removes only the cancelled attempt route', asyn
 })
 
 it('distinguishes explicit denial from a technical authorization expiry', async () => {
-  const app = await fixture({ attemptTimeoutMs: 300 })
+  const attemptTimeoutMs = 300
+  const app = await fixture({ attemptTimeoutMs })
+  const realTimeout = AbortSignal.timeout
+  const deadlines: AbortController[] = []
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    if (milliseconds !== attemptTimeoutMs) return realTimeout(milliseconds)
+    const deadline = new AbortController()
+    deadlines.push(deadline)
+    return deadline.signal
+  })
   const { authorize } = await app.begin()
   await fetch(
     `${app.callbackOrigin}/callback?error=access_denied&state=${authorize.searchParams.get('state')}`,
@@ -920,6 +929,8 @@ it('distinguishes explicit denial from a technical authorization expiry', async 
     'cancelled',
   )
   await app.begin()
+  expect(deadlines).toHaveLength(2)
+  deadlines[1]!.abort(new DOMException('Fixture authorization deadline', 'TimeoutError'))
   await until(
     async () =>
       (await app.ctx.deepseekAccount.getState()).attempt?.phase === 'expired',
