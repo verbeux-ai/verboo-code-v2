@@ -22,6 +22,7 @@ on:
         options:
           - macos-26
           - macos-15
+          - xcode-27
       macos_intel_runner:
         description: Hosted Intel runner image for this manual build.
         type: choice
