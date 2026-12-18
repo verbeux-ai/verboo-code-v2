@@ -1339,7 +1339,8 @@ describe('ChatView', () => {
       expect([...view.container.querySelectorAll('[data-process-activity]')]).toEqual(allHeaders)
       expect(headers.map(header => header.textContent)).toEqual(titles)
       const liveLabel = h.props.t('message.stepProcess.commands')
-      expect(allHeaders[40]?.textContent).toBe(`${liveLabel}${h.props.t('message.turnProcess.separator')}pwd`)
+      const expected = mode === 'compact' ? 'pwd' : `${liveLabel}${h.props.t('message.turnProcess.separator')}pwd`
+      expect(allHeaders[40]?.textContent).toBe(expected)
     }
     const running = groups[40]!
     act(() => {
@@ -1351,6 +1352,59 @@ describe('ChatView', () => {
     translate.mockClear()
     act(() => { h.setTranscriptView('standard') })
     expect(translate.mock.calls.filter(([key]) => key.startsWith('message.stepProcess.'))).toHaveLength(0)
+  })
+
+  it('changes the compact activity icon and detail together', () => {
+    vi.useFakeTimers()
+    const snapshot = chatSnapshotFixture({ nodes: [user(1, 'Run the tests')] })
+    const h = makeHarness({}, {}, snapshot)
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const key = 'live-activity' as GroupKey
+    const activity = (running: 'commands' | undefined, runningDetail: string): GroupSnapshot<ProcessGroupData> => ({
+      key,
+      data: { turn: 1, closed: false, summary: { counts: [], running, runningDetail } },
+      members: [{ kind: 'node', key: snapshot.order[0]! as NodeKey }],
+    })
+    groups.prepareAndInstall({
+      entries: [{ kind: 'group', key }],
+      groups: { kind: 'replace', snapshots: [activity(undefined, '')] },
+    }, id => snapshot.nodes.get(id))
+    h.setGrouped(groups)
+    act(() => { h.setTranscriptView('compact') })
+    const view = render(<h.ChatView {...h.props} />)
+    const header = view.container.querySelector('[data-process-activity]')!
+    const update = (running: 'commands' | undefined, detail: string): void => {
+      act(() => {
+        groups.prepareAndInstall({ groups: { kind: 'apply', removes: [], upserts: [activity(running, detail)] } },
+          id => snapshot.nodes.get(id))
+        groups.publish()
+      })
+    }
+    expect(header.textContent).toBe('')
+    expect(header.getAttribute('aria-label')).toBe(h.props.t('message.stepProcess.thinking'))
+
+    update(undefined, 'Check the workspace first.')
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(header.getAttribute('data-process-activity')).toBe('thinking')
+    expect(header.textContent).toBe('Check the workspace first.')
+    const reasoningText = header.querySelector('[data-shimmer]')
+    expect(reasoningText).not.toBeNull()
+    const thinkingIcon = header.querySelector('[data-step-process-icon] svg')?.innerHTML
+    expect(thinkingIcon).toBeTruthy()
+
+    update(undefined, 'Check the workspace first. Then run the tests.')
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(header.textContent).toBe('Check the workspace first. Then run the tests.')
+    expect(header.querySelector('[data-shimmer]')).toBe(reasoningText)
+
+    update('commands', 'node --test')
+    expect(header.getAttribute('data-process-activity')).toBe('thinking')
+    expect(header.textContent).toBe('Check the workspace first. Then run the tests.')
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(header.getAttribute('data-process-activity')).toBe('commands')
+    expect(header.textContent).toBe('node --test')
+    expect(header.querySelector('[data-step-process-icon] svg')?.innerHTML).not.toBe(thinkingIcon)
+    expect(header.querySelector('[data-shimmer]')).not.toBe(reasoningText)
   })
 
   it('passes independently keyed group parts to business Node renderers', () => {
