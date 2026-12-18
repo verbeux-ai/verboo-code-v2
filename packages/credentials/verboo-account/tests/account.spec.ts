@@ -911,7 +911,16 @@ it('rejects forged callbacks and removes only the cancelled attempt route', asyn
 })
 
 it('distinguishes explicit denial from a technical authorization expiry', async () => {
-  const app = await fixture({ attemptTimeoutMs: 300 })
+  const attemptTimeoutMs = 300
+  const app = await fixture({ attemptTimeoutMs })
+  const realTimeout = AbortSignal.timeout
+  const deadlines: AbortController[] = []
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    if (milliseconds !== attemptTimeoutMs) return realTimeout(milliseconds)
+    const deadline = new AbortController()
+    deadlines.push(deadline)
+    return deadline.signal
+  })
   const { authorize } = await app.begin()
   await fetch(
     `${app.callbackOrigin}/callback?error=access_denied&state=${authorize.searchParams.get('state')}`,
@@ -920,6 +929,8 @@ it('distinguishes explicit denial from a technical authorization expiry', async 
     'cancelled',
   )
   await app.begin()
+  expect(deadlines).toHaveLength(2)
+  deadlines[1]!.abort(new DOMException('Fixture authorization deadline', 'TimeoutError'))
   await until(
     async () =>
       (await app.ctx.deepseekAccount.getState()).attempt?.phase === 'expired',
@@ -1487,7 +1498,7 @@ it.each([
 })
 
 it.each([
-  { scenario: 'trial image restriction', status: 409, wireCode: 'free_tokens_trial_image_not_available', code: 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE' },
+  { scenario: 'trial image restriction', status: 409, wireCode: 'free_tokens_trial_image_not_available', code: 'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', refresh: true },
   { scenario: 'trial model or content restriction', status: 409, wireCode: 'free_tokens_plan_unavailable', code: 'VERBOO_TRIAL_PLAN_UNAVAILABLE', refresh: true },
   { scenario: 'trial authorization conflict', status: 409, wireCode: 'free_tokens_conflict', code: 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT', refresh: true },
   { scenario: 'ordinary conflict', status: 409, wireCode: 'unrelated_conflict', code: 'PI_AI_ERROR' },
@@ -1730,6 +1741,22 @@ it('stops after two retries when trial usage is still pending', async () => {
   const chunks: StreamChunk[] = []
   for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
   expect(app.state.inferences).toBe(3)
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
+  }])
+})
+
+it('does not burst background retries when the trial accounting cooldown exceeds its wait', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10 })
+  await app.login()
+  app.state.inferenceStatus = 503
+  app.state.inferenceRetryVeto = true
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryAfter = '60'
+  const prepared = await app.ctx.llm.prepareCall({ provider: 'deepseek-account', model: 'max/qwen3.6-27b' })
+  const chunks: StreamChunk[] = []
+  for await (const chunk of prepared.stream({ ...prepared.config, messages: [] })) chunks.push(chunk)
+  expect(app.state.inferences).toBe(1)
   expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{
     type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
   }])

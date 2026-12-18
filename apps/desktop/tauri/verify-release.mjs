@@ -125,14 +125,14 @@ const platformNote = omitted.length
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
 const highlights = [
-  'A barra superior e a lateral compartilham o mesmo fundo em tela dividida. As pastas mantêm o estado escolhido após reiniciar o app.',
-  'O app preserva o rascunho quando o modelo salvo fica indisponível e orienta como escolher outro.',
-  'Janelas da mesma conta compartilham a renovação das credenciais do ChatGPT.',
-  'No trial, o Desktop aguarda até um minuto pela confirmação de uso '
-    + 'e retoma automaticamente a mesma mensagem quando ela pode ser enviada.',
-  'A janela principal no Linux abre com dados de navegação isolados, inclusive após atualizar de versões anteriores.',
-  'O Desktop registra o provedor de Computer Use instalado junto ao aplicativo.',
-  'O pipeline verifica a abertura dos aplicativos empacotados em Linux, Windows e macOS antes da publicação.',
+  'O Desktop respeita os limites de imagem informados por cada modelo do trial. '
+    + 'Quando uma imagem excede a dimensão permitida, o app ajusta o tamanho e preserva a proporção.',
+  'Uma tentativa de recuperação do trial com confirmação de consumo zero volta a liberar o orçamento de recuperação. '
+    + 'O app respeita o intervalo de retentativa informado pelo servidor.',
+  'Respostas em andamento podem continuar quando o token de acesso expira, desde que a sessão e o plano permaneçam válidos.',
+  'A interface do trial mostra o saldo disponível e as reservas pendentes separadamente.',
+  'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
+  'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
 ]
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,

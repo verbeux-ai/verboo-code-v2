@@ -132,6 +132,14 @@ export interface PiAiAdapterOptions {
     Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined>
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
+  /**
+   * Return stricter model-specific image limits for a resolved snapshot.
+   * @param model - exact dispatched model ID.
+   * @param profile - immutable provider profile captured for the call.
+   * @returns positive count and longest-side limits, or undefined to keep provider defaults.
+   */
+  requestImageLimits?: (model: string, profile: ResolvedPiAiProviderProfile) =>
+    { maxCount: number; maxSide: number } | undefined
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -296,7 +304,12 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     this.modelOf(snapshot, provider, model)
     const profile = this.profileOf(snapshot, provider)
-    return requestImageTarget(image, { maxPixels: profile.requestImagePixelBudget, maxBytes: profile.requestImageMaxBytes })
+    const limits = this.config.requestImageLimits?.(model, profile)
+    return requestImageTarget(image, {
+      maxPixels: profile.requestImagePixelBudget,
+      maxBytes: profile.requestImageMaxBytes,
+      ...(limits === undefined ? {} : { maxSide: limits.maxSide }),
+    })
   }
 
   /**
@@ -473,17 +486,20 @@ export class PiAiAdapter extends LlmAdapter {
       const onReplayDegrade = (reason: string): void => {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
+      const imageLimits = attachments === undefined ? undefined : this.config.requestImageLimits?.(options.model, profile)
+      const imageCountLimit = Math.min(profile.maxRequestImages, imageLimits?.maxCount ?? Infinity)
       const context = attachments === undefined
         ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
         : await toPiContext({ ...request, signal: watchdog.signal }, {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
-          maxRequestImages: profile.maxRequestImages,
-          imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
+          maxRequestImages: imageCountLimit,
+          imageOffloadCountQuantum: imageCountLimit < profile.maxRequestImages ? 1 : profile.imageOffloadCountQuantum,
           requestImagePolicy: {
             maxPixels: profile.requestImagePixelBudget,
             maxBytes: profile.requestImageMaxBytes,
+            ...(imageLimits === undefined ? {} : { maxSide: imageLimits.maxSide }),
           },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
       const inspection = model.api === 'openai-completions' ? new OpenAiToolCallIdInspection() : undefined
