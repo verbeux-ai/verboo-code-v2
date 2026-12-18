@@ -62,6 +62,25 @@ const guardSource = (tool: string, count: number) => ({
 })
 
 describe('threshold escalation', () => {
+  it('reminds the model when two different commands alternate repeatedly', async () => {
+    const ctx = await harness()
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 10 }, (_, index) => toolCallResponse(`c${index}`, 'probe', {
+        window: index % 2 === 0 ? 'recent' : 'since boot',
+      })),
+      textResponse('done'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('alternating'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    expect(reminders(agent).map(reminder => reminder.text)).toEqual([
+      expect.stringContaining('has alternated 3 times'),
+      expect.stringContaining('has alternated 5 times'),
+    ])
+  })
+
   it('reminds gently at the first default threshold (3) and in detail at the second (5)', async () => {
     const ctx = await harness()
     const adapter = new MockAdapter([

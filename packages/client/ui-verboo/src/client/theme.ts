@@ -26,6 +26,8 @@ export const tokens: ThemeTokenOverrides = {
   '--dsh-frame-chrome-background': pair('var(--verboo-surface)'),
   '--dsh-frame-sidebar-divider': pair('color-mix(in srgb, var(--verboo-ink) 8%, transparent)'),
   '--verboo-muted': pair('#71717A', '#A1A1A1'),
+  '--verboo-trial-gauge-full': pair('hsl(275.9406 99.0196% 75%)'),
+  '--verboo-trial-gauge-empty': pair('hsl(240 3.8% 46.1%)', 'hsl(223.8136 0% 63.0163%)'),
   '--verboo-faint': pair('#929292', '#828282'),
   '--verboo-success': pair('#347453', '#81BB96'),
   '--verboo-error': pair('#B03846', '#E99B9B'),

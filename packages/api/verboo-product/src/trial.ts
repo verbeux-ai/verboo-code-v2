@@ -13,6 +13,15 @@ export const trialStatus = z.object({
       .array(z.uuid().transform(s => s as PlanId))
       .max(500)
       .default([]),
+    freeTokenBalance: z.object({
+      subscriptionId: z.uuid().transform(value => value as TrialId).optional(),
+      groupId: z.uuid().transform(value => value as PlanId),
+      tokensRemaining: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      tokenLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      accountingBlocked: z.boolean(),
+      hasReservations: z.boolean().optional(),
+      exhausted: z.boolean(),
+    }).optional(),
     trials: z
       .array(
         z.object({

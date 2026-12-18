@@ -1221,7 +1221,10 @@ it('requires consent and sends only a completed root response through the real s
   const ctaOperationId = randomUUID()
   const ctaProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('desktop_trial_retry_recovered', 'completed', subject, consent.revision, ctaProof)
-  for (const feature of ['desktop_trial_modal_cta_impression', 'desktop_trial_modal_cta_clicked'] as const) {
+  for (const feature of [
+    'desktop_trial_modal_cta_impression', 'desktop_trial_modal_cta_clicked',
+    'desktop_trial_composer_cta_impression', 'desktop_trial_composer_cta_clicked',
+  ] as const) {
     await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof)
     await ctx.verbooAnalytics.feature(feature, 'completed', subject, consent.revision, ctaProof, undefined, ctaOperationId)
   }
@@ -1246,10 +1249,12 @@ it('requires consent and sends only a completed root response through the real s
     session.append('turn/end', { turn, reason })
   }
   await vi.waitFor(() => {
-    const cta = events.filter(event => typeof event.feature === 'string' && event.feature.startsWith('desktop_trial_modal_cta_'))
+    const cta = events.filter(event => typeof event.feature === 'string' && /^desktop_trial_(modal|composer)_cta_/.test(event.feature))
     expect(cta.map(({ feature, operationId }) => ({ feature, operationId }))).toEqual([
       { feature: 'desktop_trial_modal_cta_impression', operationId: ctaOperationId },
       { feature: 'desktop_trial_modal_cta_clicked', operationId: ctaOperationId },
+      { feature: 'desktop_trial_composer_cta_impression', operationId: ctaOperationId },
+      { feature: 'desktop_trial_composer_cta_clicked', operationId: ctaOperationId },
     ])
     const retries = events.filter(event => typeof event.feature === 'string' &&
       event.feature.startsWith('desktop_trial_retry_') && event.feature !== 'desktop_trial_retry_wait')

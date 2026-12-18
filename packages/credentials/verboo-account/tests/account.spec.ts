@@ -1623,6 +1623,33 @@ it.each([
   expect(app.state.dispatchedInferences).toBe(1)
 })
 
+it('recovers the Desktop trial after six refusals without switching to an available paid route', async () => {
+  const app = await fixture({
+    trialConflictGuidance: true, trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 2_500,
+  })
+  await app.login()
+  app.state.catalogRoute = 'pro/qwen3.6-27b'
+  app.state.catalogAlternatives.push({ id: 'max/qwen3.6-27b', included_access: true })
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceStatuses.push(503, 503, 503, 503, 503, 503)
+  app.state.inferenceRetryVeto = true
+  const accountRetryStarted = vi.fn()
+  app.ctx.on('verboo-account/trial-retry-started', accountRetryStarted)
+  const sessionId = 'silent-desktop-trial' as NonNullable<Parameters<typeof app.ctx.llm.stream>[0]['sessionId']>
+  const chunks: StreamChunk[] = []
+  for await (const chunk of app.ctx.llm.stream({
+    provider: 'deepseek-account', model: app.state.catalogRoute, sessionId,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Keep this message' }] }],
+  })) chunks.push(chunk)
+
+  expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{ type: 'finish', reason: { kind: 'stop' } }])
+  expect(accountRetryStarted).toHaveBeenCalledExactlyOnceWith(sessionId)
+  expect(app.state.inferences).toBe(7)
+  expect(app.state.dispatchedInferences).toBe(1)
+  expect(app.requests.filter(request => request.path === '/router/v1/chat/completions')
+    .map(request => JSON.parse(request.body).model)).toEqual(Array.from({ length: 7 }, () => app.state.catalogRoute))
+})
+
 it('removes a trial route after an active plan is confirmed and keeps already prepared turns from sending', async () => {
   const app = await fixture({ hideTrialForSubscribers: true })
   await app.login()
@@ -1797,7 +1824,7 @@ it('honors the Router retry delay without exceeding the chat wait window', async
 })
 
 it.each([
-  { interactive: true, attempts: 6 },
+  { interactive: true, attempts: 8 },
   { interactive: false, attempts: 3 },
 ])('bounds persistent accounting refusals to $attempts requests for interactive=$interactive', async ({ interactive, attempts }) => {
   const app = await fixture({ trialAccountingRetryMs: 10, trialAccountingResumeWindowMs: 1_000 })

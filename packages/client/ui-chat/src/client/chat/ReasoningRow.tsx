@@ -9,11 +9,6 @@ import css from './ReasoningRow.module.css'
 
 const THINK_ICON = <IconThinkOutlineRegular size={14} />
 
-function firstLine(text: string): string {
-  const newline = text.indexOf('\n')
-  return newline === -1 ? text : text.slice(0, newline)
-}
-
 /**
  * The block's opening line: the first line that carries text, trimmed. It is
  * fixed as soon as it appears, so a streaming preview keeps one stable width
@@ -59,7 +54,7 @@ export const ReasoningRow = memo(function ReasoningRow({
     const text = reasoningText(rawText)
     return { text, hidden: text !== rawText && text.trim() === '' }
   }, [rawText])
-  const summaryText = running ? openingLine(text) : firstLine(text)
+  const summaryText = openingLine(text)
   const summary = useMemo(() => summaryText.replaceAll('**', ''), [summaryText])
   const preview = usePresentation(policy => !expanded && summary !== ''
     && (running || policy.settledReasoningPreview))

@@ -598,9 +598,9 @@ class VerbooAdapter extends PiAiAdapter {
       : 0
     // Only the Router's accounting refusal proves this attempt stopped before
     // inference. Keep these delays inside the same turn and cancel with it.
-    const secondDelay = this.deployment.trialAccountingFinalRetryMs
-    const delays = [this.deployment.trialAccountingFirstRetryMs, secondDelay]
-    if (resumeWindow > 0) delays.push(secondDelay * 2, secondDelay * 3, secondDelay * 5)
+    const interval = this.deployment.trialAccountingFinalRetryMs
+    const delays = [this.deployment.trialAccountingFirstRetryMs, interval]
+    if (resumeWindow > 0) delays.push(interval, interval * 1.5, interval * 2, interval * 2.5, interval * 3)
     let resume: { deadline: number; failure: LlmFailure } | undefined
     for (let attempt = 0; ; attempt++) {
       await this.assertTrialLogin(login, options.signal)
@@ -643,7 +643,17 @@ class VerbooAdapter extends PiAiAdapter {
             const failure = chunk.reason.failure
             const catalogue = this.loaded
             const trialPending = failure.code === trialFailures.pending.code
-            const checkAlternative = trialPending && attempt === 0
+            const configuredDelay = delays[attempt]
+            if (trialPending && resumeWindow > 0 && configuredDelay !== undefined) {
+              const now = performance.now()
+              resume = { deadline: resume?.deadline ?? now + resumeWindow, failure }
+              const delayMs = Math.max(configuredDelay, failure.providerRetryAfterMs ?? 0)
+              if (now + delayMs < resume.deadline) {
+                retryDelay = delayMs
+                break
+              }
+            }
+            const checkAlternative = trialPending && (resumeWindow > 0 || attempt === 0)
               && this.deployment.trialConflictGuidance && chatSession !== undefined
             if (catalogue !== undefined && catalogue.sessionId === login && catalogue.freshUntil !== 0 &&
               (checkAlternative || failure.code === trialFailures.planUnavailable.code
@@ -664,17 +674,9 @@ class VerbooAdapter extends PiAiAdapter {
               if (failure.code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
               if (failure.code === trialFailures.balance.code && !this.trialBlocks.has(slug)) this.trialBlocks.set(slug, 'balance')
             }
-            const configuredDelay = delays[attempt]
-            if (trialPending && configuredDelay !== undefined) {
-              const now = performance.now()
-              if (resumeWindow > 0) resume = { deadline: resume?.deadline ?? now + resumeWindow, failure }
-              const delayMs = resume === undefined
-                ? configuredDelay
-                : Math.max(configuredDelay, failure.providerRetryAfterMs ?? 0)
-              if (resume === undefined || now + delayMs < resume.deadline) {
-                retryDelay = delayMs
-                break
-              }
+            if (trialPending && resumeWindow === 0 && configuredDelay !== undefined) {
+              retryDelay = configuredDelay
+              break
             }
           }
           if (emptyUsage) yield emptyUsage

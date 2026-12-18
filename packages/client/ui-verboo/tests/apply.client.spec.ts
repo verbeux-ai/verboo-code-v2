@@ -1133,6 +1133,12 @@ test('routes the first desktop draft, plugin command and model selection through
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
   const staminaFill = sessionHooks('conversation.input.primary.background')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
+  const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
+    entry.options.key === 'model-retry' && entry.options.priority === -100)
+  if (silentRetry === undefined) throw new Error('Expected the Desktop retry renderer')
+  const SilentRetry = silentRetry.component as () => null
+  const retryView = render(createElement(SilentRetry))
+  try { expect(retryView.container.childElementCount).toBe(0) } finally { retryView.unmount() }
   const trial = trialDock(id) as object as TrialInjected
   await vi.waitFor(() => {
     expect(trial.hooks.trial.getSnapshot().notices).toEqual([expect.objectContaining({ groupId: plan.id })])

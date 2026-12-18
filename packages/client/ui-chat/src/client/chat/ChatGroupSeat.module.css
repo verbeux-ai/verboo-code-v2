@@ -114,6 +114,14 @@
   white-space: nowrap;
 }
 
+.caption {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+
 .fadeTop {
   mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
 }

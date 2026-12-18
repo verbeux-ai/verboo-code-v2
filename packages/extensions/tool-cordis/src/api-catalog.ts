@@ -10657,7 +10657,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TrialStatus',
-    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n    inferenceBlocks?: TrialInferenceBlock[];\n}',
+    declaration: 'export interface TrialStatus {\n    asOf: string;\n    trials: TrialNotice[];\n    paidGroupIds?: PlanId[];\n    inferenceBlocks?: TrialInferenceBlock[];\n    freeTokenBalance?: TrialTokenBalance | undefined;\n}',
+  },
+  {
+    name: 'TrialTokenBalance',
+    declaration: 'export interface TrialTokenBalance {\n    subscriptionId?: TrialId | undefined;\n    groupId: PlanId;\n    tokensRemaining: number;\n    tokenLimit: number;\n    accountingBlocked: boolean;\n    hasReservations?: boolean | undefined;\n    exhausted: boolean;\n}',
   },
   {
     name: 'TurnBoundaryProjection',

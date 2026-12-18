@@ -1020,9 +1020,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
       const owner = await this.owner()
       if (owner?.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
       if (feature.startsWith('desktop_trial_retry_')) return
-      if (feature.startsWith('desktop_trial_modal_') &&
+      if ((feature.startsWith('desktop_trial_modal_') || feature.startsWith('desktop_trial_composer_')) &&
         (this.config.surface !== 'desktop' || !this.lastReference?.trialTelemetrySupported)) return
-      const trialCta = feature === 'desktop_trial_modal_cta_impression' || feature === 'desktop_trial_modal_cta_clicked'
+      const trialCta = feature === 'desktop_trial_modal_cta_impression' || feature === 'desktop_trial_modal_cta_clicked' ||
+        feature === 'desktop_trial_composer_cta_impression' || feature === 'desktop_trial_composer_cta_clicked'
       const correlation = trialCta ? operationId : undefined
       if (trialCta && correlation === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome,

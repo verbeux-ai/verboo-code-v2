@@ -2,6 +2,7 @@
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   PlanId,
   TrialId,
@@ -24,6 +25,8 @@ export interface TrialSnapshot {
   allNotices?: TrialNotice[]
   paidGroupIds?: PlanId[]
   inferenceBlocks?: TrialStatus['inferenceBlocks']
+  freeTokenBalance?: TrialStatus['freeTokenBalance']
+  revisitedSession?: string | undefined
   balancePaused?: boolean
   openToPlans?: boolean
   modalReason?: TrialModalReason
@@ -87,6 +90,7 @@ export class TrialModel {
   private selectedSlug: string | null = null
   private latest: TrialStatus | null = null
   private accountRevision: string | null = null
+  private focusedSession: SessionId | null = null
   private generation = 0
   private quoteGeneration = 0
   private readonly shown = new Set<string>()
@@ -300,6 +304,41 @@ export class TrialModel {
     if (this.pending) void this.pending.then(() => this.refresh())
     else void this.refresh()
   }
+  private progressKey(grant = this.state.getSnapshot().freeTokenBalance?.subscriptionId): string | undefined {
+    return grant === undefined || this.owner === null ? undefined : `verboo:trial-progress:${this.owner}:${grant}`
+  }
+  private revisitedSession(grant?: TrialId): string | undefined {
+    const key = this.progressKey(grant)
+    if (key === undefined || this.focusedSession === null) return undefined
+    try {
+      return this.storage?.getItem(key) === this.focusedSession ? this.focusedSession : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** Only a return to a previously answered trial session can show its plans suggestion. */
+  focusSession(session: SessionId | null): void {
+    if (session === this.focusedSession) return
+    this.focusedSession = session
+    this.patch({ revisitedSession: this.revisitedSession() })
+  }
+  /** Hide the return suggestion while the latest turn has no finished response. */
+  startTrialTurn(): void {
+    if (this.state.getSnapshot().revisitedSession !== undefined) this.patch({ revisitedSession: undefined })
+    const key = this.progressKey()
+    if (key === undefined || this.focusedSession === null) return
+    try {
+      if (this.storage?.getItem(key) === this.focusedSession) this.storage.removeItem(key)
+    } catch { /* The return suggestion is optional. */ }
+  }
+  /** Remember a visible, completed answer under the current account and grant. */
+  recordTrialAnswer(session: SessionId): void {
+    const { freeTokenBalance } = this.state.getSnapshot()
+    if (freeTokenBalance === undefined || freeTokenBalance.exhausted || freeTokenBalance.groupId !== this.selectedGroup) return
+    const key = this.progressKey(freeTokenBalance.subscriptionId)
+    if (key === undefined) return
+    try { this.storage?.setItem(key, session) } catch { /* The return suggestion is optional. */ }
+  }
   private syncEntitlements(freshTrialStatus = false): void {
     const status = this.latest
     const now = Date.now()
@@ -320,6 +359,8 @@ export class TrialModel {
       this.shown.clear()
       this.shownBalanceRoutes.clear()
     }
+    const balance = hasPlan ? undefined : status?.freeTokenBalance
+    const newGrant = balance?.subscriptionId !== this.state.getSnapshot().freeTokenBalance?.subscriptionId
     this.patch({
       ...(hasPlan
         ? { notices: [], balancePaused: false, open: false, offer: null, quoting: false }
@@ -327,6 +368,10 @@ export class TrialModel {
       allNotices: hasPlan ? [] : status?.trials ?? [],
       paidGroupIds,
       inferenceBlocks: hasPlan ? [] : status?.inferenceBlocks,
+      freeTokenBalance: balance,
+      ...(newGrant ? {
+        revisitedSession: balance?.subscriptionId === undefined ? undefined : this.revisitedSession(balance.subscriptionId),
+      } : {}),
       ...(freshTrialStatus ? { stale: false } : {}),
     })
   }

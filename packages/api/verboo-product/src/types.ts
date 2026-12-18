@@ -163,12 +163,23 @@ export interface TrialNotice {
   tokensRemaining?: number | undefined
   tokenLimit?: number | undefined
 }
+/** Confirmed quota for the token-based trial, independent of readiness to admit a request. */
+export interface TrialTokenBalance {
+  subscriptionId?: TrialId | undefined
+  groupId: PlanId
+  tokensRemaining: number
+  tokenLimit: number
+  accountingBlocked: boolean
+  hasReservations?: boolean | undefined
+  exhausted: boolean
+}
 /** A timestamped authoritative snapshot; errors are never an ended trial. */
 export interface TrialStatus {
   asOf: string
   trials: TrialNotice[]
   paidGroupIds?: PlanId[]
   inferenceBlocks?: TrialInferenceBlock[]
+  freeTokenBalance?: TrialTokenBalance | undefined
 }
 /** Display-only commercial offer. Signed provider quotes remain on the Host. */
 export interface TrialOffer {

@@ -33,7 +33,7 @@ export const name = 'repeat-tool-reminder'
  * (`exclude: [mcp_*]` must stay legal in a deployment that loads no MCP tools).
  */
 export interface Config {
-  /** Consecutive-repeat counts that trigger a reminder (default `[3, 5, 8]`). */
+  /** Consecutive-call or two-call cycle counts that trigger a reminder (default `[3, 5, 8]`). */
   thresholds?: number[]
   /** Tool-name patterns to track; empty means every tool is tracked. */
   include?: string[]
@@ -155,10 +155,12 @@ function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): U
   return [ours, ...theirs ?? []]
 }
 
-/** One agent's consecutive-repeat chain: the last tracked call's identity key and its run length. */
+/** Exact and alternating runs need only the two most recent tracked identities. */
 interface Chain {
   key: string
+  previousKey: string | undefined
   count: number
+  alternating: number
 }
 
 /**
@@ -202,7 +204,19 @@ export function apply(ctx: Context, config: Config): void {
     const key = JSON.stringify([exec.name, canonical])
     const chain = chains.get(exec.agent)
     const count = chain !== undefined && chain.key === key ? chain.count + 1 : 1
-    chains.set(exec.agent, { key, count })
+    const alternating = chain === undefined || chain.key === key ? 1
+      : chain.previousKey === key ? chain.alternating + 1 : 2
+    chains.set(exec.agent, { key, previousKey: chain?.key, count, alternating })
+    const cycles = alternating / 2
+    if (Number.isInteger(cycles) && thresholdSet.has(cycles)) {
+      return createUserMessage({
+        content: [{ type: 'text', text:
+          `The same pair of tool calls with identical arguments has alternated ${cycles} times. `
+          + 'Review the latest results before calling either one again. If the results changed, use that new evidence. '
+          + 'If they did not change, switch to a different diagnostic or report what you found and what remains blocked.' }],
+        source: { ...REMINDER_SOURCE, form: 'notice', summary: `Alternating tool calls × ${cycles}` },
+      })
+    }
     if (!thresholdSet.has(count)) return undefined
     const text = count === thresholds[0]
       ? GENTLE_REMINDER

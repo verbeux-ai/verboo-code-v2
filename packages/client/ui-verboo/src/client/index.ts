@@ -18,6 +18,7 @@ import type {
   AccountClientMetadata,
 } from '@deepseek-ai/dsh-deepseek-account/types'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -39,7 +40,7 @@ import { DesktopQuitHold } from './QuitHold.tsx'
 import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
 import { TrialModel } from './trial-model.ts'
-import { TrialDock, TrialModal, TrialPromptNotice, type TrialInjected } from './Trial.tsx'
+import { TrialDock, TrialGauge, TrialModal, TrialPromptNotice, type TrialInjected } from './Trial.tsx'
 import { createUpdateSource } from './update-source.ts'
 import { createUpdateAnalytics } from './update-analytics.ts'
 import { createConnectionAnalytics } from './connection-analytics.ts'
@@ -381,15 +382,34 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         stopModel = undefined
         stopTrialEvents = undefined
         selectedBinding = binding
+        trial.focusSession(binding === undefined ? null : session)
         if (binding !== undefined && session !== null) {
+          let latestAnswerTurn: number | undefined
           stopModel = ctx.modelDirectories.directoryFor(session).store.subscribe(sync)
           stopTrialEvents = binding.eventSource.subscribe(() => {
             const { change } = binding.eventSource.getSnapshot()
-            if (change.kind !== 'append') return
-            if (change.entries.some(({ event }) => event.type === 'turn/end' &&
-              event.data.reason.kind === 'error' &&
-              (event.data.reason.error.code === 'VERBOO_TRIAL_BALANCE' ||
-                event.data.reason.error.code === 'VERBOO_TRIAL_EXHAUSTED'))) trial.refreshAfterRefusal()
+            const entries = change.kind === 'append' ? change.entries
+              : change.kind === 'settle-assistant' && change.entry !== undefined ? [change.entry] : []
+            for (const { event } of entries) {
+              if (event.type === 'turn/start') {
+                latestAnswerTurn = undefined
+                trial.startTrialTurn()
+              } else if (event.type === 'assistant/message') {
+                const content = event.data.message.content
+                latestAnswerTurn = !event.data.interrupted && content.some(part => part.type === 'text' && part.text.trim() !== '') &&
+                  !content.some(part => part.type === 'tool-call') ? event.data.turn : undefined
+              } else if (event.type === 'turn/end') {
+                const reason = event.data.reason
+                if (reason.kind === 'error' &&
+                  (reason.error.code === 'VERBOO_TRIAL_BALANCE' || reason.error.code === 'VERBOO_TRIAL_EXHAUSTED' ||
+                    reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING')) {
+                  trial.refreshAfterRefusal()
+                } else if (reason.kind === 'completed' && latestAnswerTurn === event.data.turn) {
+                  trial.recordTrialAnswer(session)
+                  if (trial.state.getSnapshot().freeTokenBalance !== undefined) void trial.refresh()
+                }
+              }
+            }
           })
         }
       }
@@ -1095,10 +1115,27 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       },
     }
   }
+  const beginTrialComposerCta = () => {
+    const balance = trial.state.getSnapshot().freeTokenBalance
+    const owner = captureOwnedConsent()
+    if (balance === undefined || owner === undefined) return
+    const id = randomUUID()
+    observeFeature('desktop_trial_composer_cta_impression', 'completed', owner.consent, undefined, id)
+    let clicked = false
+    return () => {
+      const current = trial.state.getSnapshot().freeTokenBalance
+      if (clicked || !owner.current() || current?.groupId !== balance.groupId || current.subscriptionId !== balance.subscriptionId) return
+      clicked = true
+      observeFeature('desktop_trial_composer_cta_clicked', 'completed', owner.consent, undefined, id)
+    }
+  }
   const trialDockFace = (sessionId?: SessionId) => {
     const product = trialFace()
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
-    return { ...product, hooks: { ...product.hooks, staminaModel } }
+    return {
+      ...product, hooks: { ...product.hooks, staminaModel }, beginTrialComposerCta,
+      ...(sessionId === undefined ? {} : { trialSessionId: sessionId }),
+    }
   }
   ctx.slots.inject('shell.overlay', () =>
     ctx.slots.register(
@@ -1110,6 +1147,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register(
       { name: 'conversation.composer.dock', id: 'verboo.trial-notice', order: -20, locale: 'verboo', inject: trialDockFace },
       TrialDock,
+    ),
+  )
+  ctx.slots.inject('conversation.input.left', () =>
+    ctx.slots.register(
+      { name: 'conversation.input.left', id: 'verboo.trial-gauge', locale: 'verboo', inject: trialDockFace },
+      TrialGauge,
     ),
   )
   ctx.slots.inject('conversation.input.notice', () =>
@@ -1279,6 +1322,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ),
   )
   if (globalThis.__VERBOO_DESKTOP__) {
+    ctx.slots.inject('conversation.chat.node', () =>
+      ctx.slots.register({ name: 'conversation.chat.node', key: 'model-retry', priority: -100 }, OmittedDiagnostic),
+    )
     ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
       name: 'conversation.input.dock', id: 'verboo.first-message', locale: 'verboo',
       inject: sessionId => ({

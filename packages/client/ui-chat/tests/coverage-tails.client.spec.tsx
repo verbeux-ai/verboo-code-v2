@@ -50,7 +50,7 @@ describe('tails', () => {
         loadImage={unusedImageLoader}
       />,
     )
-    expect(view.getByText('思考')).toBeTruthy()
+    expect(view.getByText('推理')).toBeTruthy()
     expect(view.getByText('thinking hard')).toBeTruthy()
     expect(view.getByText(/未知内容块/)).toBeTruthy()
     const stopped = render(

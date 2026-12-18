@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AccountCredentialRevision } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import { TrialModel, type TrialApi } from '../src/client/trial-model.ts'
@@ -59,6 +60,45 @@ function fixture() {
   return { model, api, account, status, offer, saved, storage }
 }
 describe('trial attention lifetime', () => {
+  it('remembers a completed conversation only for a return to the same account and trial grant', async () => {
+    const f = fixture()
+    f.status.trials = []
+    f.status.freeTokenBalance = {
+      groupId: plan, subscriptionId: 'grant-a' as TrialId,
+      tokenLimit: 100, tokensRemaining: 80, exhausted: false, accountingBlocked: false,
+    }
+    const first = SessionId('first')
+    const second = SessionId('second')
+    await f.model.refresh()
+    f.model.selectGroup(plan, 'pro')
+    f.model.focusSession(first)
+    f.model.recordTrialAnswer(first)
+    expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
+
+    f.model.focusSession(second)
+    expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
+    f.model.focusSession(first)
+    expect(f.model.state.getSnapshot().revisitedSession).toBe(first)
+
+    const restarted = new TrialModel(f.api, f.account, f.storage)
+    restarted.focusSession(first)
+    await restarted.refresh()
+    expect(restarted.state.getSnapshot().revisitedSession).toBe(first)
+    restarted.startTrialTurn()
+    expect(restarted.state.getSnapshot().revisitedSession).toBeUndefined()
+    restarted.focusSession(second)
+    restarted.focusSession(first)
+    expect(restarted.state.getSnapshot().revisitedSession).toBeUndefined()
+
+    f.status.freeTokenBalance = { ...f.status.freeTokenBalance, subscriptionId: 'grant-b' as TrialId }
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
+    f.model.recordTrialAnswer(first)
+    f.account.set({ ...f.account.getSnapshot(), profile: { id: 'account-b' } as ProductSnapshot['profile'] })
+    await f.model.refresh()
+    expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
+  })
+
   it('opens on real exhaustion, stays dismissed through polling and returns on app launch', async () => {
     const f = fixture()
     await f.model.refresh()
