@@ -2,6 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { observeDesktopIssues } from '../src/client/desktop-issues.ts'
 
+const issueId: unknown = expect.stringMatching(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -36,14 +38,14 @@ it('reports only visible alerts and deduplicates uncaught errors without forward
     visibility.mockReturnValue('visible')
     document.dispatchEvent(new Event('visibilitychange'))
     document.dispatchEvent(new Event('visibilitychange'))
-    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'interface', id: expect.any(String), reason: 'update_failed' })
+    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'interface', id: issueId, reason: 'update_failed' })
     expect(unobserve).toHaveBeenCalledWith(element)
 
     const error = new Error('PRIVATE exception')
     window.dispatchEvent(new ErrorEvent('error', { error, message: error.message }))
     window.dispatchEvent(new ErrorEvent('error', { error, message: error.message }))
     expect(report).toHaveBeenCalledTimes(2)
-    expect(report.mock.calls[1]).toEqual([{ kind: 'renderer', id: expect.any(String), reason: 'renderer_exception' }])
+    expect(report.mock.calls[1]).toEqual([{ kind: 'renderer', id: issueId, reason: 'renderer_exception' }])
     expect(JSON.stringify(report.mock.calls)).not.toContain('PRIVATE')
 
     const late = document.createElement('span')
@@ -64,7 +66,7 @@ it('continues monitoring uncaught renderer failures without viewport support', (
   const rejected = Object.assign(new Event('unhandledrejection'), { reason: 'Private arbitrary rejection' })
   try {
     window.dispatchEvent(rejected)
-    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'renderer', id: expect.any(String), reason: 'renderer_rejection' })
+    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'renderer', id: issueId, reason: 'renderer_rejection' })
   } finally {
     stop()
   }
@@ -107,10 +109,10 @@ it('tracks alerts added to existing elements and ignores notices removed before 
     removed.remove()
     visibility.mockReturnValue('visible')
     document.dispatchEvent(new Event('visibilitychange'))
-    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'interface', id: expect.any(String), reason: 'ui_alert' })
+    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'interface', id: issueId, reason: 'ui_alert' })
     Reflect.apply(notify!, undefined, [[{ target: active, isIntersecting: true, intersectionRatio: 1 }]])
     expect(report).toHaveBeenCalledTimes(2)
-    expect(report).toHaveBeenLastCalledWith({ kind: 'interface', id: expect.any(String), reason: 'ui_alert' })
+    expect(report).toHaveBeenLastCalledWith({ kind: 'interface', id: issueId, reason: 'ui_alert' })
     element.removeAttribute('role')
     element.removeAttribute('data-verboo-issue')
     await Promise.resolve()
