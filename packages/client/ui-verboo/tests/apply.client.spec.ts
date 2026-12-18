@@ -16,7 +16,8 @@ import type {
   PurchaseAttemptId, PurchaseProgress, Result, SpeedFrame, Subscription, TrialAttemptId, TrialId, TrialOffer, TrialOfferId, UsageSummary,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import { createAssistantMessage, LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -1069,12 +1070,17 @@ test('routes the first desktop draft, plugin command and model selection through
   const provider = 'deepseek-account'
   const inherited = { provider, model: 'fixture/basic' }
   const chosen = { provider, model: 'fixture/pro' }
+  const trialBalance = {
+    groupId: plan.id, subscriptionId: 'completed-fixture-trial' as TrialId, tokenLimit: 100, tokensRemaining: 80,
+    accountingBlocked: false, exhausted: false,
+  }
+  const trialNotices = [
+    { id: 'routed-fixture-trial', groupId: plan.id, source: 'trial', state: 'ending' },
+    { id: 'unrelated-fixture-trial', groupId: 'other-group', source: 'trial', state: 'ending' },
+  ]
   mock.load(sessionWorld)
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [{ ...plan, slug: 'fixture' }] } }))
-    .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: [
-      { id: 'routed-fixture-trial', groupId: plan.id, source: 'trial', state: 'ending' },
-      { id: 'unrelated-fixture-trial', groupId: 'other-group', source: 'trial', state: 'ending' },
-    ] } }))
+    .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: trialNotices, freeTokenBalance: trialBalance } }))
     .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
     .unary('session/create', ok({ sessionId: id, reused: true }))
     .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
@@ -1139,10 +1145,20 @@ test('routes the first desktop draft, plugin command and model selection through
   const SilentRetry = silentRetry.component as () => null
   const retryView = render(createElement(SilentRetry))
   try { expect(retryView.container.childElementCount).toBe(0) } finally { retryView.unmount() }
-  const trial = trialDock(id) as object as TrialInjected
+  const trial = trialDock(id) as object as TrialInjected & { beginTrialComposerCta(): (() => void) | undefined }
   await vi.waitFor(() => {
     expect(trial.hooks.trial.getSnapshot().notices).toEqual([expect.objectContaining({ groupId: plan.id })])
   })
+  const observeTrialPlans = () => mock.remote.verbooAnalytics.feature.mock.calls
+    .filter(([feature]) => feature.startsWith('desktop_trial_composer_cta_'))
+  const openTrialPlans = trial.beginTrialComposerCta()
+  expect(openTrialPlans).toBeTypeOf('function')
+  openTrialPlans?.()
+  openTrialPlans?.()
+  expect(observeTrialPlans()).toEqual([
+    ['desktop_trial_composer_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
+    ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
+  ])
   for (const view of [trialDock, staminaFill, usageDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
@@ -1193,18 +1209,55 @@ test('routes the first desktop draft, plugin command and model selection through
   const eventsBeforeRefusal = eventSource.getSnapshot()
   eventSource.replace(eventsBeforeRefusal.entries, eventsBeforeRefusal.hasMore)
   const trialReads = mock.remote.verboo.getTrialStatus.mock.calls.length
+  type AnswerEvent = Omit<Extract<SessionEvent, { type: 'assistant/message' }>, 'seq' | 'time'>
+  const reply = (turn: number, content: Parameters<typeof createAssistantMessage>[0]['content'], interrupted = false): AnswerEvent => ({
+    type: 'assistant/message',
+    surfaceOp: 'append',
+    data: {
+      turn, step: 1, stream: [], ...(interrupted ? { interrupted: true } : {}),
+      message: createAssistantMessage({ content, source: chosen }),
+    },
+  })
+  const storageKey = `verboo:trial-progress:${accountId}:${trialBalance.subscriptionId}`
+  onTestFinished(() => { localStorage.removeItem(storageKey) })
   const events = [
     { type: 'turn/start', data: { turn: 1 } },
+    reply(1, [{ type: 'text', text: 'Interrupted' }], true),
     { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
     { type: 'turn/start', data: { turn: 2 } },
+    reply(2, [{ type: 'text', text: ' ' }]),
     { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'Fixture throttle' } } } },
     { type: 'turn/start', data: { turn: 3 } },
-    { type: 'turn/end', data: { turn: 3, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } },
+    reply(3, [{ type: 'text', text: 'Checking' }, { type: 'tool-call', id: ToolCallId('trial-tool'), name: 'fixture', arguments: '{}' }]),
+    { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+    { type: 'turn/start', data: { turn: 4 } },
+    reply(4, [{ type: 'text', text: 'Completed answer' }]),
+    { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
   ] as const
+  eventSource.settleAssistant(LlmAttemptId('abandoned-trial-attempt'))
   for (const [seq, event] of events.entries()) {
     await pushEvent(mock, { ...event, seq: SessionSeq(seq), time: Date.now() })
   }
+  expect(localStorage.getItem(storageKey)).toBe(id)
   await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(trialReads) })
+
+  const beforeRefusal = mock.remote.verboo.getTrialStatus.mock.calls.length
+  await pushEvent(mock, { type: 'turn/start', seq: SessionSeq(events.length), time: Date.now(), data: { turn: 5 } })
+  await pushEvent(mock, { type: 'turn/end', seq: SessionSeq(events.length + 1), time: Date.now(),
+    data: { turn: 5, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } })
+  await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(beforeRefusal) })
+  expect(localStorage.getItem(storageKey)).toBeNull()
+
+  const originalCta = trial.beginTrialComposerCta()
+  const renewedBalance = { ...trialBalance, subscriptionId: 'new-fixture-trial' as TrialId }
+  mock.unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: trialNotices, freeTokenBalance: renewedBalance } }))
+  trial.refreshTrial()
+  await vi.waitFor(() => {
+    expect(trial.hooks.trial.getSnapshot().freeTokenBalance?.subscriptionId).toBe(renewedBalance.subscriptionId)
+  })
+  originalCta?.()
+  expect(observeTrialPlans().filter(([feature]) => feature.endsWith('_clicked'))).toHaveLength(1)
+  const renewedCta = trial.beginTrialComposerCta()
 
   mock.streams.push('workspace/follow', { type: 'remove', workspaceId })
   await vi.waitFor(() => { expect(client.ctx.workspaces.list.getSnapshot().items).toEqual([]) })
@@ -1221,6 +1274,9 @@ test('routes the first desktop draft, plugin command and model selection through
   const choices = () => mock.remote.verbooAnalytics.feature.mock.calls.filter(([feature]) => feature === 'model_choice')
   const previousChoices = choices().length
   try { await expect(product.signOut()).resolves.toBe(true) } finally { change.resolve(ok({ selected: inherited })) }
+  renewedCta?.()
+  expect(trial.beginTrialComposerCta()).toBeUndefined()
+  expect(observeTrialPlans().filter(([feature]) => feature.endsWith('_clicked'))).toHaveLength(1)
   await retiredChoice
   await expect(directory.select(chosen)).resolves.toMatchObject({ ok: true })
   client.ctx.uiConversation.beginProductAction('attachment_folder')('failed')

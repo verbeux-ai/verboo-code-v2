@@ -99,6 +99,60 @@ describe('trial attention lifetime', () => {
     expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
   })
 
+  it('keeps trial progress optional when the grant or session storage is unavailable', async () => {
+    const f = fixture()
+    const session = SessionId('local-trial-progress')
+    const grant = 'local-trial-grant' as TrialId
+    const key = `verboo:trial-progress:account-a:${grant}`
+    f.status.trials = []
+    await f.model.refresh()
+    f.model.startTrialTurn()
+    f.model.recordTrialAnswer(session)
+    f.status.freeTokenBalance = {
+      groupId: plan, tokenLimit: 100, tokensRemaining: 80, exhausted: false, accountingBlocked: false,
+    }
+    await f.model.refresh()
+    f.model.selectGroup(plan, 'pro')
+    f.model.recordTrialAnswer(session)
+    expect(f.saved.size).toBe(0)
+    f.status.freeTokenBalance = { ...f.status.freeTokenBalance, subscriptionId: grant }
+    await f.model.refresh()
+    f.model.startTrialTurn()
+    f.model.selectGroup('another-plan' as PlanId)
+    f.model.recordTrialAnswer(session)
+    expect(f.saved.size).toBe(0)
+    f.model.selectGroup(plan, 'pro')
+    f.model.focusSession(session)
+    f.model.focusSession(session)
+    f.model.startTrialTurn()
+    f.model.recordTrialAnswer(session)
+    expect(f.saved.get(key)).toBe(session)
+
+    const reject = () => { throw new Error('Fixture storage is unavailable') }
+    const reads = vi.spyOn(f.storage, 'getItem').mockImplementation(reject)
+    const writes = vi.spyOn(f.storage, 'setItem').mockImplementation(reject)
+    const deletes = vi.spyOn(f.storage, 'removeItem').mockImplementation(reject)
+    try {
+      f.model.focusSession(SessionId('different-session'))
+      expect(f.model.state.getSnapshot().revisitedSession).toBeUndefined()
+      f.model.focusSession(session)
+      f.model.recordTrialAnswer(session)
+      expect(writes).toHaveBeenCalledWith(key, session)
+      reads.mockRestore()
+      f.model.startTrialTurn()
+      expect(deletes).toHaveBeenCalledWith(key)
+    } finally {
+      reads.mockRestore()
+      writes.mockRestore()
+      deletes.mockRestore()
+    }
+    f.status.freeTokenBalance = { ...f.status.freeTokenBalance, exhausted: true, tokensRemaining: 0 }
+    await f.model.refresh()
+    f.saved.delete(key)
+    f.model.recordTrialAnswer(session)
+    expect(f.saved.has(key)).toBe(false)
+  })
+
   it('opens on real exhaustion, stays dismissed through polling and returns on app launch', async () => {
     const f = fixture()
     await f.model.refresh()

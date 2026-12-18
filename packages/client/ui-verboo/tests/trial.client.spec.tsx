@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { PlanId, TrialId, TrialOfferId, TrialAttemptId } from '@deepseek-ai/dsh-api-verboo-product/types'
@@ -300,6 +300,82 @@ describe('trial conversion interface', () => {
     remounted.rerender(composer())
     expect(screen.getByText('Você que escolhe quando parar.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Assine agora' })).toBeTruthy()
+  })
+
+  it('opens the gauge with mouse, keyboard or touch and closes it when focus leaves', () => {
+    const f = fixture()
+    f.state.stale = true
+    f.state.freeTokenBalance = {
+      groupId: 'pro' as PlanId, subscriptionId: 'gauge-grant' as TrialId, tokenLimit: 100, tokensRemaining: 0,
+      exhausted: true, accountingBlocked: false,
+    }
+    const trackClick = vi.fn()
+    vi.mocked(f.props.beginTrialComposerCta).mockReturnValue(trackClick)
+    const meter = () => <TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />
+    const view = render(<>{meter()}<button type="button">Outside</button></>)
+    const gauge = screen.getByRole('button', { name: pt.trialGaugeTitle })
+    const outside = screen.getByRole('button', { name: 'Outside' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(gauge, { key: 'Enter' })
+    fireEvent.pointerOver(gauge, { pointerType: 'touch' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.pointerOver(gauge, { pointerType: 'mouse' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerOver(gauge, { pointerType: 'mouse' })
+    fireEvent.pointerOut(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(gauge)
+    fireEvent.pointerOut(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerDown(gauge)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialStale }))
+    expect(f.props.refreshTrial).toHaveBeenCalledOnce()
+    fireEvent.pointerDown(outside)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+
+    const matches = vi.spyOn(gauge, 'matches').mockReturnValueOnce(true)
+    try { act(() => { gauge.focus() }) } finally { matches.mockRestore() }
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    const plans = screen.getByRole('button', { name: pt.trialViewPlans })
+    act(() => { plans.focus() })
+    expect(gauge.getAttribute('aria-expanded')).toBe('true')
+    act(() => { outside.focus() })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(gauge)
+    fireEvent.keyDown(gauge, { key: 'Escape' })
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(gauge, { key: 'Escape' })
+    fireEvent.click(gauge)
+    fireEvent.click(gauge)
+    expect(gauge.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(gauge)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialViewPlans }))
+    expect(f.props.beginTrialComposerCta).toHaveBeenCalledOnce()
+    expect(trackClick).toHaveBeenCalledOnce()
+    expect(f.props.showTrial).toHaveBeenCalledWith(true)
+
+    f.state.paidGroupIds = ['pro' as PlanId]
+    view.rerender(meter())
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
+  it('waits for a visible document before recording the gauge impression', () => {
+    const f = fixture()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const click = vi.fn()
+    vi.mocked(f.props.beginTrialComposerCta).mockReturnValue(click)
+    try {
+      render(<TrialGauge {...f.props as ComponentProps<typeof TrialGauge>} />)
+      fireEvent.click(screen.getByRole('button', { name: pt.trialGaugeTitle }))
+      expect(f.props.beginTrialComposerCta).not.toHaveBeenCalled()
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent(document, new Event('visibilitychange'))
+      fireEvent.click(screen.getByRole('button', { name: pt.trialViewPlans }))
+      expect(f.props.beginTrialComposerCta).toHaveBeenCalledOnce()
+      expect(click).toHaveBeenCalledOnce()
+    } finally { visibility.mockRestore() }
   })
 
   it('preserves a positive displayed balance during a 503 accounting hold', () => {
