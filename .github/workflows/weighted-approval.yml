@@ -1,8 +1,6 @@
 name: weighted-approval
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -16,13 +14,12 @@ permissions:
   statuses: write
 
 concurrency:
-  group: weighted-approval-${{ (github.event.pull_request.number || github.event.issue.number) && format('weighted-approval-review-event:{0}', github.event.pull_request.number || github.event.issue.number) || github.event.workflow_run.display_title }}
+  group: weighted-approval-${{ (github.event.issue.number) && format('weighted-approval-review-event:{0}', github.event.issue.number) || github.event.workflow_run.display_title }}
   cancel-in-progress: false
 
 jobs:
   publish-status:
     if: >-
-      (github.event_name != 'pull_request_target' || github.event.pull_request.state == 'open') &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
       (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.issue.state == 'open' &&
         (contains(github.event.comment.body, '/delegate') || contains(github.event.changes.body.from, '/delegate'))))
@@ -43,13 +40,14 @@ jobs:
       # permission leaves the token empty and the publisher falls back to the job token.
       - name: Create decision check token
         id: decision-token
+        if: vars.DSH_APPROVAL_APP_CLIENT_ID != ''
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
           client-id: ${{ vars.DSH_APPROVAL_APP_CLIENT_ID }}
           private-key: ${{ secrets.DSH_APPROVAL_APP_PRIVATE_KEY }}
-          owner: deepseek-harness
-          repositories: deepseek-harness
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
           permission-checks: write
       - name: Revoke previous approval status
         id: revoke

@@ -107,6 +107,15 @@ test('resolves a review workflow run to the current pull request and rejects sta
     },
   })
   assert.equal(current.pull_request.number, 42)
+  const opened = { ...workflowRunEvent, workflow_run: { ...workflowRunEvent.workflow_run, event: 'pull_request' } }
+  const api = async () => pullRequestEvent().pull_request
+  assert.equal((await approvalEventFromWorkflowRun({ event: opened, api })).pull_request.number, 42)
+  await assert.rejects(approvalEventFromWorkflowRun({
+    event: opened, api: async () => ({ ...await api(), number: 43 }),
+  }), /number mismatch/u)
+  assert.equal(await approvalEventFromWorkflowRun({
+    event: opened, api: async () => ({ ...await api(), head: { sha: 'abcdef1234567890abcdef1234567890abcdef12' } }),
+  }), null)
 
   for (const invalidRun of [
     { path: '.github/workflows/other.yml' },

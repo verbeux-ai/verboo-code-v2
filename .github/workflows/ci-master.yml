@@ -144,6 +144,7 @@ jobs:
     name: serial / linux
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404'
+          || vars.DSH_CI_FAILOVER_LINUX == 'github' && 'ubuntu-24.04'
           || fromJSON('["self-hosted", "linux", "x64", "vm-backup"]') }}
     steps:
       # DSH_ARCHIVE_BASE_REF below compares the frozen-archive gate against
@@ -177,11 +178,11 @@ jobs:
       # The persistent VM image owns Playwright's Linux system packages; this
       # step also proves that browser provisioning remains usable for failover.
       - name: Install Playwright Chromium and WebKit
-        if: vars.DSH_CI_FAILOVER_LINUX != 'blacksmith'
+        if: vars.DSH_CI_FAILOVER_LINUX != 'blacksmith' && vars.DSH_CI_FAILOVER_LINUX != 'github'
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit
 
       - name: Install browser dependencies on the hosted runner
-        if: vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'
+        if: vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' || vars.DSH_CI_FAILOVER_LINUX == 'github'
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit
 
       - name: Prepare bubblewrap (unrestrict userns)
@@ -248,8 +249,10 @@ jobs:
     name: serial / windows
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'blacksmith' && 'blacksmith-16vcpu-windows-2025'
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 'windows-2025'
           || fromJSON('["self-hosted", "dsh-win-ci", "windows"]') }}
-    timeout-minutes: 120
+    # The hosted machine runs coverage on one worker after the build.
+    timeout-minutes: ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 240 || 120 }}
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -288,11 +291,26 @@ jobs:
             pnpm install --frozen-lockfile
           }
 
+      # CREATOR OWNER on the hosted temp tree becomes an explicit Administrators
+      # grant on every child. Give only this fresh scratch tree a predictable ACL.
+      - name: Isolate coverage scratch directories
+        if: vars.DSH_CI_FAILOVER_WINDOWS == 'github'
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "coverage-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe $scratch /inheritance:r /grant:r "*${sid}:(OI)(CI)(F)"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to isolate the test directory' }
+          $rules = (Get-Acl -LiteralPath $scratch).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+          if ($rules.IdentityReference.Value -contains 'S-1-3-0') { throw 'Unexpected inherited creator grant' }
+          "TEMP=$scratch" >> $env:GITHUB_ENV
+          "TMP=$scratch" >> $env:GITHUB_ENV
       - name: Run complete unsharded Windows gate inventory serially
         shell: pwsh
         env:
           DSH_COVERAGE_MAX_WORKERS: '1'
-          DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+          DSH_COVERAGE_TEST_TIMEOUT_MS: ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && '150000' || '90000' }}
           DSH_GATE_CONCURRENCY: '1'
           DSH_PUBLINT_CONCURRENCY: '1'
         run: pnpm run check:ci:windows-complete
