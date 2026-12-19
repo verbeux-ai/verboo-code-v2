@@ -1079,11 +1079,15 @@ it('requires consent and sends only a completed root response through the real s
   })
   session.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'SECRET RESPONSE' }], source: { kind: 'model', provider: 'deepseek-account', model: 'SECRET MODEL' } }) }, { surfaceOp: 'append' })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  for (let attempt = 0; attempt < 100 && !events.some(event => event.name === 'product_response_completed'); attempt++) await delay(50)
+  // A completed response follows the tool burst in the persistent queue.
+  // Observe the receiver, including all three root signals, before inspecting it.
+  const delivery = { timeout: 20_000 }
+  await vi.waitFor(() => {
+    expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(1)
+    expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(1)
+    expect(events.filter(event => event.name === 'product_first_text_observed')).toHaveLength(1)
+  }, delivery)
   const response = events.filter(event => event.name === 'product_response_completed')
-  expect(response).toHaveLength(1)
-  await vi.waitFor(() => { expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(1) })
-  await vi.waitFor(() => { expect(events.filter(event => event.name === 'product_first_text_observed')).toHaveLength(1) })
   const firstText = events.find(event => event.name === 'product_first_text_observed')
   expect(firstText).toMatchObject({ surface: 'desktop', outcome: 'completed' })
   expect(typeof firstText?.durationMs).toBe('number')
@@ -1095,7 +1099,7 @@ it('requires consent and sends only a completed root response through the real s
   await vi.waitFor(() => {
     expect(observations('tool')).toHaveLength(expectedToolEvents.length)
     expect(observations('browser')).toHaveLength(expectedBrowserEvents.length)
-  }, { timeout: 5_000 })
+  }, delivery)
   expect(observations('tool').map(({ eventId, outcome }) => ({ eventId, outcome }))).toEqual(expect.arrayContaining(expectedToolEvents))
   expect(observations('browser').map(({ eventId, outcome }) => ({ eventId, outcome }))).toEqual(expect.arrayContaining(expectedBrowserEvents))
   expect(JSON.stringify([...observations('browser'), ...observations('tool')])).not.toMatch(/sidebar_browser_|fixture_other_tool|unavailable|SECRET/)
@@ -1115,7 +1119,7 @@ it('requires consent and sends only a completed root response through the real s
     expect(events).toContainEqual(expect.objectContaining({ feature: 'schedule_create', outcome: 'started' }))
     expect(events).toContainEqual(expect.objectContaining({ feature: 'schedule_create', outcome: 'completed' }))
     expect(events).toContainEqual(expect.objectContaining({ feature: 'schedule_rrule', outcome: 'completed' }))
-  }, { timeout: 3000 })
+  }, delivery)
   expect(events.find(event => event.feature === 'desktop_response_error')).toMatchObject({ outcome: 'failed', surface: 'desktop', errorCategory: 'rate_limit' })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
   session.append('turn/start', { turn: 3 })
@@ -1125,7 +1129,7 @@ it('requires consent and sends only a completed root response through the real s
   session.append('turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'user' } } })
   await vi.waitFor(() => {
     expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(3)
-  }, { timeout: 5000 })
+  }, delivery)
   expect(events.filter(event => event.feature === 'desktop_response_error')).toHaveLength(1)
   session.append('turn/start', { turn: 4 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'SECRET PROMPT' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -1133,7 +1137,7 @@ it('requires consent and sends only a completed root response through the real s
   session.append('turn/end', { turn: 4, reason: { kind: 'error', error: { code: 'SECRET_PROVIDER_CODE', message: 'SECRET ERROR' } } })
   await vi.waitFor(() => {
     expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_response_error', errorCategory: 'unknown' }))
-  }, { timeout: 5000 })
+  }, delivery)
   expect(JSON.stringify(events)).not.toMatch(/SECRET|fixture-root/)
   const startRequest = (turn: number) => {
     session.append('turn/start', { turn })
@@ -1149,7 +1153,7 @@ it('requires consent and sends only a completed root response through the real s
     const eventId = publishFailure(turn, code, message, status)
     await vi.waitFor(() => {
       expect(events.some(item => item.eventId === eventId), `missing error telemetry for turn ${turn}`).toBe(true)
-    }, { timeout: 5000 })
+    }, delivery)
     return events.find(item => item.eventId === eventId)
   }
   const legacyError = await observeFailure(5, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
@@ -1194,7 +1198,7 @@ it('requires consent and sends only a completed root response through the real s
     expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'completed'])
     expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
     // This burst persists each retry and receipt through the local credential store.
-  }, { timeout: 20_000 })
+  }, delivery)
   expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const legacyPending = await observeFailure(14, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(legacyPending).toMatchObject({ errorCategory: 'service', httpStatus: 503 })
@@ -1218,7 +1222,7 @@ it('requires consent and sends only a completed root response through the real s
     expect(events.filter(event => event.feature === 'desktop_trial_modal_balance_refused')).toEqual([
       expect.objectContaining({ outcome: 'completed', surface: 'desktop' }),
     ])
-  }, { timeout: 3000 })
+  }, delivery)
   const ctaOperationId = randomUUID()
   const ctaProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('desktop_trial_retry_recovered', 'completed', subject, consent.revision, ctaProof)
@@ -1269,7 +1273,7 @@ it('requires consent and sends only a completed root response through the real s
     expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed', 'failed'])
     expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
     // This burst persists each retry and receipt through the local credential store.
-  }, { timeout: 20_000 })
+  }, delivery)
   expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
   const trialConflicts = [
     'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE',
@@ -1325,7 +1329,7 @@ it('requires consent and sends only a completed root response through the real s
       expect(event?.errorReason).toBe(errorReason)
       expect(event?.httpStatus).toBe(httpStatus)
     }
-  }, { timeout: 5000 })
+  }, delivery)
   const legacyRetryTurn = 28 + diagnostics.length
   startRequest(legacyRetryTurn)
   ctx.emit('verboo-account/trial-retry-started', session.id)
@@ -1335,7 +1339,7 @@ it('requires consent and sends only a completed root response through the real s
       eventId: responseOperationId(`trial-retry:${session.id}`, legacyRetryTurn),
       feature: 'desktop_trial_retry_cancelled', outcome: 'cancelled',
     }))
-  }, { timeout: 5000 })
+  }, delivery)
   expect(events.filter(event => event.feature === 'desktop_trial_retry_wait')).toHaveLength(4)
   const outputLimits = events.filter(event => event.feature === 'desktop_response_output_limit')
   expect(outputLimits).toEqual([expect.objectContaining({
@@ -1353,13 +1357,13 @@ it('requires consent and sends only a completed root response through the real s
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })
   await vi.waitFor(() => {
     expect(events).toContainEqual(expect.objectContaining({ feature: 'message_enter', modelProvider: 'verboo', modelName: 'max/qwen3.6-27b', modelEffort: 'high', modelChoiceOrigin: 'effort_selected' }))
-  }, { timeout: 3000 })
+  }, delivery)
   await ctx.verbooAnalytics.feature('preference_coding_tools_on', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
   await ctx.verbooAnalytics.feature('preference_preset_other', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof)
   await vi.waitFor(() => {
     expect(events).toContainEqual(expect.objectContaining({ feature: 'preference_coding_tools_on' }))
     expect(events).toContainEqual(expect.objectContaining({ feature: 'preference_preset_other' }))
-  }, { timeout: 3000 })
+  }, delivery)
   const earlierBrowserCount = observations('browser').length
   const recentBrowserEvents = () => observations('browser').slice(earlierBrowserCount)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>('b'.repeat(64)), consent.revision, oldProof)
@@ -1368,7 +1372,7 @@ it('requires consent and sends only a completed root response through the real s
   rejectEvents = true
   const oldRevision = consent.revision
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), oldRevision, oldProof)
-  for (let attempt = 0; attempt < 100 && recentBrowserEvents().length === 0; attempt++) await delay(50)
+  await vi.waitFor(() => { expect(recentBrowserEvents().length).toBeGreaterThan(0) }, delivery)
   const [failed] = recentBrowserEvents()
   expect(failed).toBeDefined()
   expect((await ctx.verbooAnalytics.choose('denied')).ok).toBe(true)
@@ -1383,7 +1387,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(events.filter(event => event.eventId === failed?.eventId)).toHaveLength(1)
   expect(recentBrowserEvents()).toHaveLength(1)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, newProof)
-  for (let attempt = 0; attempt < 100 && recentBrowserEvents().length < 2; attempt++) await delay(50)
+  await vi.waitFor(() => { expect(recentBrowserEvents().length).toBeGreaterThanOrEqual(2) }, delivery)
   expect(recentBrowserEvents()).toHaveLength(2)
 
   // The account can grant consent elsewhere while the Host is still reading
@@ -1496,7 +1500,7 @@ it('requires consent and sends only a completed root response through the real s
   expect((await ctx.verbooAnalytics.choose('granted')).ok).toBe(true)
   await vi.waitFor(() => {
     expect(events.filter(event => event.name === 'product_first_open_observed').length).toBeGreaterThan(firstOpenCount)
-  }, { timeout: 5000 })
+  }, delivery)
   const first = await store.select('fixture-account-one')
   const second = await store.select('fixture-account-two')
   expect(first.installationSecret).toBe(second.installationSecret)

@@ -251,7 +251,8 @@ jobs:
       ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'blacksmith' && 'blacksmith-16vcpu-windows-2025'
           || vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 'windows-2025'
           || fromJSON('["self-hosted", "dsh-win-ci", "windows"]') }}
-    timeout-minutes: 120
+    # The hosted machine runs coverage on one worker after the build.
+    timeout-minutes: ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 240 || 120 }}
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -309,7 +310,7 @@ jobs:
         shell: pwsh
         env:
           DSH_COVERAGE_MAX_WORKERS: '1'
-          DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+          DSH_COVERAGE_TEST_TIMEOUT_MS: ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && '150000' || '90000' }}
           DSH_GATE_CONCURRENCY: '1'
           DSH_PUBLINT_CONCURRENCY: '1'
         run: pnpm run check:ci:windows-complete

@@ -574,7 +574,10 @@ describe('CI workflow', () => {
       isRecord(step) && step.name === 'Run complete unsharded Windows gate inventory serially'
     ))
     expect(serialGate).toBeDefined()
-    expect(serialGate!.env).toMatchObject({ DSH_COVERAGE_TEST_TIMEOUT_MS: '90000' })
+    const windowsBudget = "${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && '150000' || '90000' }}"
+    expect(windowsCoverage.env).toMatchObject({ DSH_COVERAGE_TEST_TIMEOUT_MS: windowsBudget })
+    expect(serialGate!.env).toMatchObject({ DSH_COVERAGE_TEST_TIMEOUT_MS: windowsBudget })
+    expect(serialWindows['timeout-minutes']).toBe("${{ vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 240 || 120 }}")
 
     expect(aggregate.needs).not.toContain('windows')
     // windows-coverage is temporarily non-blocking while Windows ACP
