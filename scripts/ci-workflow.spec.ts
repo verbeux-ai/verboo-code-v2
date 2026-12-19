@@ -527,12 +527,13 @@ describe('CI workflow', () => {
     ] as const) {
       const selector = job['runs-on']
       expect(evaluateRunsOn(selector, { vars: { [variable]: 'blacksmith' }, fromJSON: JSON.parse })).toBe(hosted)
+      expect(evaluateRunsOn(selector, { vars: { [variable]: 'github' } })).toBe(variable.endsWith('LINUX') ? 'ubuntu-24.04' : 'windows-2025')
       expect(evaluateRunsOn(selector, { vars: { [variable]: 'selfhosted' }, fromJSON: JSON.parse })).toEqual(standby)
     }
     expect(serialWindows.name).toBe('serial / windows')
     expect(serialLinux.steps).toContainEqual({
       name: 'Install browser dependencies on the hosted runner',
-      if: "vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'",
+      if: "vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' || vars.DSH_CI_FAILOVER_LINUX == 'github'",
       run: 'pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit',
     })
     const linuxWorkers = "${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && '4' || '1' }}"
@@ -635,6 +636,8 @@ describe('CI workflow', () => {
       ['linux aggregate', selectors.linuxAggregate, 'DSH_CI_FAILOVER_LINUX', ['self-hosted', 'linux', 'x64', 'vm-backup'], 'ubuntu-latest'],
       ['windows lanes', selectors.windows, 'DSH_CI_FAILOVER_WINDOWS', ['self-hosted', 'dsh-win-ci', 'windows'], 'dsh-windows-2025-16core'],
     ] as const) {
+      const githubRunner = name === 'windows lanes' ? 'windows-2025' : name === 'linux gates' ? 'ubuntu-24.04' : 'ubuntu-latest'
+      expect(evaluate(selector, { [variable]: 'github' })).toBe(githubRunner)
       expect(evaluate(selector, { [variable]: 'blacksmith' }), `${name} blacksmith value`).toMatch(/^blacksmith-/)
       expect(evaluate(selector, { [variable]: 'selfhosted' }), `${name} selfhosted value`).toEqual(pool)
       // The blacksmith branch must not capture the selfhosted pool, and the

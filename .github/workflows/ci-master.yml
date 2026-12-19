@@ -144,6 +144,7 @@ jobs:
     name: serial / linux
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404'
+          || vars.DSH_CI_FAILOVER_LINUX == 'github' && 'ubuntu-24.04'
           || fromJSON('["self-hosted", "linux", "x64", "vm-backup"]') }}
     steps:
       # DSH_ARCHIVE_BASE_REF below compares the frozen-archive gate against
@@ -177,11 +178,11 @@ jobs:
       # The persistent VM image owns Playwright's Linux system packages; this
       # step also proves that browser provisioning remains usable for failover.
       - name: Install Playwright Chromium and WebKit
-        if: vars.DSH_CI_FAILOVER_LINUX != 'blacksmith'
+        if: vars.DSH_CI_FAILOVER_LINUX != 'blacksmith' && vars.DSH_CI_FAILOVER_LINUX != 'github'
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install chromium webkit
 
       - name: Install browser dependencies on the hosted runner
-        if: vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'
+        if: vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' || vars.DSH_CI_FAILOVER_LINUX == 'github'
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit
 
       - name: Prepare bubblewrap (unrestrict userns)
@@ -248,6 +249,7 @@ jobs:
     name: serial / windows
     runs-on: >-
       ${{ vars.DSH_CI_FAILOVER_WINDOWS == 'blacksmith' && 'blacksmith-16vcpu-windows-2025'
+          || vars.DSH_CI_FAILOVER_WINDOWS == 'github' && 'windows-2025'
           || fromJSON('["self-hosted", "dsh-win-ci", "windows"]') }}
     timeout-minutes: 120
     steps:
