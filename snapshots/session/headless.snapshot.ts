@@ -171,6 +171,30 @@ function records(log: string): JsonObject[] {
     .map(line => JSON.parse(line) as JsonObject)
 }
 
+/**
+ * job_kill acknowledges cancellation. The exit notification may race the next
+ * model step, but the first job must settle before the next slot is granted.
+ * Validate the original call reference before moving that one notification.
+ */
+function canonicalAdmissionLog(rows: JsonObject[]): JsonObject[] {
+  const afterKill = rows.findIndex(row => row.type === 'step/end' && (row.data as JsonObject).step === 3) + 1
+  const settled = rows.findIndex(row => row.type === 'job/settled')
+  const call = rows.findIndex(row => row.type === 'tool/call' && (row.data as JsonObject).callId === 'bounded-task-side-effect-check')
+  const admission = rows.findIndex((row, index) => index > call && row.type === 'job/registered')
+  const result = rows.findIndex((row, index) => index > admission && row.type === 'tool/result')
+  expect(afterKill).toBeGreaterThan(0)
+  expect(call).toBeGreaterThanOrEqual(afterKill)
+  expect(settled).toBeGreaterThanOrEqual(afterKill)
+  expect(settled, 'slot released before admission').toBeLessThan(admission)
+  // The session header is not an event. Event sequences start at zero.
+  expect(rows[result]?.sourceEventSeqs, 'side-effect check source').toEqual([call - 1])
+  const ordered = [...rows]
+  ordered.splice(settled, 1)
+  ordered.splice(afterKill, 0, rows[settled]!)
+  if (settled > call) ordered[result] = { ...rows[result], sourceEventSeqs: [call] }
+  return ordered
+}
+
 /** Compare deterministic recorded tool output with raw writer fields; only message ids are volatile. */
 function verifyToolResultWriterParity(fixture: string, actual: string): void {
   expect(sessionHeaderVersion(fixture, 'retained tool-result input')).toBe(3)
@@ -1317,6 +1341,21 @@ describe('headless recorded-session snapshots', () => {
     }
   })
 
+  it('background-job-admission preserves the slot boundary and the tool reference across delayed exit', async () => {
+    const fixture = records(await readFile(join(snapshotsRoot, 'background-job-admission/session.v4.jsonl'), 'utf8'))
+    const delayed = [...fixture]
+    const [exit] = delayed.splice(delayed.findIndex(row => row.type === 'job/settled'), 1)
+    const call = delayed.findIndex(row => row.type === 'tool/call' && (row.data as JsonObject).step === 4)
+    delayed.splice(call + 1, 0, exit!)
+    expect(() => canonicalAdmissionLog(delayed)).toThrow('side-effect check source')
+    const result = delayed.findIndex(row => row.type === 'tool/result' && (row.data as JsonObject).step === 4)
+    delayed[result] = { ...delayed[result], sourceEventSeqs: [call - 1] }
+    expect(canonicalAdmissionLog(delayed)).toEqual(canonicalAdmissionLog(fixture))
+    delayed.splice(call + 1, 1)
+    delayed.splice(call + 2, 0, exit!)
+    expect(() => canonicalAdmissionLog(delayed)).toThrow('slot released before admission')
+  })
+
   it('session-reference-spill validates captured generations before adapting its fresh source expectation', async () => {
     const fixture = await readFile(join(snapshotsRoot, 'session-reference-spill/session.v3.jsonl'), 'utf8')
     const recordedVersion = sessionHeaderVersion(fixture, 'session-reference-spill fixture')
@@ -1623,7 +1662,11 @@ describe('headless recorded-session snapshots', () => {
             sessionHeaderVersion(expected[index] as string, 'session-reference-spill fixture'),
           )
           : records(expectedSnapshots[index] as string)
-        expect(actualRecords, `${scenario.name}: session ${index}`).toEqual(expectedRecords)
+        if (scenario.name === 'background-job-admission' && index === 0) {
+          expect(canonicalAdmissionLog(actualRecords)).toEqual(canonicalAdmissionLog(expectedRecords))
+        } else {
+          expect(actualRecords, `${scenario.name}: session ${index}`).toEqual(expectedRecords)
+        }
       }
       await verifyHeaders(scenario, actualLogs, actualContext)
 
