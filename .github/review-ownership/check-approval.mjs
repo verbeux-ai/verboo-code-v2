@@ -389,7 +389,7 @@ export async function approvalEventFromWorkflowRun({ event, api }) {
   // GitHub can expand run-name into name; the file path identifies the source workflow.
   if (!isRecord(event.workflow_run)
     || event.workflow_run.path !== '.github/workflows/weighted-approval-review-event.yml'
-    || event.workflow_run.event !== 'pull_request_review' || event.workflow_run.conclusion !== 'success') {
+    || !['pull_request', 'pull_request_review'].includes(event.workflow_run.event) || event.workflow_run.conclusion !== 'success') {
     throw new Error('event has no successful weighted approval review workflow run')
   }
   const expectedHeadSha = validateHeadSha(event.workflow_run.head_sha, 'workflow run')
@@ -404,6 +404,7 @@ export async function approvalEventFromWorkflowRun({ event, api }) {
   const pull = await api(`/repos/${repository}/pulls/${pullNumber}`)
   if (!isRecord(pull) || !isRecord(pull.head)) throw new Error(`pull request #${pullNumber} response is invalid`)
   if (!['open', 'closed'].includes(pull.state)) throw new Error('pull request has an invalid state')
+  if (pull.number !== pullNumber) throw new Error('workflow run pull request number mismatch')
   if (pull.state === 'closed' || pull.head.sha !== expectedHeadSha) return null
   return { ...event, pull_request: pull }
 }
@@ -661,6 +662,14 @@ async function main() {
   }
   if (event === null) {
     process.stdout.write('Skipped an issue, closed pull request, or superseded pull-request head.\n')
+    return
+  }
+  if (process.argv[2] === 'resolve') {
+    const pull = pullRequestFromEvent(event)
+    const base = event.pull_request.base.ref
+    if (base === 'master' || /^release\/dsh-\d+\.\d+\.\d+$/u.test(base)) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `base=${base}\nsha=${pull.headSha}\nnumber=${pull.number}\nauthor=${pull.author}\n`)
+    }
     return
   }
   const phase = process.argv[2]

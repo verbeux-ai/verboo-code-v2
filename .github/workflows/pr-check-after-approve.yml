@@ -1,22 +1,20 @@
 name: Policy
 on:
-  pull_request_target:
-    branches: [master, 'release/dsh-[0-9]+.[0-9]+.[0-9]+']
-    types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
+  workflow_run:
+    workflows: [weighted-approval-review-event]
+    types: [completed]
 permissions:
   contents: read
   pull-requests: read
 concurrency:
-  group: pr-check-after-approve-${{ github.event.pull_request.number }}
+  group: pr-check-after-approve-${{ github.event.workflow_run.display_title }}
   cancel-in-progress: true
 jobs:
   approve:
     name: Approve Check
     # Skipped while MERGE_POLICY_HEAD_DIFF is empty or `off`; otherwise the job fails by that mode and publishes
     # `Policy / Reviewer Check` whatever that mode says.
-    if: ${{ vars.MERGE_POLICY_HEAD_DIFF != '' && vars.MERGE_POLICY_HEAD_DIFF != 'off' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && vars.MERGE_POLICY_HEAD_DIFF != '' && vars.MERGE_POLICY_HEAD_DIFF != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -25,38 +23,35 @@ jobs:
       # The check posts the review verdict as a check run of its own.
       checks: write
     steps:
-      # The head checkout is only the Git repository the check fetches into; it needs no files and runs no code.
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: README.md
-          sparse-checkout-cone-mode: false
-
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/review-ownership
+      - id: pull
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/review-ownership/check-approval.mjs resolve
       # The check app's token makes the review check run its own row instead of joining this workflow's suite.
       - id: token
+        if: steps.pull.outputs.sha != '' && vars.DSH_APPROVAL_APP_CLIENT_ID != ''
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
           client-id: ${{ vars.DSH_APPROVAL_APP_CLIENT_ID }}
           private-key: ${{ secrets.DSH_APPROVAL_APP_PRIVATE_KEY }}
-          owner: deepseek-harness
-          repositories: deepseek-harness
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
           permission-checks: write
 
       - uses: deepseek-harness/deepseek-harness-check@master
+        if: steps.pull.outputs.sha != ''
         env:
           CHECK_MODE: ${{ vars.MERGE_POLICY_HEAD_DIFF }}
           CHECK_TOKEN: ${{ steps.token.outputs.token }}
         with:
           check: review
-          base-branch: ${{ github.event.pull_request.base.ref }}
-          head-sha: ${{ github.event.pull_request.head.sha }}
-          pr-number: ${{ github.event.pull_request.number }}
-          pr-author: ${{ github.event.pull_request.user.login }}
+          base-branch: ${{ steps.pull.outputs.base }}
+          head-sha: ${{ steps.pull.outputs.sha }}
+          pr-number: ${{ steps.pull.outputs.number }}
+          pr-author: ${{ steps.pull.outputs.author }}
