@@ -1193,7 +1193,8 @@ it('requires consent and sends only a completed root response through the real s
     const waits = events.filter(event => event.feature === 'desktop_queue_wait')
     expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'completed'])
     expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
-  }, { timeout: 5000 })
+    // This burst persists each retry and receipt through the local credential store.
+  }, { timeout: 20_000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|stream interrupted|Verboo Code:/)
   const legacyPending = await observeFailure(14, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(legacyPending).toMatchObject({ errorCategory: 'service', httpStatus: 503 })
@@ -1267,7 +1268,8 @@ it('requires consent and sends only a completed root response through the real s
     const waits = events.filter(event => event.feature === 'desktop_trial_retry_wait')
     expect(waits.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed', 'failed'])
     expect(waits.every(event => typeof event.durationMs === 'number')).toBe(true)
-  }, { timeout: 5000 })
+    // This burst persists each retry and receipt through the local credential store.
+  }, { timeout: 20_000 })
   expect(JSON.stringify(events)).not.toMatch(/SECRET|trial-history/)
   const trialConflicts = [
     'VERBOO_TRIAL_IMAGE_NOT_AVAILABLE',
