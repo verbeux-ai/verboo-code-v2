@@ -201,6 +201,16 @@ jobs:
       # suites (webworker-packer image-loadable, webworker-runtime
       # transform-corpus, client ui-trajectory client-bundle) self-skip on
       # unbuilt checkouts.
+      # The account profile Temp tree can confer explicit full-control grants
+      # on test directories. Use the job-owned volume for ACL inheritance tests.
+      - name: Isolate coverage scratch directories
+        if: vars.DSH_CI_FAILOVER_WINDOWS == 'github'
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP "coverage-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $scratch -ErrorAction Stop | Out-Null
+          "TEMP=$scratch" >> $env:GITHUB_ENV
+          "TMP=$scratch" >> $env:GITHUB_ENV
       - name: Run Windows coverage
         shell: pwsh
         run: pnpm run check:ci:coverage

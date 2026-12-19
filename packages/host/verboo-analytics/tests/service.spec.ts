@@ -1501,7 +1501,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(second.installationSecret).toBe([...installationSecrets][0])
   expect(first.identity.anonymousLink).toBeNull()
   expect(second.identity.anonymousLink).toBeNull()
-}, 45_000)
+}, Math.max(45_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
 
 it('retries the same queued observation after a Host restart', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-restart-'))
@@ -1586,7 +1586,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   const events: Array<{ eventId: string; name: string; authorization: string | undefined }> = []
   let serverOrder = 10n
   let holdAccountAConsent = false
-  let accountAConsentStarted = false
+  const accountAConsentStarted = Promise.withResolvers<undefined>()
   let releaseAccountAConsent!: () => void
   const accountAConsentGate = new Promise<void>((resolve) => { releaseAccountAConsent = resolve })
   const server = createAnalyticsServer(async (req, res) => {
@@ -1596,7 +1596,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
     if (req.url === '/api/analytics/product-consent') {
       const authenticated = req.headers.authorization !== undefined
       if (req.headers.authorization === 'Bearer token-a' && holdAccountAConsent) {
-        accountAConsentStarted = true
+        accountAConsentStarted.resolve(undefined)
         await accountAConsentGate
       }
       const issued = String(++serverOrder)
@@ -1646,8 +1646,9 @@ it('does not attribute delayed opening or login observations to a replacement ac
   account.resolveToken.mockResolvedValue('token-a')
   ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
   holdAccountAConsent = true
+  cleanup.push(async () => { releaseAccountAConsent() })
   const delayedAccountAStatus = ctx.verbooAnalytics.status()
-  await vi.waitFor(() => { expect(accountAConsentStarted).toBe(true) })
+  await accountAConsentStarted.promise
   account.getPlatformSession.mockResolvedValue(session('b'))
   account.resolveToken.mockResolvedValue('token-b')
   ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
@@ -1664,13 +1665,14 @@ it('does not attribute delayed opening or login observations to a replacement ac
   // A login observation blocked in an account-owned dependency cannot be
   // attributed to whichever account replaces it before the profile completes.
   let releaseProfile!: () => void
-  let accountAProfileStarted = false
+  const accountAProfileStarted = Promise.withResolvers<undefined>()
   const accountAProfileGate = new Promise<void>((resolve) => { releaseProfile = resolve })
+  cleanup.push(async () => { releaseProfile() })
   account.getPlatformSession.mockResolvedValue(session('a'))
   account.resolveToken.mockResolvedValue('token-a')
   ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
   account.getProfile.mockImplementationOnce(async () => {
-    accountAProfileStarted = true
+    accountAProfileStarted.resolve(undefined)
     await accountAProfileGate
     return null
   })
@@ -1678,7 +1680,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   const attemptA = brandString<SignInAttemptId>('attempt-a')
   ctx.emit('verboo-account/login-started', attemptA)
   ctx.emit('verboo-account/login-completed', brandString<AccountSessionId>('session-a'), attemptA, startedA, Date.now())
-  await vi.waitFor(() => { expect(accountAProfileStarted).toBe(true) })
+  await accountAProfileStarted.promise
   account.getPlatformSession.mockResolvedValue(session('b'))
   account.resolveToken.mockResolvedValue('token-b')
   ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
@@ -1707,7 +1709,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
     expect(events.some(event => event.authorization === 'Bearer token-a' && event.name === 'product_opened')).toBe(true)
   }, { timeout: 5000 })
   expect(events.filter(event => event.name === 'product_first_open_observed')).toHaveLength(1)
-}, 15_000)
+}, Math.max(15_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
 
 it('deduplicates the first observed opening across simultaneous Hosts sharing credentials', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-concurrent-'))
