@@ -648,6 +648,12 @@ describe('CI workflow', () => {
       }
     }
 
+    const browserWorkers = (node24Consumers.env as Record<string, string>).DSH_WEB_SNAPSHOT_WORKERS
+    if (!browserWorkers) throw new TypeError('the browser job must bound the worker pool')
+    for (const [mode, count] of [['github', '2'], ['selfhosted', '6'], ['blacksmith', '8'], ['', '8']] as const) {
+      expect(evaluate(browserWorkers, { DSH_CI_FAILOVER_LINUX: mode })).toBe(count)
+    }
+
     // The run-gates aggregate lanes stop at the first blocking gate failure so
     // a red aggregate does not keep burning runner time on the remaining
     // gates. Removing the flag silently reverts to running every independent
