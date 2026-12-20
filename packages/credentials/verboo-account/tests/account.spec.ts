@@ -115,7 +115,14 @@ async function fixture(
     catalogGate: null as Promise<void> | null,
     catalogEmpty: false,
     catalogRoute: 'max/qwen3.6-27b',
-    catalogAlternatives: [] as { id: string; included_access?: boolean; trial_only?: boolean }[],
+    catalogAlternatives: [] as {
+      id: string
+      included_access?: boolean
+      trial_only?: boolean
+      vision?: boolean
+      trial_image_max_count?: number
+      trial_image_max_side?: number
+    }[],
     catalogHasPlan: false,
     catalogName: 'Qwen fixture',
   }
@@ -913,7 +920,7 @@ it('rejects forged callbacks and removes only the cancelled attempt route', asyn
 it('distinguishes explicit denial from a technical authorization expiry', async () => {
   const attemptTimeoutMs = 300
   const app = await fixture({ attemptTimeoutMs })
-  const realTimeout = AbortSignal.timeout
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal)
   const deadlines: AbortController[] = []
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
     if (milliseconds !== attemptTimeoutMs) return realTimeout(milliseconds)
@@ -1663,6 +1670,32 @@ it('recovers the Desktop trial after six refusals without switching to an availa
     const body: unknown = JSON.parse(attempt.body)
     expect(body).toMatchObject({ model: app.state.catalogRoute })
   }
+})
+
+it('uses complete image limits only for the advertised trial route', async () => {
+  const app = await fixture()
+  await app.login()
+  const provider = 'deepseek-account'
+  const trial = 'pro/trial-vision'
+  const incomplete = 'pro/partial-vision'
+  const included = 'pro/included-vision'
+  const limits = { vision: true, trial_image_max_count: 2, trial_image_max_side: 1024 }
+  app.state.catalogAlternatives.push(
+    { id: trial, trial_only: true, ...limits },
+    { id: incomplete, trial_only: true, vision: true, trial_image_max_side: 1024 },
+    { id: included, included_access: true, ...limits },
+  )
+  await app.ctx.llm.listModels(provider)
+  type Image = Parameters<typeof app.ctx.llm.imageRequestTarget>[2]
+  const image: Image = {
+    attachmentId: `sha256:${'a'.repeat(64)}` as Image['attachmentId'],
+    mediaType: 'image/png', bytes: 1, width: 2048, height: 128,
+  }
+  expect(app.ctx.llm.imageRequestTarget(provider, trial, image)).toMatchObject({ width: 1024, height: 64 })
+  for (const model of [incomplete, included]) {
+    expect(app.ctx.llm.imageRequestTarget(provider, model, image)).toMatchObject({ width: 2048, height: 128 })
+  }
+  expect(app.state.inferences).toBe(0)
 })
 
 it('removes a trial route after an active plan is confirmed and keeps already prepared turns from sending', async () => {
