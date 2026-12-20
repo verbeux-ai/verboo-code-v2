@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import {
-  BlockAssembler, createUserMessage, LlmError,
+  BlockAssembler, createUserMessage, LlmError, ReasoningEffortId,
   type GenerateOptions, type StreamChunk, type UserMessage, type ToolCallId, type ToolResultMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.ts'
@@ -41,7 +41,7 @@ const recoveryNotice = 'The previous response reached its output token limit.'
 
 type Mode = keyof typeof prompts
 type Receipt = SessionEvent<'assistant/message'>['data']
-type Grant = { login: string; limit: number }
+type Grant = { login: string; limit: number; canDisableThinking: boolean }
 interface Request {
   agent: Agent
   turn: number
@@ -49,6 +49,7 @@ interface Request {
   model: string
   tools?: Map<ToolCallId, ConfirmedTool> | undefined
   partial?: Excerpt | undefined
+  reasoningOnly?: true | undefined
   requested?: true | undefined
   previousRead?: ToolCallId | undefined
   mode?: Mode | undefined
@@ -98,6 +99,9 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
   const last = data.stream.at(-1)
   if (data.interrupted || last?.type !== 'chunk' || last.chunk.type !== 'finish'
     || last.chunk.reason.kind !== 'max-tokens') return
+  const visible = data.message.content.some(block => block.type === 'text' && block.text.trim())
+  const reasoning = data.message.content.some(block => block.type === 'reasoning' && block.text.trim())
+  state.reasoningOnly = !visible && (reasoning || (data.usage?.reasoningTokens ?? 0) > 0) ? true : undefined
   if (state.tools?.size) {
     if (![...state.tools.values()].every(call => call.step < data.step && call.result !== undefined)) return
     state.partial = excerpt(data.message.content, excerptChars, true)
@@ -135,8 +139,8 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
     }
     return
   }
-  if (data.message.content.some(block => block.type === 'text' && block.text.trim())) return 'text'
-  if (data.message.content.some(block => block.type === 'reasoning' && block.text.trim())) return 'reasoning'
+  if (visible) return 'text'
+  if (reasoning) return 'reasoning'
 }
 
 function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages']): GenerateOptions['messages'] | undefined {
@@ -334,7 +338,12 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       const maxTokens = ticket.mode === 'read' ? Math.floor(limit / 2) : limit
       if (maxTokens < 1) throw stopped()
       const tools = allowRead ? options.tools?.filter(tool => tool.name === 'read') ?? [] : []
-      const request = { ...options, tools, maxTokens }
+      // Spend the existing text recovery allowance on the answer after a reasoning-only cut.
+      const disableThinking = ticket.reasoningOnly && (ticket.mode === 'reasoning' || ticket.mode === 'afterTools')
+        && ticket.grant.canDisableThinking && grant.canDisableThinking
+      const request = disableThinking
+        ? { ...options, tools, maxTokens, reasoningEffort: ReasoningEffortId('off') }
+        : { ...options, tools, maxTokens }
       if (ticket.mode !== 'afterTools') {
         const messages: GenerateOptions['messages'] = request.messages.map(message =>
           message.role === 'user' && message.id === ticket.id && message.source.kind === source

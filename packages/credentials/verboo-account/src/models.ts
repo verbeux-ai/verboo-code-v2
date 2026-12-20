@@ -101,6 +101,8 @@ function reasoningEffortsOf(
     // Anything that is not a string names no level this adapter can spell.
     .filter((level): level is string => typeof level === 'string')
     .map(level => level.trim().toLowerCase())
+    // The Router names the disabled effort "none"; pi-ai calls it "off".
+    .map(level => level === 'none' ? 'off' : level)
     .filter((level): level is DispatchLevel => DISPATCH_LEVELS.some(known => known === level))
   if (!offered.some(level => level !== 'off')) return undefined
   return Object.fromEntries(
@@ -122,7 +124,7 @@ export function parseModels(
 }
 
 interface CatalogAccess {
-  recovery: Set<string>
+  recovery: Map<string, { canDisableThinking: boolean }>
   included: Set<string>
   trialOnly: Set<string>
   hasPlan: boolean
@@ -146,9 +148,9 @@ function accountModels(
     return !hideTrial || !trialOnly
   })
   return visible.map((row) => {
-    if (row.output_recovery === true) access?.recovery.add(row.id)
-    if (row.included_access === true) access?.included.add(row.id)
     const efforts = reasoningEffortsOf(row.reasoning)
+    if (row.output_recovery === true) access?.recovery.set(row.id, { canDisableThinking: efforts?.off === null })
+    if (row.included_access === true) access?.included.add(row.id)
     const contextWindow =
       row.contextWindow ??
       row.context_length ??
@@ -476,7 +478,7 @@ class VerbooAdapter extends PiAiAdapter {
         observe(context, 'catalog', 'failed', new AccountRequestError('request_cancelled'))
         return false
       }
-      const access: CatalogAccess = { recovery: new Set(), included: new Set(), trialOnly: new Set(), hasPlan: false }
+      const access: CatalogAccess = { recovery: new Map(), included: new Set(), trialOnly: new Set(), hasPlan: false }
       const verified = this.verifiedTrialPlan
       const models = accountModels(response, this.deployment, access, verified?.sessionId === session.sessionId && verified.hasPlan)
       this.replace(models, session.sessionId)
@@ -544,7 +546,7 @@ class VerbooAdapter extends PiAiAdapter {
     const prepared = this.preparePiAiCall(provider, model)
     return {
       ...prepared,
-      stream: options => this.accountStream(options, prepared.stream),
+      stream: options => this.accountStream(options, prepared),
     }
   }
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -555,7 +557,7 @@ class VerbooAdapter extends PiAiAdapter {
       )
     this.assertVisibleModel(options.model)
     const prepared = this.preparePiAiCall(options.provider, options.model)
-    yield* this.accountStream(options, prepared.stream)
+    yield* this.accountStream(options, prepared)
   }
 
   private assertVisibleModel(model: string): void {
@@ -569,12 +571,17 @@ class VerbooAdapter extends PiAiAdapter {
 
   private accountStream(
     options: GenerateOptions,
-    stream: (options: GenerateOptions, beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>,
+    { model, stream }: ReturnType<PiAiAdapter['preparePiAiCall']>,
   ) {
     this.assertVisibleModel(options.model)
     const current = this.loaded
-    const grant = current && current.freshUntil > Date.now() && current.recovery.has(options.model)
-      ? { login: current.sessionId, limit: Math.min(this.recoveryTokens, options.maxTokens ?? Infinity) }
+    const recovery = current?.recovery.get(options.model)
+    const grant = current && current.freshUntil > Date.now() && recovery
+      ? {
+        login: current.sessionId,
+        limit: Math.min(this.recoveryTokens, options.maxTokens ?? Infinity),
+        canDisableThinking: recovery.canDisableThinking && model.reasoning?.efforts.some(effort => effort.id === 'off') === true,
+      }
       : undefined
     return this.recovery.stream(options, grant, stream)
       ?? this.streamTrial(beforeDispatch => stream(options, beforeDispatch), options, options.model)
