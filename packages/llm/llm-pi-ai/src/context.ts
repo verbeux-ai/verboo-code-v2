@@ -16,7 +16,7 @@ import type {
 } from '@deepseek-ai/dsh-attachment'
 import type { Context as PiContext, ImageContent, Message as PiMessage, SystemMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
 import { toPiAssistant } from './replay.ts'
-import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
+import { longEdgeDimensions, requestImageDimensions } from '@deepseek-ai/dsh-attachment'
 import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
 
 /** Join the text blocks of a harness message. */
@@ -288,6 +288,8 @@ export interface PiImageRequestContext {
 export interface PiImageRequestBudget {
   /** Total-pixel budget; larger sources are downscaled proportionally. */
   maxPixels: number
+  /** Optional upper bound for either side after pixel scaling. */
+  maxSide?: number
   /** Encoded-byte target for one request image. */
   maxBytes: number
 }
@@ -299,7 +301,11 @@ export interface PiImageRequestBudget {
  * @returns dimensions and byte target shared by serialization and screenshot coordinate mapping.
  */
 export function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageRequestBudget): ImageRequestTarget {
-  return { ...requestImageDimensions(ref.width, ref.height, budget.maxPixels), maxBytes: budget.maxBytes }
+  const dimensions = requestImageDimensions(ref.width, ref.height, budget.maxPixels)
+  const size = budget.maxSide !== undefined && Math.max(dimensions.width, dimensions.height) > budget.maxSide
+    ? longEdgeDimensions(ref.width, ref.height, budget.maxSide)
+    : dimensions
+  return { ...size, maxBytes: budget.maxBytes }
 }
 
 /**
