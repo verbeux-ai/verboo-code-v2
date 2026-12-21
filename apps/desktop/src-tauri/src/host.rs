@@ -21,7 +21,6 @@ const PROTOCOL: &str = "VERBOO_HOST_V1\t";
 /// product window.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const STARTUP_DEADLINE: Duration = Duration::from_secs(60);
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(15);
 const QUIT_REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -62,6 +61,7 @@ impl RuntimeConfig {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum HostEvent {
     StartupPreview { origin: String },
+    ProfileStarting,
     Ready { url: String },
     Fatal { code: String },
     Stopped,
@@ -402,12 +402,17 @@ mod tests {
             home: None,
         };
         let (mut host, events) = HostProcess::start(&config, &home, "0.0.0-test").unwrap();
-        let deadline = Instant::now() + STARTUP_DEADLINE;
+        let mut deadline =
+            crate::startup_deadline::StartupDeadline::new(Instant::now(), cfg!(windows));
         let url = loop {
-            match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let remaining = deadline
+                .remaining(Instant::now())
+                .expect("Host startup timed out");
+            match events.recv_timeout(remaining) {
                 Ok(HostEvent::StartupPreview { origin }) => {
                     assert!(startup_preview_url(&origin).is_some());
                 }
+                Ok(HostEvent::ProfileStarting) => deadline.profile_starting(Instant::now()),
                 Ok(HostEvent::Ready { url }) => break url,
                 Ok(HostEvent::Fatal { code }) => panic!("Host failed before becoming ready: {code}"),
                 _ => panic!("Host did not become ready"),
@@ -450,7 +455,9 @@ mod tests {
             home: None,
         };
         let (mut host, events) = HostProcess::start(&config, &home, "0.2.2-alpha.31").unwrap();
-        let HostEvent::Ready { url } = events.recv_timeout(STARTUP_DEADLINE).unwrap() else {
+        let HostEvent::Ready { url } = events
+            .recv_timeout(crate::startup_deadline::LAUNCH_BUDGET)
+            .unwrap() else {
             panic!("version probe did not become ready")
         };
         assert_eq!(url, "0.2.2-alpha.31");

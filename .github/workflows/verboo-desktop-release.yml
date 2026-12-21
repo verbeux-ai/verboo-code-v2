@@ -330,6 +330,8 @@ jobs:
             Remove-Item Env:DSH_HOME, Env:VERBOO_TAURI_RUNTIME_CONFIG -ErrorAction SilentlyContinue
             node apps/desktop/tauri/verify-installed-first-launch.mjs $application
             if ($LASTEXITCODE -ne 0) { throw 'Installed Windows first launch failed' }
+            node apps/desktop/tauri/verify-installed-first-launch.mjs $application
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Windows relaunch failed' }
 
             $runtime = Join-Path $destination 'runtime'
             $env:VERBOO_TEST_CLI_MANIFEST = Join-Path $runtime 'application/node_modules/@deepseek-ai/dsh/package.json'
