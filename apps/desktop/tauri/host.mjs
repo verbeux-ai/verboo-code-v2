@@ -203,9 +203,11 @@ async function boot() {
     patchFiles: [fileURLToPath(new URL('./desktop.patch.yml', import.meta.url))],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
     installationEntries,
-    ...(desktopStartupHttp !== undefined ? {
+    ...(process.platform === 'win32' ? {
       configureHostContext(context) {
-        context.provide('desktopStartupHttp', desktopStartupHttp)
+        console.error('Verboo Code: host_profile_mounting')
+        send({ type: 'profile-mounting' })
+        if (desktopStartupHttp !== undefined) context.provide('desktopStartupHttp', desktopStartupHttp)
       },
     } : {}),
     packageManager: {

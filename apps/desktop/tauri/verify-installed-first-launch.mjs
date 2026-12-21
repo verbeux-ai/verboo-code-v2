@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
 const phases = new Set([
-  'native_host_spawned', 'host_runtime_starting', 'host_profile_starting',
+  'native_host_spawned', 'host_runtime_starting', 'host_profile_starting', 'host_profile_mounting',
   'host_profile_ready', 'native_host_ready', 'native_bridge_ready',
   'native_page_loaded', 'native_client_ready', 'host_shutdown_complete',
 ])

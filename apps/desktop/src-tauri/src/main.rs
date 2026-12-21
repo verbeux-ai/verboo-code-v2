@@ -668,6 +668,7 @@ fn main() {
                             }
                         }
                         Ok(HostEvent::ProfileStarting) => deadline.profile_starting(Instant::now()),
+                        Ok(HostEvent::ProfileMounting) => deadline.profile_mounting(Instant::now()),
                         Ok(HostEvent::Ready { url }) => break authenticated_url(&url),
                         Ok(HostEvent::Fatal { code }) => break Err(code),
                         Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {

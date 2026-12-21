@@ -62,6 +62,7 @@ impl RuntimeConfig {
 pub enum HostEvent {
     StartupPreview { origin: String },
     ProfileStarting,
+    ProfileMounting,
     Ready { url: String },
     Fatal { code: String },
     Stopped,
@@ -413,6 +414,7 @@ mod tests {
                     assert!(startup_preview_url(&origin).is_some());
                 }
                 Ok(HostEvent::ProfileStarting) => deadline.profile_starting(Instant::now()),
+                Ok(HostEvent::ProfileMounting) => deadline.profile_mounting(Instant::now()),
                 Ok(HostEvent::Ready { url }) => break url,
                 Ok(HostEvent::Fatal { code }) => panic!("Host failed before becoming ready: {code}"),
                 _ => panic!("Host did not become ready"),
