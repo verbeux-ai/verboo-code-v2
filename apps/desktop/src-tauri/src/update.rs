@@ -1448,7 +1448,11 @@ mod tests {
         };
         let lifetime = restore_shared_lifetime(exclusive).unwrap();
         let other = open_coordination_lock(&root, LIFETIME_LOCK).unwrap();
-        assert!(other.try_lock().is_err(), "another installer must see the running instance");
+        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "another installer must see the running instance");
+        // Parallel Host tests may inherit a descriptor between fork and exec.
+        // Release this fixture's shared lock explicitly before probing again.
+        lifetime.unlock().unwrap();
         drop(lifetime);
         other.try_lock().unwrap();
         drop(other);

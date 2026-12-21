@@ -288,10 +288,10 @@ export interface PiImageRequestContext {
 export interface PiImageRequestBudget {
   /** Total-pixel budget; larger sources are downscaled proportionally. */
   maxPixels: number
+  /** Optional upper bound for either side after pixel scaling. */
+  maxSide?: number
   /** Encoded-byte target for one request image. */
   maxBytes: number
-  /** Maximum pixels along either side, for routes with a separate geometry limit. */
-  maxDimension?: number
 }
 
 /**
@@ -302,9 +302,10 @@ export interface PiImageRequestBudget {
  */
 export function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageRequestBudget): ImageRequestTarget {
   const dimensions = requestImageDimensions(ref.width, ref.height, budget.maxPixels)
-  const bounded = budget.maxDimension === undefined
-    ? dimensions : longEdgeDimensions(dimensions.width, dimensions.height, budget.maxDimension)
-  return { ...bounded, maxBytes: budget.maxBytes }
+  const size = budget.maxSide !== undefined && Math.max(dimensions.width, dimensions.height) > budget.maxSide
+    ? longEdgeDimensions(ref.width, ref.height, budget.maxSide)
+    : dimensions
+  return { ...size, maxBytes: budget.maxBytes }
 }
 
 /**

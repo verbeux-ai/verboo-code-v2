@@ -28,7 +28,7 @@ export const trialFailures = {
   },
   imageCountBeforeSend: {
     code: 'VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND',
-    message: 'The trial can send up to two images in a message. Remove an image or send the images in separate messages.',
+    message: 'This message has too many images for the trial model. Remove an image or send the images in separate messages.',
   },
   planUnavailable: {
     code: 'VERBOO_TRIAL_PLAN_UNAVAILABLE',

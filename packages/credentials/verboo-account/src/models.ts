@@ -38,8 +38,6 @@ const PROVIDER = 'deepseek-account'
 const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
 const retryableCodes = [...normalRetry.retryableCodes, 'MALFORMED_RESPONSE']
 const resumeReplayCodes = new Set([...retryableCodes, CONTEXT_WINDOW_EXCEEDED_CODE])
-// This is the Router trial image contract, independent of the paid route profile.
-const trialImageLimits = { maxImages: 2, maxDimension: 2048, maxBytes: 2 * 1024 * 1024 }
 const number = z.number().positive().optional()
 const listing = z.object({
   capabilities: z.object({ included_access: z.boolean().optional() }).optional().catch(undefined),
@@ -58,6 +56,8 @@ const listing = z.object({
           output_recovery: z.boolean().optional().catch(false),
           included_access: z.boolean().optional().catch(false),
           trial_only: z.boolean().optional().catch(false),
+          trial_image_max_count: z.number().int().min(1).max(50).optional().catch(undefined),
+          trial_image_max_side: z.number().int().min(1).max(8192).optional().catch(undefined),
           max_tokens: number,
           maxOutputTokens: number,
           vision: z.boolean().optional(),
@@ -125,10 +125,13 @@ export function parseModels(
   return accountModels(value, deployment)
 }
 
+type TrialImageLimits = Readonly<{ maxCount: number; maxSide: number }>
+
 interface CatalogAccess {
   recovery: Map<string, { canDisableThinking: boolean }>
   included: Set<string>
   trialOnly: Set<string>
+  trialImageLimits: Map<string, TrialImageLimits>
   hasPlan: boolean
 }
 
@@ -146,7 +149,12 @@ function accountModels(
     if (ids.has(row.id)) throw new AccountRequestError('contract_error')
     ids.add(row.id)
     const trialOnly = row.trial_only === true && row.included_access !== true
-    if (trialOnly) access?.trialOnly.add(row.id)
+    if (trialOnly) {
+      access?.trialOnly.add(row.id)
+      if (row.vision && row.trial_image_max_count !== undefined && row.trial_image_max_side !== undefined) {
+        access?.trialImageLimits.set(row.id, { maxCount: row.trial_image_max_count, maxSide: row.trial_image_max_side })
+      }
+    }
     return !hideTrial || !trialOnly
   })
   return visible.map((row) => {
@@ -256,6 +264,7 @@ class VerbooAdapter extends PiAiAdapter {
     private readonly recoveryTokens: number,
   ) {
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
+    const imageLimits = new WeakMap<ResolvedPiAiProviderProfile, ReadonlyMap<string, TrialImageLimits>>()
     const state = { profiles: new Map<string, ResolvedPiAiProviderProfile>() }
     super({
       profiles: () => state.profiles,
@@ -297,6 +306,7 @@ class VerbooAdapter extends PiAiAdapter {
           fileExists: () => Promise.resolve(false),
         },
       },
+      requestImageLimits: (model, profile) => imageLimits.get(profile)?.get(model),
       resolveAttachments: () => ctx.get('attachments'),
       onMalformedResponse: ({ provider, model, category, responseId }) => {
         ctx.logger.warn('Verboo model response rejected: %o', {
@@ -321,7 +331,7 @@ class VerbooAdapter extends PiAiAdapter {
         }
       },
     })
-    const replace = (models: PiAiModelProfile[], sessionId?: string) => {
+    const replace = (models: PiAiModelProfile[], sessionId?: string, trialImageLimits?: ReadonlyMap<string, TrialImageLimits>) => {
       const profiles = resolveProfiles(
         {
           [PROVIDER]: {
@@ -341,8 +351,10 @@ class VerbooAdapter extends PiAiAdapter {
         },
         models.length === 0 ? 'deferred' : 'strict',
       )
-      if (sessionId !== undefined)
-        for (const profile of profiles.values()) tokens.set(profile, sessionId)
+      for (const profile of profiles.values()) {
+        if (sessionId !== undefined) tokens.set(profile, sessionId)
+        if (trialImageLimits?.size) imageLimits.set(profile, trialImageLimits)
+      }
       state.profiles = profiles
     }
     replace([])
@@ -378,7 +390,9 @@ class VerbooAdapter extends PiAiAdapter {
     )
   }
 
-  private readonly replace: (models: PiAiModelProfile[], sessionId?: string) => void
+  private readonly replace: (
+    models: PiAiModelProfile[], sessionId?: string, trialImageLimits?: ReadonlyMap<string, TrialImageLimits>,
+  ) => void
 
   private clearCatalog(): void {
     this.loaded = undefined
@@ -480,10 +494,12 @@ class VerbooAdapter extends PiAiAdapter {
         observe(context, 'catalog', 'failed', new AccountRequestError('request_cancelled'))
         return false
       }
-      const access: CatalogAccess = { recovery: new Map(), included: new Set(), trialOnly: new Set(), hasPlan: false }
+      const access: CatalogAccess = {
+        recovery: new Map(), included: new Set(), trialOnly: new Set(), trialImageLimits: new Map(), hasPlan: false,
+      }
       const verified = this.verifiedTrialPlan
       const models = accountModels(response, this.deployment, access, verified?.sessionId === session.sessionId && verified.hasPlan)
-      this.replace(models, session.sessionId)
+      this.replace(models, session.sessionId, access.trialImageLimits)
       const now = Date.now()
       const maxAge = this.deployment.catalogMaxAgeMs
       this.loaded = { ...access, sessionId: session.sessionId, freshUntil: now + maxAge, staleUntil: now + 2 * maxAge }
@@ -562,10 +578,6 @@ class VerbooAdapter extends PiAiAdapter {
     yield* this.accountStream(options, prepared)
   }
 
-  protected override routeImageLimits(model: string) {
-    return this.loaded?.trialOnly.has(model) ? trialImageLimits : undefined
-  }
-
   private assertVisibleModel(model: string): void {
     const catalog = this.loaded
     if (!this.deployment.hideTrialForSubscribers || !catalog?.trialOnly.has(model)) return
@@ -618,11 +630,13 @@ class VerbooAdapter extends PiAiAdapter {
     for (let attempt = 0; ; attempt++) {
       await this.assertTrialLogin(login, options.signal)
       this.assertVisibleModel(model)
-      if (attempt === 0 && this.loaded?.sessionId === login && this.routeImageLimits(model) !== undefined) {
+      const catalog = this.loaded
+      const limits = attempt === 0 && catalog?.sessionId === login ? catalog?.trialImageLimits.get(model) : undefined
+      if (limits !== undefined) {
         const latest = options.messages.findLast(message => message.role === 'user'
           && (!('source' in message) || message.source.kind === 'user'))
         const images = latest?.content.filter(block => block.type === 'image' && !block.offloaded).length ?? 0
-        if (images > trialImageLimits.maxImages) {
+        if (images > limits.maxCount) {
           yield { type: 'finish', reason: { kind: 'error', failure: trialFailures.imageCountBeforeSend } }
           return
         }
@@ -679,6 +693,7 @@ class VerbooAdapter extends PiAiAdapter {
               && this.deployment.trialConflictGuidance && chatSession !== undefined
             if (catalogue !== undefined && catalogue.sessionId === login && catalogue.freshUntil !== 0 &&
               (checkAlternative || failure.code === trialFailures.planUnavailable.code
+                || failure.code === trialFailures.imageUnavailable.code
                 || failure.code === trialFailures.authorizationConflict.code)) {
               const alternative = checkAlternative && slug !== undefined && catalogue.freshUntil > Date.now()
                 && [...catalogue.included].some(route => route !== model && route.slice(route.indexOf('/')) === model.slice(separator))
@@ -695,7 +710,6 @@ class VerbooAdapter extends PiAiAdapter {
             if (login !== undefined && login === this.blockedLogin && slug !== undefined) {
               if (failure.code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
             }
-            // An auxiliary call cannot outwait the Router's pause beyond its short retry budget.
             if (trialPending && resumeWindow === 0 && configuredDelay !== undefined
               && (failure.providerRetryAfterMs ?? 0) <= configuredDelay) {
               retryDelay = configuredDelay

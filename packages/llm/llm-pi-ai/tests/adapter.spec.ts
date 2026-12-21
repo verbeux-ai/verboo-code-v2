@@ -423,24 +423,56 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.requests).toHaveLength(requests)
   })
 
+  it('enforces the advertised model image count before dispatch and preserves the other route', async () => {
+    const server = await mockServer([{ status: 401, body: JSON.stringify({ error: { message: 'expected mock failure' } }) }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(RequestImageStore)
+    const profiles = resolveProfiles({
+      openai: { api: 'openai-completions', baseURL: `${server.url}/v1`, models: [
+        { id: 'trial', input: ['text', 'image'] }, { id: 'included', input: ['text', 'image'] },
+      ] },
+    })
+    const adapter = new PiAiAdapter({
+      profiles: () => profiles,
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      resolveAttachments: () => ctx.get('attachments'),
+      requestImageLimits: (model, profile) => profile === profiles.get('openai') && model === 'trial'
+        ? { maxCount: 2, maxSide: 2048 } : undefined,
+    })
+    ctx.effect(() => ctx.llm.registerAdapter(['openai'], adapter))
+    const messages = Array.from({ length: 3 }, () => createUserMessage({
+      content: [{ type: 'image', attachment: IMAGE_REF }],
+      source: { kind: 'test' },
+    }))
+
+    const wide = { ...IMAGE_REF, width: 4096, height: 101 }
+    expect(adapter.imageRequestTarget('openai', 'trial', wide)).toMatchObject({ width: 2048, height: 51 })
+    expect(adapter.imageRequestTarget('openai', 'included', wide)).toMatchObject({ width: 4096, height: 101 })
+
+    const trial = await assemble(ctx, { provider: 'openai', model: 'trial', messages })
+    expect(trial.finish).toMatchObject({ kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 } })
+    expect(server.requests).toHaveLength(0)
+    const included = await assemble(ctx, { provider: 'openai', model: 'included', messages })
+    expect(included.finish).toMatchObject({ kind: 'error', failure: { code: 'AUTH' } })
+    expect(server.requests).toHaveLength(1)
+  })
+
   it('offloads only the oldest image in a three-image history and applies the trial wire dimensions', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(RequestImageStore)
-    class TrialAdapter extends PiAiAdapter {
-      protected override routeImageLimits() {
-        return { maxImages: 2, maxDimension: 2048, maxBytes: 2 * 1024 * 1024 }
-      }
-    }
     const profiles = resolveProfiles({ openai: {
       api: 'openai-completions', apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1`,
       models: [{ id: 'trial-vision', contextWindow: 65536, maxTokens: 8192, input: ['text', 'image'] }],
     } })
-    ctx.llm.registerAdapter(['openai'], new TrialAdapter({
+    ctx.llm.registerAdapter(['openai'], new PiAiAdapter({
       profiles: () => profiles, resolveApiKey: () => Promise.resolve('test-key'),
       auth: memoryAuth(), resolveAttachments: () => ctx.attachments,
+      requestImageLimits: () => ({ maxCount: 2, maxSide: 2048 }),
     }))
     const read = vi.spyOn(ctx.attachments, 'readImageRequest')
     const ref = { ...IMAGE_REF, width: 4096, height: 400 }

@@ -371,7 +371,7 @@ it('preserves usage that precedes a response on a route without a trial group', 
 it.each([true, false])('applies the media limit only to a trial-only route (%s)', async (trialOnly) => {
   const f = await fixture()
   f.http.mockResolvedValue({ data: [{ ...catalog.data[0], vision: true, trial_only: trialOnly,
-    included_access: !trialOnly }] })
+    included_access: !trialOnly, trial_image_max_count: 2, trial_image_max_side: 2048 }] })
   const transport = mockPreparedTransport().mockImplementation(streamFixture(text, stop))
   const prepared = await f.ctx.llm.prepareCall({ provider, model })
   const image: ImageBlock = {
