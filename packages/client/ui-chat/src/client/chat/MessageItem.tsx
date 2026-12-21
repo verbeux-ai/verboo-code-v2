@@ -471,7 +471,7 @@ export const TurnErrorNodeView = memo(function TurnErrorNodeView({
   const busy = useSession(s => s.running || s.pendingSubmissions.length > 0)
   const trialPaused = prepareTrialContinuation !== undefined && node.data.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING'
   const continueTrial = trialPaused && latestFailure === true && !busy
-    ? () => { prepareTrialContinuation?.(t('message.trialPaused.prompt')) }
+    ? () => { prepareTrialContinuation(t('message.trialPaused.prompt')) }
     : undefined
   return (
     <>
