@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
-import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -388,13 +388,18 @@ it.each([true, false])('applies the media limit only to a trial-only route (%s)'
   if (trialOnly) {
     expect(result).toEqual([{ type: 'finish', reason: { kind: 'error', failure: trialFailures.imageCountBeforeSend } }])
     expect(transport).not.toHaveBeenCalled()
-    const corrected: GenerateOptions['messages'] = [{ role: 'user', content: [image, image] }]
+
+    const synthetic = createUserMessage({ source: { kind: 'test' }, content: [image, image, image] })
+    const user = createUserMessage({ source: { kind: 'user' }, content: [image, image] })
     const next = await f.ctx.llm.prepareCall({ provider, model })
-    expect(await collect(next.stream({ ...next.config, messages: corrected }))).toEqual([text, stop])
+    expect(await collect(next.stream({ ...next.config, messages: [user, synthetic] }))).toEqual([text, stop])
+    const internal = await f.ctx.llm.prepareCall({ provider, model })
+    expect(await collect(internal.stream({ ...internal.config, messages: [synthetic] }))).toEqual([text, stop])
+    expect(transport).toHaveBeenCalledTimes(2)
   } else {
     expect(result).toEqual([text, stop])
+    expect(transport).toHaveBeenCalledTimes(1)
   }
-  expect(transport).toHaveBeenCalledTimes(1)
 })
 
 it('cancels a trial request whose signal changes before the transport starts', async () => {
