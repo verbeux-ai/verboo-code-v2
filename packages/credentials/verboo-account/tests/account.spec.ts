@@ -94,6 +94,7 @@ async function fixture(
     inferences: 0,
     dispatchedInferences: 0,
     inferenceMalformed: false,
+    inferenceIncompleteTool: false,
     inferenceContextOverflow: false,
     inferenceStatus: 200,
     inferenceStatuses: [] as number[],
@@ -222,6 +223,16 @@ async function fixture(
       }
       state.dispatchedInferences++
       res.setHeader('content-type', 'text/event-stream')
+      if (state.inferenceIncompleteTool) {
+        const delta = { role: 'assistant', tool_calls: [{
+          index: 0, id: 'partial', type: 'function', function: { name: 'count', arguments: '{"incomplete":' },
+        }] }
+        res.end(`data: ${JSON.stringify({
+          id: 'fixture-completion', object: 'chat.completion.chunk', created: 1, model: state.catalogRoute,
+          choices: [{ index: 0, delta, finish_reason: null }],
+        })}\n\n`)
+        return
+      }
       const overflowChunks = [{
         choices: [{ index: 0, delta: {}, finish_reason: 'length' }],
         usage: { prompt_tokens: 70_000, completion_tokens: 0, total_tokens: 70_000 },
@@ -527,6 +538,24 @@ it('reports a malformed account response without exposing tool arguments', async
   } } })
   expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
   expect(app.state.inferences).toBe(1)
+})
+
+it('fails a stream that closes during incomplete tool arguments without dispatching the tool', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceIncompleteTool = true
+  const chunks: StreamChunk[] = []
+  for await (const chunk of app.ctx.llm.stream({
+    provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [],
+    tools: [{ name: 'count', description: 'Fixture tool', parameters: { type: 'object' } }],
+  })) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'finish', reason: {
+      kind: 'error', failure: { code: 'TRANSPORT', message: 'Stream ended without finish_reason' },
+    },
+  })
+  expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
+  expect(app.state.dispatchedInferences).toBe(1)
 })
 
 it('reports installation and profile identities without exposing bonus or wallet state', async () => {
@@ -1456,25 +1485,22 @@ it.each([
   expect(app.state.refreshes).toBe(0)
 })
 
-it.each([
-  [402, 'free_tokens_exhausted', 'VERBOO_TRIAL_EXHAUSTED', 'exhausted'],
-  [422, 'free_tokens_request_too_large', 'VERBOO_TRIAL_BALANCE', 'balance'],
-] as const)('blocks subsequent free trial inference after HTTP %i until paid access is confirmed', async (status, wireCode, code, reason) => {
+it('blocks subsequent free trial inference after HTTP 402 until paid access is confirmed', async () => {
   const app = await fixture()
   await app.login()
-  app.state.inferenceTrialCode = wireCode
-  app.state.inferenceStatuses.push(status)
+  app.state.inferenceTrialCode = 'free_tokens_exhausted'
+  app.state.inferenceStatuses.push(402)
   const request = { provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [] }
   const collect = async () => {
     const chunks: StreamChunk[] = []
     for await (const chunk of app.ctx.llm.stream(request)) chunks.push(chunk)
     return chunks.at(-1)
   }
-  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code, status } } })
-  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_EXHAUSTED', status: 402 } } })
+  expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_EXHAUSTED' } } })
   expect(app.state.inferences).toBe(1)
   const login = (await app.ctx.deepseekAccount.getPlatformSession())!.sessionId!
-  expect(app.ctx.bail('verboo-account/trial-blocks', login, ['other-plan'])).toEqual([{ slug: 'max', reason }])
+  expect(app.ctx.bail('verboo-account/trial-blocks', login, ['other-plan'])).toEqual([{ slug: 'max', reason: 'exhausted' }])
   expect(app.ctx.bail('verboo-account/trial-blocks', login, ['max'])).toEqual([])
   expect(await collect()).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
   expect(app.state.inferences).toBe(2)
@@ -1500,6 +1526,29 @@ it.each([
   expect(app.state.inferences).toBe(1)
   expect(app.state.dispatchedInferences).toBe(0)
   expect(await send()).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  expect(app.state.inferences).toBe(2)
+  expect(app.state.dispatchedInferences).toBe(1)
+})
+
+it('allows a shorter request after the Router refuses an oversized trial request', async () => {
+  const app = await fixture()
+  await app.login()
+  app.state.inferenceTrialCode = 'free_tokens_request_too_large'
+  app.state.inferenceStatuses.push(422)
+  const send = async (value: string) => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of app.ctx.llm.stream({
+      provider: 'deepseek-account', model: 'max/qwen3.6-27b',
+      messages: [{ role: 'user', content: [{ type: 'text', text: value }] }],
+    })) chunks.push(chunk)
+    return chunks.at(-1)
+  }
+  expect(await send('long'.repeat(20_000))).toMatchObject({
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_BALANCE', status: 422 } },
+  })
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
+  expect(await send('Short corrected task')).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
   expect(app.state.inferences).toBe(2)
   expect(app.state.dispatchedInferences).toBe(1)
 })
@@ -1908,6 +1957,25 @@ it.each([
   expect(chunks.filter(chunk => chunk.type === 'finish')).toMatchObject([{
     type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503 } },
   }])
+})
+
+it('does not spend another auxiliary request while the Router has paused accounting', async () => {
+  const app = await fixture({ trialAccountingRetryMs: 10 })
+  await app.login()
+  app.state.inferenceStatus = 503
+  app.state.inferenceTrialCode = 'free_tokens_accounting_pending'
+  app.state.inferenceRetryVeto = true
+  app.state.inferenceRetryAfter = '10'
+  const chunks: StreamChunk[] = []
+  for await (const chunk of app.ctx.llm.stream({
+    provider: 'deepseek-account', model: 'max/qwen3.6-27b', messages: [],
+  })) chunks.push(chunk)
+  expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: {
+    code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', status: 503, providerRetryAfterMs: 10_000,
+  } } })
+  expect(chunks.every(chunk => chunk.type === 'finish' || chunk.type === 'usage')).toBe(true)
+  expect(app.state.inferences).toBe(1)
+  expect(app.state.dispatchedInferences).toBe(0)
 })
 
 it('cancels the wait after an accounting refusal without a second inference', async () => {

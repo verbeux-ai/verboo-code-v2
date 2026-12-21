@@ -459,6 +459,40 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.requests).toHaveLength(1)
   })
 
+  it('offloads only the oldest image in a three-image history and applies the trial wire dimensions', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(RequestImageStore)
+    const profiles = resolveProfiles({ openai: {
+      api: 'openai-completions', apiKeyEnv: 'PI_TEST_KEY', baseURL: `${server.url}/v1`,
+      models: [{ id: 'trial-vision', contextWindow: 65536, maxTokens: 8192, input: ['text', 'image'] }],
+    } })
+    ctx.llm.registerAdapter(['openai'], new PiAiAdapter({
+      profiles: () => profiles, resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(), resolveAttachments: () => ctx.attachments,
+      requestImageLimits: () => ({ maxCount: 2, maxSide: 2048 }),
+    }))
+    const read = vi.spyOn(ctx.attachments, 'readImageRequest')
+    const ref = { ...IMAGE_REF, width: 4096, height: 400 }
+    const request = (offloaded: boolean) => ({
+      provider: 'openai', model: 'trial-vision', messages: [0, 1, 2].map(index => createUserMessage({
+        content: [{ type: 'image', attachment: ref, ...(index === 0 && offloaded ? { offloaded: true as const } : {}) }],
+        source: { kind: 'test' },
+      })),
+    })
+    const first = await assemble(ctx, request(false))
+    expect(first.finish).toMatchObject({ kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 } })
+    expect(server.requests).toHaveLength(0)
+    const next = await assemble(ctx, request(true))
+    expect(next.finish.kind).toBe('stop')
+    expect(read).toHaveBeenCalledWith(ref, { width: 2048, height: 200, maxBytes: 1024 * 1024 }, expect.any(AbortSignal))
+    expect(server.requests).toHaveLength(1)
+    expect(JSON.stringify(server.requests[0]).match(/"type":"image_url"/g)).toHaveLength(2)
+    expect(request(false).messages[0]?.content[0]).not.toHaveProperty('offloaded')
+  })
+
   it('forces one wire request for an SDK-retryable provider failure', async () => {
     const server = await mockServer([
       {

@@ -7,7 +7,10 @@ const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 
 /** Stable app failure codes and safe diagnostics for trial inference. */
 export const trialFailures = {
-  balance: { code: 'VERBOO_TRIAL_BALANCE', message: 'The free trial balance cannot cover this request. View plans to continue.' },
+  balance: {
+    code: 'VERBOO_TRIAL_BALANCE',
+    message: 'This request is too large for the remaining trial balance or the model context. Shorten the conversation or start a new one.',
+  },
   exhausted: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Your free trial has ended. View plans to continue with Verboo Code.' },
   pending: { code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'We couldn’t send your message. Try again in a moment.' },
   planAlternative: {
@@ -22,6 +25,10 @@ export const trialFailures = {
   imageLimitsExceeded: {
     code: 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED',
     message: 'Reduce the number or size of the images, or start a new conversation. The trial allows up to two images per request, each up to 2048 pixels per side and 2 MiB.',
+  },
+  imageCountBeforeSend: {
+    code: 'VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND',
+    message: 'This message has too many images for the trial model. Remove an image or send the images in separate messages.',
   },
   planUnavailable: {
     code: 'VERBOO_TRIAL_PLAN_UNAVAILABLE',

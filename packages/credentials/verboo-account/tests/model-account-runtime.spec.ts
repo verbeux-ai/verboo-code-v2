@@ -5,8 +5,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
-import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
@@ -368,6 +368,40 @@ it('preserves usage that precedes a response on a route without a trial group', 
   expect(f.ctx.bail('verboo-account/trial-blocks', replacement.sessionId)).toBeUndefined()
 })
 
+it.each([true, false])('applies the media limit only to a trial-only route (%s)', async (trialOnly) => {
+  const f = await fixture()
+  f.http.mockResolvedValue({ data: [{ ...catalog.data[0], vision: true, trial_only: trialOnly,
+    included_access: !trialOnly, trial_image_max_count: 2, trial_image_max_side: 2048 }] })
+  const transport = mockPreparedTransport().mockImplementation(streamFixture(text, stop))
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  const image: ImageBlock = {
+    type: 'image',
+    attachment: {
+      attachmentId: `sha256:${'a'.repeat(64)}` as ImageBlock['attachment']['attachmentId'],
+      mediaType: 'image/png', bytes: 32, width: 4096, height: 400,
+    },
+  }
+  const target = f.ctx.llm.imageRequestTarget(provider, model, image.attachment)
+  expect(target).toMatchObject(trialOnly ? { width: 2048, height: 200 } : { width: 4096, height: 400 })
+  const messages: GenerateOptions['messages'] = [{ role: 'user', content: [image, image, image] }]
+  const result = await collect(prepared.stream({ ...prepared.config, messages }))
+  if (trialOnly) {
+    expect(result).toEqual([{ type: 'finish', reason: { kind: 'error', failure: trialFailures.imageCountBeforeSend } }])
+    expect(transport).not.toHaveBeenCalled()
+
+    const synthetic = createUserMessage({ source: { kind: 'test' }, content: [image, image, image] })
+    const user = createUserMessage({ source: { kind: 'user' }, content: [image, image] })
+    const next = await f.ctx.llm.prepareCall({ provider, model })
+    expect(await collect(next.stream({ ...next.config, messages: [user, synthetic] }))).toEqual([text, stop])
+    const internal = await f.ctx.llm.prepareCall({ provider, model })
+    expect(await collect(internal.stream({ ...internal.config, messages: [synthetic] }))).toEqual([text, stop])
+    expect(transport).toHaveBeenCalledTimes(2)
+  } else {
+    expect(result).toEqual([text, stop])
+    expect(transport).toHaveBeenCalledTimes(1)
+  }
+})
+
 it('cancels a trial request whose signal changes before the transport starts', async () => {
   const f = await fixture()
   const prepared = await f.ctx.llm.prepareCall({ provider, model })
@@ -494,11 +528,12 @@ it('classifies a token renewal failure while binding the request', async () => {
 
 it.each([
   ['wire', 2], ['wire unavailable', 2],
+  ['wire reasoning', 2], ['wire reasoning unsupported', 2], ['wire reasoning trial', 1],
   ['post tool', 3], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool truncated JSON', 3],
-  ['post tool long result', 3], ['post tool oversized task', 2],
+  ['post tool long result', 3], ['post tool oversized task', 2], ['post tool reasoning', 3],
   ['post tool empty result', 2], ['post tool long partial', 3],
   ['complete', 1], ['paid', 2], ['trial', 1], ['disabled', 1], ['reasoning', 2],
   ['second cut', 2], ['empty', 1], ['queued', 2], ['cut edit', 2], ['read', 3],
@@ -513,13 +548,18 @@ it.each([
   const { default: Tools } = await import('@deepseek-ai/dsh-tools')
   const { default: Agents } = await import('@deepseek-ai/dsh-agent')
   const { default: Loop } = await import('@deepseek-ai/dsh-agent-loop')
-  const { createUserMessage, ToolCallId } = await import('@deepseek-ai/dsh-llm')
+  const { createUserMessage, ReasoningEffortId, ToolCallId } = await import('@deepseek-ai/dsh-llm')
   const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
   const postTool = scenario.startsWith('post tool')
+  const reasoningWire = scenario.startsWith('wire reasoning')
+  const postToolReasoning = scenario === 'post tool reasoning'
+  const reasoning = reasoningWire || postToolReasoning
   const persisted = postTool && scenario !== 'post tool no storage'
   const f = await fixture(0, scenario !== 'disabled')
   f.http.mockResolvedValue({ data: [{ id: model, context_window: 65536, max_output_tokens: 8192,
-    ...scenario === 'no grant' ? {} : { output_recovery: scenario !== 'trial' && scenario !== 'post tool trial' } }] })
+    ...reasoning ? { reasoning: { effort_levels: scenario === 'wire reasoning unsupported' ? ['high'] : ['high', 'none'] } } : {},
+    ...scenario === 'no grant' ? {} : { output_recovery: scenario !== 'trial' && scenario !== 'post tool trial'
+      && scenario !== 'wire reasoning trial' } }] })
   const ctx = f.ctx
   await ctx.plugin(Sessions)
   await ctx.plugin(Projections)
@@ -547,7 +587,9 @@ it.each([
       },
     }))
   }
-  const agent = await ctx.agentLoop.create(SessionId('test'), { provider, model })
+  const agent = await ctx.agentLoop.create(SessionId('test'), { provider, model,
+    ...reasoning ? { reasoningEffort: ReasoningEffortId('high') } : {},
+  })
   const ask = (value: string) => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: value }], source: { kind: 'user' } }))
   }
@@ -594,8 +636,9 @@ it.each([
           delta: first || repeat ? { role: 'assistant', tool_calls: calls }
             : truncated ? { role: 'assistant', tool_calls: [{ ...toolCall, id: 'truncated',
               function: { ...toolCall.function, arguments: '{"invalid_fragment"' } }] }
-              : { role: 'assistant', content: scenario === 'post tool long partial' && headers.length === 2
-                ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' },
+              : postToolReasoning && headers.length === 2 ? { role: 'assistant', reasoning_content: 'Analysis used the allowance' }
+                : { role: 'assistant', content: scenario === 'post tool long partial' && headers.length === 2
+                  ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' },
           finish_reason: first || repeat ? 'tool_calls' : headers.length === 2 || scenario === 'post tool cut' ? 'length' : 'stop',
         }],
       }
@@ -611,13 +654,18 @@ it.each([
       : [scenario === 'post tool shell' ? 'bash' : 'write'])
     if (expected === 3) {
       expect(bodies[2]).not.toHaveProperty('tools')
+      if (postToolReasoning) {
+        expect(bodies[1]).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'high' })
+        expect(bodies[2]).toMatchObject({ thinking: { type: 'disabled' } })
+        expect(bodies[2]).not.toHaveProperty('reasoning_effort')
+      }
       const wire = JSON.stringify(bodies[2])
       expect(wire.match(/"role":"user"/g)).toHaveLength(1)
       expect(wire).toContain(task)
       expect(wire).toContain('Complete the remaining deliverable')
       expect(wire).toContain('Confirmed file results')
       expect(wire).toContain('file contents')
-      if (scenario === 'post tool truncated JSON') expect(wire).not.toContain('Already visible answer')
+      if (scenario === 'post tool truncated JSON' || postToolReasoning) expect(wire).not.toContain('Already visible answer')
       else expect(wire).toContain('Already visible answer')
       expect(wire).not.toMatch(/tool_call_id|invalid_fragment|unneeded tail/)
       if (scenario === 'post tool long partial') {
@@ -634,7 +682,7 @@ it.each([
       if (event.type === 'turn/end') return [event.data.reason.kind]
       return []
     })
-    if (scenario === 'post tool' || scenario === 'post tool truncated JSON'
+    if (scenario === 'post tool' || postToolReasoning || scenario === 'post tool truncated JSON'
       || scenario === 'post tool long result' || scenario === 'post tool long partial') {
       expect(transcript).toMatchInlineSnapshot(`
         [
@@ -658,7 +706,7 @@ it.each([
     }
     return
   }
-  if (scenario === 'wire' || scenario === 'wire unavailable') {
+  if (scenario === 'wire' || scenario === 'wire unavailable' || reasoningWire) {
     // Keep the production adapter and SDK. Intercept only the last fetch before the network.
     const bodies: unknown[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -669,25 +717,40 @@ it.each([
         return Response.json({ error: { message: 'unavailable' } }, { status: 503 })
       }
       const first = headers.length === 1
+      const delta = first && reasoningWire ? { role: 'assistant', reasoning_content: 'Analysis used the allowance' }
+        : { role: 'assistant', content: first ? 'start' : 'end' }
       const event = {
         id: 'chatcmpl-local', object: 'chat.completion.chunk', model, created: 12345,
-        choices: [{ index: 0, delta: { role: 'assistant', content: first ? 'start' : 'end' }, finish_reason: first ? 'length' : 'stop' }],
+        choices: [{ index: 0, delta, finish_reason: first ? 'length' : 'stop' }],
       }
       return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
     })
     ask('go')
     await idle
+    if (reasoningWire) expect(bodies[0]).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'high' })
+    if (scenario === 'wire reasoning trial') {
+      expect(headers).toEqual([null])
+      expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe('max-tokens')
+      expect(executed).toEqual([])
+      return
+    }
     expect(headers).toEqual([null, 'v1'])
     expect(bodies[1]).toMatchObject({ model, stream: true })
     expect(JSON.stringify(bodies[1])).toMatch(/"max_(?:completion_)?tokens":8192/)
-    expect(JSON.stringify(bodies[1])).toContain('Continue exactly')
+    expect(JSON.stringify(bodies[1])).toContain(reasoningWire ? 'Answer the original request directly' : 'Continue exactly')
+    if (scenario === 'wire reasoning') {
+      expect(bodies[1]).toMatchObject({ thinking: { type: 'disabled' } })
+      expect(bodies[1]).not.toHaveProperty('reasoning_effort')
+    } else if (scenario === 'wire reasoning unsupported') {
+      expect(bodies[1]).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'high' })
+    }
     expect(bodies[1]).not.toHaveProperty('tools')
     const transcript: string[] = []
     for (const event of agent.session.snapshotEvents()) {
       if (event.type === 'user/message') transcript.push(event.data.source.kind)
       if (event.type === 'turn/end') transcript.push(event.data.reason.kind)
     }
-    if (scenario === 'wire') {
+    if (scenario !== 'wire unavailable') {
       expect(transcript).toMatchInlineSnapshot(`
         [
           "user",

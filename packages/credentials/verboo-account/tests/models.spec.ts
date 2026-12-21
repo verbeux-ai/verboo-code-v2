@@ -58,8 +58,8 @@ describe('reasoning levels from the router', () => {
     expect(parse({ effort_levels: [' HIGH ', 'Max'] }).reasoningEfforts).toMatchObject({ high: 'high', max: 'max' })
   })
 
-  it('keeps off alongside the reasoning levels the server supports', () => {
-    expect(parse({ effort_levels: ['off', 'high'] }).reasoningEfforts).toEqual({ off: null, high: 'high' })
+  it.each(['off', 'none'])('recognizes the disabled reasoning level %s', (disabled) => {
+    expect(parse({ effort_levels: [disabled, 'high'] }).reasoningEfforts).toEqual({ off: null, high: 'high' })
   })
 
   it('drops a level the adapter cannot spell rather than guessing a value', () => {

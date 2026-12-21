@@ -9,7 +9,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { outputRecovery } from '../src/output-recovery.ts'
 
 const route = { provider: 'deepseek-account', model: 'max/fixture' }
-const grant = { login: 'current-login', limit: 8192 }
+const grant = { login: 'current-login', limit: 8192, canDisableThinking: false }
 const cut = { type: 'finish', reason: { kind: 'max-tokens' } } as const
 const image: ImageBlock = { type: 'image', attachment: {
   attachmentId: 'fixture-image' as ImageBlock['attachment']['attachmentId'],
