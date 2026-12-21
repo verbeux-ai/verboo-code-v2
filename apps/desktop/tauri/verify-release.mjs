@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const configuration = JSON.parse(await readFile(join(desktop, 'src-tauri/tauri.conf.json'), 'utf8'))
-const source = process.env.GITHUB_SHA
+const source = process.env.VERBOO_RELEASE_SOURCE || process.env.GITHUB_SHA
 if (!/^[a-f0-9]{40}$/.test(source ?? '')) throw new Error('exact source SHA is required')
 const directory = resolve(process.argv[2])
 const windowsInstallerName = 'VerbooCodeSetup.exe'
@@ -136,10 +136,14 @@ const highlights = [
   'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
   'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
 ]
+const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
+const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')
+  ? ['Alterações acumuladas na master. [Comparar com a versão anterior](https://github.com/verbeux-ai/verboo-code-v2/compare/' + previousTag + '...' + source + ').']
+  : ['Beta programada a partir da master.']
 const releaseNotes = [
   'Verboo Code v2 ' + configuration.version,
   '',
-  ...highlights.map(highlight => '- ' + highlight),
+  ...(process.env.GITHUB_EVENT_NAME === 'schedule' ? scheduledNotes : highlights.map(highlight => '- ' + highlight)),
   '',
   'Instaladores para ' + availablePlatforms + '.' + platformNote,
   '',

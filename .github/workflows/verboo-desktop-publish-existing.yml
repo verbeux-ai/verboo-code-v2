@@ -30,6 +30,9 @@ concurrency:
 
 jobs:
   publish:
+    concurrency:
+      group: verboo-desktop-publication
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

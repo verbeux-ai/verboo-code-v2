@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { publishRelease, releaseSpec } from '../publish-release.mjs'
+import { betaWindow, nextBetaVersion } from '../beta-cadence.mjs'
 
 const source = 'a'.repeat(40)
 const repository = 'verbeux-ai/verboo-code-v2'
@@ -17,12 +18,12 @@ async function fixture(t) {
   await mkdir(directory)
   await writeFile(manifest, JSON.stringify({ version: spec.version, platforms: {} }))
   for (const name of ['RELEASE.md', 'SHA256SUMS', 'installer.dmg']) await writeFile(join(directory, name), `verified:${name}`)
-  const state = { release: null, tag: null, writes: [], uploads: [], failUpload: false, deferTag: false, annotatedTag: false }
+  const state = { release: null, tag: null, writes: [], uploads: [], failUpload: false, deferTag: false, annotatedTag: false, history: [] }
   const github = async (method, path, body) => {
     if (method === 'GET') {
       if (path.includes('/git/ref/')) return state.tag === null ? null : { object: { type: state.annotatedTag ? 'tag' : 'commit', sha: state.annotatedTag ? 'b'.repeat(40) : state.tag } }
       if (path.includes('/git/tags/')) return { object: { type: 'commit', sha: state.tag } }
-      if (path.includes('/releases?')) return state.release === null ? [] : [structuredClone(state.release)]
+      if (path.includes('/releases?')) return state.release === null ? state.history : [structuredClone(state.release), ...state.history]
       return structuredClone(state.release)
     }
     state.writes.push({ method, path, body })
@@ -127,4 +128,39 @@ test('resolves an annotated tag to the exact manifest source', async t => {
  f.state.annotatedTag=true
  await f.publish()
  assert.equal(f.state.release.draft,false)
+})
+
+function published(tag, date, overrides = {}) {
+  return { tag_name: tag, draft: false, prerelease: true, published_at: date,
+    assets: [{ name: 'latest.json', state: 'uploaded' }], ...overrides }
+}
+
+test('opens the next Beta at 72 hours even when the previous version was promoted', async () => {
+  const history = [
+    published('v0.2.2-alpha.65', '2026-12-23T11:00:00Z', { draft: true }),
+    published('v0.2.2-alpha.64', '2026-12-22T11:00:00Z', { assets: [] }),
+    published('v0.2.2-alpha.63', '2026-12-21T16:17:26Z', { prerelease: false }),
+    published('v0.2.2-alpha.62', '2026-12-21T14:12:24Z'),
+  ]
+  const github = async () => history
+  const edge = Date.parse('2026-12-24T16:17:26Z')
+  assert.deepEqual(await betaWindow(github, repository, { now: edge - 1 }), {
+    latest: 'v0.2.2-alpha.63', next: '2026-12-24T16:17:26.000Z', ready: false,
+  })
+  assert.equal((await betaWindow(github, repository, { now: edge })).ready, true)
+})
+
+test('reserves the next version when master still carries the last published version', () => {
+  assert.equal(nextBetaVersion('0.2.2-alpha.63', ['v0.2.2-alpha.63', 'v0.2.2-alpha.64-scheduled.1234', 'v0.2.2-alpha.65-qa.1']), '0.2.2-alpha.66')
+  assert.equal(nextBetaVersion('0.2.3-alpha.1', ['v0.2.2-alpha.65']), '0.2.3-alpha.1')
+})
+
+test('the publication guard applies to scheduled and operator-driven Beta releases', async t => {
+  const f = await fixture(t)
+  f.state.history.push(published('v0.2.2-alpha.2', new Date().toISOString()))
+  const scheduled = releaseSpec({ ...spec, eventName: 'schedule', event: {} })
+  await assert.rejects(f.publish(scheduled), /next Desktop Beta/)
+  await assert.rejects(f.publish(), /next Desktop Beta/)
+  assert.deepEqual(f.state.writes, [])
+  assert.deepEqual(f.state.uploads, [])
 })

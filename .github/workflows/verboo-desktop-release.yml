@@ -1,6 +1,8 @@
 name: Release Verboo Code desktop
 
 on:
+  schedule:
+    - cron: '19 * * * *'
   release:
     types: [published, edited, released]
   workflow_dispatch:
@@ -40,12 +42,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: verboo-desktop-release-${{ github.event.release.tag_name || github.ref }}
+  group: verboo-desktop-release-${{ github.event_name == 'schedule' && 'scheduled-beta' || github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  prepare:
     if: github.event_name != 'release' || github.event.action == 'published'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      source: ${{ steps.beta.outputs.source || (github.event_name != 'schedule' && github.sha) || '' }}
+      previous_tag: ${{ steps.beta.outputs.previous_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'schedule'
+        with:
+          node-version: 26.4.0
+      - name: Select the Desktop Beta source when its window opens
+        id: beta
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/tauri/prepare-beta.mjs
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.source != ''
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
@@ -67,16 +93,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source }}
           persist-credentials: false
       - name: Use a short Windows source path for NSIS
         if: runner.os == 'Windows'
         shell: pwsh
         working-directory: ${{ github.workspace }}
+        env:
+          VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
         run: |
           if (Test-Path 'D:\v') { throw 'The private Windows build directory already exists' }
           git clone --no-hardlinks $env:GITHUB_WORKSPACE 'D:\v'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C 'D:\v' checkout --detach $env:GITHUB_SHA
+          git -C 'D:\v' checkout --detach $env:VERBOO_RELEASE_SOURCE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/setup-node@v4
         with:
@@ -107,6 +136,8 @@ jobs:
           cargo --version
           rustup show active-toolchain
       - name: Validate the release tag and committed product version
+        env:
+          VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
         run: node apps/desktop/tauri/publish-release.mjs --check
       - name: Validate the Chrome Web Store extension ID when configured
         run: |
@@ -347,6 +378,7 @@ jobs:
         env:
           RELEASE_LABEL: ${{ matrix.label }}
           RELEASE_TARGET: ${{ matrix.target }}
+          VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
         run: node apps/desktop/tauri/collect-release.mjs
       - uses: actions/upload-artifact@v4
         with:
@@ -357,8 +389,11 @@ jobs:
 
   publish:
     if: github.event_name != 'workflow_dispatch' || !inputs.verify_only || !inputs.verify_windows_only
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: verboo-desktop-publication
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
@@ -366,6 +401,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -386,6 +422,8 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
+          VERBOO_BETA_PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
           VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
         run: node apps/desktop/tauri/publish-release.mjs release-assets
       - name: Publish the production update feed for a stable release
