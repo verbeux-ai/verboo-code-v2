@@ -6,7 +6,7 @@ import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime, { LlmError } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
@@ -366,6 +366,35 @@ it('preserves usage that precedes a response on a route without a trial group', 
   await expect(collect(f.adapter.stream(groupless))).resolves.toEqual([emptyUsage, text, stop])
   expect(f.ctx.bail('verboo-account/trial-blocks', initial.sessionId)).toEqual([])
   expect(f.ctx.bail('verboo-account/trial-blocks', replacement.sessionId)).toBeUndefined()
+})
+
+it.each([true, false])('applies the media limit only to a trial-only route (%s)', async (trialOnly) => {
+  const f = await fixture()
+  f.http.mockResolvedValue({ data: [{ ...catalog.data[0], vision: true, trial_only: trialOnly,
+    included_access: !trialOnly }] })
+  const transport = mockPreparedTransport().mockImplementation(streamFixture(text, stop))
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  const image: ImageBlock = {
+    type: 'image',
+    attachment: {
+      attachmentId: `sha256:${'a'.repeat(64)}` as ImageBlock['attachment']['attachmentId'],
+      mediaType: 'image/png', bytes: 32, width: 4096, height: 400,
+    },
+  }
+  const target = f.ctx.llm.imageRequestTarget(provider, model, image.attachment)
+  expect(target).toMatchObject(trialOnly ? { width: 2048, height: 200 } : { width: 4096, height: 400 })
+  const messages: GenerateOptions['messages'] = [{ role: 'user', content: [image, image, image] }]
+  const result = await collect(prepared.stream({ ...prepared.config, messages }))
+  if (trialOnly) {
+    expect(result).toEqual([{ type: 'finish', reason: { kind: 'error', failure: trialFailures.imageCountBeforeSend } }])
+    expect(transport).not.toHaveBeenCalled()
+    const corrected: GenerateOptions['messages'] = [{ role: 'user', content: [image, image] }]
+    const next = await f.ctx.llm.prepareCall({ provider, model })
+    expect(await collect(next.stream({ ...next.config, messages: corrected }))).toEqual([text, stop])
+  } else {
+    expect(result).toEqual([text, stop])
+  }
+  expect(transport).toHaveBeenCalledTimes(1)
 })
 
 it('cancels a trial request whose signal changes before the transport starts', async () => {

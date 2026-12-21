@@ -1308,6 +1308,10 @@ it('requires consent and sends only a completed root response through the real s
   session.append('turn/end', { turn: 27, reason: { kind: 'max-tokens' } })
   const diagnostics = [
     ['VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'trial_image_limits_exceeded', 'request', 422],
+    ['VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND', 'trial_image_limits_exceeded', 'request', undefined],
+    ['STREAM_CLOSED', 'stream_interrupted', 'connection', undefined],
+    ['MALFORMED_RESPONSE', 'stream_interrupted', 'connection', undefined],
+    ['TRANSPORT', 'stream_interrupted', 'connection', undefined, 'Stream ended without finish_reason'],
     ['VERBOO_TRIAL_BALANCE', 'trial_request_too_large', 'quota', 422],
     ['VERBOO_TRIAL_EXHAUSTED', 'trial_exhausted', 'quota', 402],
     ['CONTEXT_WINDOW_EXCEEDED', 'context_window_exceeded', 'request', 400],
@@ -1319,8 +1323,8 @@ it('requires consent and sends only a completed root response through the real s
     ['INVALID_REQUEST', undefined, 'request', undefined],
     ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending', 'service', 503],
   ] as const
-  const expectedDiagnostics = diagnostics.map(([code, errorReason, errorCategory, httpStatus], index) => ({
-    eventId: publishFailure(28 + index, code, 'SECRET DIAGNOSTIC DETAIL', httpStatus), errorReason, errorCategory, httpStatus,
+  const expectedDiagnostics = diagnostics.map(([code, errorReason, errorCategory, httpStatus, message], index) => ({
+    eventId: publishFailure(28 + index, code, message ?? 'SECRET DIAGNOSTIC DETAIL', httpStatus), errorReason, errorCategory, httpStatus,
   }))
   await vi.waitFor(() => {
     for (const { eventId, errorReason, errorCategory, httpStatus } of expectedDiagnostics) {
@@ -1351,7 +1355,7 @@ it('requires consent and sends only a completed root response through the real s
   ])
   expect(events.some(event => event.eventId === responseOperationId(session.id, 27) ||
     event.eventId === responseOperationId(`response-error:${session.id}`, 27))).toBe(false)
-  expect(JSON.stringify(events)).not.toMatch(/SECRET DIAGNOSTIC DETAIL|SECRET TRUNCATED RESPONSE|private-model/)
+  expect(JSON.stringify(events)).not.toMatch(/SECRET DIAGNOSTIC DETAIL|SECRET TRUNCATED RESPONSE|private-model|finish_reason/)
   const oldProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
   await ctx.verbooAnalytics.feature('message_enter', 'started', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, oldProof,
     { provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high', origin: 'effort_selected' })

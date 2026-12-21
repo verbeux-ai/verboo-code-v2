@@ -4,6 +4,7 @@ import type { ProductIssueReason } from './types.ts'
 const issueCodes = new Map<string, ProductIssueReason>([
   ['MODEL_LISTING_FAILED', 'model_listing_failed'],
   ['VERBOO_TRIAL_BALANCE', 'trial_request_too_large'], ['VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'trial_image_limits_exceeded'],
+  ['VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND', 'trial_image_limits_exceeded'],
   ['VERBOO_TRIAL_EXHAUSTED', 'trial_exhausted'], ['CONTEXT_WINDOW_EXCEEDED', 'context_window_exceeded'],
   ['UNKNOWN_MODEL', 'model_unavailable'], ['UNSUPPORTED_MODEL', 'model_unavailable'], ['MODEL_UNSUPPORTED', 'model_unavailable'],
   ['VERBOO_TRIAL_ACCOUNTING_PENDING', 'trial_accounting_pending'], ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending'],
@@ -13,8 +14,8 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['AUTH', 'authentication'], ['AUTH_FORBIDDEN', 'authentication'], ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
   ['ACCOUNT_REFRESH_FAILED', 'authentication'], ['ACCOUNT_TOKEN_INVALID', 'authentication'], ['INVALID_CREDENTIAL', 'authentication'],
   ['QUOTA', 'quota'], ['ACCOUNT_QUOTA', 'quota'], ['RATE_LIMIT', 'rate_limit'], ['TRANSPORT', 'connection'],
-  ['STREAM_CLOSED', 'connection'], ['TIMEOUT', 'timeout'], ['SERVER', 'service'], ['INVALID_RESPONSE', 'service'],
-  ['MALFORMED_RESPONSE', 'service'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
+  ['STREAM_CLOSED', 'stream_interrupted'], ['TIMEOUT', 'timeout'], ['SERVER', 'service'], ['INVALID_RESPONSE', 'service'],
+  ['MALFORMED_RESPONSE', 'stream_interrupted'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
   ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'request'], ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'request'],
   ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'request'], ['EMPTY_RESPONSE', 'empty_response'], ['TOOL_ACTIVATION_FAILED', 'tools'],
 ])
@@ -24,6 +25,12 @@ const fixedLocalAttachmentFailures = new Map<string, ProductIssueReason>([
   ['Stored attachment failed integrity verification.', 'attachment_integrity_failed'],
   ['Attachment object is missing.', 'attachment_missing'],
   ['Unable to read image attachment.', 'attachment_read_failed'],
+])
+
+const fixedTransportInterruptions = new Set([
+  'stream ended without finish_reason',
+  'anthropic stream ended before message_stop',
+  'openai responses stream ended before a terminal response event',
 ])
 
 /**
@@ -40,5 +47,6 @@ export function productIssueReason(code: string | undefined, message: string): P
   if (code?.toLowerCase() === 'request_timeout' ||
     ((code === undefined || code === 'UNKNOWN') && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) return 'request_timeout'
   if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) return 'stream_interrupted'
+  if (code === 'TRANSPORT' && fixedTransportInterruptions.has(message.trim().toLowerCase())) return 'stream_interrupted'
   return issueCodes.get(code ?? '') ?? 'unclassified'
 }

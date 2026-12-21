@@ -62,6 +62,7 @@ import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attac
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
+import type { PiImageRequestBudget } from './context.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { OpenAiToolCallIdInspection, toStreamChunks } from './stream.ts'
 import type { MalformedToolCallDiagnostic } from './stream.ts'
@@ -280,6 +281,21 @@ function requestHeaders(
   }
 }
 
+/** Extra image bounds published for a particular account route. */
+interface RouteImageLimits {
+  readonly maxImages: number
+  readonly maxDimension: number
+  readonly maxBytes: number
+}
+
+function routeImageBudget(profile: ResolvedPiAiProviderProfile, limits?: RouteImageLimits): PiImageRequestBudget {
+  return {
+    maxPixels: profile.requestImagePixelBudget,
+    maxBytes: limits === undefined ? profile.requestImageMaxBytes : Math.min(profile.requestImageMaxBytes, limits.maxBytes),
+    ...limits === undefined ? {} : { maxDimension: limits.maxDimension },
+  }
+}
+
 /**
  * pi-ai-backed multi-provider adapter. Each operation reads the current
  * profiles, so a configuration change reaches the next request without a
@@ -296,7 +312,16 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     this.modelOf(snapshot, provider, model)
     const profile = this.profileOf(snapshot, provider)
-    return requestImageTarget(image, { maxPixels: profile.requestImagePixelBudget, maxBytes: profile.requestImageMaxBytes })
+    return requestImageTarget(image, routeImageBudget(profile, this.routeImageLimits(model)))
+  }
+
+  /**
+   * Resolve stricter image bounds offered by a client-specific route.
+   * @param _model - exact resolved model identifier.
+   * @returns stricter limits, or undefined to apply only the provider profile.
+   */
+  protected routeImageLimits(_model: string): RouteImageLimits | undefined {
+    return undefined
   }
 
   /**
@@ -413,19 +438,21 @@ export class PiAiAdapter extends LlmAdapter {
     stream: (options: GenerateOptions, beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>
   } {
     const snapshot = this.current()
+    const imageLimits = this.routeImageLimits(model)
     return {
       model: this.modelInfo(snapshot, provider, model),
-      stream: (options, beforeDispatch) => this.streamWithSnapshot(options, snapshot, beforeDispatch),
+      stream: (options, beforeDispatch) => this.streamWithSnapshot(options, snapshot, imageLimits, beforeDispatch),
     }
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    return this.streamWithSnapshot(options, this.current())
+    return this.streamWithSnapshot(options, this.current(), this.routeImageLimits(options.model))
   }
 
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
+    imageLimits: RouteImageLimits | undefined,
     beforeDispatch?: () => Promise<void>,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
@@ -479,12 +506,10 @@ export class PiAiAdapter extends LlmAdapter {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
-          maxRequestImages: profile.maxRequestImages,
-          imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
-          requestImagePolicy: {
-            maxPixels: profile.requestImagePixelBudget,
-            maxBytes: profile.requestImageMaxBytes,
-          },
+          maxRequestImages: imageLimits === undefined
+            ? profile.maxRequestImages : Math.min(profile.maxRequestImages, imageLimits.maxImages),
+          imageOffloadCountQuantum: imageLimits === undefined ? profile.imageOffloadCountQuantum : 1,
+          requestImagePolicy: routeImageBudget(profile, imageLimits),
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
       const inspection = model.api === 'openai-completions' ? new OpenAiToolCallIdInspection() : undefined
       const reportMalformed = (diagnostic: MalformedToolCallDiagnostic): void => {

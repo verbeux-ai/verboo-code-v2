@@ -38,6 +38,8 @@ const PROVIDER = 'deepseek-account'
 const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
 const retryableCodes = [...normalRetry.retryableCodes, 'MALFORMED_RESPONSE']
 const resumeReplayCodes = new Set([...retryableCodes, CONTEXT_WINDOW_EXCEEDED_CODE])
+// This is the Router trial image contract, independent of the paid route profile.
+const trialImageLimits = { maxImages: 2, maxDimension: 2048, maxBytes: 2 * 1024 * 1024 }
 const number = z.number().positive().optional()
 const listing = z.object({
   capabilities: z.object({ included_access: z.boolean().optional() }).optional().catch(undefined),
@@ -560,6 +562,10 @@ class VerbooAdapter extends PiAiAdapter {
     yield* this.accountStream(options, prepared)
   }
 
+  protected override routeImageLimits(model: string) {
+    return this.loaded?.trialOnly.has(model) ? trialImageLimits : undefined
+  }
+
   private assertVisibleModel(model: string): void {
     const catalog = this.loaded
     if (!this.deployment.hideTrialForSubscribers || !catalog?.trialOnly.has(model)) return
@@ -589,7 +595,7 @@ class VerbooAdapter extends PiAiAdapter {
 
   private async *streamTrial(
     stream: (beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>,
-    options: Pick<GenerateOptions<string>, 'signal' | 'sessionId' | 'purpose'>,
+    options: Pick<GenerateOptions<string>, 'signal' | 'sessionId' | 'purpose' | 'messages'>,
     model: string,
   ): AsyncIterable<StreamChunk> {
     const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
@@ -612,6 +618,15 @@ class VerbooAdapter extends PiAiAdapter {
     for (let attempt = 0; ; attempt++) {
       await this.assertTrialLogin(login, options.signal)
       this.assertVisibleModel(model)
+      if (attempt === 0 && this.loaded?.sessionId === login && this.routeImageLimits(model) !== undefined) {
+        const latest = options.messages.findLast(message => message.role === 'user'
+          && (!('source' in message) || message.source.kind === 'user'))
+        const images = latest?.content.filter(block => block.type === 'image' && !block.offloaded).length ?? 0
+        if (images > trialImageLimits.maxImages) {
+          yield { type: 'finish', reason: { kind: 'error', failure: trialFailures.imageCountBeforeSend } }
+          return
+        }
+      }
       if (resume !== undefined && performance.now() >= resume.deadline) {
         yield { type: 'finish', reason: { kind: 'error', failure: resume.failure } }
         return
@@ -679,9 +694,10 @@ class VerbooAdapter extends PiAiAdapter {
             }
             if (login !== undefined && login === this.blockedLogin && slug !== undefined) {
               if (failure.code === trialFailures.exhausted.code) this.trialBlocks.set(slug, 'exhausted')
-              if (failure.code === trialFailures.balance.code && !this.trialBlocks.has(slug)) this.trialBlocks.set(slug, 'balance')
             }
-            if (trialPending && resumeWindow === 0 && configuredDelay !== undefined) {
+            // An auxiliary call cannot outwait the Router's pause beyond its short retry budget.
+            if (trialPending && resumeWindow === 0 && configuredDelay !== undefined
+              && (failure.providerRetryAfterMs ?? 0) <= configuredDelay) {
               retryDelay = configuredDelay
               break
             }

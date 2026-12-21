@@ -134,7 +134,9 @@ function responseFailure(code: string, issueReason: ReturnType<typeof productIss
     case 'trial_request_too_large':
       return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 422 }
     case 'trial_image_limits_exceeded':
-      return { errorCategory: 'request', errorReason: issueReason, httpStatus: 422 }
+      return code === 'VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND'
+        ? { errorCategory: 'request', errorReason: issueReason }
+        : { errorCategory: 'request', errorReason: issueReason, httpStatus: 422 }
     case 'trial_exhausted':
       return { errorCategory: 'quota', errorReason: issueReason, httpStatus: 402 }
     case 'context_window_exceeded':
