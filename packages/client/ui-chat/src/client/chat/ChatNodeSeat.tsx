@@ -167,10 +167,12 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       resetDisclosure()
     }
   }, [processMember, processHidden, wrapperRef, resetDisclosure])
+  const latestFailure = routedNode?.kind === 'turn-error' && bottom
   const owner = useMemo<ChatNodeOwnerProps | null>(() => node === undefined
     ? null
     : {
       ...groupPart === undefined ? {} : { groupPart },
+      ...latestFailure ? { latestFailure: true } : {},
       ...virtualization.suspended ? { virtualization: { suspended: true } } : {},
       cwd,
       openFile,
@@ -179,7 +181,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       loadImage,
       turnProcess,
     }, [
-    node, groupPart, virtualization.suspended, cwd, openFile, inspectCall, forkAt,
+    node, groupPart, latestFailure, virtualization.suspended, cwd, openFile, inspectCall, forkAt,
     loadImage, turnProcess,
   ])
   if (routedNode === undefined || owner === null) return null

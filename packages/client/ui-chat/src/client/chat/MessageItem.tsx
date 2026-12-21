@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, TurnNoticeObservation, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
@@ -177,24 +177,33 @@ function useVisibleNotice(notice: TurnNoticeObservation | undefined, observeNoti
 }
 
 /** Persistent, turn-positioned feedback for a terminal failure. */
-function TurnErrorItem({ node, t, observeNotice }: {
+function TurnErrorItem({ node, t, observeNotice, trialPaused, continueTrial }: {
   node: TurnErrorNode
   t: ChatViewSlotProps['t']
   observeNotice?: NoticeObserver | undefined
+  trialPaused: boolean
+  continueTrial?: (() => void) | undefined
 }) {
   const { turn, code, message } = node
   const notice = useMemo(() => ({ kind: 'error' as const, turn, code, message }), [turn, code, message])
   const anchor = useVisibleNotice(notice, observeNotice)
   const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
     && !node.code.startsWith('VERBOO_TRIAL_')
+  const title = trialPaused ? 'message.trialPaused.title'
+    : code === 'ACCOUNT_SIGNED_OUT' || code === 'INTERRUPTED' ? 'message.taskStopped' : 'message.turnError'
   return (
-    <div ref={anchor} className={css.turnErrorRow} role="status">
-      <StateDot state="error" className={css.turnErrorDot} />
+    <div ref={anchor} className={css.turnErrorRow} data-trial-paused={trialPaused || undefined} role="status">
+      <StateDot state={trialPaused ? 'idle' : 'error'} className={css.turnErrorDot} />
       <div className={css.turnErrorCopy}>
-        <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
-        <span className={css.turnErrorMessage}>{failureMessage(node.message, node.code, t)}</span>
+        <span className={css.turnErrorTitle}>{t(title)}</span>
+        <span className={css.turnErrorMessage}>{trialPaused ? t('message.trialPaused.hint') : failureMessage(message, code, t)}</span>
+        {continueTrial && (
+          <div className={css.trialContinuation}>
+            <Button size="sm" onClick={continueTrial}>{t('message.trialPaused.continue')}</Button>
+          </div>
+        )}
       </div>
-      {showCode && <code className={css.turnErrorCode}>{node.code}</code>}
+      {showCode && <code className={css.turnErrorCode}>{code}</code>}
     </div>
   )
 }
@@ -454,8 +463,16 @@ export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeVi
 
 /** Terminal turn-error keyed Chat renderer. */
 export const TurnErrorNodeView = memo(function TurnErrorNodeView({
-  node, t, renderFactorySlot, loadImage, observeNotice,
-}: ChatNodeViewProps<'turn-error'> & { observeNotice?: NoticeObserver }) {
+  node, t, renderFactorySlot, loadImage, observeNotice, latestFailure, prepareTrialContinuation, useSession,
+}: ChatNodeViewProps<'turn-error'> & {
+  observeNotice?: NoticeObserver
+  prepareTrialContinuation?: ((prompt: string) => void) | undefined
+}) {
+  const busy = useSession(s => s.running || s.pendingSubmissions.length > 0)
+  const trialPaused = prepareTrialContinuation !== undefined && node.data.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING'
+  const continueTrial = trialPaused && latestFailure === true && !busy
+    ? () => { prepareTrialContinuation?.(t('message.trialPaused.prompt')) }
+    : undefined
   return (
     <>
       {node.data.unsentInput?.map(message => (
@@ -470,7 +487,7 @@ export const TurnErrorNodeView = memo(function TurnErrorNodeView({
           actions={text => <MessageIconActions text={text} clock="start" className={css.actions} t={t} />}
         />
       ))}
-      <TurnErrorItem node={node.data} t={t} observeNotice={observeNotice} />
+      <TurnErrorItem node={node.data} t={t} observeNotice={observeNotice} trialPaused={trialPaused} continueTrial={continueTrial} />
     </>
   )
 })

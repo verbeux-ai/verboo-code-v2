@@ -290,6 +290,14 @@
   font-weight: 600;
 }
 
+.turnErrorRow[data-trial-paused] .turnErrorTitle {
+  color: var(--dsw-alias-label-primary);
+}
+
+.trialContinuation {
+  margin-top: 4px;
+}
+
 .turnErrorMessage {
   color: var(--dsw-alias-label-secondary);
 }
