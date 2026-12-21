@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const configuration = JSON.parse(await readFile(join(desktop, 'src-tauri/tauri.conf.json'), 'utf8'))
-const { RELEASE_LABEL: label, RELEASE_TARGET: target, GITHUB_SHA: source } = process.env
+const { RELEASE_LABEL: label, RELEASE_TARGET: target, VERBOO_RELEASE_SOURCE, GITHUB_SHA } = process.env
+const source = VERBOO_RELEASE_SOURCE || GITHUB_SHA
 const platforms = {
   'macOS-Apple-Silicon': ['dmg'],
   'macOS-Intel': ['dmg'],

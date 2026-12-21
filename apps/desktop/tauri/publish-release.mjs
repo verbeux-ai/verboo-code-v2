@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { betaWindow } from './beta-cadence.mjs'
 
 const run = promisify(execFile)
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -20,6 +21,8 @@ export function releaseSpec({ eventName, event, version, source, repository }) {
   const tag = `v${version}`
   if (eventName === 'release') {
     if (event.action !== 'published' || event.release?.draft !== false || event.release.tag_name !== tag) throw new Error('Release tag must match the committed desktop version')
+  } else if (eventName === 'schedule') {
+    if (!/^\d+\.\d+\.\d+-alpha\.\d+$/.test(version)) throw new Error('Scheduled releases require a Desktop alpha version')
   } else if (eventName !== 'workflow_dispatch') throw new Error('Unsupported release event')
   return { tag, version, source, repository, eventName }
 }
@@ -81,6 +84,13 @@ export async function publishRelease({ spec, directory, manifest, github, upload
   const existingSource = await tagSource(github, prefix, spec.tag)
   if (existingSource !== null && existingSource !== spec.source) throw new Error('Release tag moved or identifies another source')
   let release = await findRelease(github, prefix, spec.tag)
+  if (spec.eventName === 'schedule' && release?.prerelease === false) throw new Error('Scheduled Beta cannot update a production release')
+  const firstBetaPublication = release === null || (release.prerelease === true
+    && (release.draft || !release.assets?.some(asset => asset.name === 'latest.json' && asset.state === 'uploaded')))
+  if (firstBetaPublication) {
+    const window = await betaWindow(github, spec.repository, { excludeTag: spec.tag })
+    if (!window.ready) throw new Error('The next Desktop Beta can be published at ' + window.next)
+  }
   if (release === null) {
     if (spec.eventName === 'release') throw new Error('Published release disappeared')
     release = await github('POST', `${prefix}/releases`, {
@@ -100,6 +110,10 @@ export async function publishRelease({ spec, directory, manifest, github, upload
   const uploadedTag = await tagSource(github, prefix, spec.tag)
   if (uploadedTag !== spec.source && !(uploadedTag === null && release.draft && release.target_commitish === spec.source)) throw new Error('Release tag changed during upload')
   if (release.draft) {
+    if (release.prerelease) {
+      const window = await betaWindow(github, spec.repository, { excludeTag: spec.tag })
+      if (!window.ready) throw new Error('The next Desktop Beta can be published at ' + window.next)
+    }
     await github('PATCH', `${prefix}/releases/${release.id}`, { draft: false })
     release = await github('GET', byID)
     verifyAssets(release, files, true)
@@ -149,7 +163,7 @@ export async function github(method, path, body) {
 async function main() {
   const configuration = JSON.parse(await readFile(join(desktop, 'src-tauri/tauri.conf.json'), 'utf8'))
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'))
-  const spec = releaseSpec({ eventName: process.env.GITHUB_EVENT_NAME, event, version: configuration.version, source: process.env.GITHUB_SHA, repository: process.env.GITHUB_REPOSITORY })
+  const spec = releaseSpec({ eventName: process.env.GITHUB_EVENT_NAME, event, version: configuration.version, source: process.env.VERBOO_RELEASE_SOURCE || process.env.GITHUB_SHA, repository: process.env.GITHUB_REPOSITORY })
   const { stdout } = await run('git', ['rev-parse', 'HEAD'])
   if (stdout.trim() !== spec.source) throw new Error('Checkout differs from the release source')
   if (process.argv[2] === '--check') { console.log(JSON.stringify(spec)); return }
