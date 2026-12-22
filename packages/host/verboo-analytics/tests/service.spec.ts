@@ -1594,6 +1594,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-account-race-'))
   cleanup.push(() => rm(home, { recursive: true, force: true }))
   const events: Array<{ eventId: string; name: string; authorization: string | undefined }> = []
+  const trialReports: Array<{ body: unknown; authorization: string | undefined; installation: unknown }> = []
   let serverOrder = 10n
   let holdAccountAConsent = false
   const accountAConsentStarted = Promise.withResolvers<undefined>()
@@ -1613,7 +1614,15 @@ it('does not attribute delayed opening or login observations to a replacement ac
       res.end(JSON.stringify({ data: { subjectId: (req.headers.authorization === 'Bearer token-b' ? 'b' : 'a').repeat(64),
         decision: authenticated ? 'granted' : 'unknown', revision: authenticated ? 1 : 0,
         policyVersion: 1, decidedAt: '2020-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z', enabled: true,
-        serverTime: new Date().toISOString(), decisionOrder: authenticated ? '1' : '0', serverOrder: issued, serverProof: proof(issued) } }))
+        serverTime: new Date().toISOString(), decisionOrder: authenticated ? '1' : '0', serverOrder: issued, serverProof: proof(issued),
+        desktopTrialTelemetrySupported: true } }))
+      return
+    }
+    if (req.url === '/router/v1/client-diagnostics/trial-turn') {
+      trialReports.push({ body: JSON.parse(body), authorization: req.headers.authorization,
+        installation: req.headers['x-verboo-analytics-installation'] })
+      res.statusCode = body.includes('"outcome":"retry_exhausted"') ? 503 : 202
+      res.end()
       return
     }
     if (req.url === '/api/analytics/product-events') {
@@ -1709,17 +1718,62 @@ it('does not attribute delayed opening or login observations to a replacement ac
   expect(bEvents.filter(event => event.name === 'product_login_completed')).toHaveLength(1)
   expect(events.some(event => event.authorization === 'Bearer token-a')).toBe(false)
 
+  const chat = ctx.sessions.create(SessionId('fixture-local-chat'))
+  expect(ctx.bail('verboo-account/trial-turn-id', SessionId('missing-chat'))).toBeUndefined()
+  const beginTurn = (turn: number) => {
+    chat.append('turn/start', { turn })
+    chat.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private prompt' }],
+      source: { kind: 'user' } }), { surfaceOp: 'append' })
+    chat.append('step/start', { turn, step: 1 })
+    return ctx.bail('verboo-account/trial-turn-id', chat.id)
+  }
+  const turnId = beginTurn(1)
+  expect(turnId).toMatch(/^[0-9a-f-]{36}$/)
+  expect(ctx.bail('verboo-account/trial-turn-id', chat.id)).toBe(turnId)
+  ctx.emit('verboo-account/trial-retry-started', chat.id)
+  chat.append('assistant/message', { turn: 1, step: 1, stream: [], message: createMessage({
+    role: 'assistant', content: [{ type: 'text', text: 'Private response' }],
+    source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' },
+  }) }, { surfaceOp: 'append' })
+  chat.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await vi.waitFor(() => {
+    expect(trialReports).toEqual([{ body: { turnId, outcome: 'retry_recovered' },
+      authorization: 'Bearer token-b', installation: undefined }])
+  }, { timeout: 10_000 })
+  expect(ctx.bail('verboo-account/trial-turn-id', chat.id)).toBeUndefined()
+  const nextTurnId = beginTurn(2)
+  expect(nextTurnId).toMatch(/^[0-9a-f-]{36}$/)
+  expect(nextTurnId).not.toBe(turnId)
+  ctx.emit('verboo-account/trial-retry-started', chat.id)
+  chat.append('turn/end', { turn: 2, reason: { kind: 'error', error: {
+    code: 'VERBOO_TRIAL_ACCOUNTING_PENDING', message: 'Private error detail',
+  } } })
+  await vi.waitFor(() => {
+    expect(trialReports[1]).toEqual({ body: { turnId: nextTurnId, outcome: 'retry_exhausted' },
+      authorization: 'Bearer token-b', installation: undefined })
+  }, { timeout: 10_000 })
+  expect(beginTurn(3)).toMatch(/^[0-9a-f-]{36}$/)
+
   // A later legitimate account switch remains the same installation: it may
   // open normally, but must not count another first installation opening.
   account.getPlatformSession.mockResolvedValue(session('a'))
   account.resolveToken.mockResolvedValue('token-a')
   ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
+  expect(ctx.bail('verboo-account/trial-turn-id', chat.id)).toBeUndefined()
+  chat.append('turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'user' } } })
   await ctx.verbooAnalytics.status()
   await vi.waitFor(() => {
     expect(events.some(event => event.authorization === 'Bearer token-a' && event.name === 'product_opened')).toBe(true)
   }, { timeout: 5000 })
   expect(events.filter(event => event.name === 'product_first_open_observed')).toHaveLength(1)
-}, Math.max(15_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
+
+  expect(beginTurn(4)).toMatch(/^[0-9a-f-]{36}$/)
+  chat.append('turn/end', { turn: 4, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  ctx.emit('credentials/record-updated', credentialKey('verboo-account', 'default'))
+  await ctx.verbooAnalytics.status()
+  expect(trialReports).toHaveLength(2)
+  expect(JSON.stringify(events)).not.toContain(turnId)
+}, Math.max(35_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
 
 it('deduplicates the first observed opening across simultaneous Hosts sharing credentials', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-concurrent-'))

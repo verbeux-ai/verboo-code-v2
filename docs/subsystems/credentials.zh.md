@@ -1040,6 +1040,26 @@ A conversation request entered the automatic trial accounting retry.
 Types: [GenerateOptions](llm-streaming.zh.md)
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accounttrial-turn-id--bail"></a>
+
+#### `verboo-account/trial-turn-id` — bail
+
+Get the anonymous diagnostic ID of an eligible live Desktop turn.
+
+```ts cordis-catalog
+/**
+ * Get the anonymous diagnostic ID of an eligible live Desktop turn.
+ * @param sessionId - local identity used only to look up the live turn.
+ * @returns the turn ID if diagnostic collection is active.
+ * @mode bail
+ */
+'verboo-account/trial-turn-id'(sessionId: NonNullable<GenerateOptions['sessionId']>): string | undefined
+```
+
+Types: [GenerateOptions](llm-streaming.zh.md)
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 <!-- END GENERATED cordis-surface -->
 
 账号服务定义提供 getState、getProfile、getBalance、getUnnotifiedBonuses、ackBonusNotified、startSignIn、cancelSignIn、signOut、watch，以及仅限 Host 的 resolveToken、refreshRejectedToken、rejectToken 和 getPlatformSession。平台提供者使用 AuthorizationFlow 和私有 GrantRecord 实现这些操作。AccountView 区分本地存在与服务器验证；尝试 ID 将取消绑定到单次本地流程。参见[账号包](../../packages/credentials/deepseek-account/README.zh.md)。
