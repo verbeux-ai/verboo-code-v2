@@ -25,11 +25,13 @@ import { TurnTriggerNodeView } from './TurnTriggerNodeView.tsx'
  * @param ctx - owning UI Conversation context.
  * @param performanceUsage - live statistics detail preference.
  * @param presentation - live presentation policy.
+ * @param desktop - whether the Desktop owns this Chat view.
  */
 export function registerChatNodeRenderers(
   ctx: Context,
   performanceUsage: ObservableSnapshot<PerformanceUsageMode>,
   presentation: ObservableSnapshot<ChatPresentationPolicy>,
+  desktop: boolean,
 ): void {
   ctx.effect(() => ctx.slots.registerFactory({
     name: 'conversation.chat.reasoning.content',
@@ -85,8 +87,27 @@ export function registerChatNodeRenderers(
   const noticeTelemetry = (sessionId: SessionId) => ({
     observeNotice: (notice: TurnNoticeObservation) => { ctx.emit('chat/turn-notice-visible', sessionId, notice) },
   })
-  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
-    { name: 'conversation.chat.node', key: 'turn-error', locale: NS, inject: noticeTelemetry }, TurnErrorNodeView))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node',
+    key: 'turn-error',
+    locale: NS,
+    inject: sessionId => ({
+      ...noticeTelemetry(sessionId),
+      ...(desktop ? {
+        prepareTrialContinuation: (prompt: string) => {
+          const binding = ctx.sessions.binding(sessionId)
+          const scope = ctx.sessions.scope(sessionId)
+          if (binding === undefined || scope === undefined) return
+          const { running, pendingSubmissions, removed } = binding.session.getSnapshot()
+          if (running || pendingSubmissions.length > 0 || removed) return
+          const input = ctx.conversation.input
+          if (input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' }) !== 'blocked') {
+            input.for(scope).focus()
+          }
+        },
+      } : {}),
+    }),
+  }, TurnErrorNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(
     { name: 'conversation.chat.node', key: 'turn-max-tokens', locale: NS, inject: noticeTelemetry }, TurnMaxTokensNodeView))
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register(

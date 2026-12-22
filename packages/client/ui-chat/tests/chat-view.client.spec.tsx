@@ -271,7 +271,7 @@ declare const userChainDispatch: PropsRenderSlots<'conversation.chat.user.before
 type UserChainRenderer = typeof userChainDispatch<'conversation.chat.user.before'>
 type UserChainState = { readonly renderer: UserChainRenderer | undefined }
 type HarnessStandardProps = ChatViewSlotProps & PropsRenderFactories & Pick<React.ComponentProps<typeof AssistantNodeView>, 'fileMentions'>
-  & Pick<React.ComponentProps<typeof TurnErrorNodeView>, 'observeNotice'>
+  & Pick<React.ComponentProps<typeof TurnErrorNodeView>, 'observeNotice' | 'prepareTrialContinuation'>
 
 function isImageOwner(owner: object): owner is MessageImagesOwnerProps {
   return 'images' in owner && Array.isArray(owner.images)
@@ -2795,6 +2795,31 @@ describe('ChatView', () => {
     expect(failure.textContent).toContain(guidance)
     expect(failure.textContent).not.toContain(rawFailure)
     expect(failure.textContent).not.toContain(code)
+  })
+
+  it('offers a local continuation draft for the latest confirmed trial accounting refusal', () => {
+    const prompt = user(1, 'Adicione os testes ao Flask')
+    const failure = turnError(2, 'VERBOO_TRIAL_ACCOUNTING_PENDING')
+    const h = makeHarness({ nodes: [prompt, failure] })
+    const prepareTrialContinuation = vi.fn()
+    h.props.t = makeTranslate(pt, commonEn)
+    h.props.prepareTrialContinuation = prepareTrialContinuation
+    const view = render(<h.ChatView {...h.props} />)
+
+    expect(view.getByText('Adicione os testes ao Flask')).toBeTruthy()
+    expect(view.getByRole('status').textContent).toContain('Trial temporariamente pausado')
+    expect(view.getByRole('status').textContent).toContain('Sua mensagem e as alterações salvas ficam preservadas.')
+    fireEvent.click(view.getByRole('button', { name: 'Preparar retomada' }))
+    expect(prepareTrialContinuation).toHaveBeenCalledExactlyOnceWith('Continue de onde parou nesta conversa e aproveite o trabalho já feito.')
+
+    act(() => { h.setSession({ running: true }) })
+    expect(view.queryByRole('button', { name: 'Preparar retomada' })).toBeNull()
+    act(() => { h.setSession({ running: false }); h.setChat({ nodes: [prompt, failure, userInTurn(3, 'Próximo pedido', 2)] }) })
+    expect(view.queryByRole('button', { name: 'Preparar retomada' })).toBeNull()
+
+    act(() => { h.setChat({ nodes: [prompt, turnError(2, 'VERBOO_TRIAL_RESUME_UNCONFIRMED')] }) })
+    expect(view.queryByRole('button', { name: 'Preparar retomada' })).toBeNull()
+    expect(view.getByRole('status').textContent).not.toContain('Trial temporariamente pausado')
   })
 
   it('explains the trial image limits in Portuguese without showing the HTTP body', () => {

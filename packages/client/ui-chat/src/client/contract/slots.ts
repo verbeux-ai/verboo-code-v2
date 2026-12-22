@@ -276,6 +276,8 @@ export interface ChatNodeOwnerProps {
   loadImage: MessageImageLoader
   /** Turn-process state when this Node belongs to a projected Turn. */
   turnProcess?: TurnProcessOwnerProps | undefined
+  /** The error belongs to the latest loaded exchange. */
+  latestFailure?: boolean
   /** Optional content-suspension hint; existing renderers may ignore it and stay mounted. */
   virtualization?: { readonly suspended: boolean } | undefined
 }
