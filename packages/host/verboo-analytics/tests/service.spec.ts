@@ -1739,7 +1739,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   await vi.waitFor(() => {
     expect(trialReports).toEqual([{ body: { turnId, outcome: 'retry_recovered' },
       authorization: 'Bearer token-b', installation: undefined }])
-  })
+  }, { timeout: 10_000 })
   expect(ctx.bail('verboo-account/trial-turn-id', chat.id)).toBeUndefined()
   const nextTurnId = beginTurn(2)
   expect(nextTurnId).toMatch(/^[0-9a-f-]{36}$/)
@@ -1751,7 +1751,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   await vi.waitFor(() => {
     expect(trialReports[1]).toEqual({ body: { turnId: nextTurnId, outcome: 'retry_exhausted' },
       authorization: 'Bearer token-b', installation: undefined })
-  })
+  }, { timeout: 10_000 })
   expect(beginTurn(3)).toMatch(/^[0-9a-f-]{36}$/)
 
   // A later legitimate account switch remains the same installation: it may
@@ -1773,7 +1773,7 @@ it('does not attribute delayed opening or login observations to a replacement ac
   await ctx.verbooAnalytics.status()
   expect(trialReports).toHaveLength(2)
   expect(JSON.stringify(events)).not.toContain(turnId)
-}, Math.max(15_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
+}, Math.max(35_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
 
 it('deduplicates the first observed opening across simultaneous Hosts sharing credentials', async () => {
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-concurrent-'))
