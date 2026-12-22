@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
+import type { SessionFormatEvent, SessionFormatJsonObject } from '@deepseek-ai/dsh-session-format'
 import { createSessionFormatCatalogWithChildren, historicalSessionFormatCatalog, sessionFormatCatalog } from '../src/index.ts'
 import { currentSessionMessageProjections } from '../src/message-projections.ts'
 import { MESSAGE_PROJECTION_EVENT_TYPES } from '@deepseek-ai/dsh-session/src/known-event-types.ts'
@@ -89,6 +89,21 @@ describe('first-party Session format catalog', () => {
     expect(extension.events).toEqual([{
       type: 'ordinary/external', seq: 0, time: 1, data: null, ignorable: true,
     }])
+  })
+
+  it.each([false, true])('restores a trial request-size failure with context reduction %s', (useHint) => {
+    const details = { code: 'VERBOO_TRIAL_BALANCE', message: 'Request too large', status: 422 }
+    const failure: SessionFormatJsonObject = useHint ? { ...details, contextReduction: true } : details
+    const header = {
+      type: 'session', version: SESSION_FORMAT_VERSION, id: 'trial-failure', createdAt: 1, isSeeded: false, delegationDepth: 0,
+    }
+    const reader = sessionFormatCatalog.createRestore(header, { recovery: 'strict', validation: 'current' })
+    const terminal = { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'error', error: failure } } }
+
+    reader.decodeRow({ type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } })
+    reader.decodeRow(sessionFormatCatalog.encodeCurrentEvent(terminal))
+
+    expect(reader.finish().events.at(-1)).toEqual(terminal)
   })
 
   it.each([0, 1])('restores v%i empty and non-empty inherited prefixes through every adjacent edge', (version) => {
