@@ -298,8 +298,8 @@ describe('trial conversion interface', () => {
     balance.tokensRemaining = 0
     balance.exhausted = true
     remounted.rerender(composer())
-    expect(screen.getByText('Você que escolhe quando parar.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Assine agora' })).toBeTruthy()
+    expect(screen.getByText(pt.trialExhaustedText)).toBeTruthy()
+    expect(screen.getByRole('button', { name: pt.trialExhaustedAction })).toBeTruthy()
   })
 
   it('opens the gauge with mouse, keyboard or touch and closes it when focus leaves', () => {
@@ -507,6 +507,33 @@ describe('trial conversion interface', () => {
     expect(screen.getByText(pt.trialEnded)).toBeTruthy()
   })
 
+  it('keeps sending available with one token left and highlights plans at confirmed exhaustion', () => {
+    const f = fixture()
+    f.state.open = false
+    const notice = f.state.notices[0]!
+    notice.state = 'ending'
+    notice.tokensRemaining = 1
+    const setTrialPromptBlock = vi.fn()
+    const useStaminaModel: ComponentProps<typeof TrialDock>['useStaminaModel'] = select =>
+      select({ current: { provider: 'deepseek-account', model: 'pro/flash' } })
+    const props = { ...f.props, useStaminaModel } as ComponentProps<typeof TrialDock>
+    const promptNotice = () => <TrialPromptNotice
+      {...props as ComponentProps<typeof TrialPromptNotice>} setTrialPromptBlock={setTrialPromptBlock} />
+    const view = render(promptNotice())
+    const dock = render(<TrialDock {...props} />)
+    expect(setTrialPromptBlock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: pt.trialExhaustedAction })).toBeNull()
+
+    notice.state = 'ended'
+    notice.tokensRemaining = 0
+    view.rerender(promptNotice())
+    dock.rerender(<TrialDock {...props} />)
+    expect(setTrialPromptBlock).toHaveBeenCalledWith(expect.any(Symbol), pt.trialExhaustedDescription)
+    fireEvent.click(screen.getByRole('button', { name: pt.trialExhaustedAction }))
+    expect(f.props.showTrial).toHaveBeenCalledWith(true)
+    expect(f.props.selectTrialGroup).toHaveBeenCalledWith('pro', 'pro')
+  })
+
   it('blocks Send and routes the plans action when the selected trial cannot fund a request', () => {
     const f = fixture()
     const groupId = 'pro' as PlanId
@@ -538,6 +565,53 @@ describe('trial conversion interface', () => {
     f.state.paidGroupIds = ['max' as PlanId]
     view.rerender(<TrialPromptNotice {...props} />)
     expect(setTrialPromptBlock).toHaveBeenLastCalledWith(expect.any(Symbol))
+  })
+
+  it('opens the existing modal only after a delayed receipt confirms zero', async () => {
+    const f = fixture('en')
+    const account = createSnapshotStore<ProductSnapshot>({
+      ...f.product,
+      view: { status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } },
+    })
+    const grant = f.state.notices[0]!
+    const confirmed = (tokensRemaining: number): Awaited<ReturnType<ConstructorParameters<typeof TrialModel>[0]['status']>> => ({
+      ok: true,
+      data: {
+        asOf: new Date().toISOString(),
+        trials: [{ ...grant, state: tokensRemaining === 0 ? 'ended' : 'ending', tokensRemaining }],
+        freeTokenBalance: {
+          groupId: grant.groupId, subscriptionId: grant.id, tokenLimit: 10_000_000,
+          tokensRemaining, accountingBlocked: false, exhausted: tokensRemaining === 0,
+        },
+      },
+    })
+    const status = vi.fn()
+      .mockResolvedValueOnce(confirmed(1)).mockResolvedValueOnce(confirmed(1)).mockResolvedValue(confirmed(0))
+    const model = new TrialModel({
+      status, offer: vi.fn(), confirm: vi.fn(), payment: vi.fn(), resume: vi.fn(), open: vi.fn(), refreshPlans: vi.fn(),
+    }, account)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+    vi.useFakeTimers()
+    try {
+      await model.refresh()
+      model.refreshAfterAnswer()
+      await vi.advanceTimersByTimeAsync(1_499)
+      expect(status).toHaveBeenCalledTimes(2)
+      expect(model.state.getSnapshot().open).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(status).toHaveBeenCalledTimes(3)
+      expect(model.state.getSnapshot()).toMatchObject({ open: true, modalReason: 'tokens_exhausted' })
+      model.close()
+      await model.refresh()
+      expect(model.state.getSnapshot().open).toBe(false)
+    } finally {
+      model.dispose()
+      vi.useRealTimers()
+      online.mockRestore()
+      visibility.mockRestore()
+    }
   })
 
   it('removes the balance hold when Max access arrives through the plans read', async () => {

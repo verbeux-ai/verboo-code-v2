@@ -59,6 +59,58 @@ function fixture() {
   const model = new TrialModel(api, account, storage)
   return { model, api, account, status, offer, saved, storage }
 }
+describe('confirmed trial usage refresh', () => {
+  it.each(['visible', 'hidden', 'offline', 'disposed', 'new account', 'new grant', 'new receipt'] as const)(
+    'owns its delayed status read when %s',
+    async (scenario) => {
+      const f = fixture()
+      f.status.trials = []
+      const balance = {
+        groupId: plan, subscriptionId: 'grant-a' as TrialId,
+        tokenLimit: 10_000_000, tokensRemaining: 1, exhausted: false, accountingBlocked: false,
+      }
+      vi.stubGlobal('document', { visibilityState: scenario === 'hidden' ? 'hidden' : 'visible' })
+      vi.stubGlobal('navigator', { onLine: scenario !== 'offline' })
+      vi.useFakeTimers()
+      try {
+        f.model.refreshAfterAnswer()
+        expect(f.api.status).not.toHaveBeenCalled()
+        f.status.freeTokenBalance = balance
+        await f.model.refresh()
+
+        if (scenario === 'new grant') {
+          f.status.freeTokenBalance = { ...balance, subscriptionId: 'grant-b' as TrialId }
+        } else if (scenario === 'new receipt') {
+          f.status.freeTokenBalance = { ...balance, tokensRemaining: 0, exhausted: true }
+        }
+        const pending = scenario === 'new account' ? Promise.withResolvers<Result<TrialStatus>>() : null
+        if (pending) vi.mocked(f.api.status).mockReturnValueOnce(pending.promise)
+        f.model.refreshAfterAnswer()
+        if (pending) {
+          f.account.set({ ...f.account.getSnapshot(), view: null })
+          f.model.adopt()
+          pending.resolve({ ok: true, data: f.status })
+        }
+        await vi.advanceTimersByTimeAsync(0)
+        expect(f.api.status).toHaveBeenCalledTimes(2)
+        if (scenario === 'disposed') f.model.dispose()
+
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(f.api.status).toHaveBeenCalledTimes(scenario === 'visible' ? 3 : 2)
+        if (scenario === 'new receipt') {
+          f.model.refreshAfterAnswer()
+          expect(f.api.status).toHaveBeenCalledTimes(2)
+        }
+      } finally {
+        f.model.dispose()
+        vi.useRealTimers()
+        vi.unstubAllGlobals()
+
+      }
+    },
+  )
+})
+
 describe('trial attention lifetime', () => {
   it('remembers a completed conversation only for a return to the same account and trial grant', async () => {
     const f = fixture()

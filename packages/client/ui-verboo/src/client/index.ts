@@ -404,9 +404,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
                   (reason.error.code === 'VERBOO_TRIAL_BALANCE' || reason.error.code === 'VERBOO_TRIAL_EXHAUSTED' ||
                     reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING')) {
                   trial.refreshAfterRefusal()
-                } else if (reason.kind === 'completed' && latestAnswerTurn === event.data.turn) {
-                  trial.recordTrialAnswer(session)
-                  if (trial.state.getSnapshot().freeTokenBalance !== undefined) void trial.refresh()
+                } else if ((reason.kind === 'completed' || reason.kind === 'max-tokens') && latestAnswerTurn === event.data.turn) {
+                  if (reason.kind === 'completed') trial.recordTrialAnswer(session)
+                  trial.refreshAfterAnswer()
                 }
               }
             }

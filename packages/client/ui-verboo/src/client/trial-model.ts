@@ -99,6 +99,7 @@ export class TrialModel {
   private modalCta: { id: string; clicked: boolean } | undefined
   private pending: Promise<void> | undefined
   private abort: AbortController | undefined
+  private receiptRefresh: ReturnType<typeof setTimeout> | undefined
   private recovery: Recovery | null = null
   constructor(
     private readonly api: TrialApi,
@@ -146,6 +147,8 @@ export class TrialModel {
     const ownerChanged = owner !== this.owner
     const wasOpen = !ownerChanged && this.state.getSnapshot().open
     this.accountRevision = revision
+    clearTimeout(this.receiptRefresh)
+    this.receiptRefresh = undefined
     this.abort?.abort()
     this.generation++
     this.quoteGeneration++
@@ -303,6 +306,22 @@ export class TrialModel {
   refreshAfterRefusal(): void {
     if (this.pending) void this.pending.then(() => this.refresh())
     else void this.refresh()
+  }
+  /** Check again when the stream finished before its usage receipt was applied. */
+  refreshAfterAnswer(): void {
+    const balance = this.state.getSnapshot().freeTokenBalance
+    if (balance === undefined || balance.exhausted) return
+    const generation = this.generation
+    void this.refresh().then(() => {
+      if (generation !== this.generation) return
+      const current = this.state.getSnapshot().freeTokenBalance
+      if (current?.subscriptionId !== balance.subscriptionId || current?.tokensRemaining !== balance.tokensRemaining) return
+      clearTimeout(this.receiptRefresh)
+      this.receiptRefresh = setTimeout(() => {
+        this.receiptRefresh = undefined
+        if (document.visibilityState === 'visible' && navigator.onLine) void this.refresh()
+      }, 1_500)
+    })
   }
   private progressKey(grant = this.state.getSnapshot().freeTokenBalance?.subscriptionId): string | undefined {
     return grant === undefined || this.owner === null ? undefined : `verboo:trial-progress:${this.owner}:${grant}`
@@ -629,6 +648,8 @@ export class TrialModel {
   }
   /** Stop reads and invalidate late responses when the owning window closes. */
   dispose(): void {
+    clearTimeout(this.receiptRefresh)
+    this.receiptRefresh = undefined
     this.abort?.abort()
     this.generation++
     this.quoteGeneration++

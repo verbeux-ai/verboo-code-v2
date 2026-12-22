@@ -2797,6 +2797,16 @@ describe('ChatView', () => {
     expect(failure.textContent).not.toContain(code)
   })
 
+  it('shows trial exhaustion without a failed-turn heading or technical code', () => {
+    const h = makeHarness({ nodes: [user(1, 'oi'), turnError(2, 'VERBOO_TRIAL_EXHAUSTED')] })
+    h.props.t = makeTranslate(pt, commonEn)
+    const view = render(<h.ChatView {...h.props} />)
+    const notice = view.getByRole('status')
+    expect(notice.textContent).toBe(h.props.t('message.failure.trialExhausted'))
+    expect(notice.textContent).not.toContain(h.props.t('message.turnError'))
+    expect(view.getByText('oi')).toBeTruthy()
+  })
+
   it('offers a local continuation draft for the latest confirmed trial accounting refusal', () => {
     const prompt = user(1, 'Adicione os testes ao Flask')
     const failure = turnError(2, 'VERBOO_TRIAL_ACCOUNTING_PENDING')

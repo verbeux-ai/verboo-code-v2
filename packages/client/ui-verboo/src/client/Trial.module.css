@@ -130,7 +130,19 @@
   font-size: 12px;
 }
 .conversion[data-trial-conversion="exhausted"] {
-  border-color: color-mix(in srgb, var(--verboo-accent) 26%, var(--verboo-border));
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-color: color-mix(in srgb, var(--verboo-accent) 44%, var(--verboo-border));
+  background: color-mix(in srgb, var(--verboo-accent) 8%, var(--verboo-surface));
+  font-weight: 600;
+}
+.conversion .exhaustedCta {
+  min-height: 34px;
+  padding-inline: 12px;
+  color: var(--verboo-on-accent);
+  background: var(--verboo-accent-solid);
 }
 .conversion .dismissConversion {
   justify-content: center;
