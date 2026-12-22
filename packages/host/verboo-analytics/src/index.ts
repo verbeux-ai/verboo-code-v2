@@ -79,7 +79,16 @@ interface TurnOwner {
   reference: OrderReference | undefined
   attempted: boolean
   trialRetryStartedAt?: number
+  trialTrace?: { generation: number; revision: number; id?: string }
 }
+
+const trialTurnOutcomes = {
+  desktop_trial_retry_recovered: 'retry_recovered',
+  desktop_trial_retry_exhausted: 'retry_exhausted',
+  desktop_trial_retry_other_failure: 'retry_failed',
+  desktop_trial_retry_cancelled: 'retry_cancelled',
+} as const
+type TrialTurnOutcome = typeof trialTurnOutcomes[keyof typeof trialTurnOutcomes] | 'completed' | 'cancelled' | 'failed'
 
 interface OrderReference {
   order: bigint
@@ -227,6 +236,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private readonly tasks = new Set<Promise<void>>()
   private failure: ProductAnalyticsStatus['failure'] = 'none'
   private generation = 0
+  private trialTraceGrant: { generation: number; revision: number; expiresAt: number } | undefined
   private refreshing: Promise<void> | undefined
   private draining: Promise<void> | undefined
   private readonly openedOwners = new Set<string>()
@@ -264,6 +274,13 @@ export default class VerbooAnalytics extends TypertRemoteService {
     ctx.on('credentials/record-updated', (key) => {
       if (key !== 'verboo-account/default') return
       this.generation++
+    })
+    ctx.on('verboo-account/trial-turn-id', (sessionId) => {
+      const session = ctx.sessions.get(sessionId)
+      const capture = session === undefined ? undefined : this.turnOwners.get(session)
+      const trace = capture?.trialTrace
+      if (trace === undefined || !this.canTraceTrialTurn(trace)) return undefined
+      return trace.id ??= randomUUID()
     })
     ctx.on('verboo-account/trial-retry-started', (sessionId) => {
       if (this.config.surface !== 'desktop') return
@@ -341,6 +358,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
           this.background(owner.then(() => {}))
           const capture: TurnOwner = { turn: facts.turn, owner, attempted: false,
             reference: checkpoint?.turn === facts.turn ? checkpoint.reference : undefined }
+          const grant = this.trialTraceGrant
+          if (grant !== undefined && capture.reference?.trialTelemetrySupported && this.canTraceTrialTurn(grant)) {
+            capture.trialTrace = { generation: grant.generation, revision: grant.revision }
+          }
           this.turnOwners.set(session, capture)
           // The live agent opens the step before it writes the admitted user message.
           if (facts.stepped) this.background(this.responseAttempt(session, facts.turn, facts.startedAt, event.time, capture))
@@ -420,13 +441,20 @@ export default class VerbooAnalytics extends TypertRemoteService {
             reason.kind === 'aborted' ? 'cancelled' : 'failed', facts.startedAt, event.time, capture))
         }
       }
-      if (capture?.trialRetryStartedAt !== undefined && capture.turn === event.data.turn) {
-        const reason = event.data.reason
-        const feature = facts.completedTurn === event.data.turn ? 'desktop_trial_retry_recovered'
-          : reason.kind === 'aborted' ? 'desktop_trial_retry_cancelled'
-            : reason.kind === 'error' && reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' ? 'desktop_trial_retry_exhausted'
-              : 'desktop_trial_retry_other_failure'
-        this.background(this.trialRetryOutcome(session, facts.startedAt, capture.trialRetryStartedAt, event.time, capture, feature))
+      if (capture?.turn === event.data.turn) {
+        const { reason } = event.data
+        const completed = facts.completedTurn === event.data.turn
+        let outcome: TrialTurnOutcome = completed ? 'completed' : reason.kind === 'aborted' ? 'cancelled' : 'failed'
+        if (capture.trialRetryStartedAt !== undefined) {
+          const feature = completed ? 'desktop_trial_retry_recovered'
+            : reason.kind === 'aborted' ? 'desktop_trial_retry_cancelled'
+              : reason.kind === 'error' && reason.error.code === 'VERBOO_TRIAL_ACCOUNTING_PENDING' ? 'desktop_trial_retry_exhausted'
+                : 'desktop_trial_retry_other_failure'
+          this.background(this.trialRetryOutcome(session, facts.startedAt, capture.trialRetryStartedAt, event.time, capture, feature))
+          outcome = trialTurnOutcomes[feature]
+        }
+        const trace = capture.trialTrace
+        if (trace?.id !== undefined) this.background(this.reportTrialTurn(capture, { ...trace, id: trace.id }, outcome))
       }
       if (facts.completedTurn !== event.data.turn || this.config.surface === 'dashboard') return
       if (capture?.turn === event.data.turn) this.background(this.completed(session, event.data.turn, facts, event.time, capture))
@@ -616,6 +644,10 @@ export default class VerbooAnalytics extends TypertRemoteService {
     // belongs to the current owner and has been committed.
     if (!outcome.committed || !(await this.current(owner))) return
     this.lastReference = reference
+    this.trialTraceGrant = this.config.surface === 'desktop' && owner.token !== undefined &&
+      next.decision === 'granted' && next.enabled && reference?.trialTelemetrySupported
+      ? { generation: owner.generation, revision: next.revision, expiresAt: Date.parse(next.expiresAt) }
+      : undefined
     if (outcome.firstOpenDiscarded || next.decision !== 'granted' || !next.enabled) this.openedOwners.delete(owner.identity.owner)
     this.failure = 'none'
     if (next.decision !== 'granted' || !next.enabled) return
@@ -781,6 +813,28 @@ export default class VerbooAnalytics extends TypertRemoteService {
       original.sessionId !== current.sessionId || original.identity.consent.revision !== current.identity.consent?.revision ||
       !this.consentPrecedesReference(original.identity, reference)) return undefined
     return { owner: current, reference }
+  }
+
+  private canTraceTrialTurn(trace: { generation: number; revision: number }): boolean {
+    const grant = this.trialTraceGrant
+    return grant !== undefined && this.isGenerationCurrent(trace.generation) &&
+      grant.generation === trace.generation && grant.revision === trace.revision && grant.expiresAt > Date.now()
+  }
+
+  private async reportTrialTurn(
+    capture: TurnOwner, trace: { generation: number; revision: number; id: string }, outcome: TrialTurnOutcome,
+  ): Promise<void> {
+    if (!this.canTraceTrialTurn(trace)) return
+    const current = await this.currentCaptureOwner(capture)
+    if (current?.owner.token === undefined || !this.canTraceTrialTurn(trace)) return
+    // This endpoint writes diagnostic logs only. It does not receive the
+    // product event, installation identifier or any local Session identity.
+    await this.http.request(this.deployment.routerBaseURL.replace(/\/$/, '') + '/client-diagnostics/trial-turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${current.owner.token}` },
+      body: JSON.stringify({ turnId: trace.id, outcome }),
+      signal: this.lifetime.signal,
+    }, operation(), true, 1500).catch(() => {})
   }
 
   private async completed(session: Session, turn: number, facts: ProductResponseState, at: number, capture: TurnOwner): Promise<void> {

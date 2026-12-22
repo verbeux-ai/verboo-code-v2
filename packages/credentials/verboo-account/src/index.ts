@@ -9,6 +9,14 @@ import type { AccountSessionId, SignInAttemptId } from '@deepseek-ai/dsh-deepsee
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Get the anonymous diagnostic ID of an eligible live Desktop turn.
+     * @param sessionId - local identity used only to look up the live turn.
+     * @returns the turn ID if diagnostic collection is active.
+     * @mode bail
+     */
+    'verboo-account/trial-turn-id'(sessionId: NonNullable<GenerateOptions['sessionId']>): string | undefined
+
+    /**
      * A conversation request entered the automatic trial accounting retry.
      * @param sessionId - local session identity used by live telemetry observers.
      * @mode emit

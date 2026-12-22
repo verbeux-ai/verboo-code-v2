@@ -84,6 +84,8 @@ With issue tracking enabled, the collector binds eligible terminal failures and 
 
 -----
 
+On the Desktop, a signed-in, consented human turn on a trial-only route can use one random diagnostic ID across its model requests. The Host reports the bounded terminal outcome to the Router's operational diagnostics endpoint. This ID travels outside the product event queue and never enters PostHog. An interrupted or unreported turn may have request logs without a terminal observation.
+
 <a id="further-exploration"></a>
 ## Further Exploration
 

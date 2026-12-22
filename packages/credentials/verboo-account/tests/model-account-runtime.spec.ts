@@ -178,6 +178,30 @@ it('keeps the generic transport bound to the account grant without ambient crede
     provider, model, baseURL: origin + '/v1', sessionId: 'opaque-session' as NonNullable<GenerateOptions['sessionId']>,
   }, new Headers())
   expect(headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/u)
+  expect(headers.get('X-Verboo-Trial-Turn-Id')).toBeNull()
+})
+
+it('attaches the diagnostic turn ID only to ordinary conversation requests', async () => {
+  const f = await fixture()
+  const trial = 'pro/trial'
+  f.http.mockResolvedValue({ data: [...catalog.data, { id: trial, trial_only: true }] })
+  await f.ctx.llm.resolveModelInfo(provider, trial)
+  const turnId = 'df468d0a-7727-4ffd-a7c8-ec523759cdf3'
+  const sessionId = 'local-session' as NonNullable<GenerateOptions['sessionId']>
+  const request = { provider, model: trial, baseURL: origin + '/v1', sessionId }
+  expect(f.options.prepareHeaders?.(request, new Headers()).get('X-Verboo-Trial-Turn-Id')).toBeNull()
+  const lookup = vi.fn(() => turnId)
+  f.ctx.on('verboo-account/trial-turn-id', lookup)
+  const first = f.options.prepareHeaders?.(request, new Headers())
+  const retry = f.options.prepareHeaders?.(request, new Headers())
+  const auxiliary = f.options.prepareHeaders?.({ ...request, purpose: 'title' }, new Headers())
+  const paid = f.options.prepareHeaders?.({ ...request, model }, new Headers())
+  expect(first?.get('X-Verboo-Trial-Turn-Id')).toBe(turnId)
+  expect(retry?.get('X-Verboo-Trial-Turn-Id')).toBe(turnId)
+  expect(first?.get('X-Request-Id')).not.toBe(retry?.get('X-Request-Id'))
+  expect(auxiliary?.get('X-Verboo-Trial-Turn-Id')).toBeNull()
+  expect(paid?.get('X-Verboo-Trial-Turn-Id')).toBeNull()
+  expect(lookup.mock.calls).toEqual([[sessionId], [sessionId]])
 })
 
 it.each(['missing-token', 'other-login'] as const)('blocks a prepared call when its credential is stale: %s', async (changed) => {

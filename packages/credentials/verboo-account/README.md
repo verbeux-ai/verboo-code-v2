@@ -35,6 +35,8 @@ The account route honors `x-should-retry: false` on HTTP 429 and 5xx. A structur
 
 Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refusals for image availability, model or content eligibility, and trial authorization. Image availability, model or content, and authorization refusals expire the current login's model catalog and notify the picker to refresh. For eligible trial vision routes, the catalog supplies the per-request count and longest-side limits. The adapter resizes request copies and replaces the oldest excess image occurrences with attachment references before dispatch. A refusal keeps the original message. When the Desktop retry window ends with an accounting refusal, the picker refreshes and can offer the same model on an active plan. Recovery keeps the original route and turn. Desktop also enables `hideTrialForSubscribers` to hide routes marked trial-only when the catalog confirms active plan access. If a restored conversation still targets such a route, the draft stays editable while the user selects a model on the active plan.
 
+For ordinary requests on Desktop trial-only routes, the account transport forwards the Host's optional turn diagnostic ID only to the Verboo Router. A new request ID still identifies each send.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

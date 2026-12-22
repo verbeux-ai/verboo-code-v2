@@ -5948,6 +5948,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'local session identity used by live telemetry observers.' }],
   },
   {
+    name: 'verboo-account/trial-turn-id',
+    mode: 'bail',
+    signature: '\'verboo-account/trial-turn-id\'(sessionId: NonNullable<GenerateOptions[\'sessionId\']>): string | undefined',
+    summary: 'Get the anonymous diagnostic ID of an eligible live Desktop turn.',
+    description: 'Get the anonymous diagnostic ID of an eligible live Desktop turn.',
+    parameters: [{ name: 'sessionId', description: 'local identity used only to look up the live turn.' }],
+  },
+  {
     name: 'web/providers-changed',
     mode: 'emit',
     signature: '\'web/providers-changed\'(): void',

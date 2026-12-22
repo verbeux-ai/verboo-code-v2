@@ -1040,6 +1040,26 @@ A conversation request entered the automatic trial accounting retry.
 Types: [GenerateOptions](llm-streaming.md)
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accounttrial-turn-id--bail"></a>
+
+#### `verboo-account/trial-turn-id` — bail
+
+Get the anonymous diagnostic ID of an eligible live Desktop turn.
+
+```ts cordis-catalog
+/**
+ * Get the anonymous diagnostic ID of an eligible live Desktop turn.
+ * @param sessionId - local identity used only to look up the live turn.
+ * @returns the turn ID if diagnostic collection is active.
+ * @mode bail
+ */
+'verboo-account/trial-turn-id'(sessionId: NonNullable<GenerateOptions['sessionId']>): string | undefined
+```
+
+Types: [GenerateOptions](llm-streaming.md)
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 <!-- END GENERATED cordis-surface -->
 
 The account Service Definition exposes getState, getProfile, getBalance, getUnnotifiedBonuses, ackBonusNotified, startSignIn, cancelSignIn, signOut, watch, and Host-only resolveToken, refreshRejectedToken, rejectToken, and getPlatformSession. The platform provider implements it with an AuthorizationFlow and a private GrantRecord. AccountView distinguishes stored presence from server validation; attempt IDs bind cancellation to one local flow. See [the account package](../../packages/credentials/deepseek-account/README.md).

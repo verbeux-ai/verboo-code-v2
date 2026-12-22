@@ -316,6 +316,10 @@ class VerbooAdapter extends PiAiAdapter {
       prepareHeaders: (request, headers) => {
         const requestId = randomUUID()
         headers.set('X-Request-Id', requestId)
+        if (request.purpose === undefined && request.sessionId !== undefined && this.loaded?.trialOnly.has(request.model)) {
+          const turnId = ctx.bail('verboo-account/trial-turn-id', request.sessionId)
+          if (turnId !== undefined) headers.set('X-Verboo-Trial-Turn-Id', turnId)
+        }
         if (request.purpose === undefined && recovery.active(request.sessionId)) headers.set('X-Verboo-Output-Recovery', 'v1')
         ctx.logger.info('Verboo model request: %o', {
           requestId, provider: request.provider, model: request.model,
