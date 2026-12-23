@@ -1,4 +1,5 @@
 /** Exercise checkout and subscription presentation against isolated account snapshots. */
+import type { ProductBillingActivity } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import { expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -35,11 +36,18 @@ const labels = { title: 'Card update', description: 'Update the card for this su
 const ok = <T>(data: T): Result<T> => ({ ok: true, data })
 const fail = (code: ProductError = 'request_failed'): Result<never> => ({ ok: false, code })
 
-function fixture(options: { signedOut?: boolean; subscription?: Subscription; embedded?: boolean } = {}) {
+function fixture(options: {
+  signedOut?: boolean
+  subscription?: Subscription
+  embedded?: boolean
+  capture?: BillingApi['captureBilling']
+} = {}) {
+  const events: ProductBillingActivity[] = []
   const owned = options.subscription ?? subscription
   const account = createSnapshotStore<ProductSnapshot>(initialProductSnapshot())
   const openCardSetup = vi.fn<NonNullable<BillingApi['openCardSetup']>>().mockResolvedValue(false)
   const api = {
+    captureBilling: options.capture ?? (() => (event) => { events.push(event) }),
     options: vi.fn<BillingApi['options']>().mockResolvedValue(ok({ action: 'checkout', subscriptions: [] })),
     quote: vi.fn<BillingApi['quote']>().mockResolvedValue(ok(quote)),
     confirm: vi.fn<BillingApi['confirm']>().mockResolvedValue(ok(purchase)),
@@ -74,8 +82,157 @@ function fixture(options: { signedOut?: boolean; subscription?: Subscription; em
     model.adopt()
   }
   if (!options.signedOut) signIn('first-owner')
-  return { api, model, snapshot: () => model.state.getSnapshot(), signIn, account, openCardSetup }
+  return { api, model, events, snapshot: () => model.state.getSnapshot(), signIn, account, openCardSetup }
 }
+
+it('links the selected period, reviewed purchase and changing results without reporting rendered defaults or polling twice', async () => {
+  const { api, model, events } = fixture()
+  expect(events).toEqual([])
+  model.selectInterval('private cycle')
+  model.selectInterval('year')
+  api.quote.mockResolvedValueOnce(ok({ ...quote, interval: 'year' }))
+  api.confirm.mockResolvedValueOnce(ok({ ...purchase, interval: 'year' }))
+  await model.choose({ ...year, slug: 'pro', name: 'Private account plan' })
+  model.selectInterval('month')
+  await Promise.all([model.confirm(), model.confirm()])
+  for (const status of ['requires_action', 'pending', 'pending', 'succeeded'] as const) {
+    api.current.mockResolvedValueOnce(ok({ ...purchase, interval: 'year', status }))
+    await model.refresh()
+  }
+  await model.closePurchase()
+  expect(api.confirm).toHaveBeenCalledTimes(1)
+  const operationId = events[0]?.operationId
+  expect(events.filter(event => event.operationId === operationId)).toMatchObject([
+    { feature: 'billing_interval_selected', outcome: 'completed', toInterval: 'year', billingFlow: 'purchase' },
+    { feature: 'billing_plan_selected', toPlan: 'pro' }, { feature: 'billing_preview', outcome: 'completed' },
+    { feature: 'billing_confirm', outcome: 'started' }, { feature: 'billing_result', billingStatus: 'requires_action' },
+    { feature: 'billing_result', billingStatus: 'pending' },
+    { feature: 'billing_result', billingStatus: 'confirmed', outcome: 'completed' },
+  ])
+  expect(events).toHaveLength(8)
+  expect(events.every(event => !event.fromPlan && !event.fromInterval)).toBe(true)
+  expect(JSON.stringify(events)).not.toMatch(/Private|exact-purchase|fixture-quote|processor|AmountMinor|first-owner/)
+})
+
+it('attributes the source and target of a scheduled cycle change and suppresses repeat or unrelated progress', async () => {
+  const source: Subscription = { ...subscription, slug: 'ultra', billing: { amountMinor: 59700, currency: 'USD', interval: 'quarter' } }
+  const { api, model, events } = fixture({ subscription: source })
+  model.manage(source)
+  await model.preview(subscriptionId, { ...year, slug: 'max' })
+  api.confirmChange.mockResolvedValueOnce(ok({ ...change, status: 'scheduled' }))
+  await model.confirmChange()
+  model.reviewLifecycle(null)
+  api.changeStatus.mockResolvedValueOnce(ok({ ...change, status: 'scheduled' }))
+    .mockResolvedValueOnce(ok({ ...change, id: 'other' as PlanChangeId, status: 'pending' }))
+    .mockResolvedValueOnce(ok({ ...change, status: 'completed' }))
+  await model.refresh()
+  await model.refresh()
+  await model.refresh()
+  expect(events.map(event => event.billingStatus ?? event.feature)).toEqual([
+    'billing_interval_selected', 'billing_plan_selected', 'billing_preview', 'billing_confirm', 'scheduled', 'confirmed',
+  ])
+  for (const event of events) expect(event).toMatchObject({
+    operationId: events[0]?.operationId, fromPlan: 'ultra', fromInterval: 'quarter', toPlan: 'max', toInterval: 'year',
+    billingFlow: 'change',
+  })
+  expect(JSON.stringify(events)).not.toMatch(/amountMinor|fixture-change|fixture-subscription/)
+})
+
+it('distinguishes dismissals, preview failures, failed writes and explicit abandonment', async () => {
+  const { api, model, events } = fixture()
+  await model.choose(plan)
+  await model.closePurchase()
+  await model.closePurchase()
+  api.quote.mockResolvedValueOnce(fail())
+  await model.choose(plan)
+  await model.closePurchase()
+  await model.choose(plan)
+  api.confirm.mockResolvedValueOnce(fail('checkout_rejected'))
+  await model.confirm()
+  await model.choose(plan)
+  await model.confirm()
+  await model.abandonPurchase(purchase.id)
+  expect(events.filter(event => event.feature === 'billing_cancelled')).toHaveLength(2)
+  expect(events.filter(event => event.feature === 'billing_preview' && event.outcome === 'failed')).toHaveLength(1)
+  expect(events.filter(event => event.feature === 'billing_result').map(event => event.billingStatus))
+    .toEqual(['failed', 'requires_action', 'cancelled'])
+  expect(new Set(events.map(event => event.operationId)).size).toBe(4)
+  expect(events.every(event => event.toPlan === 'other')).toBe(true)
+})
+
+it.each([
+  ['cancelled', 'cancelled'], ['canceled', 'cancelled'], ['expired', 'failed'],
+  ['processing', 'pending'], ['verifying', 'pending'],
+])('normalizes %s on a same-period tier change without inventing another period selection', async (status, expected) => {
+  const source: Subscription = { ...subscription, slug: 'pro', billing: { amountMinor: 4900, currency: 'USD', interval: 'year' } }
+  const { api, model, events } = fixture({ subscription: source })
+  model.manage(source)
+  await model.preview(subscriptionId, { ...year, slug: 'max' })
+  api.confirmChange.mockResolvedValueOnce(ok({ ...change, status }))
+  await model.confirmChange()
+  expect(events.map(event => event.feature)).toEqual(['billing_plan_selected', 'billing_preview', 'billing_confirm', 'billing_result'])
+  expect(events.at(-1)).toMatchObject({ billingStatus: expected, fromPlan: 'pro', toPlan: 'max', toInterval: 'year' })
+})
+
+it('drops abandoned changes, stale account responses and unavailable observers without affecting checkout', async () => {
+  const { api, model, events, signIn } = fixture()
+  model.manage(subscription)
+  await model.preview(subscriptionId, year)
+  model.reviewLifecycle(null)
+  model.reviewLifecycle(null)
+  expect(events.map(event => event.feature)).toEqual(['billing_plan_selected', 'billing_preview', 'billing_cancelled'])
+  const request = Promise.withResolvers<Result<PlanChangeQuote>>()
+  api.quoteChange.mockReturnValueOnce(request.promise)
+  const pending = model.preview(subscriptionId, year)
+  signIn('second-owner')
+  request.resolve(ok(changeQuote))
+  await pending
+  expect(events).toHaveLength(4)
+  const throwing = () => { throw new Error('Optional analytics unavailable') }
+  for (const capture of [throwing, () => throwing, () => undefined]) {
+    const next = fixture({ capture })
+    next.model.selectInterval('month')
+    await next.model.choose(plan)
+    await next.model.confirm()
+    expect(next.api.confirm).toHaveBeenCalledTimes(1)
+    expect(next.events).toEqual([])
+  }
+})
+
+it.each(['refresh', 'retry'])('keeps the UI correlation after the server resolves a checkout request ID by %s', async (action) => {
+  const { api, model, events } = fixture()
+  const pending = { ...purchase, id: 'checkout-request' as PurchaseAttemptId, status: 'unconfirmed' as const, url: null }
+  api.confirm.mockResolvedValueOnce(ok(pending))
+  await model.choose(plan)
+  await model.confirm()
+  if (action === 'retry') {
+    api.retry.mockResolvedValueOnce(ok(purchase))
+    await model.retryPurchase(pending.id)
+  } else {
+    api.current.mockResolvedValueOnce(ok(purchase))
+    await model.refresh()
+  }
+  api.current.mockResolvedValueOnce(ok({ ...purchase, status: 'succeeded', url: null }))
+  await model.refresh()
+  expect(events.filter(e => e.billingStatus).map(e => e.billingStatus)).toEqual(['unconfirmed', 'requires_action', 'confirmed'])
+  expect(new Set(events.map(e => e.operationId)).size).toBe(1)
+  expect(JSON.stringify(events)).not.toMatch(/checkout-request|exact-purchase/)
+})
+
+it('tracks unavailable previews and ambiguous writes without conflating provider link errors with payment failures', async () => {
+  const { api, model, events } = fixture()
+  api.options.mockRejectedValueOnce(new Error('unavailable'))
+  await model.choose(plan)
+  expect(events.at(-1)).toMatchObject({ feature: 'billing_preview', outcome: 'failed' })
+  await model.choose(plan)
+  api.confirm.mockRejectedValueOnce(new Error('unconfirmed'))
+  await model.confirm()
+  expect(events.at(-1)).toMatchObject({ feature: 'billing_result', billingStatus: 'unconfirmed', outcome: 'started' })
+  await model.choose(plan)
+  api.open.mockRejectedValueOnce(new Error('browser unavailable'))
+  await model.confirm()
+  expect(events.at(-1)).toMatchObject({ feature: 'billing_result', billingStatus: 'requires_action' })
+})
 
 it('never sends a quarterly selection as a monthly purchase or plan change', async () => {
   const f = fixture()
@@ -121,6 +278,8 @@ it('binds a campaign to new purchases only and rejects changes to the displayed 
 
 it('requires the verified account and one action in flight, including during reauthorization', async () => {
   const f = fixture({ signedOut: true })
+  f.model.selectInterval('year')
+  expect(f.events).toEqual([])
   await f.model.choose(plan)
   f.model.manage(subscription)
   await f.model.refresh()

@@ -266,7 +266,10 @@ export function PlanPage(props: PlanPageProps) {
             options={intervals.map(value => ({
               value, label: props.t(value === 'year' ? 'annualBilling' : value === 'quarter' ? 'quarterlyBilling' : 'monthlyBilling'),
             }))}
-            onChange={setSelectedInterval} />}
+            onChange={(value) => {
+              if (value !== interval) props.selectBillingInterval(value)
+              setSelectedInterval(value)
+            }} />}
         </div>
         <div className={plansCss.panelMotion} data-open={checkoutOpen}
           {...{ inert: checkoutOpen ? undefined : '' }} aria-hidden={!checkoutOpen || undefined}>

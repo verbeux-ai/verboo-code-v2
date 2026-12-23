@@ -195,6 +195,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 /** Inline billing actions bound to the current product account. */
 export interface BillingInjected {
   hooks: { billingPanel: HostObservable<BillingState> }
+  selectBillingInterval(interval: string): void
   choosePurchase(plan: Plan): void
   manageSubscription(subscription: Subscription | null): void
   confirmPurchase(): void

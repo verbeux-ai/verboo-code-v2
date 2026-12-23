@@ -146,6 +146,95 @@ async function runtime(surface: 'desktop' | 'cli' | 'dashboard' = 'desktop', con
   return { ctx, analytics, account, consentRead, decisionWrites, receipt, goalReceipts, http, store, identity }
 }
 
+const billingChoice = {
+  feature: 'billing_plan_selected', outcome: 'completed', billingFlow: 'change',
+  fromPlan: 'max', toPlan: 'ultra', fromInterval: 'quarter', toInterval: 'year',
+} as const
+
+async function billingAccount(f: Awaited<ReturnType<typeof runtime>>) {
+  f.account.getPlatformSession.mockResolvedValue({
+    origin: fixtureOrigin, token: 'fixture-token', userId: brandString<AccountUserId>('billing-owner'),
+    sessionId: brandString<AccountSessionId>('billing-session'),
+  })
+  f.account.resolveToken.mockResolvedValue('fixture-token')
+  f.ctx.emit('credentials/record-updated', authorization)
+  await f.analytics.status()
+}
+
+it('negotiates billing telemetry, validates the exact grant and sends bounded desktop interactions to the existing collector', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopBillingTelemetrySupported: true }))
+  const choice = { ...billingChoice, operationId: randomUUID() }
+  const report = () => f.analytics.billing(choice, subject, 1, proof('2'))
+  await report()
+  expect((await f.store.read()).pending.some(item => item.json.includes(choice.operationId))).toBe(false)
+  await billingAccount(f)
+  const consentHeaders = f.http.mock.calls.filter(([url]) => url.endsWith('/product-consent'))
+  expect(consentHeaders.length).toBeGreaterThan(0)
+  for (const [, init] of consentHeaders)
+    expect(new Headers(init?.headers).get('X-Verboo-Analytics-Desktop-Billing-Telemetry')).toBe('1')
+  await f.analytics.billing(choice, subject, 2, proof('2'))
+  await f.analytics.billing(choice, subject, 1, 'invalid')
+  const invalid = { ...choice, subscriptionId: 'private', priceCents: 123 }
+  await f.analytics.billing(invalid, subject, 1, proof('2'))
+  await f.analytics.billing({ ...choice, billingFlow: 'purchase' }, subject, 1, proof('2'))
+  await f.analytics.billing({ ...choice, feature: 'billing_confirm' }, subject, 1, proof('2'))
+  const filter = { operationId: randomUUID(), billingFlow: 'purchase', toInterval: 'month',
+    feature: 'billing_interval_selected', outcome: 'completed' } as const
+  // Remote transports may preserve an unset optional property in memory.
+  Object.defineProperty(filter, 'toPlan', { value: undefined, enumerable: true })
+  await f.analytics.billing(filter, subject, 1, proof('2'))
+  await report()
+  await f.analytics.billing({ ...choice, feature: 'billing_result', billingStatus: 'scheduled' }, subject, 1, proof('2'))
+  await vi.advanceTimersByTimeAsync(1000)
+  const billing = () => f.receipt.mock.calls.filter(([event]) => event.feature?.startsWith('billing_'))
+  await vi.waitFor(() => { expect(billing()).toHaveLength(3) })
+  const events = billing().map(([event]) => event)
+  expect(events[0]).not.toHaveProperty('toPlan')
+  expect(events).toMatchObject([{ feature: 'billing_interval_selected' }, { ...choice, name: 'product_feature_used', surface: 'desktop' },
+    { ...choice, feature: 'billing_result', billingStatus: 'scheduled' }])
+  expect(events[1]?.eventId).not.toBe(events[2]?.eventId)
+  expect((await f.store.read()).pending.some(item => item.json.includes(choice.operationId))).toBe(false)
+  expect(await f.analytics.choose('denied')).toMatchObject({ ok: true })
+  await report()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(billing()).toHaveLength(3)
+  const put = f.http.mock.calls.find(([, init]) => init?.method === 'PUT')
+  expect(new Headers(put?.[1]?.headers).get('X-Verboo-Analytics-Desktop-Billing-Telemetry')).toBe('1')
+})
+
+it.each(['desktop', 'dashboard', 'cli'] as const)('skips unsupported desktop billing telemetry on %s', async (surface) => {
+  const f = await runtime(surface, readyConsent({ desktopBillingTelemetrySupported: surface !== 'desktop' }))
+  await billingAccount(f)
+  await f.analytics.billing({ ...billingChoice, operationId: randomUUID() }, subject, 1, proof('2'))
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(f.receipt.mock.calls.some(([event]) => event.feature?.startsWith('billing_'))).toBe(false)
+  expect((await f.store.read()).pending.some(item => item.json.includes('billing_'))).toBe(false)
+  if (surface !== 'desktop') expect(new Headers(f.http.mock.calls[0]?.[1]?.headers)
+    .has('X-Verboo-Analytics-Desktop-Billing-Telemetry')).toBe(false)
+})
+
+it('rejects invalid or mixed billing dimensions and admits only the defined step and outcome matrix', () => {
+  const seed = eventSchema.parse(JSON.parse(queuedObservation('owner').json))
+  const choice = { ...seed, ...billingChoice, operationId: randomUUID() }
+  const accepts = (overrides: Record<string, unknown>) => eventSchema.safeParse({ ...choice, ...overrides }).success
+  expect(accepts({})).toBe(true)
+  expect(accepts({ feature: 'billing_interval_selected', toPlan: undefined })).toBe(true)
+  for (const [feature, outcome] of [
+    ['billing_preview', 'failed'], ['billing_preview', 'completed'], ['billing_confirm', 'started'],
+    ['billing_cancelled', 'cancelled'],
+  ]) expect(accepts({ feature, outcome })).toBe(true)
+  for (const [billingStatus, outcome] of [
+    ['pending', 'started'], ['requires_action', 'started'], ['unconfirmed', 'started'],
+    ['confirmed', 'completed'], ['scheduled', 'completed'], ['cancelled', 'cancelled'], ['failed', 'failed'],
+  ]) expect(accepts({ feature: 'billing_result', outcome, billingStatus })).toBe(true)
+  for (const fields of [
+    { feature: 'billing_result' }, { operationId: 'checkout-id' }, { name: 'product_opened' }, { surface: 'cli' },
+    { feature: 'billing_result', billingStatus: 'failed' }, { feature: 'billing_preview', outcome: 'cancelled' },
+    { feature: 'billing_cancelled' }, { outcome: 'failed' }, { toPlan: 'private-label' }, { toPlan: undefined },
+    { billingStatus: 'confirmed' }, { toInterval: 'custom' }, { feature: 'goal' }, { modelName: 'private' },
+  ]) expect(accepts(fields)).toBe(false)
+})
+
 it('blocks optional delivery locally when the server cannot confirm an explicit refusal', async () => {
   const f = await runtime()
   const grant = await f.identity()

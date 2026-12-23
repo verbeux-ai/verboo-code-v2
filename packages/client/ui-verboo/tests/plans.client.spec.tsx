@@ -56,7 +56,7 @@ function fixture(locale = 'pt') {
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
     refreshUsageWindows: vi.fn(),
     useBillingPanel: selector => selector(billingState),
-    choosePurchase: vi.fn(), manageSubscription: vi.fn(), confirmPurchase: vi.fn(), reopenPurchase: vi.fn(),
+    selectBillingInterval: vi.fn(), choosePurchase: vi.fn(), manageSubscription: vi.fn(), confirmPurchase: vi.fn(), reopenPurchase: vi.fn(),
     retryPurchase: vi.fn(), abandonPurchase: vi.fn(), openBillingTerms: vi.fn(), closePurchase: vi.fn(), refreshBilling: vi.fn(),
     previewPlanChange: vi.fn(), confirmPlanChange: vi.fn(),
     reviewSubscriptionAction: vi.fn(), updateSubscription: vi.fn(), loadBillingInvoices: vi.fn(),
@@ -338,7 +338,9 @@ describe('subscription comparison', () => {
     expect(screen.getByRole('tab', { name: en.monthlyBilling }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByText('$29.00')).toBeTruthy()
     expect(screen.getByText('Renewal · $49.00 / month')).toBeTruthy()
+    expect(props.selectBillingInterval).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('tab', { name: en.quarterlyBilling }))
+    expect(props.selectBillingInterval).toHaveBeenCalledExactlyOnceWith('quarter')
     expect(screen.getByText('$111.00')).toBeTruthy()
     expect(screen.getByText(en.firstBillingQuarter)).toBeTruthy()
     expect(screen.getByText('Renewal · $147.00 / quarter')).toBeTruthy()

@@ -444,6 +444,17 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     }
   })
   const billing = new BillingModel({
+    captureBilling: () => {
+      if (!desktopPayments) return
+      const observation = captureOwnedConsent()
+      if (!observation) return
+      const { subjectId, revision, proof } = observation.consent
+      return (activity) => {
+        const current = captureProductConsent()
+        if (!observation.current() || current?.subjectId !== subjectId || current.revision !== revision) return
+        void ctx.remote.verbooAnalytics.billing(activity, subjectId, revision, proof).catch(() => {})
+      }
+    },
     options: (id, interval) => billingResult(ctx.remote.verboo.billingOptions(id, interval)),
     quote: (id, interval, campaign) => billingResult(campaign
       ? ctx.remote.verboo.quoteCampaignPurchase(id, interval, campaign)
@@ -1054,6 +1065,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const billingFace = (): ProductInjected & BillingInjected => {
     const product = face()
     return { ...product, hooks: { ...product.hooks, billingPanel: billing.state },
+      selectBillingInterval: (interval) => { billing.selectInterval(interval) },
       choosePurchase: (plan) => { void billing.choose(plan) },
       manageSubscription: (subscription) => { billing.manage(subscription); void billing.refresh() },
       confirmPurchase: () => { inBrowser(() => billing.confirm()) },

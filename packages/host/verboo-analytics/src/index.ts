@@ -14,10 +14,15 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { productResponseProjection, type ProductResponseState } from './projection.ts'
 import { scheduleObservation, scheduleOutcome, type ScheduleObservation } from './schedule-observation.ts'
 import { observesSidebarOutcome, toolOutcome, type ToolOutcome } from './sidebar-outcome.ts'
-import { AnalyticsStorageStore, consentSchema, eventSchema, type AnalyticsIdentity, type AnalyticsStorage } from './storage.ts'
+import {
+  AnalyticsStorageStore, billingObservation, consentSchema, eventSchema, type AnalyticsIdentity, type AnalyticsStorage,
+} from './storage.ts'
 import { productIssueReason } from './issue-reason.ts'
 import { PRODUCT_ISSUE_REASONS } from './types.ts'
-import type { ProductAnalyticsStatus, ProductAnalyticsSubject, ProductConsentResult, ProductFeature, ProductIssue, ProductModelDetails, ProductSurface } from './types.ts'
+import type {
+  ProductAnalyticsStatus, ProductAnalyticsSubject, ProductBillingActivity, ProductConsentResult,
+  ProductFeature, ProductIssue, ProductModelDetails, ProductSurface,
+} from './types.ts'
 export type * from './types.ts'
 
 /** Public collector configuration; all destination credentials stay on the server. */
@@ -60,6 +65,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopTurnErrorReasonSupported: z.boolean().optional(),
   desktopDetailedUsageSupported: z.boolean().optional(),
   desktopTrialTelemetrySupported: z.boolean().optional(),
+  desktopBillingTelemetrySupported: z.boolean().optional(),
   desktopResponseDiagnosticsSupported: z.boolean().optional(),
   desktopTechnicalSupported: z.boolean().optional(),
   desktopIssueTrackingSupported: z.boolean().optional(),
@@ -97,6 +103,7 @@ interface OrderReference {
   turnErrorReasonSupported: boolean
   detailedUsageSupported: boolean
   trialTelemetrySupported: boolean
+  billingTelemetrySupported: boolean
   responseDiagnosticsSupported: boolean
   technicalSupported: boolean
   issueTrackingSupported: boolean
@@ -563,6 +570,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Turn-Error-Reason', '1')
       headers.set('X-Verboo-Analytics-Detailed-Usage', '1')
       headers.set('X-Verboo-Analytics-Desktop-Trial-Telemetry', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Billing-Telemetry', '1')
       headers.set('X-Verboo-Analytics-Desktop-Response-Diagnostics', '1')
       headers.set('X-Verboo-Analytics-Desktop-Technical', '1')
       headers.set('X-Verboo-Analytics-Desktop-Issues', '1')
@@ -595,7 +603,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
-      desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopResponseDiagnosticsSupported,
+      desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopBillingTelemetrySupported, desktopResponseDiagnosticsSupported,
       desktopTechnicalSupported, desktopIssueTrackingSupported,
       ...consent
     } = response
@@ -608,6 +616,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         turnErrorReasonSupported: desktopTurnErrorReasonSupported === true,
         detailedUsageSupported: desktopDetailedUsageSupported === true,
         trialTelemetrySupported: desktopTrialTelemetrySupported === true,
+        billingTelemetrySupported: desktopBillingTelemetrySupported === true,
         responseDiagnosticsSupported: desktopResponseDiagnosticsSupported === true,
         technicalSupported: desktopTechnicalSupported === true,
         issueTrackingSupported: desktopIssueTrackingSupported === true,
@@ -1056,6 +1065,33 @@ export default class VerbooAnalytics extends TypertRemoteService {
       await this.enqueue('product_authenticated_observed', {}, now, randomUUID(), now, owner, reference.proof)
     }
     return await this.current(owner)
+  }
+
+  /**
+   * Observe an authenticated desktop billing interaction under the grant captured before the action.
+   * @param activity - bounded UI dimensions and a random local correlation, without financial identifiers.
+   * @param subjectId - subject owning the observed UI.
+   * @param consentRevision - granted revision at the start of the interaction.
+   * @param consentProof - signed consent reference at the start of the interaction.
+   * @returns after the eligible event has been submitted to the local queue.
+   */
+  @Remote
+  billing(
+    activity: ProductBillingActivity, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string,
+  ): Promise<void> {
+    const at = Date.now()
+    const work = (async () => {
+      const parsed = billingObservation.safeParse(activity)
+      if (!parsed.success || this.config.surface !== 'desktop') return
+      const owner = await this.owner()
+      if (!owner?.sessionId || !this.lastReference?.billingTelemetrySupported ||
+        owner.identity.consent?.subjectId !== subjectId || owner.identity.consent.revision !== consentRevision) return
+      const details: Record<string, string> = {}
+      for (const [key, value] of Object.entries(parsed.data)) if (value !== undefined) details[key] = value
+      await this.enqueue('product_feature_used', details, at, randomUUID(), at, owner, consentProof)
+    })()
+    this.background(work)
+    return work
   }
 
   /**

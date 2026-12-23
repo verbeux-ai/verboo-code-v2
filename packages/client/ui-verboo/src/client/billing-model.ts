@@ -6,12 +6,14 @@ import type {
   PlanChangeQuote, PlanId, PurchaseAttemptId, PurchaseProgress, PurchaseQuote, PurchaseRecommendation,
   Result, Subscription, SubscriptionCancellation, SubscriptionCardUpdate, SubscriptionInvoice, SubscriptionLifecycleProgress,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
+import { BillingJourney, type CaptureBilling } from './billing-analytics.ts'
 import type { ProductSnapshot } from './model.ts'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Key } from './locales.ts'
 
 /** Remote calls owned by the account currently presented in Plans. */
 export interface BillingApi {
+  captureBilling?: CaptureBilling
   options(plan: PlanId, interval: BillingInterval): Promise<Result<PurchaseRecommendation>>
   quote(plan: PlanId, interval: BillingInterval, campaign?: Plan['campaign']): Promise<Result<PurchaseQuote>>
   confirm(quote: BillingQuoteId): Promise<Result<PurchaseProgress>>
@@ -94,6 +96,8 @@ function intervalFor(plan: Plan): BillingInterval | null {
 export class BillingModel {
   /** Observable presentation for the authenticated Plans page. */
   readonly state = createSnapshotStore(initialBillingState)
+  private readonly purchaseJourney: BillingJourney
+  private readonly changeJourney: BillingJourney
   private owner: string | null = null
   private revision: string | null = null
   private generation = 0
@@ -107,7 +111,10 @@ export class BillingModel {
    * @param api - account-scoped commerce and navigation.
    * @param account - product account state.
    */
-  constructor(private readonly api: BillingApi, private readonly account: HostObservable<ProductSnapshot>) {}
+  constructor(private readonly api: BillingApi, private readonly account: HostObservable<ProductSnapshot>) {
+    this.purchaseJourney = new BillingJourney('purchase', api.captureBilling)
+    this.changeJourney = new BillingJourney('change', api.captureBilling)
+  }
 
   private patch(values: Partial<BillingState>) {
     this.state.set({ ...this.state.getSnapshot(), ...values })
@@ -121,6 +128,8 @@ export class BillingModel {
     if (this.owner === owner && this.revision === revision) return
     this.pause()
     this.cardSetup?.abort()
+    this.purchaseJourney.reset()
+    this.changeJourney.reset()
     this.portalReturnPending = false
     this.cardUpdateRequestId = undefined
     this.generation++
@@ -138,11 +147,13 @@ export class BillingModel {
   dispose(): void {
     this.pause()
     this.cardSetup?.abort()
+    this.purchaseJourney.reset()
+    this.changeJourney.reset()
     this.generation++
     this.owner = null
   }
 
-  private async perform(work: (owns: () => boolean) => Promise<void>): Promise<void> {
+  private async perform(work: (owns: () => boolean) => Promise<void>, journey?: BillingJourney): Promise<void> {
     if (!this.owner || this.state.getSnapshot().busy) return
     const generation = this.generation
     const owns = () => this.generation === generation
@@ -151,10 +162,21 @@ export class BillingModel {
     try {
       await work(owns)
     } catch (_error) {
-      if (owns()) this.patch({ notice: 'billingUnavailable' })
+      if (owns()) {
+        journey?.interrupted()
+        this.patch({ notice: 'billingUnavailable' })
+      }
     } finally {
       if (owns()) this.patch({ busy: false })
     }
+  }
+
+  /**
+   * Observe a deliberate period selection on the acquisition catalog.
+   * @param interval - selected recurring period.
+   */
+  selectInterval(interval: string): void {
+    if (this.owner) this.purchaseJourney.interval(interval)
   }
 
   /**
@@ -172,10 +194,12 @@ export class BillingModel {
         this.patch({ notice: 'billingUnavailable' })
         return
       }
+      this.purchaseJourney.select(plan, interval)
       const result = await this.api.options(plan.id, interval)
       if (!owns()) return
-      if (!result.ok) { this.patch({ notice: 'billingUnavailable' }); return }
+      if (!result.ok) { this.purchaseJourney.preview(false); this.patch({ notice: 'billingUnavailable' }); return }
       if (result.data.action !== 'checkout') {
+        this.purchaseJourney.reset()
         this.patch({ recommendation: result.data })
         return
       }
@@ -185,8 +209,9 @@ export class BillingModel {
       if (!owns()) return
       const stale = quote.ok && plan.campaign && (quote.data.interval !== interval ||
         quote.data.initialAmountMinor !== plan.campaign.initialAmountMinor || quote.data.renewalAmountMinor !== plan.priceCents)
+      this.purchaseJourney.preview(quote.ok && !stale)
       this.patch(quote.ok && !stale ? { offer: quote.data } : { notice: 'billingQuoteUnavailable' })
-    })
+    }, this.purchaseJourney)
   }
 
   /**
@@ -196,6 +221,8 @@ export class BillingModel {
   manage(subscription: Subscription | null): void {
     if (!this.owner || this.state.getSnapshot().busy) return
     this.pause()
+    this.purchaseJourney.cancel()
+    this.changeJourney.cancel()
     this.portalReturnPending = false
     this.cardUpdateRequestId = undefined
     this.generation++
@@ -213,8 +240,11 @@ export class BillingModel {
     return this.perform(async (owns) => {
       const { offer } = this.state.getSnapshot()
       if (offer === null) return
+      this.purchaseJourney.confirm()
       const result = await this.api.confirm(offer.id)
       if (!owns()) return
+      if (result.ok) this.purchaseJourney.result(result.data.status, result.data.id)
+      else this.purchaseJourney.result('failed')
       if (!result.ok) {
         this.patch({ offer: null, notice: result.code === 'terms_required' ? 'billingTermsRequired' :
           result.code === 'quote_changed' ? 'billingQuoteUnavailable' :
@@ -225,7 +255,7 @@ export class BillingModel {
       this.patch({ offer: null, purchase: result.data })
       if (result.data.status === 'reactivated') await this.api.refreshPlans()
       if (owns() && result.data.url) await this.api.open(result.data.url)
-    })
+    }, this.purchaseJourney)
   }
 
   /**
@@ -257,10 +287,11 @@ export class BillingModel {
       const result = await this.api.retry(attempt)
       if (!owns()) return
       if (!result.ok) { this.patch({ notice: 'billingUnavailable' }); return }
+      this.purchaseJourney.result(result.data.status, result.data.id, attempt)
       this.patch({ purchase: result.data })
       if (result.data.status === 'succeeded' || result.data.status === 'reactivated') await this.api.refreshPlans()
       if (owns() && result.data.url) await this.api.open(result.data.url)
-    })
+    }, this.purchaseJourney)
   }
 
   /** Open the official acceptance page before another reviewed confirmation. */
@@ -280,8 +311,11 @@ export class BillingModel {
    */
   abandonPurchase(attempt: PurchaseAttemptId): Promise<void> {
     return this.perform(async (owns) => {
+      this.purchaseJourney.cancel(true)
       const result = await this.api.abandon(attempt)
       if (!owns()) return
+      if (result.ok) this.purchaseJourney.result(result.data.status, result.data.id)
+      else this.purchaseJourney.result('unconfirmed', attempt)
       this.patch(result.ok ? { purchase: result.data } : { notice: 'billingUnknown' })
     })
   }
@@ -295,6 +329,7 @@ export class BillingModel {
         if (!owns()) return
         if (!result.ok || !result.data) { this.patch({ notice: 'billingUnavailable' }); return }
       }
+      this.purchaseJourney.cancel()
       this.patch({ purchase: null, selectedPlan: null, offer: null, recommendation: null })
     })
   }
@@ -311,9 +346,13 @@ export class BillingModel {
       this.patch({ reviewingChange: true, changeOffer: null, lifecycle: null })
       const interval = intervalFor(plan)
       if (interval === null) { this.patch({ notice: 'billingChangeUnavailable' }); return }
+      const source = this.account.getSnapshot().plans?.subscriptions.find(item => item.id === subscription)
+      this.changeJourney.select(plan, interval, source)
       const quote = await this.api.quoteChange(subscription, plan.id, interval, removeTier)
-      if (owns()) this.patch(quote.ok ? { changeOffer: quote.data } : { notice: 'billingChangeUnavailable' })
-    })
+      if (!owns()) return
+      this.changeJourney.preview(quote.ok)
+      this.patch(quote.ok ? { changeOffer: quote.data } : { notice: 'billingChangeUnavailable' })
+    }, this.changeJourney)
   }
 
   /** Confirm the selected preview and retain the exact change for reconciliation. */
@@ -321,13 +360,16 @@ export class BillingModel {
     return this.perform(async (owns) => {
       const { changeOffer } = this.state.getSnapshot()
       if (changeOffer === null) return
+      this.changeJourney.confirm()
       const result = await this.api.confirmChange(changeOffer.id)
       if (!owns()) return
+      if (result.ok) this.changeJourney.result(result.data.status, result.data.id)
+      else this.changeJourney.result('failed')
       this.patch(result.ok ? { changeOffer: null, change: result.data } : {
         changeOffer: null, notice: result.code === 'terms_required' ? 'billingTermsRequired' : 'billingChangeUnavailable',
       })
       if (result.ok && ['completed', 'scheduled'].includes(result.data.status)) await this.api.refreshPlans()
-    })
+    }, this.changeJourney)
   }
 
   /**
@@ -336,8 +378,10 @@ export class BillingModel {
    */
   reviewLifecycle(action: LifecycleAction | null): void {
     const { busy, lifecycleProgress } = this.state.getSnapshot()
-    if (!busy && (!lifecycleProgress || lifecycleProgress.status === 'confirmed'))
+    if (!busy && (!lifecycleProgress || lifecycleProgress.status === 'confirmed')) {
+      this.changeJourney.cancel()
       this.patch({ lifecycle: action, reviewingChange: false, changeOffer: null, notice: null })
+    }
   }
 
   /**
@@ -466,6 +510,7 @@ export class BillingModel {
         if (!owns()) return
         if (result.ok && result.data !== null) {
           const saved = result.data
+          this.purchaseJourney.result(saved.status, saved.id, state.purchase?.id)
           this.patch({ purchase: {
             ...saved,
             url: saved.id === state.purchase?.id && saved.status === 'requires_action' ? state.purchase.url : null,
@@ -483,6 +528,7 @@ export class BillingModel {
         const result = await this.api.changeStatus(state.change.id, read.signal)
         if (!owns()) return
         if (result.ok) {
+          this.changeJourney.result(result.data.status, result.data.id)
           this.patch({ change: result.data })
           if (result.data.status !== state.change.status && ['completed', 'scheduled'].includes(result.data.status))
             await this.api.refreshPlans()

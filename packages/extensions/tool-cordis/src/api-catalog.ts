@@ -4397,6 +4397,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'issue', description: 'local occurrence identity and allowlisted diagnostic reason.' }, { name: 'subjectId', description: 'consent owner observed when the notice became visible.' }, { name: 'consentRevision', description: 'grant revision observed at the same time.' }, { name: 'consentProof', description: 'signed reference observed by the renderer.' }],
       },
       {
+        signature: '@Remote billing( activity: ProductBillingActivity, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>',
+        description: 'Observe an authenticated desktop billing interaction under the grant captured before the action.',
+        parameters: [{ name: 'activity', description: 'bounded UI dimensions and a random local correlation, without financial identifiers.' }, { name: 'subjectId', description: 'subject owning the observed UI.' }, { name: 'consentRevision', description: 'granted revision at the start of the interaction.' }, { name: 'consentProof', description: 'signed consent reference at the start of the interaction.' }],
+        returns: 'after the eligible event has been submitted to the local queue.',
+      },
+      {
         signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>',
         description: 'Observe one allowlisted feature without tool names, arguments or page data.',
         parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random per-opening correlation for the two trial CTA observations.' }],
@@ -8456,6 +8462,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProductAnalyticsSubject',
     declaration: 'export type ProductAnalyticsSubject = Branded<\'ProductAnalyticsSubject\'>;',
+  },
+  {
+    name: 'ProductBillingActivity',
+    declaration: 'export interface ProductBillingActivity {\n    operationId: string;\n    feature: typeof BILLING_FEATURES[number];\n    outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\';\n    billingFlow: \'purchase\' | \'change\';\n    fromPlan?: \'lite\' | \'pro\' | \'max\' | \'ultra\' | \'other\';\n    toPlan?: \'lite\' | \'pro\' | \'max\' | \'ultra\' | \'other\';\n    fromInterval?: \'month\' | \'quarter\' | \'year\';\n    toInterval: \'month\' | \'quarter\' | \'year\';\n    billingStatus?: \'pending\' | \'requires_action\' | \'scheduled\' | \'confirmed\' | \'failed\' | \'cancelled\' | \'unconfirmed\';\n}',
   },
   {
     name: 'ProductConsent',
