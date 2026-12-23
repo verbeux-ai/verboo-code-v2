@@ -452,7 +452,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       return (activity) => {
         const current = captureProductConsent()
         if (!observation.current() || current?.subjectId !== subjectId || current.revision !== revision) return
-        void ctx.remote.verbooAnalytics.billing(activity, subjectId, revision, proof).catch(() => {})
+        void (async () => {
+          try {
+            await ctx.remote.verbooAnalytics.billing(activity, subjectId, revision, proof)
+          } catch (_error) { /* Optional measurement cannot interrupt the billing action. */ }
+        })()
       }
     },
     options: (id, interval) => billingResult(ctx.remote.verboo.billingOptions(id, interval)),
