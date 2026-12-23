@@ -17,6 +17,7 @@ import { classifyTrialFailure, trialFailures } from '../src/trial-inference.ts'
 const captures = vi.hoisted(() => ({
   options: [] as PiAiAdapterOptions[],
   transport: undefined as PiAiAdapter['stream'] | undefined,
+  omitDefaultMaxTokens: false,
 }))
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
   const original = await importOriginal()
@@ -28,8 +29,10 @@ vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
 
     protected override preparePiAiCall(provider: string, model: string) {
       const prepared = super.preparePiAiCall(provider, model)
+      const { defaultMaxTokens: _defaultMaxTokens, ...modelWithoutDefault } = prepared.model
       return {
         ...prepared,
+        model: captures.omitDefaultMaxTokens ? modelWithoutDefault : prepared.model,
         async *stream(options: GenerateOptions, beforeDispatch?: () => Promise<void>) {
           const transport = captures.transport
           if (transport === undefined) {
@@ -49,6 +52,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   captures.options.length = 0
   captures.transport = undefined
+  captures.omitDefaultMaxTokens = false
 })
 
 const provider = 'deepseek-account'
@@ -551,7 +555,7 @@ it('classifies a token renewal failure while binding the request', async () => {
 })
 
 it.each([
-  ['wire', 2], ['wire unavailable', 2],
+  ['wire', 2], ['wire unavailable', 2], ['wire no default budget', 2],
   ['wire reasoning', 2], ['wire reasoning unsupported', 2], ['wire reasoning trial', 1],
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
@@ -576,6 +580,8 @@ it.each([
   const { createUserMessage, ReasoningEffortId, ToolCallId } = await import('@deepseek-ai/dsh-llm')
   const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
   const postTool = scenario.startsWith('post tool')
+  const noModelDefault = scenario === 'wire no default budget'
+  captures.omitDefaultMaxTokens = noModelDefault
   const reasoningWire = scenario.startsWith('wire reasoning')
   const postToolReasoning = scenario === 'post tool reasoning'
   const repairAfterRead = scenario === 'post tool repair after read'
@@ -767,7 +773,7 @@ it.each([
     }
     return
   }
-  if (scenario === 'wire' || scenario === 'wire unavailable' || reasoningWire) {
+  if (scenario === 'wire' || scenario === 'wire unavailable' || noModelDefault || reasoningWire) {
     // Keep the production adapter and SDK. Intercept only the last fetch before the network.
     const bodies: unknown[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

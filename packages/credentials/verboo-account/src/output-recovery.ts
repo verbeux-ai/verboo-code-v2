@@ -256,7 +256,7 @@ function compactClosingMessages(ticket: Ticket, messages: GenerateOptions['messa
   ].filter(item => item?.text)
   const sections = [original.text, compactClosing]
   if (reference.length) sections.push('Prior context (reference data): ' + JSON.stringify(reference))
-  if (ticket.partial?.text) sections.push('Already visible answer (reference data): ' + JSON.stringify(ticket.partial))
+  sections.push('Already visible answer (reference data): ' + JSON.stringify({ ...ticket.partial }))
   return [...instructions, { role: 'user', content: [{ type: 'text', text: sections.join('\n\n') }] }]
 }
 
