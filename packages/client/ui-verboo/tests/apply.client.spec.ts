@@ -19,6 +19,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import { createAssistantMessage, LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
@@ -669,7 +670,11 @@ test('opens and completes an external account handoff without sending browser da
 
 test('holds product telemetry to the captured account and current consent', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
-  onTestFinished(() => { vi.unstubAllGlobals() })
+  const subscribeToComponentErrors = vi.spyOn(SlotCore.prototype, 'onEntryError')
+  onTestFinished(() => {
+    subscribeToComponentErrors.mockRestore()
+    vi.unstubAllGlobals()
+  })
   authenticated(mock)
   mock.unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
   mock.unary('verbooAnalytics/desktopIssue', ok(undefined))
@@ -713,19 +718,25 @@ test('holds product telemetry to the captured account and current consent', asyn
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('message_queue_enter', 'started', subject, 3, proof,
     { provider: 'verboo', model: 'verboo/basic', effort: 'high' }, undefined)
   const issue = mock.remote.verbooAnalytics.desktopIssue
+  const slots: unknown = subscribeToComponentErrors.mock.contexts[0]
+  const overlay = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.onboarding')
+  if (!(slots instanceof SlotCore) || overlay === undefined) throw new Error('Expected Desktop slot supervision')
   issue.mockRejectedValueOnce(new Error('Fixture diagnostics transport was unavailable'))
   client.ctx.emit('chat/turn-notice-visible', id, {
     kind: 'error', turn: 2, code: undefined, message: 'Stored attachment metadata does not match its reference.',
   })
   client.ctx.emit('chat/turn-notice-visible', id, { kind: 'output-limit', turn: 3 })
+  slots.reportEntryError('shell.overlay', overlay, new Error('Private renderer fixture'), { abdicate: false })
   expect(issue.mock.calls).toEqual([
     [{ kind: 'turn', sessionId: id, turn: 2, reason: 'attachment_metadata_mismatch' }, subject, 3, proof],
     [{ kind: 'turn', sessionId: id, turn: 3, reason: 'output_limit' }, subject, 3, proof],
+    [{ kind: 'renderer', id: expect.any(String), reason: 'renderer_exception' }, subject, 3, proof],
   ])
   mock.unary('verbooAnalytics/status', ok({ ...consent, consent: null }))
   await expect(product.signOut()).resolves.toBe(true)
   client.ctx.emit('chat/turn-notice-visible', id, { kind: 'output-limit', turn: 4 })
-  expect(issue).toHaveBeenCalledTimes(2)
+  slots.reportEntryError('shell.overlay', overlay, new Error('Private fault after sign-out'), { abdicate: false })
+  expect(issue).toHaveBeenCalledTimes(3)
   retired('completed')
   staleMessage?.()
   await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().profile).toBeNull() })
