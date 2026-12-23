@@ -247,6 +247,7 @@ test('serves authenticated application assets and disposes the same Host after r
     events: events.map(event => event.type),
   }
   const expected = JSON.parse(await readFile(new URL('./host.expected.json', import.meta.url), 'utf8'))
+  if (process.platform === 'win32') expected.events.unshift('profile-starting', 'profile-mounting')
   assert.deepEqual(observation, expected)
 })
 

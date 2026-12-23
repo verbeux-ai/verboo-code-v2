@@ -13,12 +13,14 @@ mod sidebar_browser;
 mod sidebar_agent;
 mod project_preview;
 mod browser_profile;
+mod startup_deadline;
 mod startup_diagnostics;
 mod update;
 mod update_logic;
 mod update_channel;
 
-use host::{authenticated_url, startup_preview_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig, STARTUP_DEADLINE};
+use host::{authenticated_url, startup_preview_url, HostEvent, HostProcess, QuitReservation, RuntimeConfig};
+use startup_deadline::StartupDeadline;
 use std::{
     path::PathBuf,
     sync::{
@@ -643,9 +645,9 @@ fn main() {
             let app = app.clone();
             let state = setup_state.clone();
             thread::spawn(move || {
-                let deadline = Instant::now() + STARTUP_DEADLINE;
+                let mut deadline = StartupDeadline::new(Instant::now(), cfg!(windows));
                 let ready = loop {
-                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    let Some(remaining) = deadline.remaining(Instant::now()) else {
                         break Err("host_ready_timeout".into());
                     };
                     match events.recv_timeout(remaining) {
@@ -665,6 +667,8 @@ fn main() {
                                 }
                             }
                         }
+                        Ok(HostEvent::ProfileStarting) => deadline.profile_starting(Instant::now()),
+                        Ok(HostEvent::ProfileMounting) => deadline.profile_mounting(Instant::now()),
                         Ok(HostEvent::Ready { url }) => break authenticated_url(&url),
                         Ok(HostEvent::Fatal { code }) => break Err(code),
                         Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {

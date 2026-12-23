@@ -125,16 +125,7 @@ const platformNote = omitted.length
   : ''
 const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
 const highlights = [
-  'O Desktop respeita os limites de imagem informados por cada modelo do trial. '
-    + 'Quando uma imagem excede a dimensão permitida, o app ajusta o tamanho e preserva a proporção.',
-  'Uma tentativa de recuperação do trial com confirmação de consumo zero volta a liberar o orçamento de recuperação. '
-    + 'O app respeita o intervalo de retentativa informado pelo servidor.',
-  'Respostas em andamento podem continuar quando o token de acesso expira, desde que a sessão e o plano permaneçam válidos.',
-  'Nos planos ativos elegíveis, o app tenta retomar uma vez em silêncio quando o modelo esgota a saída durante o raciocínio.',
-  'Uma mensagem acima do orçamento do trial deixa o modelo disponível para a próxima mensagem.',
-  'A interface do trial mostra o saldo disponível e as reservas pendentes separadamente.',
-  'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
-  'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
+  'No Windows, carregamentos mais lentos do perfil têm um prazo próprio depois que o Host confirma o início da etapa.',
 ]
 const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
 const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')

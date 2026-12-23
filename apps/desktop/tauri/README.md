@@ -28,6 +28,8 @@ If startup fails, a local recovery window shows a safe error code and descriptio
 
 On Windows the Host binds a loopback listener for the splash before loading the profile. WebView2 opens that page while Host plugins activate. The profile adopts the same listener, keeping the origin stable. The preview carries no native capabilities or launch credential. The authenticated handoff starts after both the preview document and the Host are ready.
 
+On Windows, two startup checkpoints distinguish profile composition from plugin mounting. Reaching the mount grants up to four minutes for that stage within a five-minute ceiling after the Host starts. Other platforms retain the 60-second Host deadline.
+
 Desktop sign-in shows when the browser needs attention, when the app is finishing authorization and when a new attempt is required. A refused browser handoff can be reopened from the same attempt. Product analytics keeps these stages separate and requires the current trusted consent before recording eligible observations.
 
 The packaged app retains the latest bounded startup diagnosis locally. The next successful launch of the same version can report that recovery within 24 hours if product analytics is enabled for the current scope. The report contains a fixed reason and the normal platform and version dimensions. A failure with no later successful launch is visible only in local diagnostics.

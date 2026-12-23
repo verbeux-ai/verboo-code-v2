@@ -193,16 +193,21 @@ async function boot() {
   const manager = require('pnpm')
   const managerEntry = resolve(dirname(managerManifest), manager.bin.pnpm)
   const desktopStartupHttp = await preview
+  const environment = loadLayeredEnv('dsh')
+  const installationEntries = await readInstallationResolution(cliManifest)
   console.error('Verboo Code: host_profile_starting')
+  if (process.platform === 'win32') send({ type: 'profile-starting' })
   return runProfile({
-    environment: loadLayeredEnv('dsh'),
+    environment,
     profile: 'verboo',
     patchFiles: [fileURLToPath(new URL('./desktop.patch.yml', import.meta.url))],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
-    installationEntries: await readInstallationResolution(cliManifest),
-    ...(desktopStartupHttp !== undefined ? {
+    installationEntries,
+    ...(process.platform === 'win32' ? {
       configureHostContext(context) {
-        context.provide('desktopStartupHttp', desktopStartupHttp)
+        console.error('Verboo Code: host_profile_mounting')
+        send({ type: 'profile-mounting' })
+        if (desktopStartupHttp !== undefined) context.provide('desktopStartupHttp', desktopStartupHttp)
       },
     } : {}),
     packageManager: {
