@@ -1544,7 +1544,7 @@ it('allows a shorter request after the Router refuses an oversized trial request
     return chunks.at(-1)
   }
   expect(await send('long'.repeat(20_000))).toMatchObject({
-    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_BALANCE', status: 422 } },
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_TRIAL_BALANCE', status: 422, contextReduction: true } },
   })
   expect(app.state.inferences).toBe(1)
   expect(app.state.dispatchedInferences).toBe(0)

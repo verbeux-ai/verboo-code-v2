@@ -67,7 +67,7 @@ declare module '@deepseek-ai/cordis' {
 export async function classifyTrialFailure(
   response: Response,
   trialConflictGuidance = false,
-): Promise<Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined> {
+): Promise<Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined> {
   if (response.status === 409 ? !trialConflictGuidance : ![402, 422, 503].includes(response.status)) return undefined
   const reader = response.clone().body?.getReader()
   if (!reader) return undefined
@@ -90,7 +90,7 @@ export async function classifyTrialFailure(
       if (code === 'free_tokens_conflict') return trialFailures.authorizationConflict
     }
     if (response.status === 422) {
-      if (code === 'free_tokens_request_too_large') return trialFailures.balance
+      if (code === 'free_tokens_request_too_large') return { ...trialFailures.balance, contextReduction: true }
       if (code === 'free_tokens_trial_image_limits_exceeded') return trialFailures.imageLimitsExceeded
     }
     if (response.status === 503 && code === 'free_tokens_accounting_pending') {

@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-22-context-reduction-hint.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-22-context-reduction-hint.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-22-context-reduction-hint:
+  en: 44489b9116cd8962
+  zh: ee1bbfcfaab460a0
+/2026-12-22-context-reduction-hint/summary:
+  en: 3e52e61c925a2e9c
+  zh: 4428ce7a1b132cba
+/2026-12-22-context-reduction-hint/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-22-context-reduction-hint/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-22-context-reduction-hint/compatibility:
+  en: a3801d567fb74fad
+  zh: 3edaa9d5d01d0f93
+/2026-12-22-context-reduction-hint/verification:
+  en: 7bb80406271955ce
+  zh: f75b1b3aa423f68d
+/2026-12-22-context-reduction-hint/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269
