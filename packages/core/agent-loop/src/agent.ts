@@ -465,6 +465,7 @@ export class ReactLoopAgent implements Agent {
     const { assembly } = decision
     const renderedPrompt = renderPrompt(assembly)
     let firstAttempt = true
+    let retryAfterMalformedResponse = false
     while (true) {
       let prepared: Awaited<ReturnType<ReactLoopAgent['prepareRequest']>>
       try {
@@ -510,7 +511,9 @@ export class ReactLoopAgent implements Agent {
         this.session.append('user/message', context, { surfaceOp: 'append' })
       }
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
+      const request = this.buildRequest(
+        config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal, retryAfterMalformedResponse,
+      )
       const live = new AssistantStreamAttempt(
         this.session.id,
         ++this.assistantAttemptCounter,
@@ -594,6 +597,7 @@ export class ReactLoopAgent implements Agent {
           if (action?.kind !== 'retry') {
             throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
           }
+          retryAfterMalformedResponse = finish.failure.code === 'MALFORMED_RESPONSE'
           continue
         }
 
@@ -694,6 +698,7 @@ export class ReactLoopAgent implements Agent {
     position: { turn: number; step: number },
     startsRequestSeries: boolean,
     signal: AbortSignal,
+    retryAfterMalformedResponse: boolean,
   ): GenerateOptions {
     const { session } = this
     const surfaceGeneration = session.surface.contentGeneration
@@ -772,6 +777,7 @@ export class ReactLoopAgent implements Agent {
       toolHistory: session.toolHistory(),
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.session.id,
+      ...retryAfterMalformedResponse ? { retryAfterMalformedResponse: true } : {},
       signal,
     }))
     return request

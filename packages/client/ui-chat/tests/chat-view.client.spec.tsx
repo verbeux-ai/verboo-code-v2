@@ -2852,7 +2852,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
     expect(statuses.map(status => status.textContent)).toEqual([
-      '已达到输出 token 上限回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
+      '回复提前结束已生成的内容仍保留在对话中。',
     ])
     expect(view.queryByText('本轮运行失败')).toBeNull()
   })
@@ -2871,7 +2871,7 @@ describe('ChatView', () => {
       const report = vi.fn()
       h.props.observeNotice = report
       const view = render(<h.ChatView {...h.props} />)
-      const status = view.getByText('已达到输出 token 上限').closest('[role="status"]')!
+      const status = view.getByText('回复提前结束').closest('[role="status"]')!
       const callback = observed.get(status)!
       expect(callback).toBeTypeOf('function')
       Reflect.apply(callback, undefined, [[{ target: status, isIntersecting: true, intersectionRatio: 1 }]])
@@ -2887,8 +2887,7 @@ describe('ChatView', () => {
       }] })
       recovered.props.observeNotice = report
       const recoveredView = render(<recovered.ChatView {...recovered.props} />)
-      const recoveredStatus = recoveredView.getByText('回答已继续').closest('[role="status"]')!
-      expect(observed.has(recoveredStatus)).toBe(false)
+      expect(recoveredView.queryByRole('status')).toBeNull()
       expect(report).toHaveBeenCalledOnce()
       recoveredView.unmount()
     } finally {
