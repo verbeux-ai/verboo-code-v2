@@ -80,8 +80,14 @@ export const initialBillingState: BillingState = {
 const terminalPurchase = new Set(['succeeded', 'failed', 'expired', 'reactivated', 'abandoned'])
 const settledChange = new Set(['completed', 'failed', 'canceled', 'cancelled', 'expired', 'reconciliation_required'])
 
-function intervalFor(plan: Plan): BillingInterval {
-  return plan.interval === 'year' ? 'year' : 'month'
+/** Localized units for the renewal amount, independent of desktop purchase options. */
+export const subscriptionPeriods = {
+  month: 'monthly', quarter: 'quarterly', year: 'yearly',
+} as const satisfies Record<NonNullable<Subscription['billing']>['interval'], Key>
+
+function intervalFor(plan: Plan): BillingInterval | null {
+  if (plan.interval === 'legacy') return 'month'
+  return plan.interval === 'month' || plan.interval === 'year' ? plan.interval : null
 }
 
 /** Coordinate one account's billing presentation and fence all late replies. */
@@ -162,6 +168,7 @@ export class BillingModel {
       if (state.purchase !== null) return
       this.patch({ selectedPlan: plan, offer: null, recommendation: null })
       const interval = intervalFor(plan)
+      if (interval === null) { this.patch({ notice: 'billingUnavailable' }); return }
       const result = await this.api.options(plan.id, interval)
       if (!owns()) return
       if (!result.ok) { this.patch({ notice: 'billingUnavailable' }); return }
@@ -294,7 +301,9 @@ export class BillingModel {
   preview(subscription: BillingSubscriptionId, plan: Plan, removeTier = false): Promise<void> {
     return this.perform(async (owns) => {
       this.patch({ reviewingChange: true, changeOffer: null, lifecycle: null })
-      const quote = await this.api.quoteChange(subscription, plan.id, intervalFor(plan), removeTier)
+      const interval = intervalFor(plan)
+      if (interval === null) { this.patch({ notice: 'billingChangeUnavailable' }); return }
+      const quote = await this.api.quoteChange(subscription, plan.id, interval, removeTier)
       if (owns()) this.patch(quote.ok ? { changeOffer: quote.data } : { notice: 'billingChangeUnavailable' })
     })
   }

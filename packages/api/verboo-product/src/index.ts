@@ -154,7 +154,8 @@ const subscriptions = z.object({
           .object({
             amountMinor: z.number().int(),
             currency: z.string(),
-            billingInterval: z.enum(['month', 'year']),
+            // Campaign subscriptions can renew quarterly even though desktop checkout does not offer that interval.
+            billingInterval: billingPeriod.or(z.literal('quarter')),
           })
           .nullish(),
       }),

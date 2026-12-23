@@ -71,6 +71,24 @@ function fixture(locale = 'pt') {
 }
 
 describe('subscription comparison', () => {
+  it.each([
+    ['pt', pt, 'US$ 357,00 / trimestre'],
+    ['en', en, '$357.00 / quarter'],
+    ['zh', zh, 'US$357.00 / 季度'],
+  ] as const)('labels the full quarterly amount and honors management permissions in %s', (locale, copy, expected) => {
+    const { props, state } = fixture(locale)
+    state.plans!.subscriptions = [{
+      ...subscription('active', 'Max'), canUpgrade: false,
+      billing: { amountMinor: 35700, currency: 'USD', interval: 'quarter' },
+      permissions: { cancel: true, invoices: true, paymentMethod: false, reactivate: false },
+    }]
+    render(<PlanPage {...props} />)
+    const price = screen.getByText(copy.billingCurrentPrice).nextElementSibling
+    expect(price?.textContent?.replace(/\s+/g, ' ')).toBe(expected)
+    expect(screen.queryByRole('button', { name: copy.billingChangePlan })).toBeNull()
+    expect(screen.getByRole('button', { name: copy.billingCancelSubscription })).toBeTruthy()
+  })
+
   it('hides a free trial in the subscription switcher when Max is active', () => {
     const { props, state, trialState } = fixture()
     state.plans!.subscriptions = [
@@ -509,9 +527,28 @@ describe('subscription comparison', () => {
     expect(props.openBillingLink).toHaveBeenCalledExactlyOnceWith(due.url)
   })
 
+  it('keeps the full quarterly renewal visible when reviewing reactivation', () => {
+    const { props, state, billingState } = fixture('en')
+    const owned: Subscription = {
+      ...subscription('active', 'Max'), canUpgrade: false, cancelAtEnd: true,
+      billing: { amountMinor: 35700, currency: 'USD', interval: 'quarter' },
+      permissions: { invoices: false, cancel: false, reactivate: true, paymentMethod: false },
+    }
+    state.plans!.subscriptions = [owned]
+    billingState.selectedSubscription = owned.id
+    const page = render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: en.billingReactivate }))
+    billingState.lifecycle = 'reactivate'
+    page.rerender(<PlanPage {...props} />)
+    const dialog = within(screen.getByRole('dialog', { name: en.billingReactivate }))
+    const price = dialog.getByText(en.billingCurrentPrice).nextElementSibling
+    expect(price?.textContent).toMatchInlineSnapshot('"$357.00 / quarter"')
+  })
+
   it('shows reactivation terms and follows the subscription until renewal is restored', () => {
     const { props, state, billingState } = fixture()
-    const owned = { ...subscription(), cancelAtEnd: true, billing: { amountMinor: 10000, currency: 'BRL', interval: 'year' },
+    const billing: NonNullable<Subscription['billing']> = { amountMinor: 10000, currency: 'BRL', interval: 'year' }
+    const owned = { ...subscription(), cancelAtEnd: true, billing,
       permissions: { invoices: false, cancel: false, reactivate: true, paymentMethod: false } }
     state.plans!.subscriptions = [owned]
     billingState.selectedSubscription = owned.id
@@ -822,7 +859,7 @@ describe('subscription comparison', () => {
 
   it('manages the matching current subscription from an unpriced offer with several periods', () => {
     const { props, state } = fixture()
-    const older = { ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' } }
+    const older: Subscription = { ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' } }
     const unpaid = { ...subscription('unpaid'), id: 'unpaid-copy' }
     const current = { ...subscription('trialing'), id: 'current-monthly' }
     state.plans = {

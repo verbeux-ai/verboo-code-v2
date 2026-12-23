@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
-import { initialBillingState, type BillingState } from './billing-model.ts'
+import { initialBillingState, subscriptionPeriods, type BillingState } from './billing-model.ts'
 import { billingMotionMs, useBillingPresence } from './billing-motion.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
@@ -55,7 +55,7 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
       {subscription.billing && <div>
         <dt>{t('billingCurrentPrice')}</dt>
         <dd>{money(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
-          <span>{t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</span>
+          <span>{t(subscriptionPeriods[subscription.billing.interval])}</span>
         </dd>
       </div>}
       {endsAt && <div>

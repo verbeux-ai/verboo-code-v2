@@ -77,6 +77,20 @@ function fixture(options: { signedOut?: boolean; subscription?: Subscription; em
   return { api, model, snapshot: () => model.state.getSnapshot(), signIn, account, openCardSetup }
 }
 
+it('never sends a quarterly selection as a monthly purchase or plan change', async () => {
+  const f = fixture()
+  const quarterly = { ...plan, interval: 'quarter' }
+  await f.model.choose(quarterly)
+  expect(f.api.options).not.toHaveBeenCalled()
+  expect(f.api.quote).not.toHaveBeenCalled()
+  expect(f.snapshot()).toMatchObject({ offer: null, notice: 'billingUnavailable', busy: false })
+
+  f.model.manage(subscription)
+  await f.model.preview(subscriptionId, quarterly)
+  expect(f.api.quoteChange).not.toHaveBeenCalled()
+  expect(f.snapshot()).toMatchObject({ changeOffer: null, notice: 'billingChangeUnavailable', busy: false })
+})
+
 it('requires the verified account and one action in flight, including during reauthorization', async () => {
   const f = fixture({ signedOut: true })
   await f.model.choose(plan)

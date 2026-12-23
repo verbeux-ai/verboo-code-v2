@@ -31,7 +31,7 @@ Stamina reads return the primary percentage and next-request TPS only for server
 
 The Plans checkout holds the signed card quote in the Host and durably saves the account-scoped request, attempt IDs and exact short-lived authorization before confirmation. Recovery reads the server’s canonical attempt, including an earlier checkout reused by the server. Subscription management displays server-authorized actions, signed plan-change previews, cancellation progress, and invoice links.
 
-The subscription catalog excludes prepaid token products. Plan cards use optional server-provided usage limits, request limits and model names; missing or invalid optional metadata does not block checkout.
+The subscription catalog excludes prepaid token products. Subscription and usage reads preserve the full renewal amount and its monthly, quarterly, or yearly interval. Desktop purchase and plan change quotes accept only monthly and yearly targets. Plan cards use optional server-provided usage limits, request limits and model names; missing or invalid optional metadata does not block checkout.
 
 Account settings read and update the authenticated profile, including ranking visibility and password. Before a write, the Host rechecks the displayed account and fences the request to the same session. Passwords are never included in diagnostics, and an incorrect current password does not revoke the account grant.
 

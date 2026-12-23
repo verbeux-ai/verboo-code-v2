@@ -683,6 +683,31 @@ describe('failure classification', () => {
     }] } })
   })
 
+  it('reads quarterly renewals across plans and usage without offering quarterly purchases', async () => {
+    const billed = {
+      id: '00000000-0000-4000-8000-000000000003', groupId: plan.id, group: { name: 'Max' },
+      status: 'active', currentPeriodEnd: '2027-03-23T12:00:00Z', cancelAtPeriodEnd: false,
+      management: { changePlan: false, cancelSubscription: true, viewInvoices: true },
+      billing: { amountMinor: 35700, currency: 'USD', billingInterval: 'quarter' },
+    }
+    const monthly = { priceCents: 11900, currency: 'USD', billingInterval: 'month' }
+    const quarterly = { priceCents: 35700, currency: 'USD', billingInterval: 'quarter' }
+    const f = fixture(
+      Response.json({ data: [billed] }),
+      Response.json({ data: [{ ...plan, name: 'Max', offers: [monthly, quarterly] }] }),
+      Response.json({ data: [billed] }),
+    )
+    const record = {
+      name: 'Max', canUpgrade: false, renewsAt: billed.currentPeriodEnd,
+      billing: { amountMinor: 35700, currency: 'USD', interval: 'quarter' },
+      permissions: { cancel: true, invoices: true },
+    }
+    expect(await f.product.getPlans()).toMatchObject({ ok: true, data: {
+      subscriptions: [record], catalog: [{ name: 'Max', priceCents: 11900, interval: 'month' }],
+    } })
+    expect(await f.product.getUsageSubscriptions(f.signal)).toMatchObject({ ok: true, data: [record] })
+  })
+
   it('projects a priced subscription and an unpriced one', async () => {
     const billed = {
       id: '00000000-0000-4000-8000-000000000003', groupId: plan.id, group: { name: 'Pro' },

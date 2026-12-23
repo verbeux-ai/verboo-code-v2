@@ -51,7 +51,8 @@ export interface Subscription {
   activeChangeId?: PlanChangeId
   canRemoveTier?: boolean
   cancellation?: SubscriptionCancellation
-  billing: { amountMinor: number; currency: string; interval: string } | null
+  /** Full renewal amount per cycle, including quarterly subscriptions bought on the web. */
+  billing: { amountMinor: number; currency: string; interval: BillingInterval | 'quarter' } | null
 }
 /** Owned subscriptions and the public purchasable plan catalog. */
 export interface Plans {
