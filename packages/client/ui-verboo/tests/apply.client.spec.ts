@@ -727,10 +727,11 @@ test('holds product telemetry to the captured account and current consent', asyn
   })
   client.ctx.emit('chat/turn-notice-visible', id, { kind: 'output-limit', turn: 3 })
   slots.reportEntryError('shell.overlay', overlay, new Error('Private renderer fixture'), { abdicate: false })
+  const rendererId: unknown = expect.any(String)
   expect(issue.mock.calls).toEqual([
     [{ kind: 'turn', sessionId: id, turn: 2, reason: 'attachment_metadata_mismatch' }, subject, 3, proof],
     [{ kind: 'turn', sessionId: id, turn: 3, reason: 'output_limit' }, subject, 3, proof],
-    [{ kind: 'renderer', id: expect.any(String), reason: 'renderer_exception' }, subject, 3, proof],
+    [{ kind: 'renderer', id: rendererId, reason: 'renderer_exception' }, subject, 3, proof],
   ])
   mock.unary('verbooAnalytics/status', ok({ ...consent, consent: null }))
   await expect(product.signOut()).resolves.toBe(true)
