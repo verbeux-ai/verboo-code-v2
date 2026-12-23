@@ -16,7 +16,6 @@ const synchronousFileTools = new Set(['read', 'edit', 'write'])
 const taskChars = 8_192
 const resultChars = 3_072
 const excerptChars = 1_024
-const minToolExcerptChars = 128
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -189,6 +188,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
   const tools = ticket.tools
   /* v8 ignore next -- modeFor admits afterTools only with confirmed calls; the ticket owns that map. */
   if (!tools?.size) return
+  const minToolExcerptChars = 128
   const maximum = Math.floor(resultChars / minToolExcerptChars)
   const included = new Set([...tools.keys()].slice(-maximum))
   const perResult = Math.min(excerptChars, Math.floor(resultChars / included.size))
@@ -230,7 +230,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
   }
   if (!task || !claim || calls.size !== tools.size || confirmations.size !== tools.size) return
   const sections = [task, prompts.afterTools, 'Confirmed file results (reference data): ' + JSON.stringify(results)]
-  if (tools.size > results.length) sections.push('Earlier confirmed results omitted from this request: ' + (tools.size - results.length))
+  if (tools.size > results.length) sections.push('Earlier confirmed results omitted from this request: ' + String(tools.size - results.length))
   if (ticket.finalPass) sections.push(compactClosing)
   if (ticket.partial?.text) sections.push('Already visible answer (reference data): ' + JSON.stringify(ticket.partial))
   return [...instructions, { role: 'user', content: [{ type: 'text', text: sections.join('\n\n') }] }]

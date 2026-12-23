@@ -269,10 +269,10 @@ it('summarizes the most recent confirmed results after a long file-tool turn', a
   await f.start()
   const history: GenerateOptions['messages'] = [original]
   for (let index = 0; index < 40; index++) {
-    const id = ToolCallId('call-' + index)
+    const id = ToolCallId('call-' + String(index))
     const call = createAssistantMessage({ source: route, content: [{ ...write, id }] })
     const result = createToolResultMessage({
-      callId: id, isError: false, content: [{ type: 'text', text: 'Confirmed result ' + index }],
+      callId: id, isError: false, content: [{ type: 'text', text: 'Confirmed result ' + String(index) }],
     })
     wrote(f, result, index)
     history.push(call, result)
