@@ -654,7 +654,7 @@
 }
 
 @media (pointer: coarse) {
-  .action, .subscriptionAction, .choose, .refresh, .subscriptionSelect,
+  .action, .subscriptionAction, .choose, .refresh, .subscriptionSelect, .usageRetry,
   .billingActions > button, .billingChoices > button, .billingInvoices button {
     min-height: 44px;
   }

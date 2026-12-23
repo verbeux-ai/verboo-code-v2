@@ -47,7 +47,7 @@ const plan = (id, name, priceCents) => ({
 const plans = [
   plan(other, 'Verboo Max', 29900),
   plan(id, 'Verboo Pro', 14900),
-  { ...plan('00000000-0000-4000-8000-000000000004', 'Lite', 9900), description: 'Uso limitado com franquia semanal, renovada a cada 7 dias a partir do primeiro uso. Após esgotar a franquia, novas requisições aguardam a renovação. Inclui todos os modelos disponíveis e até 8 requisições simultâneas.' },
+  { ...plan('00000000-0000-4000-8000-000000000004', 'Lite', 9900), usageLimitsEnabled: true, description: 'Uso limitado com franquia semanal, renovada a cada 7 dias a partir do primeiro uso. Após esgotar a franquia, novas requisições aguardam a renovação. Inclui todos os modelos disponíveis e até 8 requisições simultâneas.' },
   { ...plan('00000000-0000-4000-8000-000000000005', 'Ultra', 129900), description: 'Para os projetos que precisam de mais capacidade.' },
   { ...plan('00000000-0000-4000-8000-000000000006', 'Plano personalizado', 0), description: '', currency: 'USD' },
 ]
@@ -264,6 +264,7 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ data: [billingConversation.project(subscription()), {
       ...subscription(), id: '00000000-0000-4000-8000-000000000007',
       group: { name: 'Plano anterior' }, status: 'canceled',
+      billing: { amountMinor: 35700, currency: 'USD', billingInterval: 'quarter' },
     }] }))
     return
   }
@@ -885,7 +886,7 @@ async function runQa() {
     locale: 'pt-BR',
     colorScheme: 'light',
   })
-  if (navigationQa || signInQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1') await context.addInitScript(({ signInQa, navigationQa }) => {
+  await context.addInitScript(({ signInQa, navigationQa }) => {
     // Native capabilities are the external boundary; the real product handles the gestures.
     Object.defineProperty(window, '__DSH_TRANSPORT__', { value: Object.freeze({ ownsHost: true }) })
     let failNextOpen = signInQa
@@ -1026,8 +1027,7 @@ async function runQa() {
     console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
     return
   }
-  const signInLabel = navigationQa || process.env.VERBOO_QA_PANES === '1' || process.env.VERBOO_QA_RESTORE === '1'
-    ? 'Entrar com Verboo' : 'Continuar com Verboo'
+  const signInLabel = 'Entrar com Verboo'
   await page.waitForTimeout(1000)
   await capture('onboarding-light.png')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -1072,13 +1072,16 @@ async function runQa() {
     await verifyUnavailableModel(conversation)
     return
   }
+  await page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
+    .getByRole('button', { name: 'Agora não', exact: true }).click()
   // New Conversation keeps the user's sidebar choice and exposes both controls.
   if (await page.getByRole('button', { name: 'Abrir navegação', exact: true }).isVisible()) {
     await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click()
   }
   await page.getByRole('button', { name: 'Recolher navegação', exact: true }).click()
   await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click()
-  await page.getByRole('button', { name: 'Analytics', exact: true }).click()
+  await page.getByRole('button', { name: 'Conta Verboo', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
   await page.getByRole('heading', { name: 'Atividade', exact: true }).waitFor()
   await page.getByText('1.000', { exact: true }).first().waitFor()
   await page.getByRole('heading', { name: 'Stamina', exact: true }).waitFor()
@@ -1317,7 +1320,7 @@ async function runQa() {
       const idle = page.locator('[data-verboo-session][data-state=idle]').first()
       await idle.hover()
       const geometry = await rows.evaluateAll(items => items.map(item => {
-        const row = item.getBoundingClientRect(), title = item.querySelector('button[title]'), menu = item.querySelector('button[aria-label]')
+        const row = item.getBoundingClientRect(), title = item.querySelector('button[title]'), menu = item.querySelector('button[aria-label]:not([title])')
         const action = menu.getBoundingClientRect(), main = title.getBoundingClientRect(), indicator = item.querySelector('[role=status]')
         return { x: row.x, y: row.y, bottom: row.bottom, right: row.right, height: row.height, actionRight: action.right, mainRight: main.right, actionLeft: action.left, innerBackground: getComputedStyle(title).backgroundColor, working: item.getAttribute('data-state') === 'working', indicator: indicator !== null, title: title.textContent }
       }))
@@ -1341,7 +1344,7 @@ async function runQa() {
       await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').parentElement.getBoundingClientRect().x) < 1)
       await capture('sidebar-states-mobile.png')
       const mobileRows = await page.locator('[data-verboo-session]').evaluateAll(items => items.map(item => {
-        const row = item.getBoundingClientRect(), menu = item.querySelector('button[aria-label]').getBoundingClientRect()
+        const row = item.getBoundingClientRect(), menu = item.querySelector('button[aria-label]:not([title])').getBoundingClientRect()
         return { row: row.right, menu: menu.right }
       }))
       if (mobileRows.some(item => item.menu > item.row + 1)) throw new Error('Mobile conversation menu overflows its row')
@@ -1360,7 +1363,7 @@ async function runQa() {
   await catalog.getByRole('group', { name: 'Filtrar por categoria' }).waitFor()
   await page.getByText('1718 serviços', { exact: true }).waitFor()
   if (await catalog.locator('article').count()) throw new Error('Connector catalog opened before category selection or search')
-  const search = page.getByRole('textbox', { name: 'Buscar um serviço' })
+  const search = page.getByRole('searchbox', { name: 'Buscar um serviço' })
   await search.fill('service_')
   await catalog.getByRole('heading', { name: 'Service 0000', exact: true }).waitFor()
   if (await catalog.locator('article').count() !== 40) throw new Error('Connector catalog rendered without paging')
@@ -1420,6 +1423,7 @@ async function runQa() {
   state.accounts.find(a => a.id === 'ca_new').status = 'connected'
   await provider.close()
   await page.getByRole('button', { name: 'Atualizar', exact: true }).first().click()
+  await search.clear()
   await page.getByText('Notion · Trabalho', { exact: true }).waitFor()
   const accounts = page.locator('[data-verboo-page=connections] section').filter({ has: page.getByRole('heading', { name: 'Contas conectadas', exact: true }) })
   const newRow = accounts.locator(':scope > div > div').filter({ has: page.getByText('Notion · Trabalho', { exact: true }) })
@@ -1462,7 +1466,11 @@ async function runQa() {
   if (!planButtonColors.length || contrastReadings.planButtons < 4.5) throw new Error('Plan action contrast is below 4.5:1')
   if (await planPage.getByRole('tablist').count()) throw new Error('Billing switch is shown without annual offers')
   if (!await planPage.getByRole('button', { name: 'Plano atual: Verboo Pro', exact: true }).isDisabled()) throw new Error('Current plan can be repurchased')
-  if (await planPage.getByRole('button', { name: /^Assinaturas anteriores/ }).getAttribute('aria-expanded') !== 'false') throw new Error('Subscription history is expanded by default')
+  const history = planPage.getByRole('button', { name: /^Assinaturas anteriores/ })
+  if (await history.getAttribute('aria-expanded') !== 'false') throw new Error('Subscription history is expanded by default')
+  await history.click()
+  await planPage.getByText('US$ 357,00 / trimestre', { exact: true }).waitFor()
+  await history.click()
   const cards = await planPage.locator('[data-current]').evaluateAll(items => items.map(el => {
     const box = el.getBoundingClientRect(), button = el.querySelector('button').getBoundingClientRect()
     return { top: box.top, right: box.right, left: box.left, width: box.width, buttonTop: button.top, buttonRight: button.right }
