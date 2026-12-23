@@ -258,3 +258,34 @@ it('stops accepting chunks after the continuation has completed', async () => {
     for await (const _chunk of f.streamed([queued])!) { /* Read until the protocol guard rejects. */ }
   })()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
 })
+
+it('summarizes the most recent confirmed results after a long file-tool turn', async () => {
+  const original = prompt()
+  const f = fixture(original)
+  await f.start()
+  const history: GenerateOptions['messages'] = [original]
+  for (let index = 0; index < 40; index++) {
+    const id = ToolCallId('call-' + index)
+    const call = createAssistantMessage({ source: route, content: [{ ...write, id }] })
+    const result = createToolResultMessage({
+      callId: id, isError: false, content: [{ type: 'text', text: 'Confirmed result ' + index }],
+    })
+    wrote(f, result, index)
+    history.push(call, result)
+  }
+  f.receipt()
+  await f.stage()
+  f.end('max-tokens')
+  const queued = f.queued()
+  await f.claim()
+  for await (const _chunk of f.streamed([...history, queued])!) { /* Settle the compact request. */ }
+  const request = f.send.mock.calls[0]?.[0]
+  expect(request?.tools).toEqual([])
+  const message = request?.messages.at(-1)
+  expect(message).toMatchObject({ role: 'user' })
+  const serialized = JSON.stringify(message)
+  expect(serialized).toContain('Earlier confirmed results omitted from this request: 16')
+  expect(serialized).toContain('Confirmed result 39')
+  expect(serialized).not.toContain('Confirmed result 0')
+  expect(serialized).not.toContain('toolCallId')
+})
