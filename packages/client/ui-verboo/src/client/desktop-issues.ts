@@ -11,11 +11,15 @@ const alertReasons = new Map<string, ProductIssueReason>([
 ])
 
 /**
- * Observe visible alerts and uncaught renderer errors without inspecting their text.
+ * Observe visible alerts and renderer errors without inspecting their text.
  * @param report - local allowlisted observation sink.
- * @returns cleanup for window listeners, mutation observers and visibility observers.
+ * @param subscribeComponentErrors - observe errors caught by the renderer's component boundaries.
+ * @returns cleanup for component and window listeners and the visibility observers.
  */
-export function observeDesktopIssues(report: (issue: ProductIssue) => void): () => void {
+export function observeDesktopIssues(
+  report: (issue: ProductIssue) => void,
+  subscribeComponentErrors: (listener: (error: unknown) => void) => () => void,
+): () => void {
   const seen = new WeakSet<Element>()
   const visible = new Set<Element>()
   const exceptions = new WeakSet<object>()
@@ -28,10 +32,12 @@ export function observeDesktopIssues(report: (issue: ProductIssue) => void): () 
   }
   const onError = (event: ErrorEvent) => { onRendererFailure('renderer_exception', event.error) }
   const onRejection = (event: PromiseRejectionEvent) => { onRendererFailure('renderer_rejection', event.reason) }
+  const stopComponentErrors = subscribeComponentErrors((error) => { onRendererFailure('renderer_exception', error) })
   window.addEventListener('error', onError)
   window.addEventListener('unhandledrejection', onRejection)
 
   const stopErrors = () => {
+    stopComponentErrors()
     window.removeEventListener('error', onError)
     window.removeEventListener('unhandledrejection', onRejection)
   }
