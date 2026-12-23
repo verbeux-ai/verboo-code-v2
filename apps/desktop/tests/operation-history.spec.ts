@@ -32,6 +32,37 @@ it('collects recent complete records and reports malformed and incomplete entrie
   expect(result).toMatchObject({ invalidRecords: 1, truncated: true, cancelled: false, unavailableFiles: 0 })
 })
 
+it('distinguishes segment identities wider than an exact JavaScript number', async () => {
+  const path = await fixture()
+  const current = join(path, 'operations.jsonl')
+  const previous = join(path, 'operations.previous.jsonl')
+  await writeFile(current, line(1))
+  await writeFile(previous, line(0))
+  const handles = [
+    { filename: current, inode: 2n ** 60n },
+    { filename: previous, inode: 2n ** 60n + 1n },
+  ]
+  const realOpen = vi.mocked(open).getMockImplementation() ?? open
+  for (const { filename, inode } of handles) {
+    const handle = await realOpen(filename, 'r')
+    onTestFinished(async () => { await handle.close() })
+    const stat = handle.stat.bind(handle)
+    vi.spyOn(handle, 'stat').mockImplementation(async (options) => {
+      const result = await stat(options)
+      return Object.assign(result, { ino: options?.bigint ? inode : Number(inode) })
+    })
+    vi.mocked(open).mockResolvedValueOnce(handle)
+  }
+
+  try {
+    const result = await readOperationHistory(path, limits, new AbortController().signal)
+    expect(result.records).toEqual([record(1), record(0)])
+    expect(result).toMatchObject({ filesRead: 2, truncated: false })
+  } finally {
+    vi.mocked(open).mockClear()
+  }
+})
+
 it('reads no more than its byte budget from a two GiB file and ignores unrelated history', async () => {
   const path = await fixture()
   await using large = await open(join(path, 'operations.jsonl'), 'w')
@@ -113,7 +144,7 @@ it('contains truncation between stat and read and still collects the previous se
   await writeFile(join(path, 'operations.previous.jsonl'), line(1))
   const handle = await open(filename, 'r+')
   onTestFinished(async () => { await handle.close() })
-  const originalStat = await handle.stat()
+  const originalStat = await handle.stat({ bigint: true })
   const stat = vi.spyOn(handle, 'stat').mockImplementationOnce(async () => {
     await handle.truncate(0)
     return originalStat
