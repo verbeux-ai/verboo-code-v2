@@ -222,13 +222,7 @@ function TurnMaxTokensItem({ t, recovery, turn, observeNotice }: {
 }) {
   const notice = useMemo(() => recovery === undefined ? { kind: 'output-limit' as const, turn } : undefined, [recovery, turn])
   const anchor = useVisibleNotice(notice, observeNotice)
-  if (recovery) {
-    return (
-      <div className={css.turnErrorRow} role="status">
-        <span className={css.turnErrorMessage}>{t(recovery === 'running' ? 'message.maxTokens.running' : 'message.maxTokens.resumed')}</span>
-      </div>
-    )
-  }
+  if (recovery) return null
   return (
     <div ref={anchor} className={css.turnErrorRow} role="status">
       <StateDot state="warning" className={css.turnErrorDot} />

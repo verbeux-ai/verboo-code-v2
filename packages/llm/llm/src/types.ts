@@ -605,4 +605,6 @@ export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {
    * requests leave it unset.
    */
   purpose?: Purpose
+  /** Transient retry of a step whose invalid model response never reached tool execution. */
+  retryAfterMalformedResponse?: true
 }

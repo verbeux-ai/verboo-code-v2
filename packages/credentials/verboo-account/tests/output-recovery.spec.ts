@@ -20,7 +20,7 @@ declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap { 'recovery-test-instructions': { kind: 'recovery-test-instructions'; form: 'instructions' } }
 }
 
-function fixture(root: UserMessage = prompt()) {
+function fixture(root: UserMessage = prompt(), capability = grant) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   const session = Session.create(SessionId('resume-boundary'))
@@ -50,23 +50,27 @@ function fixture(root: UserMessage = prompt()) {
   const start = async () => {
     await dispatch.waterfall('agent/pre-step', { messages: [root], modelSelection: route, signal, turn: 1, step: 1 },
       async () => ({ kind: 'enter', messages: [root] }))
-    expect(transport.stream(request([root]), grant, send)).toBeUndefined()
+    expect(transport.stream(request([root]), capability, send)).toBeUndefined()
   }
-  const stage = () => dispatch.serial('agent/turn-stopping', { turn: 1, signal })
-  const claim = (messages: UserMessage[] = queued ? [queued] : [], decision: PreStepDecision = { kind: 'enter', messages }) =>
-    dispatch.waterfall('agent/pre-step', { messages, modelSelection: current, signal, turn: 2, step: 1 },
+  const stage = (turn = 1) => dispatch.serial('agent/turn-stopping', { turn, signal })
+  const claim = (
+    messages: UserMessage[] = queued ? [queued] : [], decision: PreStepDecision = { kind: 'enter', messages }, turn = 2, step = 1,
+  ) =>
+    dispatch.waterfall('agent/pre-step', { messages, modelSelection: current, signal, turn, step },
       async () => decision)
   const streamed = (messages: GenerateOptions['messages'], options?: Partial<GenerateOptions>) =>
-    transport.stream({ ...request(messages), ...options }, grant, send)
-  const end = (kind: 'completed' | 'max-tokens') => {
-    emit({ type: 'turn/end', time: 0, seq: SessionSeq(5), data: { turn: 1, reason: { kind } } })
+    transport.stream({ ...request(messages), ...options }, capability, send)
+  const end = (kind: 'completed' | 'max-tokens', turn = 1) => {
+    emit({ type: 'turn/end', time: 0, seq: SessionSeq(5), data: { turn, reason: { kind } } })
   }
   const receipt = (
     message: ReturnType<typeof createAssistantMessage> = partial(),
     records: SessionEvent<'assistant/message'>['data']['stream'] = [],
+    turn = 1, reasoningTokens?: number,
   ) => {
     emit({ type: 'assistant/message', time: 0, seq: SessionSeq(4), surfaceOp: 'append', data: {
-      turn: 1, step: 2, message, stream: [...records, { type: 'chunk', time: 0, chunk: cut }],
+      turn, step: turn === 1 ? 2 : 1, message, stream: [...records, { type: 'chunk', time: 0, chunk: cut }],
+      ...reasoningTokens === undefined ? {} : { usage: { inputTokens: 10, outputTokens: reasoningTokens, reasoningTokens } },
     } })
   }
   const retry = () => dispatch.waterfall('agent/request-error', {
@@ -257,4 +261,168 @@ it('stops accepting chunks after the continuation has completed', async () => {
   await expect((async () => {
     for await (const _chunk of f.streamed([queued])!) { /* Read until the protocol guard rejects. */ }
   })()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
+})
+
+it('summarizes the most recent confirmed results after a long file-tool turn', async () => {
+  const original = prompt()
+  const f = fixture(original)
+  await f.start()
+  const history: GenerateOptions['messages'] = [original]
+  for (let index = 0; index < 40; index++) {
+    const id = ToolCallId('call-' + String(index))
+    const call = createAssistantMessage({ source: route, content: [{ ...write, id }] })
+    const result = createToolResultMessage({
+      callId: id, isError: false, content: [{ type: 'text', text: 'Confirmed result ' + String(index) }],
+    })
+    wrote(f, result, index)
+    history.push(call, result)
+  }
+  f.receipt()
+  await f.stage()
+  f.end('max-tokens')
+  const queued = f.queued()
+  await f.claim()
+  for await (const _chunk of f.streamed([...history, queued])!) { /* Settle the compact request. */ }
+  const request = f.send.mock.calls[0]?.[0]
+  expect(request?.tools).toEqual([])
+  const message = request?.messages.at(-1)
+  expect(message).toMatchObject({ role: 'user' })
+  const serialized = JSON.stringify(message)
+  expect(serialized).toContain('Earlier confirmed results omitted from this request: 16')
+  expect(serialized).toContain('Confirmed result 39')
+  expect(serialized).not.toContain('Confirmed result 0')
+  expect(serialized).not.toContain('toolCallId')
+})
+
+const reasoningMessage = () => createAssistantMessage({
+  source: route, content: [{ type: 'reasoning', text: 'Reasoning occupied the response.' }],
+})
+const visibleMessage = (text: string) => createAssistantMessage({ source: route, content: [{ type: 'text', text }] })
+
+it.each([
+  'prior context', 'new text after reasoning', 'reasoning receipt', 'reasoning block',
+  'missing original', 'attachment', 'empty task', 'long task', 'missing claim',
+] as const)('rechecks the compact text retry after %s', async (scenario) => {
+  const original = scenario === 'attachment'
+    ? createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Analyze this' }, image] })
+    : prompt(scenario === 'empty task' ? ' ' : scenario === 'long task' ? 'a'.repeat(9000) : 'Finish the requested report')
+  const caseWithNoProgress = scenario === 'reasoning receipt' || scenario === 'reasoning block'
+  const f = fixture(original, { ...grant, canDisableThinking: caseWithNoProgress })
+  await f.start()
+  f.receipt(scenario === 'new text after reasoning' ? reasoningMessage() : partial())
+  await f.stage()
+  f.end('max-tokens')
+  await f.claim()
+
+  f.receipt(scenario === 'reasoning receipt' ? createAssistantMessage({ source: route, content: [] })
+    : scenario === 'reasoning block' ? reasoningMessage() : visibleMessage('New text'), [], 2,
+  scenario === 'reasoning receipt' ? 8192 : undefined)
+  await f.stage(2)
+  f.end('max-tokens', 2)
+  const finalClaim = f.queued()
+  await f.claim([finalClaim], { kind: 'enter', messages: [finalClaim] }, 3)
+  const history: GenerateOptions['messages'] = [
+    createSystemMessage('Keep accurate answers'),
+    ...(scenario === 'prior context' ? [prompt('Prior task'), partial()] : []),
+    ...(scenario === 'missing original' ? [] : [original]),
+    ...(scenario === 'missing claim' ? [] : [finalClaim]),
+  ]
+
+  if (scenario === 'missing original' || scenario === 'attachment' || scenario === 'empty task'
+    || scenario === 'long task' || scenario === 'missing claim') {
+    expect(() => f.streamed(history)).toThrow(expect.objectContaining({ code: 'OUTPUT_RECOVERY_STOPPED' }))
+    expect(f.send).not.toHaveBeenCalled()
+    return
+  }
+  f.send.mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text: 'Verified conclusion' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const response = f.streamed(history)
+  for await (const _chunk of response!) { /* Settle the compact request. */ }
+  const request = f.send.mock.calls[0]?.[0]
+  const wire = JSON.stringify(request)
+  expect(wire).toContain('Keep accurate answers')
+  expect(wire).toContain('Finish the requested report')
+  if (!caseWithNoProgress) expect(wire).toContain('New text')
+  if (scenario === 'prior context') expect(wire).toContain('Prior task')
+  if (caseWithNoProgress) expect(request?.reasoningEffort).toBe('off')
+})
+
+it.each(['blank path', 'invalid escape', 'ambiguous id', 'not the registered tool', 'empty retry', 'lost result',
+  'edit succeeds', 'edit without original', 'edit without replacement',
+] as const)('guards regeneration of a cut file operation with %s', async (scenario) => {
+  const original = prompt()
+  const f = fixture(original)
+  const id = ToolCallId('discarded')
+  await f.start()
+  const argsPrefix = scenario === 'blank path' ? '{"file_path":" ",' : scenario === 'invalid escape'
+    ? '{"file_path":"\\q",' : '{"file_path":"a.txt","old_string":"' + 'x'.repeat(8300)
+  f.receipt(partial(), [
+    { type: 'tool-call-chunks', time0: 0, index: 0, id, name: 'edit', dt: [0], args: [argsPrefix] },
+    ...(scenario === 'ambiguous id' ? [{
+      type: 'tool-call-chunks' as const, time0: 1, index: 0, id: ToolCallId('unbound'), dt: [0], args: ['x'],
+    }] : []),
+  ])
+  await f.stage()
+  f.end('max-tokens')
+  const queued = f.queued()
+  await f.claim()
+  const tools = [{ name: 'edit', description: 'Fixture edit', parameters: {} }]
+  if (scenario === 'not the registered tool') {
+    expect(() => f.streamed([original, queued], { tools: [] })).toThrow(expect.objectContaining({ code: 'OUTPUT_RECOVERY_STOPPED' }))
+    return
+  }
+  const canEdit = scenario !== 'blank path' && scenario !== 'invalid escape' && scenario !== 'ambiguous id'
+  if (!canEdit) {
+    for await (const _chunk of f.streamed([original, queued], { tools })!) { /* Check the text-only fallback. */ }
+    expect(f.send.mock.calls[0]?.[0].tools).toEqual([])
+    return
+  }
+  f.send.mockImplementationOnce(async function* () {
+    if (scenario === 'empty retry') {
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
+    const valid = {
+      file_path: 'a.txt',
+      ...scenario === 'edit without original' ? {} : { old_string: 'match' },
+      ...scenario === 'edit without replacement' ? {} : { new_string: 'replacement' },
+    }
+    yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+    yield { type: 'block-end', index: 0, block: {
+      type: 'tool-call', name: 'edit', id: ToolCallId('replacement'), arguments: JSON.stringify(valid),
+    } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  })
+  const streaming = async () => {
+    for await (const _chunk of f.streamed([original, queued], { tools })!) { /* Settle the guarded tool call. */ }
+  }
+  if (scenario === 'edit succeeds' || scenario === 'lost result') {
+    await streaming()
+    if (scenario === 'lost result') {
+      await expect(f.claim([], { kind: 'enter', messages: [] }, 2, 2)).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
+    }
+  } else {
+    await expect(streaming()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
+  }
+})
+
+it.each(['parallel', 'unknown'] as const)('keeps a text-only continuation after a confirmed file result and a %s tool cutoff', async (scenario) => {
+  const original = prompt()
+  const f = fixture(original)
+  await f.start()
+  wrote(f, writeResult)
+  f.receipt(partial(), [
+    { type: 'tool-call-chunks', time0: 0, index: 0, id: ToolCallId('cut-tool'), name: 'subagent', dt: [0], args: ['{'] },
+    ...(scenario === 'parallel' ? [
+      { type: 'chunk' as const, time: 1, chunk: { type: 'block-start' as const, index: 1, blockType: 'tool-call' as const } },
+    ] : []),
+  ])
+  await f.stage()
+  f.end('max-tokens')
+  const queued = f.queued()
+  await f.claim()
+  for await (const _chunk of f.streamed([original, writeRequest, writeResult, queued])!) { /* Use confirmed results only. */ }
+  expect(f.send.mock.calls[0]?.[0].tools).toEqual([])
 })
