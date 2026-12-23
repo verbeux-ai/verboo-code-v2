@@ -267,7 +267,7 @@ export function PlanPage(props: PlanPageProps) {
               value, label: props.t(value === 'year' ? 'annualBilling' : value === 'quarter' ? 'quarterlyBilling' : 'monthlyBilling'),
             }))}
             onChange={(value) => {
-              if (value !== interval) props.selectBillingInterval(value)
+              props.selectBillingInterval(value)
               setSelectedInterval(value)
             }} />}
         </div>

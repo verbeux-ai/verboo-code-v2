@@ -754,6 +754,7 @@ describe('failure classification', () => {
       { ...plan, offers: [monthly, annual], planChangeOffers: [monthly, quarterly, annual, { ...quarterly, priceCents: -1 }] },
       { ...plan, id: '00000000-0000-4000-8000-000000000023', name: 'Max', newAcquisitionEnabled: false,
         planChangeOffers: [recurring('quarter', 35700)] },
+      { ...plan, id: '00000000-0000-4000-8000-000000000024', name: 'Legacy', newAcquisitionEnabled: false },
     ] }))
     expect(await f.product.getPlans()).toMatchObject({ ok: true, data: {
       catalog: [{ interval: 'month' }, { interval: 'year' }],
