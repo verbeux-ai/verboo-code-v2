@@ -83,7 +83,9 @@ function changeReason(quote: PlanChangeQuote, source: string, target: string, pt
   const renewal = money(quote.nextRenewalAmountCents, quote.currency, locale)
   const next = day(quote.nextRenewalAt, locale)
   const effective = day(quote.effectiveAt, locale)
-  const interval = quote.interval === 'month' ? (pt ? 'por mês' : 'per month') : (pt ? 'por ano' : 'per year')
+  const interval = pt
+    ? { month: 'por mês', quarter: 'por trimestre', year: 'por ano' }[quote.interval]
+    : { month: 'per month', quarter: 'per quarter', year: 'per year' }[quote.interval]
   const extras = [
     quote.creditNowCents > 0 ? (pt ? 'Crédito: ' : 'Credit: ') + money(quote.creditNowCents, quote.currency, locale) + '.' : '',
     quote.undoesCancellation ? (pt ? 'A renovação automática será reativada.' : 'Automatic renewal will resume.') : '',
@@ -160,7 +162,7 @@ export function apply(ctx: Context, timeoutMs: number): void {
     return { ok: true as const, data: {
       billing: billing.data,
       subscription: plans.data.subscriptions.find(row => row.id === id),
-      catalog: plans.data.catalog,
+      catalog: plans.data.changeCatalog ?? plans.data.catalog,
     } }
   }
   ctx.effect(function* () {
@@ -175,15 +177,16 @@ export function apply(ctx: Context, timeoutMs: number): void {
         if (!billing.ok) return refusal(billing.code)
         const plans = await billing.data.plans(exec.signal)
         if (!plans.ok) return refusal(plans.code)
+        const catalog = plans.data.changeCatalog ?? plans.data.catalog
         return {
           ok: true,
           subscriptions: plans.data.subscriptions.slice(0, maxPlanRows).map(subscriptionView),
-          plans: plans.data.catalog.slice(0, maxPlanRows).map(plan => ({
+          plans: catalog.slice(0, maxPlanRows).map(plan => ({
             planId: plan.id, name: label(plan.name), billingInterval: plan.interval, currency: plan.currency?.toUpperCase() ?? null,
             listPriceMinor: plan.priceCents || null, limitedUsage: plan.usageLimitsEnabled ?? null,
-            acquisitionAvailable: !plan.unavailable,
+            acquisitionAvailable: plans.data.catalog.some(p => p.id === plan.id && p.interval === plan.interval && !p.unavailable),
           })),
-          truncated: plans.data.subscriptions.length > maxPlanRows || plans.data.catalog.length > maxPlanRows,
+          truncated: plans.data.subscriptions.length > maxPlanRows || catalog.length > maxPlanRows,
         }
       },
     }))
@@ -193,7 +196,7 @@ export function apply(ctx: Context, timeoutMs: number): void {
       parameters: {
         subscriptionId,
         targetPlanId: { type: 'string', required: true, description: 'Exact planId from verboo_plan_status.' },
-        billingInterval: { type: 'string', required: true, enum: ['month', 'year'] },
+        billingInterval: { type: 'string', required: true, enum: ['month', 'quarter', 'year'] },
       },
       output,
       timeoutMs,

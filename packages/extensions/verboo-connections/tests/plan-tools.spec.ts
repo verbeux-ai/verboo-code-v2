@@ -116,6 +116,29 @@ describe('conversation plan tools', () => {
     expect(f.approval).not.toHaveBeenCalled()
   })
 
+  it('quotes a quarterly cycle on the same plan from the change catalog and names the cycle in approval', async () => {
+    const f = await mount()
+    const quarterly = { ...catalog[0]!, id: currentPlanId, name: 'Pro', interval: 'quarter', priceCents: 75000 }
+    f.plans.mockResolvedValue(good({ subscriptions: [row], catalog, changeCatalog: [quarterly] }))
+    f.quoteChange.mockResolvedValue(good({
+      quote: { id: quoteId, subscriptionId, targetPlanId: currentPlanId, interval: 'quarter',
+        amountDueNowCents: 0, creditNowCents: 0, currency: 'BRL', nextRenewalAmountCents: 75000,
+        nextRenewalAt: due, effectiveAt: due, expiresAt: new Date(Date.now() + 30000).toISOString(),
+        undoesCancellation: false, removesConcurrencyTier: false },
+      confirm: f.confirm,
+    }))
+    expect(await execute(f.ctx, 'verboo_plan_status', {})).toMatchObject({
+      plans: [{ planId: currentPlanId, billingInterval: 'quarter', listPriceMinor: 75000, acquisitionAvailable: false }],
+    })
+    expect(await execute(f.ctx, 'verboo_plan_change_preview', {
+      subscriptionId, targetPlanId: currentPlanId, billingInterval: 'quarter',
+    })).toMatchObject({ ok: true, quoteId, billingInterval: 'quarter' })
+    await execute(f.ctx, 'verboo_plan_change_request', { quoteId })
+    const reason = f.approval.mock.calls[0]?.[0].displayReason
+    expect(reason?.pt).toContain('por trimestre')
+    expect(reason?.en).toContain('per quarter')
+  })
+
   it('requires trusted approval even if model arguments claim approval and replaces no currency data', async () => {
     const f = await mount()
     expect(await execute(f.ctx, 'verboo_plan_change_preview', target)).toMatchObject({

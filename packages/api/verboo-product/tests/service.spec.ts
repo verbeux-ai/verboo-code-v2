@@ -683,6 +683,29 @@ describe('failure classification', () => {
     }] } })
   })
 
+  it('separates recurring plan changes from acquisition, including groups closed to new purchases', async () => {
+    const recurring = (billingInterval: string, priceCents: number) => ({
+      billingInterval, priceCents, currency: 'USD', paymentMethods: ['stripe'],
+    })
+    const monthly = recurring('month', 4900)
+    const quarterly = recurring('quarter', 14700)
+    const annual = recurring('year', 49000)
+    const f = fixture(Response.json({ data: [] }), Response.json({ data: [
+      { ...plan, offers: [monthly, annual], planChangeOffers: [monthly, quarterly, annual, { ...quarterly, priceCents: -1 }] },
+      { ...plan, id: '00000000-0000-4000-8000-000000000023', name: 'Max', newAcquisitionEnabled: false,
+        planChangeOffers: [recurring('quarter', 35700)] },
+    ] }))
+    expect(await f.product.getPlans()).toMatchObject({ ok: true, data: {
+      catalog: [{ interval: 'month' }, { interval: 'year' }],
+      changeCatalog: [
+        { name: 'Pro', interval: 'month', priceCents: 4900 },
+        { name: 'Pro', interval: 'quarter', priceCents: 14700 },
+        { name: 'Pro', interval: 'year', priceCents: 49000 },
+        { name: 'Max', interval: 'quarter', priceCents: 35700 },
+      ],
+    } })
+  })
+
   it('reads quarterly renewals across plans and usage without offering quarterly purchases', async () => {
     const billed = {
       id: '00000000-0000-4000-8000-000000000003', groupId: plan.id, group: { name: 'Max' },
@@ -1135,6 +1158,20 @@ describe('subscription billing', () => {
     expect(path).toBe('https://code.verboo.ai/api/me/free-tokens/activate')
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('x-request-id')).toBe(id)
+  })
+
+  it.each(['month', 'quarter', 'year'] as const)('binds both change requests to the selected %s cycle', async interval => {
+    const f = await setup(quoteResponse({ billingInterval: interval, amountDueNowCents: 0, nextRenewalAmountCents: 35700 }),
+      Response.json({ data: { operationId: change, status: 'scheduled', effectiveAt: accessEnd } }))
+    const preview = await f.product.quotePlanChange(subscription, target, interval, false)
+    if (!preview.ok) throw new Error(preview.code)
+    expect(preview.data).toMatchObject({ interval, amountDueNowCents: 0, nextRenewalAmountCents: 35700 })
+    expect(await f.product.confirmPlanChange(preview.data.id)).toMatchObject({ ok: true, data: { status: 'scheduled' } })
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+    for (const [, init] of f.fetch.mock.calls) {
+      expect(init?.body).toContain(`"targetBillingInterval":"${interval}"`)
+      expect(init?.body).not.toContain('campaign')
+    }
   })
 
   it('uses only a reviewed plan change and forwards the original journey into recovery', async () => {

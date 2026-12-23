@@ -92,6 +92,10 @@ const catalogPrice = z.object({
   currency: z.string().regex(/^[A-Za-z]{3}$/),
   billingInterval: z.enum(['month', 'year']),
 })
+const recurringOffer = catalogPrice.extend({
+  billingInterval: billingPeriod,
+  paymentMethods: z.array(z.string()).optional(),
+})
 const plan = z.object({
   id,
   name: z.string(),
@@ -100,9 +104,9 @@ const plan = z.object({
   priceCents: catalogPrice.shape.priceCents.nullish().catch(null),
   currency: catalogPrice.shape.currency.nullish().catch(null),
   billingInterval: catalogPrice.shape.billingInterval,
-  offers: z.array(catalogPrice.extend({
-    paymentMethods: z.array(z.string()).optional(),
-  }).nullable().catch(null)).max(16).nullish().catch([]),
+  offers: z.array(recurringOffer.extend({ billingInterval: catalogPrice.shape.billingInterval })
+    .nullable().catch(null)).max(16).nullish().catch([]),
+  planChangeOffers: z.array(recurringOffer.nullable().catch(null)).max(16).optional().catch([]),
   billingMode: z.string().optional(),
   newAcquisitionEnabled: z.boolean().default(true),
   apiOnly: z.boolean().default(false),
@@ -154,8 +158,7 @@ const subscriptions = z.object({
           .object({
             amountMinor: z.number().int(),
             currency: z.string(),
-            // Campaign subscriptions can renew quarterly even though desktop checkout does not offer that interval.
-            billingInterval: billingPeriod.or(z.literal('quarter')),
+            billingInterval: billingPeriod,
           })
           .nullish(),
       }),
@@ -207,7 +210,7 @@ function projectSubscriptions(value: unknown): Subscription[] {
     })
 }
 const catalog = z.object({ data: z.array(plan).max(500) })
-function projectCatalogPlan(p: z.infer<typeof plan>): Plans['catalog'] {
+function projectCatalogPlan(p: z.infer<typeof plan>, prices: z.infer<typeof plan>['planChangeOffers'] | null): Plans['catalog'] {
   const { usageLimitsEnabled, apiAccessEnabled, structuredOutputEnabled, enableRanking, seatPurchasesEnabled } = p
   const common = {
     id: p.id, name: p.name, description: p.description,
@@ -223,14 +226,14 @@ function projectCatalogPlan(p: z.infer<typeof plan>): Plans['catalog'] {
       models: p.catalogModels.map(m => ({ name: m.displayName || m.modelName, temporary: m.temporary ?? false })),
     }),
   }
-  if (p.offers == null) {
+  if (prices == null) {
     const price = p.priceCents ?? null
     const currency = p.currency ?? null
     return [{ ...common, priceCents: price, currency, interval: p.billingInterval,
       ...(price === null || currency === null ? { unavailable: true } : {}) }]
   }
-  const offers = new Map<string, NonNullable<NonNullable<typeof p.offers>[number]>>()
-  for (const offer of p.offers) {
+  const offers = new Map<BillingInterval, z.infer<typeof recurringOffer>>()
+  for (const offer of prices) {
     if (offer !== null && offer.paymentMethods?.length !== 0 && !offers.has(offer.billingInterval))
       offers.set(offer.billingInterval, offer)
   }
@@ -720,19 +723,14 @@ export class VerbooProduct extends TypertRemoteService {
       this.request('/api/me/subscriptions', 'GET', undefined, signal, undefined, undefined, session),
       this.request('/api/marketplace?includeMetrics=false', 'GET', undefined, signal, undefined, undefined, session),
     ])
+    const groups = catalog.parse(available).data.filter(p => !p.apiOnly &&
+      p.billingMode !== 'token' && p.billingMode !== 'prepaid_tokens' && p.billingMode !== 'pay_as_you_go')
+    const changes = groups.some(p => p.planChangeOffers !== undefined)
     return {
       subscriptions: projectSubscriptions(owned),
-      catalog: catalog
-        .parse(available)
-        .data.filter(
-          p =>
-            p.newAcquisitionEnabled &&
-            !p.apiOnly &&
-            p.billingMode !== 'token' &&
-            p.billingMode !== 'prepaid_tokens' &&
-            p.billingMode !== 'pay_as_you_go',
-        )
-        .flatMap(projectCatalogPlan),
+      catalog: groups.filter(p => p.newAcquisitionEnabled).flatMap(p => projectCatalogPlan(p, p.offers)),
+      ...(changes ? { changeCatalog: groups.flatMap(p => projectCatalogPlan(p, p.planChangeOffers ?? []))
+        .filter(p => !p.unavailable) } : {}),
     }
   }
   /**

@@ -198,6 +198,7 @@ export function PlanPage(props: PlanPageProps) {
     owned.find(row => row.status === 'active' || row.status === 'trialing') ?? owned[0]
   const history = visible.filter(historical)
   const activeCatalog = plans?.catalog.filter(plan => !plan.unavailable) ?? []
+  const changeCatalog = plans?.changeCatalog ?? activeCatalog
   const choose = (plan: Plan, trigger: HTMLButtonElement) => {
     purchaseTrigger.current = trigger
     props.choosePurchase(plan)
@@ -208,7 +209,7 @@ export function PlanPage(props: PlanPageProps) {
   }
   const panel = { ...props, closePurchase, state: billing, locale }
   const renderSubscription = (subscription: Subscription) =>
-    <SubscriptionEntry key={subscription.id} {...panel} subscription={subscription} catalog={activeCatalog} />
+    <SubscriptionEntry key={subscription.id} {...panel} subscription={subscription} catalog={changeCatalog} />
   const currentSubscription = (plan: Plan) => owned.find(s => s.planId === plan.id &&
     (s.billing === null || s.billing.interval === plan.interval) && currentStatuses.includes(s.status))
 
@@ -232,7 +233,7 @@ export function PlanPage(props: PlanPageProps) {
         </div>
       </section> : <div className={plansCss.owned}>
         <SubscriptionPanel key={subscription.id} {...panel} inline expanded
-          subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={activeCatalog}
+          subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={changeCatalog}
           state={billing.selectedSubscription === subscription.id ? billing : {
             ...initialBillingState, busy: billing.busy,
             change: subscription.activeChangeId == null

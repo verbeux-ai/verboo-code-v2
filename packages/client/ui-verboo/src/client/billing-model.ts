@@ -87,7 +87,7 @@ export const subscriptionPeriods = {
 
 function intervalFor(plan: Plan): BillingInterval | null {
   if (plan.interval === 'legacy') return 'month'
-  return plan.interval === 'month' || plan.interval === 'year' ? plan.interval : null
+  return plan.interval === 'month' || plan.interval === 'quarter' || plan.interval === 'year' ? plan.interval : null
 }
 
 /** Coordinate one account's billing presentation and fence all late replies. */
@@ -168,7 +168,7 @@ export class BillingModel {
       if (state.purchase !== null) return
       this.patch({ selectedPlan: plan, offer: null, recommendation: null })
       const interval = intervalFor(plan)
-      if (interval === null) { this.patch({ notice: 'billingUnavailable' }); return }
+      if (interval === null || interval === 'quarter') { this.patch({ notice: 'billingUnavailable' }); return }
       const result = await this.api.options(plan.id, interval)
       if (!owns()) return
       if (!result.ok) { this.patch({ notice: 'billingUnavailable' }); return }

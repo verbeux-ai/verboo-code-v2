@@ -86,9 +86,13 @@ it('never sends a quarterly selection as a monthly purchase or plan change', asy
   expect(f.snapshot()).toMatchObject({ offer: null, notice: 'billingUnavailable', busy: false })
 
   f.model.manage(subscription)
-  await f.model.preview(subscriptionId, quarterly)
+  await f.model.preview(subscriptionId, { ...plan, interval: 'unknown' })
   expect(f.api.quoteChange).not.toHaveBeenCalled()
   expect(f.snapshot()).toMatchObject({ changeOffer: null, notice: 'billingChangeUnavailable', busy: false })
+  f.api.quoteChange.mockResolvedValueOnce(ok({ ...changeQuote, interval: 'quarter' }))
+  await f.model.preview(subscriptionId, quarterly)
+  expect(f.api.quoteChange).toHaveBeenCalledExactlyOnceWith(subscriptionId, plan.id, 'quarter', false)
+  expect(f.snapshot().changeOffer?.interval).toBe('quarter')
 })
 
 it('requires the verified account and one action in flight, including during reauthorization', async () => {

@@ -6393,7 +6393,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BillingInterval',
-    declaration: 'export type BillingInterval = \'month\' | \'year\';',
+    declaration: 'export type BillingInterval = \'month\' | \'quarter\' | \'year\';',
   },
   {
     name: 'BillingQuoteId',
@@ -8237,7 +8237,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Plans',
-    declaration: 'export interface Plans {\n    subscriptions: Subscription[];\n    catalog: Plan[];\n}',
+    declaration: 'export interface Plans {\n    subscriptions: Subscription[];\n    catalog: Plan[];\n    changeCatalog?: Plan[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -10217,7 +10217,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Subscription',
-    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    freeTokenTrial?: true;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: BillingInterval | \'quarter\';\n    } | null;\n}',
+    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    freeTokenTrial?: true;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: BillingInterval;\n    } | null;\n}',
   },
   {
     name: 'SubscriptionAdditionalLimit',

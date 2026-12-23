@@ -616,6 +616,50 @@ describe('subscription comparison', () => {
     expect(props.reviewSubscriptionAction).toHaveBeenCalledWith('cancel')
   })
 
+  it.each(['month', 'quarter', 'year'] as const)('offers all other cycles and tiers from a %s subscription', interval => {
+    const { props, state } = fixture('en')
+    const prices = { month: 4900, quarter: 14700, year: 49000 }
+    const owned: Subscription = { ...subscription(), billing: { amountMinor: prices[interval], interval, currency: 'USD' } }
+    const cycles = ['month', 'quarter', 'year'] as const
+    const changeCatalog = cycles.flatMap(period => [pro, max].map(p => ({
+      ...p, currency: 'USD', interval: period, priceCents: prices[period],
+    })))
+    state.plans = { subscriptions: [owned], catalog: [pro, max], changeCatalog }
+    render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: en.billingChangePlan }))
+    const dialog = within(screen.getByRole('dialog', { name: en.billingChangePlan }))
+    for (const target of changeCatalog) {
+      const name = new RegExp(`${target.name} / ${target.interval}`)
+      if (target.id === owned.planId && target.interval === interval) {
+        expect(dialog.queryByRole('button', { name })).toBeNull()
+        continue
+      }
+      fireEvent.click(dialog.getByRole('button', { name }))
+      expect(props.previewPlanChange).toHaveBeenLastCalledWith(owned.id, target, false)
+    }
+    expect(props.previewPlanChange).toHaveBeenCalledTimes(5)
+  })
+
+  it('reviews an immediate cycle change with unused-time credit and no charge today', () => {
+    const { props, state, billingState } = fixture('en')
+    const owned: Subscription = { ...subscription(), billing: { amountMinor: 14700, currency: 'USD', interval: 'quarter' } }
+    const monthly = { ...pro, priceCents: 4900, currency: 'USD' }
+    state.plans = { subscriptions: [owned], catalog: [monthly], changeCatalog: [monthly] }
+    billingState.selectedSubscription = owned.id
+    billingState.changeOffer = {
+      id: 'quote' as BillingQuoteId, subscriptionId: owned.id as BillingSubscriptionId, targetPlanId: monthly.id,
+      interval: 'month', currency: 'USD', amountDueNowCents: 0, creditNowCents: 5550, nextRenewalAmountCents: 4900,
+      nextRenewalAt: '2027-01-23T12:00:00Z', effectiveAt: '2026-12-23T12:00:00Z', expiresAt: '2026-12-23T12:10:00Z',
+      undoesCancellation: false, removesConcurrencyTier: false,
+    }
+    render(<PlanPage {...props} />)
+    const review = within(screen.getByRole('dialog', { name: en.billingChangePlan }))
+    const price = (key: string) => review.getByText(key).nextElementSibling?.textContent
+    expect([price(en.billingAmountNow), price(en.billingCredit), price(en.billingRenewal), price(en.billingEffective)])
+      .toEqual(['$0.00', '$55.50', '$49.00 / month · Jan 23, 2027', 'Dec 23, 2026'])
+    expect(props.confirmPlanChange).not.toHaveBeenCalled()
+  })
+
   it('restores a selected plan change with all quote terms and a separate payment link', () => {
     const { props, state, billingState } = fixture()
     const owned = { ...subscription(), canRemoveTier: true }

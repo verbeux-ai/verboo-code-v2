@@ -52,12 +52,14 @@ export interface Subscription {
   canRemoveTier?: boolean
   cancellation?: SubscriptionCancellation
   /** Full renewal amount per cycle, including quarterly subscriptions bought on the web. */
-  billing: { amountMinor: number; currency: string; interval: BillingInterval | 'quarter' } | null
+  billing: { amountMinor: number; currency: string; interval: BillingInterval } | null
 }
 /** Owned subscriptions and the public purchasable plan catalog. */
 export interface Plans {
   subscriptions: Subscription[]
   catalog: Plan[]
+  /** Regular prices for changes. Absent only on servers that share the purchase catalog. */
+  changeCatalog?: Plan[]
 }
 /** Display-safe allowance state, without internal budgets or billing inputs. */
 export interface UsageWindowsStatus {
@@ -212,7 +214,7 @@ export interface SpeedMeasurement { value: number; quality: 'measured' | 'estima
 export interface SpeedFrame { at: string; stale: boolean; measurement: SpeedMeasurement | null }
 
 /** Billing period accepted by the commerce API. */
-export type BillingInterval = 'month' | 'year'
+export type BillingInterval = 'month' | 'quarter' | 'year'
 /** Opaque identity of a server subscription. */
 export type BillingSubscriptionId = Branded<'BillingSubscriptionId'>
 /** Opaque identity of a saved purchase attempt. */
