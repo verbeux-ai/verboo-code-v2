@@ -4639,6 +4639,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the amounts and currency to review.',
       },
       {
+        signature: '@Remote quoteCampaignPurchase(plan: PlanId, interval: BillingInterval, campaign: PurchaseCampaign): Promise<Result<PurchaseQuote>>',
+        description: 'Require a signed first-cycle offer matching the displayed catalog prices.',
+        parameters: [{ name: 'plan', description: 'selected acquisition plan.' }, { name: 'interval', description: 'first cycle and renewal interval.' }, { name: 'campaign', description: 'expected terms, checked against the server response.' }],
+        returns: 'reviewable amounts or a failed quote, without a full-price fallback.',
+      },
+      {
         signature: '@Remote confirmPurchase(quoteId: BillingQuoteId): Promise<Result<PurchaseProgress>>',
         description: 'Confirm one reviewed card quote and retain its identity before sending it.',
         parameters: [{ name: 'quoteId', description: 'identifier of the reviewed Host offer.' }],
@@ -8217,7 +8223,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Plan',
-    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number | null;\n    currency: string | null;\n    interval: string;\n    unavailable?: true;\n    usageLimitsEnabled?: boolean;\n    concurrentRequests?: number;\n    apiRateLimitRpm?: number;\n    apiAccessEnabled?: boolean;\n    structuredOutputEnabled?: boolean;\n    enableRanking?: boolean;\n    seatPurchasesEnabled?: boolean;\n    models?: {\n        name: string;\n        temporary: boolean;\n    }[];\n}',
+    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number | null;\n    currency: string | null;\n    interval: string;\n    campaign?: PurchaseCampaign;\n    unavailable?: true;\n    usageLimitsEnabled?: boolean;\n    concurrentRequests?: number;\n    apiRateLimitRpm?: number;\n    apiAccessEnabled?: boolean;\n    structuredOutputEnabled?: boolean;\n    enableRanking?: boolean;\n    seatPurchasesEnabled?: boolean;\n    models?: {\n        name: string;\n        temporary: boolean;\n    }[];\n}',
   },
   {
     name: 'PlanChangeId',
@@ -8638,6 +8644,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PurchaseAttemptId',
     declaration: 'export type PurchaseAttemptId = Branded<\'PurchaseAttemptId\'>;',
+  },
+  {
+    name: 'PurchaseCampaign',
+    declaration: 'export interface PurchaseCampaign {\n    id: \'holiday-2026\';\n    initialAmountMinor: number;\n    renewalAmountMinor: number;\n}',
   },
   {
     name: 'PurchaseProgress',

@@ -93,7 +93,7 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
       <div>
         <dt>{t('billingRenewal')}</dt>
         <dd>{price(offer.renewalAmountMinor, offer.currency, locale)}{' '}
-          <span>{t(offer.interval === 'year' ? 'yearly' : 'monthly')}</span>
+          <span>{t(subscriptionPeriods[offer.interval])}</span>
         </dd>
       </div>
       <div>

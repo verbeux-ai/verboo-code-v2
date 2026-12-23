@@ -13,7 +13,7 @@ import type { Key } from './locales.ts'
 /** Remote calls owned by the account currently presented in Plans. */
 export interface BillingApi {
   options(plan: PlanId, interval: BillingInterval): Promise<Result<PurchaseRecommendation>>
-  quote(plan: PlanId, interval: BillingInterval): Promise<Result<PurchaseQuote>>
+  quote(plan: PlanId, interval: BillingInterval, campaign?: Plan['campaign']): Promise<Result<PurchaseQuote>>
   confirm(quote: BillingQuoteId): Promise<Result<PurchaseProgress>>
   current(signal: AbortSignal): Promise<Result<PurchaseProgress | null>>
   retry(id: PurchaseAttemptId): Promise<Result<PurchaseProgress>>
@@ -168,7 +168,10 @@ export class BillingModel {
       if (state.purchase !== null) return
       this.patch({ selectedPlan: plan, offer: null, recommendation: null })
       const interval = intervalFor(plan)
-      if (interval === null || interval === 'quarter') { this.patch({ notice: 'billingUnavailable' }); return }
+      if (interval === null || (interval === 'quarter' && !plan.campaign) || (interval === 'year' && plan.campaign)) {
+        this.patch({ notice: 'billingUnavailable' })
+        return
+      }
       const result = await this.api.options(plan.id, interval)
       if (!owns()) return
       if (!result.ok) { this.patch({ notice: 'billingUnavailable' }); return }
@@ -176,8 +179,13 @@ export class BillingModel {
         this.patch({ recommendation: result.data })
         return
       }
-      const quote = await this.api.quote(plan.id, interval)
-      if (owns()) this.patch(quote.ok ? { offer: quote.data } : { notice: 'billingQuoteUnavailable' })
+      const quote = plan.campaign
+        ? await this.api.quote(plan.id, interval, plan.campaign)
+        : await this.api.quote(plan.id, interval)
+      if (!owns()) return
+      const stale = quote.ok && plan.campaign && (quote.data.interval !== interval ||
+        quote.data.initialAmountMinor !== plan.campaign.initialAmountMinor || quote.data.renewalAmountMinor !== plan.priceCents)
+      this.patch(quote.ok && !stale ? { offer: quote.data } : { notice: 'billingQuoteUnavailable' })
     })
   }
 

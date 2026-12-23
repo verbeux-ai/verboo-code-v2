@@ -324,6 +324,32 @@ describe('subscription comparison', () => {
     expect(allowance.getByText(pt.planUsageBlocked)).toBeTruthy()
   })
 
+  it('shows the whole first cycle and renewal separately, keeping annual checkout at the regular price', () => {
+    const { props, state } = fixture('en')
+    const regular = { ...pro, currency: 'USD' }
+    const monthly = { ...regular, priceCents: 4900,
+      campaign: { id: 'holiday-2026' as const, initialAmountMinor: 2900, renewalAmountMinor: 4900 } }
+    const quarterly = { ...regular, interval: 'quarter', priceCents: 14700,
+      campaign: { id: 'holiday-2026' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 } }
+    const yearly = { ...regular, interval: 'year', priceCents: 49000 }
+    state.plans = { subscriptions: [], catalog: [yearly, monthly, quarterly] }
+    render(<PlanPage {...props} />)
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([en.monthlyBilling, en.quarterlyBilling, en.annualBilling])
+    expect(screen.getByRole('tab', { name: en.monthlyBilling }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('$29.00')).toBeTruthy()
+    expect(screen.getByText('Renewal · $49.00 / month')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: en.quarterlyBilling }))
+    expect(screen.getByText('$111.00')).toBeTruthy()
+    expect(screen.getByText(en.firstBillingQuarter)).toBeTruthy()
+    expect(screen.getByText('Renewal · $147.00 / quarter')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose plan: Pro' }))
+    expect(props.choosePurchase).toHaveBeenCalledExactlyOnceWith(quarterly)
+    fireEvent.click(screen.getByRole('tab', { name: en.annualBilling }))
+    expect(screen.queryByText(en.firstBillingQuarter)).toBeNull()
+    expect(screen.getByText('$490.00')).toBeTruthy()
+    expect(screen.getByText(en.yearly)).toBeTruthy()
+  })
+
   it('compares only real billing periods and supports keyboard selection without changing annual prices', () => {
     const { props, state } = fixture()
     state.plans!.catalog.push(annual)
@@ -616,7 +642,7 @@ describe('subscription comparison', () => {
     expect(props.reviewSubscriptionAction).toHaveBeenCalledWith('cancel')
   })
 
-  it.each(['month', 'quarter', 'year'] as const)('offers all other cycles and tiers from a %s subscription', interval => {
+  it.each(['month', 'quarter', 'year'] as const)('offers all other cycles and tiers from a %s subscription', (interval) => {
     const { props, state } = fixture('en')
     const prices = { month: 4900, quarter: 14700, year: 49000 }
     const owned: Subscription = { ...subscription(), billing: { amountMinor: prices[interval], interval, currency: 'USD' } }
@@ -903,7 +929,9 @@ describe('subscription comparison', () => {
 
   it('manages the matching current subscription from an unpriced offer with several periods', () => {
     const { props, state } = fixture()
-    const older: Subscription = { ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' } }
+    const older: Subscription = {
+      ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' },
+    }
     const unpaid = { ...subscription('unpaid'), id: 'unpaid-copy' }
     const current = { ...subscription('trialing'), id: 'current-monthly' }
     state.plans = {

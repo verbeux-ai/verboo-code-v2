@@ -312,6 +312,12 @@
   overflow-wrap: anywhere;
 }
 
+.price .renewal {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
 .price > span,
 .description,
 .otherPlan p,

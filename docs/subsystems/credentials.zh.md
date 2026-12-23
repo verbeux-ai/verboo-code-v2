@@ -631,6 +631,15 @@ agentBilling(): Promise<Result<AgentBilling>>
  */
 @Remote quotePurchase(plan: PlanId, interval: BillingInterval): Promise<Result<PurchaseQuote>>
 
+/**
+ * Require a signed first-cycle offer matching the displayed catalog prices.
+ * @param plan - selected acquisition plan.
+ * @param interval - first cycle and renewal interval.
+ * @param campaign - expected terms, checked against the server response.
+ * @returns reviewable amounts or a failed quote, without a full-price fallback.
+ */
+@Remote quoteCampaignPurchase(plan: PlanId, interval: BillingInterval, campaign: PurchaseCampaign): Promise<Result<PurchaseQuote>>
+
 /** Confirm one reviewed card quote and retain its identity before sending it.
  * @param quoteId - identifier of the reviewed Host offer.
  * @returns the attempt and any provider handoff.

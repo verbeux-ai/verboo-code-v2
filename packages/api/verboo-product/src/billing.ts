@@ -38,6 +38,7 @@ export const purchaseOptions = z.object({
 export const checkoutQuote = z.discriminatedUnion('available', [
   z.object({
     available: z.literal(true),
+    campaign: z.literal('holiday-2026').optional(),
     groupId,
     billingInterval: billingPeriod,
     purchaseType: z.literal('individual'),

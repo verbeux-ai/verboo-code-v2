@@ -1023,6 +1023,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   PlanChangeId: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
   PlanChangeProgress: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
   PlanChangeQuote: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
+  PurchaseCampaign: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
   PurchaseProgress: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
   PurchaseQuote: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',
   PurchaseRecommendation: 'Billing projections are documented in packages/api/verboo-product/src/types.ts',

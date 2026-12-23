@@ -445,7 +445,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   })
   const billing = new BillingModel({
     options: (id, interval) => billingResult(ctx.remote.verboo.billingOptions(id, interval)),
-    quote: (id, interval) => billingResult(ctx.remote.verboo.quotePurchase(id, interval)),
+    quote: (id, interval, campaign) => billingResult(campaign
+      ? ctx.remote.verboo.quoteCampaignPurchase(id, interval, campaign)
+      : ctx.remote.verboo.quotePurchase(id, interval)),
     confirm: id => billingResult(ctx.remote.verboo.confirmPurchase(id)),
     current: signal => billingResult(ctx.remote.verboo.currentPurchase(signal)),
     reopen: id => billingResult(ctx.remote.verboo.resumePurchase(id)),

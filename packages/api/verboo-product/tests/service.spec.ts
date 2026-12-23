@@ -683,6 +683,66 @@ describe('failure classification', () => {
     }] } })
   })
 
+  it('publishes first-cycle campaign prices only for eligible acquisitions, keeping ordinary recurring prices', async () => {
+    const month = { initialAmountMinor: 2900, renewalAmountMinor: 4900 }
+    const quarter = { initialAmountMinor: 11100, renewalAmountMinor: 14700 }
+    const campaign = { id: 'holiday-2026', currency: 'usd', month, quarter }
+    const offer = { currency: 'usd', priceCents: 4900, billingInterval: 'month', paymentMethods: ['stripe'] }
+    const group = { ...plan, campaign, currency: 'usd', paymentProvider: 'stripe',
+      offers: [offer, { ...offer, priceCents: 49000, billingInterval: 'year' }] }
+    const owned = { id: plan.id, groupId: plan.id, status: 'active', cancelAtPeriodEnd: false, management: { changePlan: false } }
+    const read = async (fields: Record<string, unknown>, subscriptions: object[] = []) => {
+      const f = fixture(Response.json({ data: subscriptions }), Response.json({ data: [{ ...group, ...fields }] }))
+      const result = await f.product.getPlans()
+      if (!result.ok) throw new Error(result.code)
+      return result.data.catalog
+    }
+
+    for (const subscriptions of [[], [{ ...owned, source: 'free_tokens' }], [{ ...owned, status: 'canceled' }]]) {
+      const catalog = await read({}, subscriptions)
+      expect(catalog).toMatchObject([
+        { interval: 'month', priceCents: 4900, campaign: { id: campaign.id, ...month } },
+        { interval: 'quarter', priceCents: 14700, campaign: { id: campaign.id, ...quarter } },
+        { interval: 'year', priceCents: 49000 },
+      ])
+      expect(catalog[2]?.campaign).toBeUndefined()
+    }
+    const ordinary = await read({ campaign: null })
+    expect(ordinary.map(p => p.interval)).toEqual(['month', 'year'])
+    expect(await read({}, [owned])).toEqual(ordinary)
+    for (const fields of [
+      { campaign: { ...campaign, id: 'unknown' } }, { campaign: { ...campaign, currency: 'brl' } },
+      { campaign: { ...campaign, month: { ...month, initialAmountMinor: 5000 } } },
+      { campaign: { ...campaign, quarter: { ...quarter, renewalAmountMinor: 15000 } } },
+      { paymentProvider: 'woovi' }, { waitlistEnabled: true }, { waitlistSubscribersOnly: true },
+    ]) expect(await read(fields)).toEqual(ordinary)
+    for (const mismatch of [{ priceCents: 5900 }, { paymentMethods: ['pix'] }, { currency: 'brl' }]) {
+      const result = await read({ offers: [{ ...offer, ...mismatch }] })
+      expect(result).toHaveLength(1)
+      expect(result[0]?.campaign).toBeUndefined()
+    }
+  })
+
+  it.each([true, false])('applies the granted change permission (%s) after a Stripe trial converts to paid', async (changePlan) => {
+    const paid = {
+      id: plan.id, groupId: plan.id, status: 'active', source: 'stripe_trial', primary: true, cancelAtPeriodEnd: false,
+      management: { changePlan },
+      billing: { amountMinor: 4900, currency: 'USD', billingInterval: 'month' },
+    }
+    const monthly = { currency: 'usd', priceCents: 4900, billingInterval: 'month', paymentMethods: ['stripe'] }
+    const group = { ...plan, currency: 'usd', paymentProvider: 'stripe', offers: [monthly], campaign: {
+      id: 'holiday-2026', currency: 'usd', month: { initialAmountMinor: 2900, renewalAmountMinor: 4900 },
+      quarter: { initialAmountMinor: 11100, renewalAmountMinor: 14700 },
+    }, planChangeOffers: [monthly, { ...monthly, priceCents: 14700, billingInterval: 'quarter' }] }
+    const f = fixture(Response.json({ data: [paid] }), Response.json({ data: [group] }))
+    const result = await f.product.getPlans()
+    if (!result.ok) throw new Error(result.code)
+    expect(result.data.subscriptions[0]).toMatchObject({ status: 'active', canUpgrade: changePlan })
+    expect(result.data.subscriptions[0]?.freeTokenTrial).toBeUndefined()
+    expect(result.data.catalog[0]?.campaign).toBeUndefined()
+    expect(result.data.changeCatalog?.[1]).toMatchObject({ id: plan.id, interval: 'quarter', priceCents: 14700 })
+  })
+
   it('separates recurring plan changes from acquisition, including groups closed to new purchases', async () => {
     const recurring = (billingInterval: string, priceCents: number) => ({
       billingInterval, priceCents, currency: 'USD', paymentMethods: ['stripe'],
@@ -1017,6 +1077,58 @@ describe('subscription billing', () => {
     expect(f.fetch).not.toHaveBeenCalled()
   })
 
+  it.each([['month', 2900, 4900], ['quarter', 11100, 14700]] as const)(
+    'binds the %s acquisition campaign to the reviewed quote and the original confirmation',
+    async (interval, initialAmountMinor, renewalAmountMinor) => {
+      const campaign = { id: 'holiday-2026' as const, initialAmountMinor, renewalAmountMinor }
+      const f = await setup(cardQuote({ campaign: campaign.id, billingInterval: interval, currency: 'usd',
+        initialAmountMinor, renewalAmountMinor }), step(), attempt({ billingInterval: interval, status: 'succeeded' }))
+      const result = await f.product.quoteCampaignPurchase(target, interval, campaign)
+      if (!result.ok) throw new Error(result.code)
+      expect(result.data).toMatchObject({ initialAmountMinor, renewalAmountMinor, interval })
+      expect(await f.product.confirmPurchase(result.data.id)).toMatchObject({ ok: true, data: { interval, status: 'requires_action' } })
+      expect(await f.product.currentPurchase(f.signal)).toMatchObject({ ok: true, data: { interval, status: 'succeeded' } })
+      for (const [, init] of f.fetch.mock.calls.slice(0, 2)) {
+        if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body')
+        expect(JSON.parse(init.body)).toMatchObject({ billingInterval: interval, campaign: campaign.id })
+        expect(init?.body).not.toContain('initialAmountMinor')
+      }
+    },
+  )
+
+  it('reuses the reviewed quarterly campaign when the first checkout response is lost', async () => {
+    const campaign = { id: 'holiday-2026' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 }
+    const f = await setup(cardQuote({ ...campaign, campaign: campaign.id, billingInterval: 'quarter', currency: 'usd' }),
+      new Response('{}', { status: 503 }))
+    const result = await f.product.quoteCampaignPurchase(target, 'quarter', campaign)
+    if (!result.ok) throw new Error(result.code)
+    const issued = await f.product.confirmPurchase(result.data.id)
+    if (!issued.ok) throw new Error(issued.code)
+    const id = issued.data.id
+    f.fetch.mockResolvedValueOnce(attempt({ id, billingInterval: 'quarter', status: 'pending', checkoutReferenceKnown: false }))
+      .mockResolvedValueOnce(step())
+    expect(await f.product.retryPurchase(id)).toMatchObject({ ok: true, data: { status: 'requires_action', interval: 'quarter' } })
+    const original = f.fetch.mock.calls[1]?.[1]?.body
+    if (typeof original !== 'string') throw new Error('Expected a JSON request body')
+    expect(JSON.parse(original)).toMatchObject({ requestId: id, billingInterval: 'quarter', campaign: campaign.id })
+    expect(f.fetch.mock.lastCall?.[1]?.body).toBe(original)
+  })
+
+  it('refuses missing, expired and inconsistent campaign quotes without a full-price fallback', async () => {
+    const campaign = { id: 'holiday-2026' as const, initialAmountMinor: 2900, renewalAmountMinor: 4900 }
+    const bad = [{ campaign: undefined }, { initialAmountMinor: 4900 }, { renewalAmountMinor: 5900 }, { currency: 'brl' },
+      { paymentMethods: ['card', 'pix'] }, { expiresAt: '2000-01-01T00:00:00Z' }]
+    const f = await setup(...bad.map(fields => cardQuote({ ...campaign, campaign: campaign.id, currency: 'usd', ...fields })))
+    expect((await f.product.quotePurchase(target, 'quarter')).ok).toBe(false)
+    expect((await f.product.quoteCampaignPurchase(target, 'year', campaign)).ok).toBe(false)
+    expect(f.fetch).not.toHaveBeenCalled()
+    for (const _fields of bad) {
+      expect(await f.product.quoteCampaignPurchase(target, 'month', campaign)).toEqual({ ok: false, code: 'quote_changed' })
+    }
+    expect(f.fetch).toHaveBeenCalledTimes(bad.length)
+    for (const [url] of f.fetch.mock.calls) expect(url).toContain('/checkout/quotes')
+  })
+
   it('rejects stale, foreign or non-card authorizations before the checkout write', async () => {
     const f = await setup(cardQuote({ available: false }), cardQuote({ paymentMethods: ['pix'] }), cardQuote({ groupId: subscription }),
       cardQuote({ billingInterval: 'year' }), cardQuote({ expiresAt: '2000-01-01T00:00:00Z' }), cardQuote())
@@ -1160,7 +1272,7 @@ describe('subscription billing', () => {
     expect(new Headers(init?.headers).get('x-request-id')).toBe(id)
   })
 
-  it.each(['month', 'quarter', 'year'] as const)('binds both change requests to the selected %s cycle', async interval => {
+  it.each(['month', 'quarter', 'year'] as const)('binds both change requests to the selected %s cycle', async (interval) => {
     const f = await setup(quoteResponse({ billingInterval: interval, amountDueNowCents: 0, nextRenewalAmountCents: 35700 }),
       Response.json({ data: { operationId: change, status: 'scheduled', effectiveAt: accessEnd } }))
     const preview = await f.product.quotePlanChange(subscription, target, interval, false)

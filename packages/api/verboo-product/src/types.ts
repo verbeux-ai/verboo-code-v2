@@ -11,6 +11,12 @@ export type TrialId = Branded<'VerbooTrialId'>
 export type TrialOfferId = Branded<'VerbooTrialOfferId'>
 /** Opaque purchase operation or attempt identity retained for recovery. */
 export type TrialAttemptId = Branded<'VerbooTrialAttemptId'>
+/** Verified price terms for one discounted cycle and the subsequent recurring charge. */
+export interface PurchaseCampaign {
+  id: 'holiday-2026'
+  initialAmountMinor: number
+  renewalAmountMinor: number
+}
 /** Public recurring plan available for acquisition. */
 export interface Plan {
   id: PlanId
@@ -21,6 +27,8 @@ export interface Plan {
   priceCents: number | null
   currency: string | null
   interval: string
+  /** One discounted cycle for a new card purchase. The recurring price stays in priceCents. */
+  campaign?: PurchaseCampaign
   /** Set when the server lists the group without an acquisition offer. */
   unavailable?: true
   /** Server-reported limits and model catalog; omitted when unavailable. */

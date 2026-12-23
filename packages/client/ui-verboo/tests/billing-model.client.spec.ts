@@ -95,6 +95,30 @@ it('never sends a quarterly selection as a monthly purchase or plan change', asy
   expect(f.snapshot().changeOffer?.interval).toBe('quarter')
 })
 
+it('binds a campaign to new purchases only and rejects changes to the displayed amount', async () => {
+  const { model, api, snapshot } = fixture()
+  const campaign = { id: 'holiday-2026' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 }
+  const selected = { ...plan, interval: 'quarter', priceCents: 14700, campaign }
+  const signed = { ...quote, interval: 'quarter' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 }
+  api.options.mockResolvedValueOnce(ok({ action: 'change', subscriptions: [{ subscriptionId, action: 'change' }] }))
+  await model.choose(selected)
+  expect(api.quote).not.toHaveBeenCalled()
+  expect(snapshot().recommendation?.action).toBe('change')
+  api.quote.mockResolvedValueOnce(ok({ ...signed, initialAmountMinor: 14700 }))
+  await model.choose(selected)
+  expect(snapshot()).toMatchObject({ notice: 'billingQuoteUnavailable', offer: null })
+  await model.confirm()
+  expect(api.confirm).not.toHaveBeenCalled()
+  api.quote.mockResolvedValueOnce(ok(signed))
+  await model.choose(selected)
+  expect(api.options).toHaveBeenLastCalledWith(plan.id, 'quarter')
+  expect(api.quote).toHaveBeenLastCalledWith(plan.id, 'quarter', campaign)
+  expect(snapshot().offer).toEqual(signed)
+  await model.choose({ ...selected, interval: 'year' })
+  expect(snapshot()).toMatchObject({ notice: 'billingUnavailable', offer: null })
+  expect(api.options).toHaveBeenCalledTimes(3)
+})
+
 it('requires the verified account and one action in flight, including during reauthorization', async () => {
   const f = fixture({ signedOut: true })
   await f.model.choose(plan)
