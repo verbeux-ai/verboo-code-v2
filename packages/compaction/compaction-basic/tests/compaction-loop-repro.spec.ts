@@ -76,7 +76,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
   }, 'compaction test provider retryPolicy')
 
   constructor(
-    private readonly delivery: 'thrown' | 'in-band',
+    private readonly delivery: 'thrown' | 'in-band' | 'trial-422',
     private readonly transientAfterOverflow = false,
   ) {
     super()
@@ -120,7 +120,9 @@ class OverflowRecoveryAdapter extends LlmAdapter {
           kind: 'error',
           failure: {
             message: 'request too large for model context',
-            code: CONTEXT_WINDOW_EXCEEDED_CODE,
+            ...(this.delivery === 'trial-422'
+              ? { code: 'VERBOO_TRIAL_BALANCE', status: 422, contextReduction: true }
+              : { code: CONTEXT_WINDOW_EXCEEDED_CODE }),
           },
         },
       }
@@ -369,7 +371,7 @@ describe('token pressure after loop-admitted system prompts', () => {
 })
 
 describe('context-overflow recovery across the real loop and compaction-basic', () => {
-  it.each(['thrown', 'in-band'] as const)(
+  it.each(['thrown', 'in-band', 'trial-422'] as const)(
     'force-compacts a %s overflow within the retried step',
     async (delivery) => {
       const ctx = new Context()
@@ -411,6 +413,7 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
         expect(JSON.stringify(adapter.conversationRequests[0]!.messages)).toContain('OLD HISTORY SENTINEL')
         const retry = JSON.stringify(adapter.conversationRequests[1]!.messages)
         expect(retry).toContain('RECOVERY CHECKPOINT')
+        expect(retry).toContain('continue from history')
         expect(retry).not.toContain('OLD HISTORY SENTINEL')
 
         const events = agent.session.snapshotEvents()

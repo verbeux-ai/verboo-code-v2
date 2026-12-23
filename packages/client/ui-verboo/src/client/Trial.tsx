@@ -72,10 +72,11 @@ function useComposerTrial(props: TrialComposerProps) {
 /** Keep the draft accessible and offer plans above the disabled send control. */
 export function TrialPromptNotice(props: PropsRuntime<'conversation.input.notice'> &
   TrialComposerProps & InjectFace<TrialPromptInjected>) {
-  const { groupId, slug, notice, block } = useComposerTrial(props)
+  const { groupId, slug, notice, block, balance } = useComposerTrial(props)
+  const confirmedExhausted = balance?.exhausted === true && balance.tokensRemaining === 0
   const [owner] = useState(() => Symbol('Verboo trial prompt block'))
   const reason = block?.reason === 'balance' ? props.t('trialBalancePaused')
-    : block?.reason === 'exhausted' || (groupId !== undefined && exhaustedTokens(notice))
+    : block?.reason === 'exhausted' || confirmedExhausted || (groupId !== undefined && exhaustedTokens(notice))
       ? props.t('trialExhaustedDescription') : undefined
   const { setTrialPromptBlock } = props
   useEffect(() => {
@@ -267,7 +268,11 @@ function TrialConversion({ stage, grant, onPlans, begin, t }: {
   const [title, action] = conversions[stage]
   return <aside className={css.conversion} aria-label={t('plansTitle')} data-trial-conversion={stage}>
     <span>{t(title)}</span>
-    <button type="button" onClick={() => { trackClick(); onPlans() }}>{t(action)}<Glyph name="arrow-right" size={13} /></button>
+    {stage === 'exhausted'
+      ? <Button variant="primary" className={css.exhaustedCta} onClick={() => { trackClick(); onPlans() }}>
+        {t(action)}<Glyph name="arrow-right" size={14} />
+      </Button>
+      : <button type="button" onClick={() => { trackClick(); onPlans() }}>{t(action)}<Glyph name="arrow-right" size={13} /></button>}
     {stage !== 'exhausted' && <button type="button" className={css.dismissConversion} aria-label={t('trialDismissConversion')}
       onClick={() => {
         setDismissed(true)

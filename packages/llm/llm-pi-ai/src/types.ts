@@ -7,4 +7,6 @@ export interface PiAiRequestHeaderContext extends Readonly<Pick<GenerateOptions<
   'provider' | 'model' | 'sessionId' | 'purpose'>> {
   /** Resolved endpoint of the model selected for this call. */
   readonly baseURL: string
+  /** A tool-enabled step that previously ended with a rejected response. */
+  readonly retryAfterMalformedToolResponse?: true
 }

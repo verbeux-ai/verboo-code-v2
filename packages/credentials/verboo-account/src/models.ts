@@ -320,6 +320,9 @@ class VerbooAdapter extends PiAiAdapter {
           const turnId = ctx.bail('verboo-account/trial-turn-id', request.sessionId)
           if (turnId !== undefined) headers.set('X-Verboo-Trial-Turn-Id', turnId)
         }
+        if (request.purpose === undefined && request.sessionId !== undefined && request.retryAfterMalformedToolResponse && request.model.split('/')[1] === 'deepseek-v4.1-flash-1214') {
+          headers.set('X-Verboo-Tool-Response-Retry', 'buffered-v1')
+        }
         if (request.purpose === undefined && recovery.active(request.sessionId)) headers.set('X-Verboo-Output-Recovery', 'v1')
         ctx.logger.info('Verboo model request: %o', {
           requestId, provider: request.provider, model: request.model,
@@ -601,7 +604,7 @@ class VerbooAdapter extends PiAiAdapter {
     const grant = current && current.freshUntil > Date.now() && recovery
       ? {
         login: current.sessionId,
-        limit: Math.min(this.recoveryTokens, options.maxTokens ?? Infinity),
+        limit: Math.min(this.recoveryTokens, model.defaultMaxTokens ?? Infinity, options.maxTokens ?? Infinity),
         canDisableThinking: recovery.canDisableThinking && model.reasoning?.efforts.some(effort => effort.id === 'off') === true,
       }
       : undefined

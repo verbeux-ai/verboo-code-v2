@@ -1285,8 +1285,12 @@ test('routes the first desktop draft, plugin command and model selection through
     { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
     { type: 'turn/start', data: { turn: 4 } },
     { type: 'step/start', data: { turn: 4, step: 1 } },
-    reply(4, [{ type: 'text', text: 'Completed answer' }]),
-    { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
+    reply(4, [{ type: 'text', text: 'Answer reached its output limit' }]),
+    { type: 'turn/end', data: { turn: 4, reason: { kind: 'max-tokens' } } },
+    { type: 'turn/start', data: { turn: 5 } },
+    { type: 'step/start', data: { turn: 5, step: 1 } },
+    reply(5, [{ type: 'text', text: 'Completed answer' }]),
+    { type: 'turn/end', data: { turn: 5, reason: { kind: 'completed' } } },
   ] as const
   eventSource.settleAssistant(LlmAttemptId('abandoned-trial-attempt'))
   for (const [seq, event] of events.entries()) {
@@ -1296,9 +1300,9 @@ test('routes the first desktop draft, plugin command and model selection through
   await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(trialReads) })
 
   const beforeRefusal = mock.remote.verboo.getTrialStatus.mock.calls.length
-  await pushEvent(mock, { type: 'turn/start', seq: SessionSeq(events.length), time: Date.now(), data: { turn: 5 } })
+  await pushEvent(mock, { type: 'turn/start', seq: SessionSeq(events.length), time: Date.now(), data: { turn: 6 } })
   await pushEvent(mock, { type: 'turn/end', seq: SessionSeq(events.length + 1), time: Date.now(),
-    data: { turn: 5, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } })
+    data: { turn: 6, reason: { kind: 'error', error: { code: 'VERBOO_TRIAL_EXHAUSTED', message: 'Fixture trial ended' } } } })
   await vi.waitFor(() => { expect(mock.remote.verboo.getTrialStatus.mock.calls.length).toBeGreaterThan(beforeRefusal) })
   expect(localStorage.getItem(storageKey)).toBeNull()
 
@@ -1319,13 +1323,13 @@ test('routes the first desktop draft, plugin command and model selection through
   const readsWithoutBalance = mock.remote.verboo.getTrialStatus.mock.calls.length
   const nextSeq = events.length + 2
   eventSource.append({ type: 'event', event: {
-    type: 'turn/start', seq: SessionSeq(nextSeq), time: Date.now(), data: { turn: 6 },
+    type: 'turn/start', seq: SessionSeq(nextSeq), time: Date.now(), data: { turn: 7 },
   } })
   eventSource.settleAssistant(LlmAttemptId('completed-without-trial'), { type: 'event', event: {
-    ...reply(6, [{ type: 'text', text: 'Completed without a token grant' }]), seq: SessionSeq(nextSeq + 1), time: Date.now(),
+    ...reply(7, [{ type: 'text', text: 'Completed without a token grant' }]), seq: SessionSeq(nextSeq + 1), time: Date.now(),
   } })
   eventSource.append({ type: 'event', event: {
-    type: 'turn/end', seq: SessionSeq(nextSeq + 2), time: Date.now(), data: { turn: 6, reason: { kind: 'completed' } },
+    type: 'turn/end', seq: SessionSeq(nextSeq + 2), time: Date.now(), data: { turn: 7, reason: { kind: 'completed' } },
   } })
   expect(mock.remote.verboo.getTrialStatus.mock.calls).toHaveLength(readsWithoutBalance)
 

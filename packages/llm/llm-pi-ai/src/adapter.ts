@@ -128,8 +128,8 @@ export interface PiAiAdapterOptions {
    * @returns the failure classification with an optional safe message and retry delay, or undefined to keep pi-ai's classification.
    */
   classifyHttpFailure?: (status: number, headers: Headers, response: Response) =>
-    LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined |
-    Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs'> | undefined>
+    LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined |
+    Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined>
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
   /**
@@ -276,6 +276,7 @@ function requestHeaders(
       baseURL,
       ...options.sessionId === undefined ? {} : { sessionId: options.sessionId },
       ...options.purpose === undefined ? {} : { purpose: options.purpose },
+      ...options.retryAfterMalformedResponse && options.tools?.length ? { retryAfterMalformedToolResponse: true } : {},
     })
     const headers = prepare === undefined ? initial : prepare(request, initial)
     for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
@@ -507,7 +508,7 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onMalformedResponse?.({ provider: options.provider, model: options.model, ...diagnostic })
       }
       const classifyHttpFailure = this.config.classifyHttpFailure
-      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs'>> | undefined
+      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs' | 'contextReduction'>> | undefined
       let dispatchFailure: { cause: unknown } | undefined
       const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined && beforeDispatch === undefined
         ? undefined

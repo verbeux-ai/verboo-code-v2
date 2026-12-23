@@ -187,6 +187,11 @@ function TurnErrorItem({ node, t, observeNotice, trialPaused, continueTrial }: {
   const { turn, code, message } = node
   const notice = useMemo(() => ({ kind: 'error' as const, turn, code, message }), [turn, code, message])
   const anchor = useVisibleNotice(notice, observeNotice)
+  if (code === 'VERBOO_TRIAL_EXHAUSTED') {
+    return <div ref={anchor} className={css.turnErrorRow} role="status">
+      <span className={css.turnErrorMessage}>{t('message.failure.trialExhausted')}</span>
+    </div>
+  }
   const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
     && !node.code.startsWith('VERBOO_TRIAL_')
   const title = trialPaused ? 'message.trialPaused.title'
@@ -217,13 +222,7 @@ function TurnMaxTokensItem({ t, recovery, turn, observeNotice }: {
 }) {
   const notice = useMemo(() => recovery === undefined ? { kind: 'output-limit' as const, turn } : undefined, [recovery, turn])
   const anchor = useVisibleNotice(notice, observeNotice)
-  if (recovery) {
-    return (
-      <div className={css.turnErrorRow} role="status">
-        <span className={css.turnErrorMessage}>{t(recovery === 'running' ? 'message.maxTokens.running' : 'message.maxTokens.resumed')}</span>
-      </div>
-    )
-  }
+  if (recovery) return null
   return (
     <div ref={anchor} className={css.turnErrorRow} role="status">
       <StateDot state="warning" className={css.turnErrorDot} />

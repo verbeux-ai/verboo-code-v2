@@ -168,6 +168,13 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await gauge.getByRole('status').waitFor()
     await gaugeButton.press('Escape')
     balanceRefused = false
+    tokensRemaining = 1
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(() => meter.getAttribute('aria-valuenow')).toBe('1')
+    const composer = page.locator('[data-composer-input][contenteditable="true"]')
+    const send = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/, exact: true })
+    await composer.fill('Rascunho que precisa continuar salvo')
+    await expect.poll(() => send.isEnabled()).toBe(true)
     ended = true
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     const dialog = page.getByRole('dialog')
@@ -187,8 +194,12 @@ it('shows the recommended plan, quotes alternative plans and resumes the origina
     await page.screenshot({ path: join(artifacts, 'exhausted-boo.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: /^(Maybe later|Agora não)$/ }).click()
     await dialog.waitFor({ state: 'hidden' })
+    await expect.poll(() => send.isDisabled()).toBe(true)
+    await composer.press('Enter')
+    expect(await composer.innerText()).toContain('Rascunho que precisa continuar salvo')
+    expect(await dialog.count()).toBe(0)
     await page.locator('[data-trial-conversion="exhausted"]')
-      .getByRole('button', { name: /^(Subscribe now|Assine agora)$/ }).click()
+      .getByRole('button', { name: /^(Explore plans|Conhecer os planos)$/ }).click()
     const maxCheckout = dialog.getByRole('button', { name: /^(Continue with card|Continuar com cartão).*119/ })
     await maxCheckout.waitFor()
     const lite = dialog.getByRole('button', { name: /^Lite\s*(Limited|Limitado)/ })
