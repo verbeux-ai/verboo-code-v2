@@ -117,7 +117,7 @@ Before assembly, the loop snapshots Session model selection in `AssembleContext.
 
 The loop sends immutable requests with live cancellation and reuses freeze evidence for frozen identities; [agent-loop](../packages/core/agent-loop/README.md) owns construction and cancellation causes.
 
-Failed steps [record missing tool results](../packages/core/agent-loop/README.md#understand-the-implementation).
+Failed steps [record missing tool results](../packages/core/agent-loop/README.md#understand-the-implementation). An interrupted tool batch preserves settled results and closes the turn with a distinct error code for unclassified executor failures.
 
 Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-execution-pipeline.md), and [cancellation and error recovery](subsystems/core.md#the-agent-handle).
 

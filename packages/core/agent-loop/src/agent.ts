@@ -21,6 +21,7 @@ import type {
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
+  HarnessError,
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
@@ -61,6 +62,12 @@ type Phase =
   | { kind: 'running'; abort: AbortController; turn: number; step: number; wakeRequested: boolean }
 
 type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }>
+
+class ToolBatchInterruptedError extends HarnessError {
+  constructor(cause: unknown) {
+    super('Tool batch execution failed', 'TOOL_BATCH_INTERRUPTED', { cause })
+  }
+}
 
 type PreparedStep =
   | { kind: 'reject' }
@@ -423,14 +430,16 @@ export class ReactLoopAgent implements Agent {
         turnEnds = { kind: 'aborted', reason: cause }
         throw error
       }
-      // Every failure is structured: an `LlmError` keeps its facts, a tool
-      // activation failure keeps its code, and anything else flattens to
-      // `errorChain` text under the `UNKNOWN` code.
+      // Keep the tool phase even when an internal executor throws a plain Error.
+      const toolFailure = error instanceof AggregateError ? error.cause : error
+      const code = error instanceof ToolActivationError ? error.code
+        : toolFailure instanceof ToolBatchInterruptedError ? toolFailure.code
+          : 'UNKNOWN'
       turnEnds = {
         kind: 'error',
         error: error instanceof LlmError
           ? error.failure
-          : { message: errorChain(error), code: error instanceof ToolActivationError ? error.code : 'UNKNOWN' },
+          : { message: errorChain(error), code },
       }
       this.throwError(error)
     } finally {
@@ -638,7 +647,11 @@ export class ReactLoopAgent implements Agent {
           for (const context of error.partial.additionalContexts) {
             this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
           }
-          throw error.cause
+          // The step has already produced a durable model response and some
+          // tools may have side effects. Propagate the interruption to turn
+          // settlement instead of asking inference to retry this step.
+          if (error.cause instanceof LlmError || error.cause instanceof ToolActivationError) throw error.cause
+          throw new ToolBatchInterruptedError(error.cause)
         }
       } catch (error: unknown) {
         if (!live.ended) live.abandon()

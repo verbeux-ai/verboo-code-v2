@@ -130,6 +130,8 @@ export interface PiAiAdapterOptions {
   classifyHttpFailure?: (status: number, headers: Headers, response: Response) =>
     LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined |
     Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined>
+  /** Classify a fetch rejection before the SDK flattens its cause. Disables redirects so only the original request can be classified. */
+  classifyFetchFailure?: (cause: unknown) => Pick<LlmFailure, 'code' | 'message'> | undefined
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
   /**
@@ -508,12 +510,14 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onMalformedResponse?.({ provider: options.provider, model: options.model, ...diagnostic })
       }
       const classifyHttpFailure = this.config.classifyHttpFailure
-      let httpFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs' | 'contextReduction'>> | undefined
+      const classifyFetchFailure = this.config.classifyFetchFailure
+      let responseFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs' | 'contextReduction'>> | undefined
       let dispatchFailure: { cause: unknown } | undefined
-      const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined && beforeDispatch === undefined
+      const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined
+        && classifyFetchFailure === undefined && beforeDispatch === undefined
         ? undefined
         : async (input, init) => {
-          httpFailure = undefined
+          responseFailure = undefined
           if (beforeDispatch !== undefined) {
             try {
               await beforeDispatch()
@@ -522,10 +526,16 @@ export class PiAiAdapter extends LlmAdapter {
               throw cause
             }
           }
-          const response = await fetch(input, init)
+          let response: Response
+          try {
+            response = await fetch(input, classifyFetchFailure === undefined ? init : { ...init, redirect: 'error' })
+          } catch (cause: unknown) {
+            if (!watchdog.signal.aborted) responseFailure = classifyFetchFailure?.(cause)
+            throw cause
+          }
           if (classifyHttpFailure !== undefined && !response.ok && response.status >= 400 && response.status <= 599) {
             const failure = await classifyHttpFailure(response.status, response.headers, response)
-            httpFailure = { status: response.status, ...typeof failure === 'string' ? { code: failure } : failure }
+            responseFailure = { status: response.status, ...typeof failure === 'string' ? { code: failure } : failure }
           }
           return response
         }
@@ -557,8 +567,8 @@ export class PiAiAdapter extends LlmAdapter {
             && result.value.reason.kind !== 'max-tokens') {
             throw new LlmError('OpenAI-compatible response reused a tool-call id', 'MALFORMED_RESPONSE')
           }
-          yield httpFailure !== undefined && result.value.type === 'finish' && result.value.reason.kind === 'error'
-            ? { type: 'finish', reason: { kind: 'error', failure: { ...result.value.reason.failure, ...httpFailure } } }
+          yield responseFailure !== undefined && result.value.type === 'finish' && result.value.reason.kind === 'error'
+            ? { type: 'finish', reason: { kind: 'error', failure: { ...result.value.reason.failure, ...responseFailure } } }
             : result.value
         }
       } catch (error: unknown) {

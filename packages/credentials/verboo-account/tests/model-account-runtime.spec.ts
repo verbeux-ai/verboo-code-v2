@@ -468,6 +468,71 @@ it.each(['while queued', 'during request preparation'])('stops trial resume when
   expect(transport).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['pre-connect', 'UND_ERR_CONNECT_TIMEOUT', 'VERBOO_CONNECT_UNAVAILABLE', true],
+  ['socket reset', 'ECONNRESET', 'VERBOO_CONNECTION_INTERRUPTED', false],
+] as const)('classifies a %s fetch rejection before the SDK flattens it', async (_stage, causeCode, code, retryable) => {
+  const f = await fixture()
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', {
+    cause: Object.assign(new Error('local diagnostic'), { code: causeCode }),
+  }))
+  const prepared = await f.ctx.llm.prepareCall({ provider, model })
+  const result = await collect(prepared.stream({ ...prepared.config, messages: [] }))
+  expect(result.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
+  expect(JSON.stringify(result)).not.toContain('local diagnostic')
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('error')
+  if (prepared.retryPolicy.mode !== 'normal') throw new Error('Expected the bounded account retry policy')
+  expect(prepared.retryPolicy.retryableCodes.includes(code)).toBe(retryable)
+  expect(prepared.retryPolicy.retryableCodes).not.toContain('TRANSPORT')
+})
+
+it.each(['connect timeout', 'socket reset', 'window expired'] as const)(
+  'recovers a paused trial only with proof that the resume did not reach inference (%s)', async (scenario) => {
+    const f = await fixture(2_000)
+    f.http.mockResolvedValue({ data: [{ ...catalog.data[0], trial_only: true }] })
+    const sessionId = 'connection-resume-session' as NonNullable<GenerateOptions['sessionId']>
+    const turnId = 'df468d0a-7727-4ffd-a7c8-ec523759cdf3'
+    f.ctx.on('verboo-account/trial-turn-id', () => turnId)
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    const fetchedTurns: (string | null)[] = []
+    let accepted = 0
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      fetchedTurns.push(request.headers.get('X-Verboo-Trial-Turn-Id'))
+      if (fetchedTurns.length === 1) {
+        return Response.json({ error: { code: 'free_tokens_accounting_pending' } }, { status: 503 })
+      }
+      if (fetchedTurns.length === 2) {
+        if (scenario === 'window expired') clock.mockReturnValue(2_000)
+        if (scenario === 'socket reset') accepted++
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket failed'), {
+          code: scenario === 'socket reset' ? 'ECONNRESET' : 'UND_ERR_CONNECT_TIMEOUT',
+        }) })
+      }
+      accepted++
+      const event = {
+        id: 'resume-local', object: 'chat.completion.chunk', model, created: 12345,
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'Resumed once' }, finish_reason: 'stop' }],
+      }
+      return new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    const prepared = await f.ctx.llm.prepareCall({ provider, model })
+    const result = await collect(prepared.stream({ ...prepared.config, messages: [], sessionId }))
+    if (scenario === 'connect timeout') {
+      expect(result.at(-1)).toMatchObject(stop)
+      expect(result).toContainEqual({ type: 'text-delta', index: 0, text: 'Resumed once' })
+      expect(fetchedTurns).toEqual([turnId, turnId, turnId])
+    } else {
+      const expected = scenario === 'socket reset' ? trialFailures.resumeUnconfirmed : trialFailures.pending
+      expect(result.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: expected } })
+      expect(fetchedTurns).toEqual([turnId, turnId])
+    }
+    expect(fetch).toHaveBeenCalledTimes(fetchedTurns.length)
+    expect(accepted).toBe(scenario === 'window expired' ? 0 : 1)
+  },
+)
+
 it('limits auxiliary requests to the standard retries even when they carry a session ID', async () => {
   const f = await fixture(2_000)
   const pending: StreamChunk = { type: 'finish', reason: { kind: 'error', failure: trialFailures.pending } }

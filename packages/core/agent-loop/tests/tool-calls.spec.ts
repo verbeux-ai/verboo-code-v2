@@ -750,7 +750,7 @@ describe('tool-call scheduler: failure quiescence', () => {
     ])
     expect(failedEvents.slice(-3).map(event => event.type)).toEqual(['tool/result', 'step/end', 'turn/end'])
     expect(failedEvents.at(-1)).toMatchObject({
-      data: { reason: { kind: 'error', error: { message: failure.message, code: 'UNKNOWN' } } },
+      data: { reason: { kind: 'error', error: { message: expect.stringContaining(failure.message), code: 'TOOL_BATCH_INTERRUPTED' } } },
     })
     expect(listenerCount()).toBe(idleListenerCount)
 
@@ -773,6 +773,7 @@ describe('tool-call scheduler: failure quiescence', () => {
       'user:committed context', 'user:continue',
     ])
     expect(events(agent).filter(event => event.type === 'tool/result')).toHaveLength(3)
+    expect(executed).toEqual(phase === 'complete' ? ['1', '2'] : ['1'])
     expect(events(agent).findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe('completed')
     expect(listenerCount()).toBe(idleListenerCount)
   })
@@ -796,9 +797,12 @@ describe('tool-call scheduler: failure quiescence', () => {
 
     expect(errors).toHaveLength(1)
     expect(errors[0]).toBeInstanceOf(AggregateError)
-    expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, recoveryFailure] })
+    const wrappedFailure = expect.objectContaining({ name: 'ToolBatchInterruptedError', cause: failure })
+    expect(errors[0]).toMatchObject({ cause: wrappedFailure, errors: [wrappedFailure, recoveryFailure] })
     expect(events(agent).filter(event => event.type === 'tool/result')).toEqual([])
-    expect(events(agent).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'UNKNOWN' } } } })
+    expect(events(agent).at(-1)).toMatchObject({
+      data: { reason: { kind: 'error', error: { code: 'TOOL_BATCH_INTERRUPTED' } } },
+    })
   })
 
   it('isolates pending requests from child agents and other sessions in the same scope', async () => {
@@ -929,7 +933,7 @@ describe('tool-call scheduler: failure quiescence', () => {
       [ToolCallId('c3'), TOOL_OUTCOME_UNKNOWN],
     ])
     expect(events(agent).findLast(event => event.type === 'turn/end')).toMatchObject({
-      data: { reason: { kind: 'error', error: { message: schedulerError.message, code: 'UNKNOWN' } } },
+      data: { reason: { kind: 'error', error: { message: expect.stringContaining(schedulerError.message), code: 'TOOL_BATCH_INTERRUPTED' } } },
     })
   })
 })
