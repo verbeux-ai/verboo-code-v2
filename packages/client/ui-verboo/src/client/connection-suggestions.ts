@@ -1,6 +1,6 @@
 /** Contextual offers from new connection-search results in one conversation. */
 import type { SessionEventLikeEntry, SessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
-import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 /** The verified service details needed to render an offer. */
 export interface ConnectionSuggestion {
@@ -41,7 +41,11 @@ export function observeConnectionSuggestions(
   events: SessionEventSource,
   connections: ObservableSnapshot<ConnectionState>,
   beginObservation: () => ((toolkit: string) => void) | undefined,
-) {
+): {
+  suggestion: SnapshotStore<ConnectionSuggestion | undefined>
+  dispose(): void
+  shown(value: ConnectionSuggestion): void
+} {
   const suggestion = createSnapshotStore<ConnectionSuggestion | undefined>(undefined)
   const searchCalls = new Set<string>()
   const seenToolkits = new Set<string>()
