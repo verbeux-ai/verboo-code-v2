@@ -4,6 +4,8 @@
   align-items: center;
   gap: 8px 10px;
   width: 100%;
+  max-width: var(--dsh-composer-card-max-width);
+  margin-bottom: 6px;
   box-sizing: border-box;
   padding: 8px 9px;
   border-radius: 10px;

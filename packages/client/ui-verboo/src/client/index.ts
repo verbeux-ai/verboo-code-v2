@@ -48,7 +48,7 @@ import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
-import { StaminaUpgrade, type StaminaUpgradeInjected } from './StaminaUpgrade.tsx'
+import { DesktopComposerNotice, type StaminaUpgradeInjected } from './StaminaUpgrade.tsx'
 import { selectStaminaUpgrade } from './stamina-upgrade.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -1197,17 +1197,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       TrialGauge,
     ),
   )
-  ctx.slots.inject('conversation.input.notice', () =>
-    ctx.slots.register({
-      name: 'conversation.input.notice', locale: 'verboo',
-      inject: (sessionId: SessionId) => ({
-        ...trialDockFace(sessionId),
-        setTrialPromptBlock: (owner: symbol, reason?: string) => {
-          ctx.conversation.blocks.set(sessionId, reason === undefined ? undefined : { reason, sendOnly: true }, owner)
-        },
-      }),
-    }, TrialPromptNotice),
-  )
   const staminaFace = (sessionId?: SessionId) => {
     const product = face()
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
@@ -1258,6 +1247,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       },
     }
   }
+  const trialPromptFace = (sessionId: SessionId) => ({
+    ...trialDockFace(sessionId),
+    setTrialPromptBlock: (owner: symbol, reason?: string) => {
+      ctx.conversation.blocks.set(sessionId, reason === undefined ? undefined : { reason, sendOnly: true }, owner)
+    },
+  })
+  ctx.slots.inject('conversation.input.notice', () => desktop
+    ? ctx.slots.register({
+      name: 'conversation.input.notice', locale: 'verboo',
+      inject: (sessionId: SessionId) => {
+        const prompt = trialPromptFace(sessionId)
+        const upgrade = staminaUpgradeFace(sessionId)
+        return { ...prompt, ...upgrade, hooks: { ...prompt.hooks, ...upgrade.hooks } }
+      },
+    }, DesktopComposerNotice)
+    : ctx.slots.register({ name: 'conversation.input.notice', locale: 'verboo', inject: trialPromptFace }, TrialPromptNotice))
   // The pill reads the external subscription's own record; a Verboo route
   // leaves it absent, so the dock never shows a borrowed number.
   const subscriptionUsageFace = (sessionId?: SessionId) => {
@@ -1509,11 +1514,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       StaminaButtonFill,
     ),
   )
-  if (desktop) ctx.slots.inject('conversation.composer.dock', () =>
-    ctx.slots.register({
-      name: 'conversation.composer.dock', id: 'verboo.stamina-upgrade', order: 5, locale: 'verboo',
-      inject: staminaUpgradeFace,
-    }, StaminaUpgrade))
   // The external subscription's reading stays absent until it has something to
   // say, so the dock keeps its resting height on a healthy window.
   ctx.slots.inject('conversation.composer.dock', () =>
