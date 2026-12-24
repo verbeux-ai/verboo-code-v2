@@ -255,6 +255,23 @@ it.each(['desktop', 'dashboard', 'cli'] as const)('skips unsupported Connections
   expect(f.receipt.mock.calls.some(([event]) => event.integration !== undefined)).toBe(false)
 })
 
+it.each([false, true])('collects the correlated Stamina CTA when backend support is %s', async (supported) => {
+  const f = await runtime('desktop', readyConsent({ desktopStaminaUpgradeTelemetrySupported: supported }))
+  await billingAccount(f)
+  expect(new Headers(f.http.mock.calls[0]?.[1]?.headers).get('X-Verboo-Analytics-Desktop-Stamina-Upgrade-Telemetry')).toBe('1')
+  const id = randomUUID()
+  await f.analytics.feature('desktop_stamina_upgrade_impression', 'completed', subject, 1, proof('2'), undefined)
+  await f.analytics.feature('desktop_stamina_upgrade_impression', 'completed', subject, 1, proof('2'), undefined, id)
+  await f.analytics.feature('desktop_stamina_upgrade_clicked', 'completed', subject, 1, proof('2'), undefined, id)
+  await vi.advanceTimersByTimeAsync(1000)
+  const observed = () => f.receipt.mock.calls.map(([event]) => event).filter(event => event.feature?.startsWith('desktop_stamina_upgrade_'))
+  await vi.waitFor(() => {
+    expect(observed().map(({ feature, operationId }) => [feature, operationId])).toEqual(supported ? [
+      ['desktop_stamina_upgrade_impression', id], ['desktop_stamina_upgrade_clicked', id],
+    ] : [])
+  })
+})
+
 it('rejects Connections payloads with private labels, extra dimensions or incompatible stages', () => {
   const seed = eventSchema.parse(JSON.parse(queuedObservation('owner').json))
   const wire = { ...seed, feature: 'integration_used', integration: 'github' }

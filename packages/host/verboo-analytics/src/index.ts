@@ -70,6 +70,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopTechnicalSupported: z.boolean().optional(),
   desktopIssueTrackingSupported: z.boolean().optional(),
   desktopConnectionsTelemetrySupported: z.boolean().optional(),
+  desktopStaminaUpgradeTelemetrySupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -109,6 +110,7 @@ interface OrderReference {
   technicalSupported: boolean
   issueTrackingSupported: boolean
   connectionsTelemetrySupported: boolean
+  staminaUpgradeTelemetrySupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -590,6 +592,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Desktop-Technical', '1')
       headers.set('X-Verboo-Analytics-Desktop-Issues', '1')
       headers.set('X-Verboo-Analytics-Desktop-Connections-Telemetry', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Stamina-Upgrade-Telemetry', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -621,6 +624,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
       desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopBillingTelemetrySupported, desktopResponseDiagnosticsSupported,
       desktopTechnicalSupported, desktopIssueTrackingSupported, desktopConnectionsTelemetrySupported,
+      desktopStaminaUpgradeTelemetrySupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -637,6 +641,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         technicalSupported: desktopTechnicalSupported === true,
         issueTrackingSupported: desktopIssueTrackingSupported === true,
         connectionsTelemetrySupported: desktopConnectionsTelemetrySupported === true,
+        staminaUpgradeTelemetrySupported: desktopStaminaUpgradeTelemetrySupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -1128,7 +1133,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
    * @param consentRevision - granted revision observed when the action began.
    * @param consentProof - signed reference observed when the action began.
    * @param model - bounded model and effort dimensions for a message attempt.
-   * @param operationId - random per-opening correlation for the two trial CTA observations.
+   * @param operationId - random correlation for a CTA impression and click.
    * @returns after the eligible observation's local queue attempt settles.
    */
   @Remote
@@ -1142,8 +1147,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
         (this.config.surface !== 'desktop' || !this.lastReference?.trialTelemetrySupported)) return
       const trialCta = feature === 'desktop_trial_modal_cta_impression' || feature === 'desktop_trial_modal_cta_clicked' ||
         feature === 'desktop_trial_composer_cta_impression' || feature === 'desktop_trial_composer_cta_clicked'
-      const correlation = trialCta ? operationId : undefined
-      if (trialCta && correlation === undefined) return
+      const staminaCta = feature === 'desktop_stamina_upgrade_impression' || feature === 'desktop_stamina_upgrade_clicked'
+      if (staminaCta && (this.config.surface !== 'desktop' || !this.lastReference?.staminaUpgradeTelemetrySupported ||
+        outcome !== 'completed' || model !== undefined)) return
+      const cta = trialCta || staminaCta
+      const correlation = cta ? operationId : undefined
+      if (cta && correlation === undefined) return
       await this.enqueue('product_feature_used', { feature, outcome,
         ...(correlation === undefined ? {} : { operationId: correlation }),
         ...(model === undefined ? {} : { modelProvider: model.provider, modelName: model.model, modelEffort: model.effort }),

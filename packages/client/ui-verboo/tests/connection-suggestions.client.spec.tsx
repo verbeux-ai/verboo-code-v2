@@ -6,6 +6,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
+import type { ComponentProps } from 'react'
 import { ConnectionSuggestion } from '../src/client/ConnectionSuggestion.tsx'
 import { observeConnectionSuggestions } from '../src/client/connection-suggestions.ts'
 import { pt } from '../src/client/locales.ts'
@@ -14,6 +15,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const callId = brandString<SessionEvent<'tool/call'>['data']['callId']>('search-1')
 const suggestion = { toolkit: 'github', name: 'GitHub' }
+const turnSuggestion = { ...suggestion, turn: 1 }
 const t = makeTranslate(pt)
 const events = [
   { type: 'turn/start', seq: SessionSeq(1), time: 1, data: { turn: 1 } },
@@ -47,18 +49,21 @@ it('does not reconstruct impressions from historical suggestions or arbitrary to
   source.append(start)
   source.append({ type: 'event', event: { ...call.event, data: { ...call.event.data, name: 'other_tool' } } })
   source.append(result)
-  observation.shown(suggestion)
+  observation.shown(turnSuggestion)
   expect(observation.suggestion.getSnapshot()).toBeUndefined()
   expect(report).not.toHaveBeenCalled()
   observation.dispose()
 })
 
-it('shows a connection offer once when visible and opens the requested service only on click', () => {
+it('shows an offer only under the originating turn and opens that service when clicked', () => {
   const source = new MutableSessionEventSource()
   const report = vi.fn()
   const open = vi.fn()
   const observation = observeConnectionSuggestions(source, accountConnections(), () => report)
   for (const entry of entries) source.append(entry)
+  source.append({ type: 'event', event: {
+    type: 'turn/end', seq: SessionSeq(4), time: 2, data: { turn: 1, reason: { kind: 'completed' } },
+  } })
   let intersect: ((visible: boolean) => void) | undefined
   type VisibilityEntry = Pick<IntersectionObserverEntry, 'target' | 'isIntersecting' | 'intersectionRatio'>
   vi.stubGlobal('IntersectionObserver', class {
@@ -69,13 +74,20 @@ it('shows a connection offer once when visible and opens the requested service o
     disconnect() {}
   })
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-  render(<ConnectionSuggestion
-    useConnectionSuggestion={select => select(observation.suggestion.getSnapshot())}
-    showConnectionSuggestion={observation.shown}
-    openSuggestedConnection={open}
-    t={t}
-  />)
-  expect(screen.getByText('Conecte GitHub para usar este serviço na conversa.')).toBeTruthy()
+  const props: Omit<ComponentProps<typeof ConnectionSuggestion>, 'turn'> = {
+    useConnectionSuggestion: select => select(observation.suggestion.getSnapshot()),
+    useConnectionCatalog: select => select({ connections: null }),
+    loadConnectionCatalog: vi.fn(),
+    showConnectionSuggestion: observation.shown,
+    openSuggestedConnection: open,
+    t,
+  }
+  render(<>
+    <ConnectionSuggestion {...props} turn={{ turn: 1 }} />
+    <ConnectionSuggestion {...props} turn={{ turn: 2 }} />
+  </>)
+  const card = screen.getByRole('button', { name: 'Conectar GitHub' })
+  expect(card.querySelector('svg path[fill="currentColor"]')).not.toBeNull()
   expect(open).not.toHaveBeenCalled()
   if (intersect === undefined) throw new Error('Missing visibility observer')
   intersect(true)
@@ -84,7 +96,7 @@ it('shows a connection offer once when visible and opens the requested service o
   act(() => { document.dispatchEvent(new Event('visibilitychange')) })
   intersect(true)
   expect(report).toHaveBeenCalledExactlyOnceWith('github')
-  fireEvent.click(screen.getByRole('button', { name: 'Abrir Conexões' }))
+  fireEvent.click(card)
   expect(open).toHaveBeenCalledExactlyOnceWith('github')
   observation.dispose()
 })
@@ -96,7 +108,7 @@ it('dismisses the live suggestion only when the owning account connects that ser
   const observation = observeConnectionSuggestions(source, connections, () => report)
   for (const entry of entries) source.append(entry)
   const value = observation.suggestion.getSnapshot()
-  expect(value).toEqual(suggestion)
+  expect(value).toEqual(turnSuggestion)
   connections.set({ profile: { id: 'owner' }, connections: { accounts: [
     { toolkit: 'github', status: 'pending' }, { toolkit: 'linear', status: 'connected' },
   ] } })
@@ -117,7 +129,7 @@ it('continues a pending search after attaching midway and clears the offer on ac
   const observation = observeConnectionSuggestions(source, connections, () => undefined)
   expect(observation.suggestion.getSnapshot()).toBeUndefined()
   source.append(result)
-  expect(observation.suggestion.getSnapshot()).toEqual(suggestion)
+  expect(observation.suggestion.getSnapshot()).toEqual(turnSuggestion)
   connections.set({ profile: { id: 'another-owner' }, connections: null })
   expect(observation.suggestion.getSnapshot()).toBeUndefined()
   observation.dispose()

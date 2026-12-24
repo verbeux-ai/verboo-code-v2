@@ -6,6 +6,7 @@ import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-c
 export interface ConnectionSuggestion {
   readonly toolkit: string
   readonly name: string
+  readonly turn: number
 }
 
 type ConnectionState = {
@@ -13,7 +14,7 @@ type ConnectionState = {
   readonly connections: { readonly accounts: readonly { readonly toolkit: string; readonly status: string }[] } | null
 }
 
-function suggestionFrom(text: string | undefined): ConnectionSuggestion | undefined {
+function suggestionFrom(turn: number, text: string | undefined): ConnectionSuggestion | undefined {
   if (text === undefined || text.length > 8192) return
   try {
     const result: unknown = JSON.parse(text)
@@ -22,7 +23,7 @@ function suggestionFrom(text: string | undefined): ConnectionSuggestion | undefi
     if (typeof value !== 'object' || value === null || !('toolkit' in value) || !('name' in value)) return
     if (typeof value.toolkit === 'string' && /^[a-z0-9_]{1,64}$/.test(value.toolkit) &&
       typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 120) {
-      return { toolkit: value.toolkit, name: value.name }
+      return { toolkit: value.toolkit, name: value.name, turn }
     }
   } catch (_error) {
     // An unrecognized tool result has no offer to render.
@@ -100,7 +101,8 @@ export function observeConnectionSuggestions(
         searchCalls.clear()
       }
       const result = trackSearch(entry)
-      const next = suggestionFrom(result?.content.find(part => part.type === 'text')?.text)
+      if (currentTurn === undefined || result === undefined) continue
+      const next = suggestionFrom(currentTurn, result.content.find(part => part.type === 'text')?.text)
       if (next === undefined || seenToolkits.has(next.toolkit) || alreadyConnected(next.toolkit)) continue
       seenToolkits.add(next.toolkit)
       report = beginObservation()

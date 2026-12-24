@@ -44,10 +44,12 @@ import { TrialDock, TrialGauge, TrialModal, TrialPromptNotice, type TrialInjecte
 import { createUpdateSource } from './update-source.ts'
 import { createUpdateAnalytics } from './update-analytics.ts'
 import { createConnectionAnalytics } from './connection-analytics.ts'
-import { createStaminaResource } from './stamina-resource.ts'
+import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
+import { StaminaUpgrade, type StaminaUpgradeInjected } from './StaminaUpgrade.tsx'
+import { selectStaminaUpgrade } from './stamina-upgrade.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { StaminaModelState } from './stamina-selection.ts'
@@ -71,7 +73,7 @@ import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './Conne
 import { observeConnectionSuggestions } from './connection-suggestions.ts'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { BillingInjected } from './contracts.ts'
-import type { Result } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingSubscriptionId, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
 import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type PluginsInjected } from './Plugins.tsx'
 import { installPanes } from './panes/install.ts'
@@ -1211,6 +1213,51 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
     return { ...product, hooks: { ...product.hooks, staminaModel } }
   }
+  const dismissedStaminaUpgrades = createSnapshotStore<ReadonlySet<string>>(new Set())
+  const staminaUpgradeObservations = new Map<string, {
+    id: string
+    owner: NonNullable<ReturnType<typeof captureOwnedConsent>>
+    clicked: boolean
+  }>()
+  const observeStaminaUpgrade = (offerKey: string) => {
+    if (staminaUpgradeObservations.has(offerKey)) return
+    const owner = captureOwnedConsent()
+    if (owner === undefined) return
+    const id = randomUUID()
+    staminaUpgradeObservations.set(offerKey, { id, owner, clicked: false })
+    observeFeature('desktop_stamina_upgrade_impression', 'completed', owner.consent, undefined, id)
+  }
+  const staminaUpgradeFace = (sessionId: SessionId): ReturnType<typeof staminaFace> & StaminaUpgradeInjected => {
+    const product = staminaFace(sessionId)
+    return {
+      ...product,
+      hooks: { ...product.hooks, staminaPanes: panes, dismissedStaminaUpgrades },
+      staminaSession: sessionId,
+      upgradeRemainingPercent: config.staminaUpgradeRemainingPercent,
+      observeStaminaUpgrade,
+      dismissStaminaUpgrade: (key) => { dismissedStaminaUpgrades.set(new Set([...dismissedStaminaUpgrades.getSnapshot(), key])) },
+      openStaminaUpgrade: (address, key, requested) => {
+        const account = model.state.getSnapshot()
+        const { session } = focusedBinding(panes.getSnapshot(), ctx.sessions)
+        if (session !== sessionId || staminaAddress(account) !== address || account.plans === null || account.plansFailed ||
+          billing.state.getSnapshot().busy) return
+        const selected = ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current
+        const { group } = selectStaminaForModel(account.plans, selected, undefined)
+        if (group?.id !== requested.subscription.planId) return
+        const offer = selectStaminaUpgrade(account.plans, requested.subscription.planId)
+        if (offer?.subscription.id !== requested.subscription.id || offer.plan.id !== requested.plan.id) return
+        observeStaminaUpgrade(key)
+        const observation = staminaUpgradeObservations.get(key)
+        if (observation && !observation.clicked && observation.owner.current()) {
+          observation.clicked = true
+          observeFeature('desktop_stamina_upgrade_clicked', 'completed', observation.owner.consent, undefined, observation.id)
+        }
+        billing.manage(offer.subscription)
+        ctx.layout.selectPanel('verboo.plan' as MainPanelId)
+        void billing.preview(offer.subscription.id as BillingSubscriptionId, offer.plan)
+      },
+    }
+  }
   // The pill reads the external subscription's own record; a Verboo route
   // leaves it absent, so the dock never shows a borrowed number.
   const subscriptionUsageFace = (sessionId?: SessionId) => {
@@ -1398,35 +1445,45 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   })
   const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
   const noConnectionSuggestion = createSnapshotStore<undefined>(undefined)
-  ctx.effect(() => () => {
-    for (const observation of connectionSuggestions.values()) observation.dispose()
-    connectionSuggestions.clear()
-  }, 'Verboo: dispose connection suggestions')
-  if (desktop) ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-    name: 'conversation.composer.dock',
-    id: 'verboo.connection-suggestion',
-    order: -15,
-    locale: 'verboo',
-    inject: (sessionId: SessionId): ConnectionSuggestionInjected => {
-      const binding = ctx.sessions.binding(sessionId)
-      let observation = binding === undefined ? undefined : connectionSuggestions.get(binding)
-      if (binding !== undefined && observation === undefined) {
-        const created = observeConnectionSuggestions(binding.eventSource, model.state, () => {
+  if (desktop) ctx.effect(() => {
+    // Subscribe before the first turn ends and its transcript footer mounts.
+    const followPanes = () => {
+      for (const { binding } of panes.getSnapshot().references.values()) {
+        if (connectionSuggestions.has(binding)) continue
+        const observation = observeConnectionSuggestions(binding.eventSource, model.state, () => {
           const owner = captureOwnedConsent()
           if (owner === undefined) return
           return (toolkit) => {
             if (owner.current()) observeIntegration('connection_suggestion_shown', toolkit, owner.consent)
           }
         })
-        connectionSuggestions.set(binding, created)
-        observation = created
+        connectionSuggestions.set(binding, observation)
         binding.ctx.effect(() => () => {
-          created.dispose()
+          observation.dispose()
           connectionSuggestions.delete(binding)
         }, 'Verboo: live connection suggestions')
       }
+    }
+    const stop = panes.subscribe(followPanes)
+    followPanes()
+    return () => {
+      stop()
+      for (const observation of connectionSuggestions.values()) observation.dispose()
+      connectionSuggestions.clear()
+    }
+  }, 'Verboo: follow connection suggestions in Desktop panes')
+  if (desktop) ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail',
+    id: 'verboo.connection-suggestion',
+    locale: 'verboo',
+    inject: (sessionId: SessionId): ConnectionSuggestionInjected => {
+      const binding = ctx.sessions.binding(sessionId)
+      const observation = binding === undefined ? undefined : connectionSuggestions.get(binding)
       return {
-        hooks: { connectionSuggestion: observation?.suggestion ?? noConnectionSuggestion },
+        hooks: { connectionSuggestion: observation?.suggestion ?? noConnectionSuggestion, connectionCatalog: model.state },
+        loadConnectionCatalog: () => {
+          if (model.state.getSnapshot().connections === null) void model.loadConnections()
+        },
         showConnectionSuggestion: (suggestion) => { observation?.shown(suggestion) },
         openSuggestedConnection: (suggestedToolkit) => { showConnections({ tab: 'accounts', suggestedToolkit }) },
       }
@@ -1452,6 +1509,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       StaminaButtonFill,
     ),
   )
+  if (desktop) ctx.slots.inject('conversation.composer.dock', () =>
+    ctx.slots.register({
+      name: 'conversation.composer.dock', id: 'verboo.stamina-upgrade', order: 5, locale: 'verboo',
+      inject: staminaUpgradeFace,
+    }, StaminaUpgrade))
   // The external subscription's reading stays absent until it has something to
   // say, so the dock keeps its resting height on a healthy window.
   ctx.slots.inject('conversation.composer.dock', () =>

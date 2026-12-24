@@ -21,6 +21,7 @@ import type {
 } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
+import { ServiceIcon } from './ServiceIcon.tsx'
 import { ConnectionsLayout, Notice, Busy, ReadFailure } from './PageParts.tsx'
 import { CATEGORY_ORDER, categoryOf } from './categories.ts'
 import type { CategoryId } from './categories.ts'
@@ -32,84 +33,6 @@ type Tone = 'success' | 'pending' | 'danger' | 'muted'
 
 /** Stable empty catalog used before the first read settles. */
 const noToolkits: readonly Toolkit[] = []
-/** Service marks reuse one glyph family; unknown toolkits fall back to a cable. */
-const serviceGlyphs: Record<string, GlyphName> = {
-  github: 'git-branch',
-  gitlab: 'git-branch',
-  bitbucket: 'git-branch',
-  googledrive: 'folder',
-  dropbox: 'folder',
-  box: 'folder',
-  onedrive: 'folder',
-  notion: 'file-code-2',
-  confluence: 'file-code-2',
-  slack: 'workflow',
-  teams: 'users-round',
-  discord: 'workflow',
-  gmail: 'mail',
-  outlook: 'mail',
-  googlecalendar: 'calendar-days',
-  calendly: 'calendar-days',
-  linear: 'kanban',
-  jira: 'kanban',
-  trello: 'kanban',
-  asana: 'list-checks',
-  clickup: 'list-checks',
-  figma: 'figma',
-  canva: 'figma',
-  miro: 'layout-grid',
-  airtable: 'database',
-  postgres: 'database',
-  mysql: 'database',
-  mongodb: 'database',
-  snowflake: 'database',
-  bigquery: 'database',
-  datadog: 'gauge',
-  grafana: 'chart-no-axes-combined',
-  hubspot: 'users-round',
-  salesforce: 'users-round',
-  stripe: 'credit-card',
-  paypal: 'credit-card',
-  quickbooks: 'credit-card',
-  zendesk: 'circle-help',
-  intercom: 'circle-help',
-  vercel: 'globe',
-  netlify: 'globe',
-  aws: 'globe',
-  sentry: 'circle-alert',
-}
-
-/** Service mark with a stable square so catalog rows and account rows align. */
-/**
- * Show the catalog's brand mark for one service, falling back to the product
- * glyph when the catalog carries no mark or it fails to load. The adjacent
- * service name is the accessible label, so the mark is decorative.
- */
-function ServiceIcon({ slug, logo }: { slug: string; logo?: string | undefined }) {
-  const [unavailable, setUnavailable] = useState(false)
-  if (logo === undefined || logo === '' || unavailable) {
-    return (
-      <span className={css.serviceIcon}>
-        <Glyph name={serviceGlyphs[slug] ?? 'cable'} size={22} />
-      </span>
-    )
-  }
-  return (
-    <span className={css.serviceIcon}>
-      <img
-        className={css.serviceLogo}
-        src={logo}
-        alt=""
-        aria-hidden="true"
-        loading="lazy"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => { setUnavailable(true) }}
-      />
-    </span>
-  )
-}
-
 const accountTones: Record<Connection['status'], Tone> = {
   connected: 'success',
   pending: 'pending',
