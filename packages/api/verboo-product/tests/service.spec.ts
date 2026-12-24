@@ -723,6 +723,32 @@ describe('failure classification', () => {
     }
   })
 
+  it.each([
+    ['pro', 2900, 4900],
+    ['max', 8900, 11900],
+    ['ultra', 14900, 19900],
+  ] as const)('keeps the monthly campaign for %s when the server omits the quarterly offer', async (slug, initialAmountMinor, renewalAmountMinor) => {
+    const month = { initialAmountMinor, renewalAmountMinor }
+    const monthly = { billingInterval: 'month', currency: 'usd', priceCents: renewalAmountMinor, paymentMethods: ['stripe'] }
+    const annual = { ...monthly, billingInterval: 'year', priceCents: renewalAmountMinor * 10 }
+    const group = {
+      ...plan,
+      slug,
+      currency: 'usd',
+      paymentProvider: 'stripe',
+      offers: [monthly, annual],
+      campaign: { id: 'holiday-2026', currency: 'usd', month },
+    }
+    const f = fixture(Response.json({ data: [] }), Response.json({ data: [group] }))
+    const result = await f.product.getPlans()
+    if (!result.ok) throw new Error(result.code)
+    expect(result.data.catalog).toMatchObject([
+      { interval: 'month', priceCents: renewalAmountMinor, campaign: { id: 'holiday-2026', ...month } },
+      { interval: 'year', priceCents: annual.priceCents },
+    ])
+    expect(result.data.catalog[1]?.campaign).toBeUndefined()
+  })
+
   it.each([true, false])('applies the granted change permission (%s) after a Stripe trial converts to paid', async (changePlan) => {
     const paid = {
       id: plan.id, groupId: plan.id, status: 'active', source: 'stripe_trial', primary: true, cancelAtPeriodEnd: false,
