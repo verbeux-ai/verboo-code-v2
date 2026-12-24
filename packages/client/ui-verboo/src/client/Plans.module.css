@@ -312,6 +312,12 @@
   overflow-wrap: anywhere;
 }
 
+.price .renewal {
+  flex-basis: 100%;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
 .price > span,
 .description,
 .otherPlan p,
@@ -654,7 +660,7 @@
 }
 
 @media (pointer: coarse) {
-  .action, .subscriptionAction, .choose, .refresh, .subscriptionSelect,
+  .action, .subscriptionAction, .choose, .refresh, .subscriptionSelect, .usageRetry,
   .billingActions > button, .billingChoices > button, .billingInvoices button {
     min-height: 44px;
   }

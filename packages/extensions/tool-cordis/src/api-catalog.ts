@@ -4397,6 +4397,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'issue', description: 'local occurrence identity and allowlisted diagnostic reason.' }, { name: 'subjectId', description: 'consent owner observed when the notice became visible.' }, { name: 'consentRevision', description: 'grant revision observed at the same time.' }, { name: 'consentProof', description: 'signed reference observed by the renderer.' }],
       },
       {
+        signature: '@Remote billing( activity: ProductBillingActivity, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>',
+        description: 'Observe an authenticated desktop billing interaction under the grant captured before the action.',
+        parameters: [{ name: 'activity', description: 'bounded UI dimensions and a random local correlation, without financial identifiers.' }, { name: 'subjectId', description: 'subject owning the observed UI.' }, { name: 'consentRevision', description: 'granted revision at the start of the interaction.' }, { name: 'consentProof', description: 'signed consent reference at the start of the interaction.' }],
+        returns: 'after the eligible event has been submitted to the local queue.',
+      },
+      {
         signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>',
         description: 'Observe one allowlisted feature without tool names, arguments or page data.',
         parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random per-opening correlation for the two trial CTA observations.' }],
@@ -4637,6 +4643,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Prepare a card quote without starting a purchase.',
         parameters: [{ name: 'plan', description: 'selected catalog plan.' }, { name: 'interval', description: 'selected billing period.' }],
         returns: 'the amounts and currency to review.',
+      },
+      {
+        signature: '@Remote quoteCampaignPurchase(plan: PlanId, interval: BillingInterval, campaign: PurchaseCampaign): Promise<Result<PurchaseQuote>>',
+        description: 'Require a signed first-cycle offer matching the displayed catalog prices.',
+        parameters: [{ name: 'plan', description: 'selected acquisition plan.' }, { name: 'interval', description: 'first cycle and renewal interval.' }, { name: 'campaign', description: 'expected terms, checked against the server response.' }],
+        returns: 'reviewable amounts or a failed quote, without a full-price fallback.',
       },
       {
         signature: '@Remote confirmPurchase(quoteId: BillingQuoteId): Promise<Result<PurchaseProgress>>',
@@ -6393,7 +6405,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BillingInterval',
-    declaration: 'export type BillingInterval = \'month\' | \'year\';',
+    declaration: 'export type BillingInterval = \'month\' | \'quarter\' | \'year\';',
   },
   {
     name: 'BillingQuoteId',
@@ -8217,7 +8229,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Plan',
-    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number | null;\n    currency: string | null;\n    interval: string;\n    unavailable?: true;\n    usageLimitsEnabled?: boolean;\n    concurrentRequests?: number;\n    apiRateLimitRpm?: number;\n    apiAccessEnabled?: boolean;\n    structuredOutputEnabled?: boolean;\n    enableRanking?: boolean;\n    seatPurchasesEnabled?: boolean;\n    models?: {\n        name: string;\n        temporary: boolean;\n    }[];\n}',
+    declaration: 'export interface Plan {\n    id: PlanId;\n    name: string;\n    slug?: string;\n    description: string;\n    priceCents: number | null;\n    currency: string | null;\n    interval: string;\n    campaign?: PurchaseCampaign;\n    unavailable?: true;\n    usageLimitsEnabled?: boolean;\n    concurrentRequests?: number;\n    apiRateLimitRpm?: number;\n    apiAccessEnabled?: boolean;\n    structuredOutputEnabled?: boolean;\n    enableRanking?: boolean;\n    seatPurchasesEnabled?: boolean;\n    models?: {\n        name: string;\n        temporary: boolean;\n    }[];\n}',
   },
   {
     name: 'PlanChangeId',
@@ -8237,7 +8249,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Plans',
-    declaration: 'export interface Plans {\n    subscriptions: Subscription[];\n    catalog: Plan[];\n}',
+    declaration: 'export interface Plans {\n    subscriptions: Subscription[];\n    catalog: Plan[];\n    changeCatalog?: Plan[];\n}',
   },
   {
     name: 'PlatformSession',
@@ -8452,6 +8464,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProductAnalyticsSubject = Branded<\'ProductAnalyticsSubject\'>;',
   },
   {
+    name: 'ProductBillingActivity',
+    declaration: 'export interface ProductBillingActivity {\n    operationId: string;\n    feature: typeof BILLING_FEATURES[number];\n    outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\';\n    billingFlow: \'purchase\' | \'change\';\n    fromPlan?: \'lite\' | \'pro\' | \'max\' | \'ultra\' | \'other\';\n    toPlan?: \'lite\' | \'pro\' | \'max\' | \'ultra\' | \'other\';\n    fromInterval?: \'month\' | \'quarter\' | \'year\';\n    toInterval: \'month\' | \'quarter\' | \'year\';\n    billingStatus?: \'pending\' | \'requires_action\' | \'scheduled\' | \'confirmed\' | \'failed\' | \'cancelled\' | \'unconfirmed\';\n}',
+  },
+  {
     name: 'ProductConsent',
     declaration: 'export interface ProductConsent {\n    subjectId: ProductAnalyticsSubject;\n    decision: ProductDecision;\n    revision: number;\n    policyVersion: 1;\n    decidedAt: string;\n    expiresAt: string;\n    enabled: boolean;\n    referenceProof?: string | undefined;\n}',
   },
@@ -8638,6 +8654,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PurchaseAttemptId',
     declaration: 'export type PurchaseAttemptId = Branded<\'PurchaseAttemptId\'>;',
+  },
+  {
+    name: 'PurchaseCampaign',
+    declaration: 'export interface PurchaseCampaign {\n    id: \'holiday-2026\';\n    initialAmountMinor: number;\n    renewalAmountMinor: number;\n}',
   },
   {
     name: 'PurchaseProgress',
@@ -10217,7 +10237,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Subscription',
-    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    freeTokenTrial?: true;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: string;\n    } | null;\n}',
+    declaration: 'export interface Subscription {\n    id: string;\n    planId: PlanId;\n    name: string;\n    freeTokenTrial?: true;\n    slug?: string;\n    status: string;\n    renewsAt: string | null;\n    cancelAtEnd: boolean;\n    canUpgrade: boolean;\n    limitedUsage?: {\n        concurrentRequests?: number;\n        apiRateLimitRpm?: number;\n    };\n    permissions?: SubscriptionPermissions;\n    activeChangeId?: PlanChangeId;\n    canRemoveTier?: boolean;\n    cancellation?: SubscriptionCancellation;\n    billing: {\n        amountMinor: number;\n        currency: string;\n        interval: BillingInterval;\n    } | null;\n}',
   },
   {
     name: 'SubscriptionAdditionalLimit',

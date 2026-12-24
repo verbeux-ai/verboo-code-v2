@@ -186,6 +186,8 @@ export class ConversationLocationIndex {
   private seqsByTurn = new Map<number, Set<number>>()
   private readonly stepsByTurn = new Map<number, Map<number, StepLocation>>()
   private timeline: ConversationTimelineSnapshot = { turnOrder: [], turns: new Map() }
+  /** Consecutive deltas share the immutable Location until the timeline changes. */
+  private lastStepLocation: Extract<ConversationLocation, { kind: 'step' }> | undefined
   private readonly turnDataStores = new Map<number, MutableLocationDataStore>()
   private readonly stepDataStores = new Map<string, MutableLocationDataStore>()
   private readonly dirtyDataStores = new Set<MutableLocationDataStore>()
@@ -416,10 +418,11 @@ export class ConversationLocationIndex {
     }
     this.coordinates = coordinates
     this.seqsByTurn = new Map()
+    this.lastStepLocation = undefined
     for (const { event } of entries) {
       const coordinates = this.coordinates.get(event.seq) as Coordinates
       if (coordinates.turn !== undefined) this.indexTurnSeq(coordinates.turn, event.seq)
-      coordinates.location = this.resolve(event.seq)
+      coordinates.location = this.resolve(coordinates)
     }
     this.currentTurn = currentTurn
     this.currentStep = currentStep
@@ -513,11 +516,12 @@ export class ConversationLocationIndex {
     this.timeline = { turnOrder, turns }
     if (turn !== previousTurn) this.changedTurns.add(turnNumber)
 
+    this.lastStepLocation = undefined
     const changed = new Set<number>()
     for (const seq of this.seqsByTurn.get(turnNumber) ?? []) {
       const coordinates = this.coordinates.get(seq) as Coordinates
       const previous = coordinates.location
-      const next = this.resolve(seq)
+      const next = this.resolve(coordinates)
       coordinates.location = next
       if (!sameLocation(previous, next)) changed.add(seq)
     }
@@ -535,12 +539,23 @@ export class ConversationLocationIndex {
   /**
    * Index one non-boundary tail event without scanning the window or the Turn's Steps.
    * @param event - contiguous appended event.
+   * @returns the indexed Location for immediate matching.
    */
-  appendNonBoundary(event: SessionEventLike): void {
+  appendNonBoundary(event: SessionEventLike): ConversationLocation {
+    const last = this.lastStepLocation
+    if (event.type === 'assistant/live-chunk' && last !== undefined && last.turn.turn === event.data.turn
+      && last.step.step === event.data.step) {
+      const { turn, step } = event.data
+      this.currentTurn = turn
+      this.currentStep = step
+      this.coordinates.set(event.seq, { turn, step, location: last })
+      this.indexTurnSeq(turn, event.seq)
+      return last
+    }
     const explicit = payloadCoordinates(event)
     if (explicit.session === true) {
       this.coordinates.set(event.seq, { location: SESSION_LOCATION })
-      return
+      return SESSION_LOCATION
     }
     if (explicit.turn !== undefined) {
       if (this.currentTurn !== explicit.turn) this.currentStep = undefined
@@ -556,7 +571,9 @@ export class ConversationLocationIndex {
     }
     this.coordinates.set(event.seq, coordinates)
     if (turn !== undefined) this.indexTurnSeq(turn, event.seq)
-    coordinates.location = this.resolve(event.seq)
+    const location = this.resolve(coordinates)
+    coordinates.location = location
+    return location
   }
 
   /**
@@ -589,7 +606,7 @@ export class ConversationLocationIndex {
     }
     this.coordinates.set(event.seq, coordinates)
     this.indexTurnSeq(event.data.turn, event.seq)
-    coordinates.location = this.resolve(event.seq)
+    coordinates.location = this.resolve(coordinates)
   }
 
   private indexTurnSeq(turn: number, seq: number): void {
@@ -634,14 +651,19 @@ export class ConversationLocationIndex {
       : this.mutableStepData(stepDataKey(data.turn, requireStep(data)))
   }
 
-  private resolve(seq: number): ConversationLocation {
-    const coordinates = this.coordinates.get(seq)
-    if (coordinates?.turn === undefined) return SESSION_LOCATION
-    const turn = this.timeline.turns.get(coordinates.turn)
+  private resolve(coordinates: Coordinates): ConversationLocation {
+    const { turn: turnNumber, step: stepNumber } = coordinates
+    if (turnNumber === undefined) return SESSION_LOCATION
+    const previous = this.lastStepLocation
+    if (previous?.turn.turn === turnNumber && previous.step.step === stepNumber) return previous
+    const turn = this.timeline.turns.get(turnNumber)
     if (turn === undefined) return UNRESOLVED_LOCATION
-    if (coordinates.step === undefined) return { kind: 'turn', turn }
-    const step = this.stepsByTurn.get(coordinates.turn)?.get(coordinates.step)
-    return step === undefined ? { kind: 'turn', turn } : { kind: 'step', turn, step }
+    if (stepNumber === undefined) return { kind: 'turn', turn }
+    const step = this.stepsByTurn.get(turnNumber)?.get(stepNumber)
+    if (step === undefined) return { kind: 'turn', turn }
+    const location = { kind: 'step', turn, step } as const
+    this.lastStepLocation = location
+    return location
   }
 }
 

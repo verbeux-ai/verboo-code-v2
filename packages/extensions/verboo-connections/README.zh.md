@@ -37,7 +37,7 @@ kind: "package-reference"
 
 同一贡献还通过 `ctx.verbooMcp` 安装 [MCP 服务器工具](src/mcp-tools.ts)。`mcp_servers_list` 读取账号自己的服务器、各自暴露的工具，以及无法连接时的阻塞原因。`mcp_server_save` 与 `mcp_server_remove` 修改该集合，二者都会先通过 `ctx.approval` 询问人类：stdio 服务器会在 Host 上运行命令，移除则会在对话中途撤回工具。未组合应答器，或会话的回答不是 `allowed-once` 时，写入会被拒绝并说明原因，使 Agent 停止而不是重试。
 
-第一方[方案工具](src/plan-tools.ts)允许用户在对话中查询订阅、查看服务端报价、确认变更方案、取消续订和查询原操作。Host 将每次批准绑定到生成预览的登录。方案变更的签名报价有有效期且只能使用一次。提交取消前会重新检查所展示的计费周期和当前权限。工具与方案页面共用正式 API、恢复记录和 Revenue Journey 标识。需要支付授权时，用户从方案页面继续。
+第一方[方案工具](src/plan-tools.ts)允许用户在对话中查询订阅、查看服务端报价、确认变更方案、取消续订和查询原操作。批准提示会列出目标计费周期，即便只修改周期也是如此。Host 将每次批准绑定到生成预览的登录。方案变更的签名报价有有效期且只能使用一次。提交取消前会重新检查所展示的计费周期和当前权限。工具与方案页面共用正式 API、恢复记录和 Revenue Journey 标识。需要支付授权时，用户从方案页面继续。
 
 <a id="understand-the-implementation"></a>
 ## 了解实现

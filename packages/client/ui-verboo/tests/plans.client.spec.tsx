@@ -56,7 +56,7 @@ function fixture(locale = 'pt') {
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
     refreshUsageWindows: vi.fn(),
     useBillingPanel: selector => selector(billingState),
-    choosePurchase: vi.fn(), manageSubscription: vi.fn(), confirmPurchase: vi.fn(), reopenPurchase: vi.fn(),
+    selectBillingInterval: vi.fn(), choosePurchase: vi.fn(), manageSubscription: vi.fn(), confirmPurchase: vi.fn(), reopenPurchase: vi.fn(),
     retryPurchase: vi.fn(), abandonPurchase: vi.fn(), openBillingTerms: vi.fn(), closePurchase: vi.fn(), refreshBilling: vi.fn(),
     previewPlanChange: vi.fn(), confirmPlanChange: vi.fn(),
     reviewSubscriptionAction: vi.fn(), updateSubscription: vi.fn(), loadBillingInvoices: vi.fn(),
@@ -71,6 +71,24 @@ function fixture(locale = 'pt') {
 }
 
 describe('subscription comparison', () => {
+  it.each([
+    ['pt', pt, 'US$ 357,00 / trimestre'],
+    ['en', en, '$357.00 / quarter'],
+    ['zh', zh, 'US$357.00 / 季度'],
+  ] as const)('labels the full quarterly amount and honors management permissions in %s', (locale, copy, expected) => {
+    const { props, state } = fixture(locale)
+    state.plans!.subscriptions = [{
+      ...subscription('active', 'Max'), canUpgrade: false,
+      billing: { amountMinor: 35700, currency: 'USD', interval: 'quarter' },
+      permissions: { cancel: true, invoices: true, paymentMethod: false, reactivate: false },
+    }]
+    render(<PlanPage {...props} />)
+    const price = screen.getByText(copy.billingCurrentPrice).nextElementSibling
+    expect(price?.textContent?.replace(/\s+/g, ' ')).toBe(expected)
+    expect(screen.queryByRole('button', { name: copy.billingChangePlan })).toBeNull()
+    expect(screen.getByRole('button', { name: copy.billingCancelSubscription })).toBeTruthy()
+  })
+
   it('hides a free trial in the subscription switcher when Max is active', () => {
     const { props, state, trialState } = fixture()
     state.plans!.subscriptions = [
@@ -306,6 +324,34 @@ describe('subscription comparison', () => {
     expect(allowance.getByText(pt.planUsageBlocked)).toBeTruthy()
   })
 
+  it('shows the whole first cycle and renewal separately, keeping annual checkout at the regular price', () => {
+    const { props, state } = fixture('en')
+    const regular = { ...pro, currency: 'USD' }
+    const monthly = { ...regular, priceCents: 4900,
+      campaign: { id: 'holiday-2026' as const, initialAmountMinor: 2900, renewalAmountMinor: 4900 } }
+    const quarterly = { ...regular, interval: 'quarter', priceCents: 14700,
+      campaign: { id: 'holiday-2026' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 } }
+    const yearly = { ...regular, interval: 'year', priceCents: 49000 }
+    state.plans = { subscriptions: [], catalog: [yearly, monthly, quarterly] }
+    render(<PlanPage {...props} />)
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([en.monthlyBilling, en.quarterlyBilling, en.annualBilling])
+    expect(screen.getByRole('tab', { name: en.monthlyBilling }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('$29.00')).toBeTruthy()
+    expect(screen.getByText('Renewal · $49.00 / month')).toBeTruthy()
+    expect(props.selectBillingInterval).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('tab', { name: en.quarterlyBilling }))
+    expect(props.selectBillingInterval).toHaveBeenCalledExactlyOnceWith('quarter')
+    expect(screen.getByText('$111.00')).toBeTruthy()
+    expect(screen.getByText(en.firstBillingQuarter)).toBeTruthy()
+    expect(screen.getByText('Renewal · $147.00 / quarter')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose plan: Pro' }))
+    expect(props.choosePurchase).toHaveBeenCalledExactlyOnceWith(quarterly)
+    fireEvent.click(screen.getByRole('tab', { name: en.annualBilling }))
+    expect(screen.queryByText(en.firstBillingQuarter)).toBeNull()
+    expect(screen.getByText('$490.00')).toBeTruthy()
+    expect(screen.getByText(en.yearly)).toBeTruthy()
+  })
+
   it('compares only real billing periods and supports keyboard selection without changing annual prices', () => {
     const { props, state } = fixture()
     state.plans!.catalog.push(annual)
@@ -509,9 +555,28 @@ describe('subscription comparison', () => {
     expect(props.openBillingLink).toHaveBeenCalledExactlyOnceWith(due.url)
   })
 
+  it('keeps the full quarterly renewal visible when reviewing reactivation', () => {
+    const { props, state, billingState } = fixture('en')
+    const owned: Subscription = {
+      ...subscription('active', 'Max'), canUpgrade: false, cancelAtEnd: true,
+      billing: { amountMinor: 35700, currency: 'USD', interval: 'quarter' },
+      permissions: { invoices: false, cancel: false, reactivate: true, paymentMethod: false },
+    }
+    state.plans!.subscriptions = [owned]
+    billingState.selectedSubscription = owned.id
+    const page = render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: en.billingReactivate }))
+    billingState.lifecycle = 'reactivate'
+    page.rerender(<PlanPage {...props} />)
+    const dialog = within(screen.getByRole('dialog', { name: en.billingReactivate }))
+    const price = dialog.getByText(en.billingCurrentPrice).nextElementSibling
+    expect(price?.textContent).toMatchInlineSnapshot('"$357.00 / quarter"')
+  })
+
   it('shows reactivation terms and follows the subscription until renewal is restored', () => {
     const { props, state, billingState } = fixture()
-    const owned = { ...subscription(), cancelAtEnd: true, billing: { amountMinor: 10000, currency: 'BRL', interval: 'year' },
+    const billing: NonNullable<Subscription['billing']> = { amountMinor: 10000, currency: 'BRL', interval: 'year' }
+    const owned = { ...subscription(), cancelAtEnd: true, billing,
       permissions: { invoices: false, cancel: false, reactivate: true, paymentMethod: false } }
     state.plans!.subscriptions = [owned]
     billingState.selectedSubscription = owned.id
@@ -577,6 +642,50 @@ describe('subscription comparison', () => {
     expect(details.queryByText(/Acesso até/)).toBeNull()
     fireEvent.click(details.getByRole('button', { name: pt.billingCancelSubscription }))
     expect(props.reviewSubscriptionAction).toHaveBeenCalledWith('cancel')
+  })
+
+  it.each(['month', 'quarter', 'year'] as const)('offers all other cycles and tiers from a %s subscription', (interval) => {
+    const { props, state } = fixture('en')
+    const prices = { month: 4900, quarter: 14700, year: 49000 }
+    const owned: Subscription = { ...subscription(), billing: { amountMinor: prices[interval], interval, currency: 'USD' } }
+    const cycles = ['month', 'quarter', 'year'] as const
+    const changeCatalog = cycles.flatMap(period => [pro, max].map(p => ({
+      ...p, currency: 'USD', interval: period, priceCents: prices[period],
+    })))
+    state.plans = { subscriptions: [owned], catalog: [pro, max], changeCatalog }
+    render(<PlanPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: en.billingChangePlan }))
+    const dialog = within(screen.getByRole('dialog', { name: en.billingChangePlan }))
+    for (const target of changeCatalog) {
+      const name = new RegExp(`${target.name} / ${target.interval}`)
+      if (target.id === owned.planId && target.interval === interval) {
+        expect(dialog.queryByRole('button', { name })).toBeNull()
+        continue
+      }
+      fireEvent.click(dialog.getByRole('button', { name }))
+      expect(props.previewPlanChange).toHaveBeenLastCalledWith(owned.id, target, false)
+    }
+    expect(props.previewPlanChange).toHaveBeenCalledTimes(5)
+  })
+
+  it('reviews an immediate cycle change with unused-time credit and no charge today', () => {
+    const { props, state, billingState } = fixture('en')
+    const owned: Subscription = { ...subscription(), billing: { amountMinor: 14700, currency: 'USD', interval: 'quarter' } }
+    const monthly = { ...pro, priceCents: 4900, currency: 'USD' }
+    state.plans = { subscriptions: [owned], catalog: [monthly], changeCatalog: [monthly] }
+    billingState.selectedSubscription = owned.id
+    billingState.changeOffer = {
+      id: 'quote' as BillingQuoteId, subscriptionId: owned.id as BillingSubscriptionId, targetPlanId: monthly.id,
+      interval: 'month', currency: 'USD', amountDueNowCents: 0, creditNowCents: 5550, nextRenewalAmountCents: 4900,
+      nextRenewalAt: '2027-01-23T12:00:00Z', effectiveAt: '2026-12-23T12:00:00Z', expiresAt: '2026-12-23T12:10:00Z',
+      undoesCancellation: false, removesConcurrencyTier: false,
+    }
+    render(<PlanPage {...props} />)
+    const review = within(screen.getByRole('dialog', { name: en.billingChangePlan }))
+    const price = (key: string) => review.getByText(key).nextElementSibling?.textContent
+    expect([price(en.billingAmountNow), price(en.billingCredit), price(en.billingRenewal), price(en.billingEffective)])
+      .toEqual(['$0.00', '$55.50', '$49.00 / month · Jan 23, 2027', 'Dec 23, 2026'])
+    expect(props.confirmPlanChange).not.toHaveBeenCalled()
   })
 
   it('restores a selected plan change with all quote terms and a separate payment link', () => {
@@ -822,7 +931,9 @@ describe('subscription comparison', () => {
 
   it('manages the matching current subscription from an unpriced offer with several periods', () => {
     const { props, state } = fixture()
-    const older = { ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' } }
+    const older: Subscription = {
+      ...subscription('active'), id: 'yearly', billing: { amountMinor: 1_000, currency: 'BRL', interval: 'year' },
+    }
     const unpaid = { ...subscription('unpaid'), id: 'unpaid-copy' }
     const current = { ...subscription('trialing'), id: 'current-monthly' }
     state.plans = {

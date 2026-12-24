@@ -28,13 +28,14 @@ import {
 } from './billing.ts'
 import type {
   BillingInterval, BillingQuoteId, BillingSubscriptionId, PlanChangeId, PlanChangeProgress,
-  PlanChangeQuote, PurchaseProgress, PurchaseQuote, PurchaseRecommendation,
+  PlanChangeQuote, PurchaseCampaign, PurchaseProgress, PurchaseQuote, PurchaseRecommendation,
   Subscription, SubscriptionCancellation, SubscriptionCardUpdate, SubscriptionInvoice, SubscriptionLifecycleProgress,
 } from './types.ts'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { TrialStatus, TrialOffer, TrialPayment, TrialId, TrialOfferId, TrialAttemptId } from './types.ts'
 import type {
   ConnectionId,
+  Plan,
   PlanId,
   Plans,
   UsageWindowsStatus,
@@ -92,6 +93,17 @@ const catalogPrice = z.object({
   currency: z.string().regex(/^[A-Za-z]{3}$/),
   billingInterval: z.enum(['month', 'year']),
 })
+const recurringOffer = catalogPrice.extend({
+  billingInterval: billingPeriod,
+  paymentMethods: z.array(z.string()).optional(),
+})
+const campaignId = z.literal('holiday-2026')
+const campaignAmount = z.number().int().positive().multipleOf(100)
+const campaignPrice = z.object({ initialAmountMinor: campaignAmount, renewalAmountMinor: campaignAmount })
+  .refine(p => p.initialAmountMinor < p.renewalAmountMinor)
+const catalogCampaign = z.object({
+  id: campaignId, currency: z.literal('usd'), month: campaignPrice, quarter: campaignPrice,
+}).refine(c => c.quarter.renewalAmountMinor === c.month.renewalAmountMinor * 3)
 const plan = z.object({
   id,
   name: z.string(),
@@ -100,9 +112,13 @@ const plan = z.object({
   priceCents: catalogPrice.shape.priceCents.nullish().catch(null),
   currency: catalogPrice.shape.currency.nullish().catch(null),
   billingInterval: catalogPrice.shape.billingInterval,
-  offers: z.array(catalogPrice.extend({
-    paymentMethods: z.array(z.string()).optional(),
-  }).nullable().catch(null)).max(16).nullish().catch([]),
+  offers: z.array(recurringOffer.extend({ billingInterval: catalogPrice.shape.billingInterval })
+    .nullable().catch(null)).max(16).nullish().catch([]),
+  planChangeOffers: z.array(recurringOffer.nullable().catch(null)).max(16).optional().catch([]),
+  campaign: catalogCampaign.nullish().catch(null),
+  paymentProvider: z.string().optional().catch(undefined),
+  waitlistEnabled: z.boolean().optional().catch(true),
+  waitlistSubscribersOnly: z.boolean().optional().catch(true),
   billingMode: z.string().optional(),
   newAcquisitionEnabled: z.boolean().default(true),
   apiOnly: z.boolean().default(false),
@@ -154,7 +170,7 @@ const subscriptions = z.object({
           .object({
             amountMinor: z.number().int(),
             currency: z.string(),
-            billingInterval: z.enum(['month', 'year']),
+            billingInterval: billingPeriod,
           })
           .nullish(),
       }),
@@ -206,7 +222,7 @@ function projectSubscriptions(value: unknown): Subscription[] {
     })
 }
 const catalog = z.object({ data: z.array(plan).max(500) })
-function projectCatalogPlan(p: z.infer<typeof plan>): Plans['catalog'] {
+function projectCatalogPlan(p: z.infer<typeof plan>, prices: z.infer<typeof plan>['planChangeOffers'] | null): Plans['catalog'] {
   const { usageLimitsEnabled, apiAccessEnabled, structuredOutputEnabled, enableRanking, seatPurchasesEnabled } = p
   const common = {
     id: p.id, name: p.name, description: p.description,
@@ -222,14 +238,14 @@ function projectCatalogPlan(p: z.infer<typeof plan>): Plans['catalog'] {
       models: p.catalogModels.map(m => ({ name: m.displayName || m.modelName, temporary: m.temporary ?? false })),
     }),
   }
-  if (p.offers == null) {
+  if (prices == null) {
     const price = p.priceCents ?? null
     const currency = p.currency ?? null
     return [{ ...common, priceCents: price, currency, interval: p.billingInterval,
       ...(price === null || currency === null ? { unavailable: true } : {}) }]
   }
-  const offers = new Map<string, NonNullable<NonNullable<typeof p.offers>[number]>>()
-  for (const offer of p.offers) {
+  const offers = new Map<BillingInterval, z.infer<typeof recurringOffer>>()
+  for (const offer of prices) {
     if (offer !== null && offer.paymentMethods?.length !== 0 && !offers.has(offer.billingInterval))
       offers.set(offer.billingInterval, offer)
   }
@@ -238,6 +254,24 @@ function projectCatalogPlan(p: z.infer<typeof plan>): Plans['catalog'] {
     : [...offers.values()].map(offer => ({
       ...common, priceCents: offer.priceCents, currency: offer.currency, interval: offer.billingInterval,
     }))
+}
+function acquisitionPlans(group: z.infer<typeof plan>, hasContract: boolean): Plan[] {
+  const prices = projectCatalogPlan(group, group.offers)
+  const campaign = group.campaign
+  if (!campaign || hasContract || group.waitlistEnabled || group.waitlistSubscribersOnly ||
+      group.billingInterval !== 'month' || group.currency?.toLowerCase() !== 'usd' ||
+      (group.paymentProvider !== 'stripe' && group.paymentProvider !== 'both')) return prices
+
+  const monthly = prices.find(p => p.interval === 'month')
+  if (!monthly || monthly.priceCents !== campaign.month.renewalAmountMinor || monthly.currency?.toLowerCase() !== 'usd' ||
+      !group.offers?.some(p => p?.billingInterval === 'month' && p.currency.toLowerCase() === 'usd' &&
+        p.priceCents === monthly.priceCents && p.paymentMethods?.includes('stripe'))) return prices
+  return [
+    { ...monthly, campaign: { id: campaign.id, ...campaign.month } },
+    { ...monthly, interval: 'quarter', priceCents: campaign.quarter.renewalAmountMinor,
+      campaign: { id: campaign.id, ...campaign.quarter } },
+    ...prices.filter(p => p.interval !== 'month'),
+  ]
 }
 const stamina = z.object({
   data: z.array(z.object({
@@ -346,6 +380,7 @@ export class VerbooProduct extends TypertRemoteService {
   private readonly purchaseQuotes = new Map<string, {
     session: PlatformSession['sessionId']
     quote: PurchaseQuote
+    campaign?: 'holiday-2026'
     token: string
   }>()
   private readonly changeQuotes = new Map<string, HeldPlanChange>()
@@ -719,19 +754,16 @@ export class VerbooProduct extends TypertRemoteService {
       this.request('/api/me/subscriptions', 'GET', undefined, signal, undefined, undefined, session),
       this.request('/api/marketplace?includeMetrics=false', 'GET', undefined, signal, undefined, undefined, session),
     ])
+    const groups = catalog.parse(available).data.filter(p => !p.apiOnly &&
+      p.billingMode !== 'token' && p.billingMode !== 'prepaid_tokens' && p.billingMode !== 'pay_as_you_go')
+    const changes = groups.some(p => p.planChangeOffers !== undefined)
+    const subscriptions = projectSubscriptions(owned)
+    const hasContract = subscriptions.some(s => !s.freeTokenTrial && s.status !== 'canceled' && s.status !== 'incomplete_expired')
     return {
-      subscriptions: projectSubscriptions(owned),
-      catalog: catalog
-        .parse(available)
-        .data.filter(
-          p =>
-            p.newAcquisitionEnabled &&
-            !p.apiOnly &&
-            p.billingMode !== 'token' &&
-            p.billingMode !== 'prepaid_tokens' &&
-            p.billingMode !== 'pay_as_you_go',
-        )
-        .flatMap(projectCatalogPlan),
+      subscriptions,
+      catalog: groups.filter(p => p.newAcquisitionEnabled).flatMap(p => acquisitionPlans(p, hasContract)),
+      ...(changes ? { changeCatalog: groups.flatMap(p => projectCatalogPlan(p, p.planChangeOffers ?? []))
+        .filter(p => !p.unavailable) } : {}),
     }
   }
   /**
@@ -1084,25 +1116,48 @@ export class VerbooProduct extends TypertRemoteService {
    */
   @Remote
   quotePurchase(plan: PlanId, interval: BillingInterval): Promise<Result<PurchaseQuote>> {
+    return this.preparePurchase(plan, interval)
+  }
+
+  /**
+   * Require a signed first-cycle offer matching the displayed catalog prices.
+   * @param plan - selected acquisition plan.
+   * @param interval - first cycle and renewal interval.
+   * @param campaign - expected terms, checked against the server response.
+   * @returns reviewable amounts or a failed quote, without a full-price fallback.
+   */
+  @Remote
+  quoteCampaignPurchase(plan: PlanId, interval: BillingInterval, campaign: PurchaseCampaign): Promise<Result<PurchaseQuote>> {
+    return this.preparePurchase(plan, interval, campaign)
+  }
+
+  private preparePurchase(plan: PlanId, interval: BillingInterval, campaign?: PurchaseCampaign): Promise<Result<PurchaseQuote>> {
     return this.result(async () => {
       const owner = await this.billingOwner()
       const groupId = id.parse(plan)
       const billingInterval = billingPeriod.parse(interval)
+      if ((billingInterval === 'quarter' && !campaign) || (campaign && billingInterval === 'year'))
+        throw new AccountRequestError('quote_rejected')
+      const promotion = campaign ? { campaign: campaignId.parse(campaign.id) } : {}
+      if (campaign) campaignPrice.parse(campaign)
       const data = billingData(checkoutQuote, await this.request(
         '/api/me/checkout/quotes', 'POST', {
-          purchaseType: 'individual', offer: 'subscription', groupId, billingInterval, quantity: 1, paymentMethod: 'card',
+          purchaseType: 'individual', offer: 'subscription', groupId, billingInterval, quantity: 1, paymentMethod: 'card', ...promotion,
         }, undefined, undefined, undefined, owner.session,
       ))
       if (!data.available || !data.paymentMethods.includes('card')) throw new AccountRequestError('quote_rejected')
       if (data.groupId !== groupId || data.billingInterval !== billingInterval)
         throw new AccountRequestError('contract_error')
+      if (data.campaign !== campaign?.id || (campaign && (data.currency !== 'usd' || data.paymentMethods.length !== 1 ||
+        Date.parse(data.expiresAt) <= Date.now() || data.initialAmountMinor !== campaign.initialAmountMinor ||
+        data.renewalAmountMinor !== campaign.renewalAmountMinor))) throw new AccountRequestError('quote_rejected')
       const quote: PurchaseQuote = {
         id: offerId.parse(randomUUID()), planId: groupId, interval: billingInterval,
         initialAmountMinor: data.initialAmountMinor, renewalAmountMinor: data.renewalAmountMinor,
         currency: data.currency, expiresAt: data.expiresAt,
       }
       this.purchaseQuotes.clear()
-      this.purchaseQuotes.set(owner.key, { session: owner.session, quote, token: data.quoteId })
+      this.purchaseQuotes.set(owner.key, { session: owner.session, quote, token: data.quoteId, ...promotion })
       return quote
     })
   }
@@ -1129,6 +1184,7 @@ export class VerbooProduct extends TypertRemoteService {
         const { planId, interval } = held.quote
         const originalBody = JSON.stringify({
           paymentMethod: 'stripe', billingInterval: interval, purchaseIntent: 'new',
+          ...(held.campaign ? { campaign: held.campaign } : {}),
           checkoutQuoteId: held.token, requestId: attemptId, subscribeNow: true, quotedPaymentMethod: 'card',
         })
         const saved = { ...identity, requestId: attemptId, attemptId, planId, interval, originalBody, quoteExpiresAt: held.quote.expiresAt }

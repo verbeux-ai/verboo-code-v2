@@ -128,6 +128,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verboo/billingURL': 'owner-only',
   'verboo/billingOptions': 'owner-only',
   'verboo/quotePurchase': 'owner-only',
+  'verboo/quoteCampaignPurchase': 'owner-only',
   'verboo/confirmPurchase': 'owner-only',
   'verboo/currentPurchase': 'owner-only',
   'verboo/retryPurchase': 'owner-only',
@@ -148,6 +149,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verbooAnalytics/status': 'owner-only',
   'verbooAnalytics/choose': 'owner-only',
   'verbooAnalytics/feature': 'owner-only',
+  'verbooAnalytics/billing': 'owner-only',
   'verbooAnalytics/desktopIssue': 'owner-only',
   'account/watchExpiry': 'owner-only', // owner account and sign-in; the served page never reads it
   'job/follow': 'owner-only', // owner background jobs'

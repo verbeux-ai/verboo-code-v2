@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { Button, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
-import { initialBillingState, type BillingState } from './billing-model.ts'
+import { initialBillingState, subscriptionPeriods, type BillingState } from './billing-model.ts'
 import { billingMotionMs, useBillingPresence } from './billing-motion.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
@@ -55,7 +55,7 @@ function SubscriptionRow({ subscription, locale, t, manage, expanded, panelId }:
       {subscription.billing && <div>
         <dt>{t('billingCurrentPrice')}</dt>
         <dd>{money(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
-          <span>{t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</span>
+          <span>{t(subscriptionPeriods[subscription.billing.interval])}</span>
         </dd>
       </div>}
       {endsAt && <div>
@@ -119,8 +119,12 @@ function PlanCard({ plan, current, locale, t, choose, busy, hasSubscription }: P
       <LimitedPlanBadge plan={plan} t={t} />
     </div>
     <p className={plansCss.price}>
-      <strong>{money(plan.priceCents, plan.currency, locale)}</strong>
-      <span>{t(plan.interval === 'year' ? 'yearly' : 'monthly')}</span>
+      <strong>{money(plan.campaign?.initialAmountMinor ?? plan.priceCents, plan.currency, locale)}</strong>
+      {plan.campaign ? <>
+        <span>{t(plan.interval === 'quarter' ? 'firstBillingQuarter' : 'firstBillingMonth')}</span>
+        <span className={plansCss.renewal}>{t('billingRenewal')} · {money(plan.priceCents, plan.currency, locale)}
+          {' '}{t(plan.interval === 'quarter' ? 'quarterly' : 'monthly')}</span>
+      </> : <span>{t(plan.interval === 'year' ? 'yearly' : 'monthly')}</span>}
     </p>
     <ul className={plansCss.features}>
       {plan.usageLimitsEnabled === false && <li><Glyph name="check" size={14} />{t('planUsageUnlimited')}</li>}
@@ -180,7 +184,7 @@ export function PlanPage(props: PlanPageProps) {
   const subscriptionSelect = useRef<HTMLSelectElement>(null)
   const checkoutOpen = billing.selectedPlan !== null || billing.purchase !== null
   const checkout = useBillingPresence(checkoutOpen ? billing : null)
-  const intervals = [...new Set(plans?.catalog.map(plan => plan.interval))]
+  const intervals = [...new Set(plans?.catalog.map(plan => plan.interval))].sort()
   const interval = intervals.includes(selectedInterval) ? selectedInterval : intervals[0] ?? 'month'
   const catalog = plans?.catalog.filter(plan => plan.interval === interval) ?? []
   const currencyOrder = [...new Set(catalog.map(plan => plan.currency?.toUpperCase()))]
@@ -198,6 +202,7 @@ export function PlanPage(props: PlanPageProps) {
     owned.find(row => row.status === 'active' || row.status === 'trialing') ?? owned[0]
   const history = visible.filter(historical)
   const activeCatalog = plans?.catalog.filter(plan => !plan.unavailable) ?? []
+  const changeCatalog = plans?.changeCatalog ?? activeCatalog
   const choose = (plan: Plan, trigger: HTMLButtonElement) => {
     purchaseTrigger.current = trigger
     props.choosePurchase(plan)
@@ -208,9 +213,10 @@ export function PlanPage(props: PlanPageProps) {
   }
   const panel = { ...props, closePurchase, state: billing, locale }
   const renderSubscription = (subscription: Subscription) =>
-    <SubscriptionEntry key={subscription.id} {...panel} subscription={subscription} catalog={activeCatalog} />
+    <SubscriptionEntry key={subscription.id} {...panel} subscription={subscription} catalog={changeCatalog} />
   const currentSubscription = (plan: Plan) => owned.find(s => s.planId === plan.id &&
-    (s.billing === null || s.billing.interval === plan.interval) && currentStatuses.includes(s.status))
+    !(s.freeTokenTrial && plan.campaign) && (s.billing === null || s.billing.interval === plan.interval) &&
+    currentStatuses.includes(s.status))
 
   return <main className={`${css.page} ${plansCss.page}`} data-verboo-page="plan"
     style={{ '--billing-motion-duration': `${billingMotionMs}ms` } as CSSProperties}>
@@ -232,7 +238,7 @@ export function PlanPage(props: PlanPageProps) {
         </div>
       </section> : <div className={plansCss.owned}>
         <SubscriptionPanel key={subscription.id} {...panel} inline expanded
-          subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={activeCatalog}
+          subscription={subscription} statusLabel={props.t(subscriptionKey(subscription.status))} catalog={changeCatalog}
           state={billing.selectedSubscription === subscription.id ? billing : {
             ...initialBillingState, busy: billing.busy,
             change: subscription.activeChangeId == null
@@ -257,8 +263,13 @@ export function PlanPage(props: PlanPageProps) {
           <h2 id="verboo-plans-heading">{props.t('availablePlans')}</h2>
           {intervals.length > 1 && <SegmentedControl id="verboo-billing" value={interval}
             label={props.t('billingInterval')} className={plansCss.interval}
-            options={intervals.map(value => ({ value, label: props.t(value === 'year' ? 'annualBilling' : 'monthlyBilling') }))}
-            onChange={setSelectedInterval} />}
+            options={intervals.map(value => ({
+              value, label: props.t(value === 'year' ? 'annualBilling' : value === 'quarter' ? 'quarterlyBilling' : 'monthlyBilling'),
+            }))}
+            onChange={(value) => {
+              props.selectBillingInterval(value)
+              setSelectedInterval(value)
+            }} />}
         </div>
         <div className={plansCss.panelMotion} data-open={checkoutOpen}
           {...{ inert: checkoutOpen ? undefined : '' }} aria-hidden={!checkoutOpen || undefined}>

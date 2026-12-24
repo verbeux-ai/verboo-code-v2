@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { BillingSubscriptionId, Plan, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { BillingInjected, ProductProps } from './contracts.ts'
-import type { BillingState } from './billing-model.ts'
+import { subscriptionPeriods, type BillingState } from './billing-model.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
 import { Busy } from './PageParts.tsx'
@@ -93,7 +93,7 @@ export function CheckoutPanel(props: PanelProps & { expanded: boolean; subscript
       <div>
         <dt>{t('billingRenewal')}</dt>
         <dd>{price(offer.renewalAmountMinor, offer.currency, locale)}{' '}
-          <span>{t(offer.interval === 'year' ? 'yearly' : 'monthly')}</span>
+          <span>{t(subscriptionPeriods[offer.interval])}</span>
         </dd>
       </div>
       <div>
@@ -234,7 +234,9 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
       {offer.creditNowCents > 0 && <>
         <dt>{t('billingCredit')}</dt><dd>{price(offer.creditNowCents, offer.currency, locale)}</dd>
       </>}
-      <dt>{t('billingRenewal')}</dt><dd>{price(offer.nextRenewalAmountCents, offer.currency, locale)} · {day(offer.nextRenewalAt, locale)}</dd>
+      <dt>{t('billingRenewal')}</dt>
+      <dd>{price(offer.nextRenewalAmountCents, offer.currency, locale)} {t(subscriptionPeriods[offer.interval])}
+        {' · '}{day(offer.nextRenewalAt, locale)}</dd>
       <dt>{t('billingEffective')}</dt><dd>{day(offer.effectiveAt, locale)}</dd>
     </dl>
     {offer.undoesCancellation && <p>{t('billingChangeUndoCancel')}</p>}
@@ -258,7 +260,8 @@ function ChangeForm(props: SubscriptionProps & { candidatePlans: Plan[]; canChoo
     <div className={styles.modalPlanList}>
       {candidatePlans.map(plan => <Button key={plan.id + plan.interval} variant="outline" disabled={state.busy}
         onClick={() => { props.previewPlanChange(billingId, plan, removeTier) }}>
-        <span><strong>{plan.name}</strong> {t(plan.interval === 'year' ? 'yearly' : 'monthly')} <LimitedPlanBadge plan={plan} t={t} /></span>
+        <span><strong>{plan.name}</strong> {t(plan.interval === 'quarter' ? 'quarterly' : plan.interval === 'year' ? 'yearly' : 'monthly')}
+          {' '}<LimitedPlanBadge plan={plan} t={t} /></span>
         {plan.priceCents !== null && plan.priceCents > 0 && plan.currency !== null
           && <span>{price(plan.priceCents, plan.currency, locale)}</span>}
         <Glyph name="chevron-right" size={15} />
@@ -383,7 +386,8 @@ function SubscriptionActionDialog(props: SubscriptionProps & {
         </p>}
         {action === 'reactivate' && subscription.billing && <dl className={styles.billingFacts}>
           <dt>{t('billingCurrentPrice')}</dt>
-          <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)} {t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</dd>
+          <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
+            {t(subscriptionPeriods[subscription.billing.interval])}</dd>
           {subscription.renewsAt && <><dt>{t('billingRenewal')}</dt><dd>{day(subscription.renewsAt, locale)}</dd></>}
         </dl>}
         <div className={styles.modalActions}>
@@ -483,7 +487,7 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
     {inline && (subscription.billing || accessUntil) && <dl className={styles.subscriptionFacts}>
       {subscription.billing && <div><dt>{t('billingCurrentPrice')}</dt>
         <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
-          <span>{t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</span></dd>
+          <span>{t(subscriptionPeriods[subscription.billing.interval])}</span></dd>
       </div>}
       {accessUntil && <div><dt>{periodLabel}</dt><dd><time dateTime={accessUntil}>{day(accessUntil, locale)}</time></dd></div>}
     </dl>}
@@ -493,7 +497,8 @@ export function SubscriptionPanel(props: SubscriptionProps & { expanded: boolean
         {accessUntil && <><dt>{periodLabel}</dt><dd>{day(accessUntil, locale)}</dd></>}
         {subscription.billing && <>
           <dt>{t('billingCurrentPrice')}</dt>
-          <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)} {t(subscription.billing.interval === 'year' ? 'yearly' : 'monthly')}</dd>
+          <dd>{price(subscription.billing.amountMinor, subscription.billing.currency, locale)}{' '}
+            {t(subscriptionPeriods[subscription.billing.interval])}</dd>
         </>}
       </dl>
       {!pendingCancellation && !lifecyclePending && state.change === null && <p>{t('billingNoActions')}</p>}

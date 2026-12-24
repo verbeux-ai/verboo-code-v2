@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { PRODUCT_FEATURES, PRODUCT_ISSUE_REASONS, type ProductAnalyticsSubject } from './types.ts'
+import { BILLING_FEATURES, PRODUCT_FEATURES, PRODUCT_ISSUE_REASONS, type ProductAnalyticsSubject } from './types.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 
 /** Stored preference response is checked before it can authorize collection. */
@@ -15,6 +15,34 @@ export const consentSchema = z.object({
   decidedAt: z.iso.datetime({ offset: true }), expiresAt: z.iso.datetime({ offset: true }), enabled: z.boolean(),
 }).strict()
 
+const tier = z.enum(['lite', 'pro', 'max', 'ultra', 'other'])
+const interval = z.enum(['month', 'quarter', 'year'])
+const billingFields = {
+  billingFlow: z.enum(['purchase', 'change']),
+  fromPlan: tier.optional(), toPlan: tier.optional(),
+  fromInterval: interval.optional(), toInterval: interval,
+  billingStatus: z.enum(['pending', 'requires_action', 'scheduled', 'confirmed', 'failed', 'cancelled', 'unconfirmed']).optional(),
+}
+
+/** Reject free text, cross-flow dimensions and invalid step/outcome pairs before enqueue and again on delivery. */
+export const billingObservation = z.object({
+  ...billingFields, feature: z.enum(BILLING_FEATURES), operationId: z.uuidv4(),
+  outcome: z.enum(['started', 'completed', 'failed', 'cancelled']),
+}).strict().refine(({ billingFlow, feature, outcome, fromPlan, fromInterval, toPlan, billingStatus }) => {
+  if (billingFlow === 'purchase' && (fromPlan || fromInterval)) return false
+  if (feature !== 'billing_interval_selected' && !toPlan) return false
+  if (feature === 'billing_result') {
+    if (!billingStatus) return false
+    if (billingStatus === 'failed' || billingStatus === 'cancelled') return outcome === billingStatus
+    return outcome === (billingStatus === 'confirmed' || billingStatus === 'scheduled' ? 'completed' : 'started')
+  }
+  if (billingStatus) return false
+  if (feature === 'billing_preview') return outcome === 'completed' || outcome === 'failed'
+  if (feature === 'billing_confirm') return outcome === 'started'
+  if (feature === 'billing_cancelled') return outcome === 'cancelled'
+  return outcome === 'completed'
+})
+
 /** Queue JSON is validated again before transmission, without reconstructing it. */
 export const eventSchema = z.object({
   schemaVersion: z.literal(1), eventId: z.uuid(),
@@ -23,10 +51,11 @@ export const eventSchema = z.object({
   consentProof: z.string().regex(/^v1\.[1-9][0-9]{0,18}\.[a-f0-9]{64}$/),
   surface: z.enum(['desktop', 'cli', 'dashboard']), os: z.enum(['macos', 'windows', 'linux', 'other']),
   appVersion: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$/),
+  ...z.object(billingFields).partial().shape,
   operationId: z.uuid().optional(), modality: z.enum(['verboo_gateway', 'external']).optional(),
   outcome: z.enum(['started', 'completed', 'failed', 'cancelled']).optional(),
   feature: z.enum([
-    ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
+    ...BILLING_FEATURES, ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
     'queue_item_sent_now', 'queue_item_removed',
     'desktop_turn_interrupted', 'desktop_turn_cancelled', 'desktop_turn_blocked', 'desktop_model_attempt',
     'desktop_queue_wait', 'desktop_trial_retry_wait', 'desktop_notice_shown', 'desktop_renderer_error', 'desktop_issue_tracking_ready',
@@ -45,7 +74,12 @@ export const eventSchema = z.object({
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
   modelEffort: z.enum(['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'other']).optional(),
   modelChoiceOrigin: z.enum(['inherited', 'model_selected', 'effort_selected']).optional(),
-}).strict()
+}).strict().refine((event) => {
+  if (!event.feature?.startsWith('billing_')) return !Object.keys(billingFields).some(key => Object.hasOwn(event, key))
+  const { name, surface, schemaVersion: _schema, eventId: _id, consentRevision: _revision, consentProof: _proof,
+    occurredAt: _at, os: _os, appVersion: _version, ...details } = event
+  return name === 'product_feature_used' && surface === 'desktop' && billingObservation.safeParse(details).success
+})
 
 const identitySchema = z.object({
   owner: z.string().max(100), secret: z.string().regex(/^[a-f0-9]{64}$/),

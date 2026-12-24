@@ -109,6 +109,16 @@ Host-owned consent, response observation and receipt-checked product outbox.
 @Remote async desktopIssue( issue: ProductIssue, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>
 
 /**
+ * Observe an authenticated desktop billing interaction under the grant captured before the action.
+ * @param activity - bounded UI dimensions and a random local correlation, without financial identifiers.
+ * @param subjectId - subject owning the observed UI.
+ * @param consentRevision - granted revision at the start of the interaction.
+ * @param consentProof - signed consent reference at the start of the interaction.
+ * @returns after the eligible event has been submitted to the local queue.
+ */
+@Remote billing( activity: ProductBillingActivity, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>
+
+/**
  * Observe one allowlisted feature without tool names, arguments or page data.
  * @param feature - fixed product category.
  * @param outcome - fixed observation outcome.

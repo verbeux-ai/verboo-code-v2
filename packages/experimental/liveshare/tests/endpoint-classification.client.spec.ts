@@ -20,6 +20,7 @@ describe('viewer endpoint classification', () => {
     'verboo/getUsageActivity', 'verboo/getUsageSubscriptions', 'verboo/getUsageSummary', 'verboo/watchUsageSpeed',
     'verboo/getSupportIdentity', 'verboo/requestSupportWelcome', 'verboo/getUsageWindows', 'verboo/getProfileSettings', 'verboo/updateProfileSettings',
     'verboo/updateAccountPassword', 'verboo/signOutAll',
+    'verboo/quoteCampaignPurchase', 'verbooAnalytics/billing',
   ] as const)('keeps %s exclusive to the owner', (endpoint) => {
     expect(COMPLETE_VIEWER_ENDPOINT_CLASSES[endpoint]).toBe('owner-only')
   })

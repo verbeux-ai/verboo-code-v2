@@ -374,7 +374,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-product`
 
 - `inject`: `deepseekAccount`
-- `source`: [`packages/api/verboo-product/src/index.ts:58`](../packages/api/verboo-product/src/index.ts)
+- `source`: [`packages/api/verboo-product/src/index.ts:59`](../packages/api/verboo-product/src/index.ts)
 
 ```ts config-catalog
 /** Public product deployment configuration; provider credentials remain server-side. */
@@ -1928,7 +1928,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-host-verboo-analytics`
 
 - `inject`: `credentials` · `deepseekAccount` · `sessions` · `sessionProjections`
-- `source`: [`packages/host/verboo-analytics/src/index.ts:24`](../packages/host/verboo-analytics/src/index.ts)
+- `source`: [`packages/host/verboo-analytics/src/index.ts:29`](../packages/host/verboo-analytics/src/index.ts)
 
 ```ts config-catalog
 /** Public collector configuration; all destination credentials stay on the server. */

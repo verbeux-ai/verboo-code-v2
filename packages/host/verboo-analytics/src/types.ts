@@ -65,6 +65,24 @@ export const PRODUCT_FEATURES = [
 /** Fixed categories accepted for a new product feature event. */
 export type ProductFeature = typeof PRODUCT_FEATURES[number]
 
+/** Desktop billing UI steps. The server owns payment and subscription facts. */
+export const BILLING_FEATURES = [
+  'billing_interval_selected', 'billing_plan_selected', 'billing_preview', 'billing_confirm', 'billing_cancelled', 'billing_result',
+] as const
+
+/** Allowlisted customer choices with an operation ID independent of any payment or subscription. */
+export interface ProductBillingActivity {
+  operationId: string
+  feature: typeof BILLING_FEATURES[number]
+  outcome: 'started' | 'completed' | 'failed' | 'cancelled'
+  billingFlow: 'purchase' | 'change'
+  fromPlan?: 'lite' | 'pro' | 'max' | 'ultra' | 'other'
+  toPlan?: 'lite' | 'pro' | 'max' | 'ultra' | 'other'
+  fromInterval?: 'month' | 'quarter' | 'year'
+  toInterval: 'month' | 'quarter' | 'year'
+  billingStatus?: 'pending' | 'requires_action' | 'scheduled' | 'confirmed' | 'failed' | 'cancelled' | 'unconfirmed'
+}
+
 /** Bounded model dimensions from first-party or official account catalogs. */
 export interface ProductModelDetails {
   provider: 'verboo' | 'openai' | 'deepseek' | 'other'

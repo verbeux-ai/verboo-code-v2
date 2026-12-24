@@ -257,6 +257,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     if (this.revised.size > 0) this.revised.clear()
     this.inputs.set(event.seq, record)
     let publication: ConversationPublication = 'none'
+    let location: ConversationMatch['location'] | undefined
     if (event.type !== 'assistant/live-chunk' && isLocationBoundary(event.type)) {
       const previousTimeline = this.locationIndex.snapshot()
       const changed = this.locationIndex.appendBoundary(event)
@@ -267,11 +268,13 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
       this.replayContexts(this.refreshMatchLocations(changed))
       if (changed.size > 0) publication = 'immediate'
     } else {
-      this.locationIndex.appendNonBoundary(event)
+      location = this.locationIndex.appendNonBoundary(event)
     }
-    publication = maximumPublication(publication, this.matchInput(record))
-    if (this.replayRevisedDependents()) publication = 'immediate'
-    if (this.revised.size > 0) this.revised.clear()
+    publication = maximumPublication(publication, this.matchInput(record, location))
+    if (this.revised.size > 0) {
+      if (this.replayRevisedDependents()) publication = 'immediate'
+      this.revised.clear()
+    }
     return publication
   }
 
@@ -459,43 +462,40 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     return [...this.inputs.values()].sort((left, right) => left.event.seq - right.event.seq)
   }
 
-  private matchInput(input: SessionEventLikeEntry): ConversationPublication {
+  private matchInput(input: SessionEventLikeEntry, location?: ConversationMatch['location']): ConversationPublication {
+    const owners: InternalContext[] = []
     // oxlint-disable-next-line typescript/unbound-method -- dispatchInput supplies the assembler receiver
-    return this.dispatchInput(input, this.acceptMatch)
+    return this.dispatchInput(input, owners, this.acceptMatch, location)
   }
 
   private collectInput(
     input: SessionEventLikeEntry,
     pending: Map<string, PendingMatch[]>,
   ): ConversationPublication {
-    return this.dispatchInput(input, (definition, id, match) => {
+    return this.dispatchInput(input, pending, (definition, id, match, collected) => {
       const key = conversationContextKey(definition.kind, id)
-      const matches = pending.get(key) ?? []
+      const matches = collected.get(key) ?? []
       matches.push({ definition, id, match })
-      pending.set(key, matches)
+      collected.set(key, matches)
       return definition.publication?.(match) ?? 'immediate'
     })
   }
 
-  private dispatchInput(
+  private dispatchInput<Acceptance>(
     input: SessionEventLikeEntry,
+    acceptance: Acceptance,
     accept: (
       this: ConversationNodeAssembler,
       definition: ConversationNodeDefinition,
       id: string,
       match: ConversationMatch,
+      acceptance: Acceptance,
     ) => ConversationPublication,
+    location?: ConversationMatch['location'],
   ): ConversationPublication {
     const event = input.event
     let startMatch: ConversationMatch | undefined
     let updateMatch: ConversationMatch | undefined
-    let location: ConversationMatch['location'] | undefined
-    const matchFor = (role: ConversationMatch['role']): ConversationMatch => {
-      location ??= this.locationIndex.locationOf(event)
-      return role === 'start'
-        ? startMatch ??= conversationMatch(input, role, location)
-        : updateMatch ??= conversationMatch(input, role, location)
-    }
     const definitions = this.matchedDefinitions
     const results = this.matchedResults
     definitions.length = 0
@@ -546,7 +546,11 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
         else if (secondTarget === undefined) secondTarget = target
         else (otherTargets ??= new Set()).add(target)
       }
-      publication = maximumPublication(publication, accept.call(this, definition, result.id, matchFor(result.role)))
+      location ??= this.locationIndex.locationOf(event)
+      const match = result.role === 'start'
+        ? startMatch ??= conversationMatch(input, 'start', location)
+        : updateMatch ??= conversationMatch(input, 'update', location)
+      publication = maximumPublication(publication, accept.call(this, definition, result.id, match, acceptance))
     }
     const fallback = this.eventDefinitions.fallbackEntry()
     const target = fallback?.target
@@ -554,7 +558,9 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
       && target !== firstTarget && target !== secondTarget && otherTargets?.has(target) !== true) {
       const result = fallback.match(event)
       if (result !== null) {
-        publication = maximumPublication(publication, accept.call(this, fallback, result.id, matchFor(result.role)))
+        const match = (result.role === 'start' ? startMatch : updateMatch)
+          ?? conversationMatch(input, result.role, location ?? this.locationIndex.locationOf(event))
+        publication = maximumPublication(publication, accept.call(this, fallback, result.id, match, acceptance))
       }
     }
     return publication
@@ -588,18 +594,21 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     definition: ConversationNodeDefinition,
     id: string,
     match: ConversationMatch,
+    owners: InternalContext[],
   ): ConversationPublication {
     const latest = this.contextsByKind.get(definition.kind)?.at(-1)
-    const key = latest?.id === id ? latest.key : conversationContextKey(definition.kind, id)
-    let context = this.contexts.get(key)
-    context ??= this.createContext(definition, id, key)
+    let context = latest
+    if (context === undefined || context.id !== id) {
+      const key = conversationContextKey(definition.kind, id)
+      context = this.contexts.get(key) ?? this.createContext(definition, id, key)
+    }
     const starting = match.role === 'start' && context.start === undefined
-    const previous = context.matches.at(-1)
+    const previous = context.matches[context.matches.length - 1]
     if (previous !== undefined && previous.event.seq >= match.event.seq) {
-      throw new Error(`conversation Context ${key} received non-appended Match ${match.event.seq}`)
+      throw new Error(`conversation Context ${context.key} received non-appended Match ${match.event.seq}`)
     }
     if (starting && context.matches.length > 0) {
-      throw new Error(`conversation Context ${key} received an update before its start Match`)
+      throw new Error(`conversation Context ${context.key} received an update before its start Match`)
     }
     context.matches.push(match)
     if (starting) {
@@ -607,11 +616,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
       context.start = match
       this.indexStartedContext(context)
     }
-    let owners = this.contextsBySeq.get(match.event.seq)
-    if (owners === undefined) {
-      owners = []
-      this.contextsBySeq.set(match.event.seq, owners)
-    }
+    if (owners.length === 0) this.contextsBySeq.set(match.event.seq, owners)
     owners.push(context)
 
     if (starting) {
@@ -620,7 +625,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
       const typed = contextSnapshot(context) as ConversationNodeContext & { readonly state: unknown }
       context.state = requireState(definition, 'update', definition.update(typed, match))
       context.revision++
-      this.revised.add(context)
+      if (this.dependents.has(context.key)) this.revised.add(context)
     }
     this.markDirty(context)
     return definition.publication?.(match) ?? 'immediate'

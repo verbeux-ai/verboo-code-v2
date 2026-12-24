@@ -10,7 +10,7 @@ import type {
 
 const billingDate = z.iso.datetime({ offset: true })
 /** Accepted recurrence values for signed offers. */
-export const billingPeriod = z.enum(['month', 'year'])
+export const billingPeriod = z.enum(['month', 'quarter', 'year'])
 const currency = z.string().regex(/^[A-Za-z]{3}$/)
 /** Locally issued handle for an authorization kept in the Host. */
 export const offerId = z.uuid().transform(id => id as BillingQuoteId)
@@ -38,6 +38,7 @@ export const purchaseOptions = z.object({
 export const checkoutQuote = z.discriminatedUnion('available', [
   z.object({
     available: z.literal(true),
+    campaign: z.literal('holiday-2026').optional(),
     groupId,
     billingInterval: billingPeriod,
     purchaseType: z.literal('individual'),

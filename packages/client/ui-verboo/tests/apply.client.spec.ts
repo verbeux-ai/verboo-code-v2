@@ -395,6 +395,59 @@ test('connects the Plans seat to reviewed checkout, renewal and provider operati
   expect(billing.hooks.product.getSnapshot()).toMatchObject({ navigationFailed: true, browserBlocked: true })
 }, 60_000)
 
+test('quotes the Desktop campaign and stops billing observations when consent is withdrawn', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  mock.unary('verbooAnalytics/feature', ok(undefined))
+    .unary('verbooAnalytics/billing', ok(undefined))
+    .unary('verboo/billingOptions', ok({ ok: true, data: { action: 'checkout', subscriptions: [] } }))
+  const campaign = { id: 'holiday-2026' as const, initialAmountMinor: 11100, renewalAmountMinor: 14700 }
+  const quarterly: Plan = { ...plan, name: 'Pro', interval: 'quarter', priceCents: 14700, campaign }
+  const quote = {
+    ok: true as const, data: { id: 'holiday-review' as BillingQuoteId, planId: quarterly.id, interval: 'quarter' as const,
+      initialAmountMinor: 11100, renewalAmountMinor: 14700, currency: 'USD', expiresAt: '2099-01-01T00:00:00Z' },
+  }
+  mock.unary('verboo/quoteCampaignPurchase', ok(quote))
+  const client = await start()
+  const product = await verified(client)
+  const billing = page(client, 'verboo.plan') as BillingInjected
+  const observations = mock.remote.verbooAnalytics.billing
+  billing.selectBillingInterval('quarter')
+  expect(observations).not.toHaveBeenCalled()
+
+  mock.unary('verbooAnalytics/status', ok(consent))
+  product.loadPlans()
+  await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith(
+    'preference_theme_system', 'completed', subject, 3, proof, undefined, undefined,
+  ) })
+  observations.mockRejectedValueOnce(new Error('Telemetry transport unavailable'))
+  billing.selectBillingInterval('quarter')
+  expect(observations).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    feature: 'billing_interval_selected', toInterval: 'quarter',
+  }), subject, 3, proof)
+
+  const pendingQuote = Promise.withResolvers<ReturnType<typeof ok<typeof quote>>>()
+  mock.remote.verboo.quoteCampaignPurchase.mockReturnValueOnce(pendingQuote.promise)
+  try {
+    billing.choosePurchase(quarterly)
+    await vi.waitFor(() => { expect(mock.remote.verboo.quoteCampaignPurchase).toHaveBeenCalledExactlyOnceWith(quarterly.id, 'quarter', campaign) })
+    expect(observations).toHaveBeenLastCalledWith(expect.objectContaining({
+      feature: 'billing_plan_selected', toPlan: 'pro', toInterval: 'quarter',
+    }), subject, 3, proof)
+
+    mock.unary('verbooAnalytics/status', ok({ ...consent, consent: null }))
+    const status = mock.remote.verbooAnalytics.status
+    status.mockClear()
+    product.loadPlans()
+    await vi.waitFor(() => { expect(status).toHaveBeenCalled() })
+  } finally {
+    pendingQuote.resolve(ok(quote))
+  }
+  await vi.waitFor(() => { expect(billing.hooks.billingPanel.getSnapshot().offer).toEqual(quote.data) })
+  expect(observations).toHaveBeenCalledTimes(2)
+}, 60_000)
+
 test('records a desktop trial dialog reason and links one plans click to its visible button', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })

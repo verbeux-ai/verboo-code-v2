@@ -11,6 +11,12 @@ export type TrialId = Branded<'VerbooTrialId'>
 export type TrialOfferId = Branded<'VerbooTrialOfferId'>
 /** Opaque purchase operation or attempt identity retained for recovery. */
 export type TrialAttemptId = Branded<'VerbooTrialAttemptId'>
+/** Verified price terms for one discounted cycle and the subsequent recurring charge. */
+export interface PurchaseCampaign {
+  id: 'holiday-2026'
+  initialAmountMinor: number
+  renewalAmountMinor: number
+}
 /** Public recurring plan available for acquisition. */
 export interface Plan {
   id: PlanId
@@ -21,6 +27,8 @@ export interface Plan {
   priceCents: number | null
   currency: string | null
   interval: string
+  /** One discounted cycle for a new card purchase. The recurring price stays in priceCents. */
+  campaign?: PurchaseCampaign
   /** Set when the server lists the group without an acquisition offer. */
   unavailable?: true
   /** Server-reported limits and model catalog; omitted when unavailable. */
@@ -51,12 +59,15 @@ export interface Subscription {
   activeChangeId?: PlanChangeId
   canRemoveTier?: boolean
   cancellation?: SubscriptionCancellation
-  billing: { amountMinor: number; currency: string; interval: string } | null
+  /** Full renewal amount per cycle, including quarterly subscriptions bought on the web. */
+  billing: { amountMinor: number; currency: string; interval: BillingInterval } | null
 }
 /** Owned subscriptions and the public purchasable plan catalog. */
 export interface Plans {
   subscriptions: Subscription[]
   catalog: Plan[]
+  /** Regular prices for changes. Absent only on servers that share the purchase catalog. */
+  changeCatalog?: Plan[]
 }
 /** Display-safe allowance state, without internal budgets or billing inputs. */
 export interface UsageWindowsStatus {
@@ -211,7 +222,7 @@ export interface SpeedMeasurement { value: number; quality: 'measured' | 'estima
 export interface SpeedFrame { at: string; stale: boolean; measurement: SpeedMeasurement | null }
 
 /** Billing period accepted by the commerce API. */
-export type BillingInterval = 'month' | 'year'
+export type BillingInterval = 'month' | 'quarter' | 'year'
 /** Opaque identity of a server subscription. */
 export type BillingSubscriptionId = Branded<'BillingSubscriptionId'>
 /** Opaque identity of a saved purchase attempt. */
