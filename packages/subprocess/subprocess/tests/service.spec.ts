@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { scrubbedParentEnv, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -98,6 +98,24 @@ describe('SubprocessRuntime seam', () => {
       delete process.env.SCRUB_PROBE_TOKEN
       delete process.env.SCRUB_PROBE_PASSWORD
       delete process.env.SCRUB_PROBE_PLAIN
+    }
+  })
+
+  it('drops the complete ambient Git command-line configuration group', () => {
+    vi.stubEnv('GIT_CONFIG_COUNT', '1')
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'http.extraHeader')
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'Authorization: Bearer fixture-token')
+    vi.stubEnv('git_config_value_991', 'fixture-value')
+    vi.stubEnv('GIT_CONFIG_GLOBAL', 'fixture.gitconfig')
+    try {
+      const env = scrubbedParentEnv()
+      expect(env.GIT_CONFIG_COUNT).toBeUndefined()
+      expect(env.GIT_CONFIG_KEY_0).toBeUndefined()
+      expect(env.GIT_CONFIG_VALUE_0).toBeUndefined()
+      expect(env.git_config_value_991).toBeUndefined()
+      expect(env.GIT_CONFIG_GLOBAL).toBe('fixture.gitconfig')
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 })
