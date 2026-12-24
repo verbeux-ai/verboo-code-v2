@@ -18,7 +18,7 @@ on:
         required: false
         default: false
       macos_arm64_runner:
-        description: Apple Silicon runner for this manual build.
+        description: Apple Silicon runner for this manual build. Tags use macos-26 when GetMac is selected.
         type: choice
         default: getmac-tahoe
         options:
@@ -77,7 +77,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"getmac-tahoe","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
-    runs-on: ${{ (matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner) || (matrix.label == 'macOS-Intel' && inputs.macos_intel_runner) || matrix.runner }}
+    # The Default runner group grants access by branch. A release event runs on a tag.
+    runs-on: >-
+      ${{ (matrix.label == 'macOS-Apple-Silicon' && github.ref_type == 'tag' && (inputs.macos_arm64_runner || matrix.runner) == 'getmac-tahoe' && 'macos-26')
+      || (matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner)
+      || (matrix.label == 'macOS-Intel' && inputs.macos_intel_runner)
+      || matrix.runner }}
     environment: ${{ matrix.label == 'Windows-x64' && 'windows-signing' || 'desktop-build' }}
     permissions:
       contents: read
