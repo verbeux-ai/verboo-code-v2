@@ -78,6 +78,7 @@ export function ServiceIcon({ slug, logo, className }: {
           className={css.serviceLogo}
           src={logo}
           alt=""
+          aria-hidden="true"
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
