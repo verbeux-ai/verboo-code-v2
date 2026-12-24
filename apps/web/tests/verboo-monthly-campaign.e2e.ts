@@ -73,7 +73,7 @@ it('shows the monthly offer with each regular renewal and confirms only the sele
     cleanup.push(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => { resolve() })) })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Campaign fixture listener missing')
-    const origin = 'http://127.0.0.1:' + address.port
+    const origin = `http://127.0.0.1:${address.port}`
     const home = await mkdtemp(join(tmpdir(), 'verboo-monthly-browser-'))
     cleanup.push(() => rm(home, { recursive: true, force: true }))
     const overlay = join(home, 'campaign.patch.yml')
