@@ -18,10 +18,11 @@ on:
         required: false
         default: false
       macos_arm64_runner:
-        description: Hosted Apple Silicon runner image for this manual build.
+        description: Apple Silicon runner. GetMac is reserved for releases on master. Verification and other refs use macos-26 when GetMac is selected.
         type: choice
-        default: macos-26
+        default: getmac-sequoia
         options:
+          - getmac-sequoia
           - macos-26
           - macos-15
           - xcode-27
@@ -75,8 +76,13 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"macos-26","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
-    runs-on: ${{ (matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner) || (matrix.label == 'macOS-Intel' && inputs.macos_intel_runner) || matrix.runner }}
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+    # Only publishing builds on master may spend GetMac minutes.
+    runs-on: >-
+      ${{ (matrix.label == 'macOS-Apple-Silicon' && (github.ref != 'refs/heads/master' || inputs.verify_only) && (inputs.macos_arm64_runner || matrix.runner) == 'getmac-sequoia' && 'macos-26')
+      || (matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner)
+      || (matrix.label == 'macOS-Intel' && inputs.macos_intel_runner)
+      || matrix.runner }}
     environment: ${{ matrix.label == 'Windows-x64' && 'windows-signing' || 'desktop-build' }}
     permissions:
       contents: read

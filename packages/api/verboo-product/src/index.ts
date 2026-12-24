@@ -102,8 +102,8 @@ const campaignAmount = z.number().int().positive().multipleOf(100)
 const campaignPrice = z.object({ initialAmountMinor: campaignAmount, renewalAmountMinor: campaignAmount })
   .refine(p => p.initialAmountMinor < p.renewalAmountMinor)
 const catalogCampaign = z.object({
-  id: campaignId, currency: z.literal('usd'), month: campaignPrice, quarter: campaignPrice,
-}).refine(c => c.quarter.renewalAmountMinor === c.month.renewalAmountMinor * 3)
+  id: campaignId, currency: z.literal('usd'), month: campaignPrice, quarter: campaignPrice.optional(),
+}).refine(c => !c.quarter || c.quarter.renewalAmountMinor === c.month.renewalAmountMinor * 3)
 const plan = z.object({
   id,
   name: z.string(),
@@ -266,12 +266,12 @@ function acquisitionPlans(group: z.infer<typeof plan>, hasContract: boolean): Pl
   if (!monthly || monthly.priceCents !== campaign.month.renewalAmountMinor || monthly.currency?.toLowerCase() !== 'usd' ||
       !group.offers?.some(p => p?.billingInterval === 'month' && p.currency.toLowerCase() === 'usd' &&
         p.priceCents === monthly.priceCents && p.paymentMethods?.includes('stripe'))) return prices
-  return [
-    { ...monthly, campaign: { id: campaign.id, ...campaign.month } },
-    { ...monthly, interval: 'quarter', priceCents: campaign.quarter.renewalAmountMinor,
-      campaign: { id: campaign.id, ...campaign.quarter } },
-    ...prices.filter(p => p.interval !== 'month'),
-  ]
+  const promoted: Plan[] = [{ ...monthly, campaign: { id: campaign.id, ...campaign.month } }]
+  if (campaign.quarter) {
+    promoted.push({ ...monthly, interval: 'quarter', priceCents: campaign.quarter.renewalAmountMinor,
+      campaign: { id: campaign.id, ...campaign.quarter } })
+  }
+  return [...promoted, ...prices.filter(p => p.interval !== 'month')]
 }
 const stamina = z.object({
   data: z.array(z.object({
