@@ -126,10 +126,21 @@ Host-owned consent, response observation and receipt-checked product outbox.
  * @param consentRevision - granted revision observed when the action began.
  * @param consentProof - signed reference observed when the action began.
  * @param model - bounded model and effort dimensions for a message attempt.
- * @param operationId - random per-opening correlation for the two trial CTA observations.
+ * @param operationId - random correlation for a CTA impression and click.
  * @returns after the eligible observation's local queue attempt settles.
  */
 @Remote feature(feature: ProductFeature, outcome: 'started' | 'completed' | 'failed' | 'cancelled', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>
+
+/**
+ * Queue a visible suggestion or server-confirmed authorization from the desktop UI.
+ * @param feature - observed stage of the connection flow.
+ * @param toolkit - public catalog slug, reduced to a fixed category before collection.
+ * @param subjectId - consent subject for the current signed-in account.
+ * @param consentRevision - consent revision captured for the observation.
+ * @param consentProof - signed reference captured for the observation.
+ * @returns after the queue attempt settles.
+ */
+@Remote integrationFeature( feature: ProductIntegrationClientFeature, toolkit: string, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>
 ```
 
 Source: [`packages/host/verboo-analytics/src/index.ts`](../../packages/host/verboo-analytics/src/index.ts)

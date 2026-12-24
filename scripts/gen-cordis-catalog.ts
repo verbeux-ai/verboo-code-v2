@@ -1013,6 +1013,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ProductAnalyticsSubject: 'Product analytics identities are owned by packages/host/verboo-analytics/README.md and src/types.ts',
   ProductBillingActivity: 'Bounded desktop billing interactions are owned by packages/host/verboo-analytics/src/types.ts',
   ProductFeature: 'Product feature categories are owned by packages/host/verboo-analytics/README.md and src/types.ts',
+  ProductIntegrationClientFeature: 'Desktop integration interaction categories are owned by packages/host/verboo-analytics/src/types.ts',
   ProductModelDetails: 'Bounded product model dimensions are owned by packages/host/verboo-analytics/src/types.ts',
   ProductIssue: 'Bounded issue observations are documented by packages/host/verboo-analytics/src/types.ts',
   TurnNoticeObservation: 'Renderer-local terminal notice observations are documented by packages/client/ui-chat/src/client/contract/slots.ts',
