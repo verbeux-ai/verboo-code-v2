@@ -381,6 +381,23 @@ describe('account-bound product presenter', () => {
     await refresh
     expect(confirmed).not.toHaveBeenCalled()
   })
+  it('stops observing an expired authorization before the account list confirms it', async () => {
+    const { api, model } = fixture()
+    const confirmed = vi.fn()
+    api.observeConnectionAuthorization = () => confirmed
+    await model.connect('github', 'Work')
+    const links = model['authorizations'] as Map<string, { observeConnected: (accounts: Connections['accounts']) => boolean }>
+    const stale = links.get('github\0Work')?.observeConnected
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 310000)
+    try {
+      api.connections = async () => ({ ok: true, data: { ...emptyConnections,
+        accounts: [{ id: connectionId, toolkit: 'github', label: 'Work', status: 'connected' }] } })
+      await model.loadConnections()
+      model.reset()
+      expect(stale?.([])).toBe(true)
+      expect(confirmed).not.toHaveBeenCalled()
+    } finally { now.mockRestore() }
+  })
   it('reconciles separate pending links after the UI handoff and only accepts a unique label match without an ID', async () => {
     const { api, model } = fixture()
     const confirmed = vi.fn()

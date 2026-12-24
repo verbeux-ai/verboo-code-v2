@@ -16,7 +16,9 @@ import type {
   PurchaseAttemptId, PurchaseProgress, Result, SpeedFrame, Subscription, TrialAttemptId, TrialId, TrialOffer, TrialOfferId, UsageSummary,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { createAssistantMessage, LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, LlmAttemptId, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ConnectionSuggestionInjected } from '../src/client/ConnectionSuggestion.tsx'
+import type { StaminaUpgradeInjected } from '../src/client/StaminaUpgrade.tsx'
 import { SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
@@ -43,13 +45,15 @@ const account: AccountView = {
   attempt: null,
   links: { usageUrl: 'https://code.verboo.ai/pt/dashboard', topUpUrl: 'https://code.verboo.ai/pt/plans' },
 }
-const test = createClientTest({
+const assembly = {
   roster: bundleRoster(
     PROFILE_TEMPLATES.verboo!.bundles,
     resolve(dirname(fileURLToPath(import.meta.url)), '../../../../apps/cli/package.json'),
     { get: (name: string) => name === 'profileContext' ? { name: 'verboo' } : undefined },
   ),
-}, { mount: true })
+}
+const test = createClientTest(assembly, { mount: true })
+const testBindings = createClientTest(assembly)
 
 const accountId = 'verified-fixture-account' as AccountUserId
 const profile = { id: accountId, name: 'Fixture owner', contact: null }
@@ -609,6 +613,213 @@ test('keeps connection and MCP form actions bound to their exact product targets
     pending.resolve(unavailable)
   }
   await expect(handoff).resolves.toBe(false)
+}, 60_000)
+
+testBindings('binds desktop suggestions and upgrades to the focused session, stored history and current consent', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  onTestFinished(() => { visibility.mockRestore(); vi.unstubAllGlobals() })
+  authenticated(mock, 'fixture-revision' as AccountCredentialRevision)
+  const id = 'fixture-offers' as SessionId
+  const selected = { provider: 'deepseek-account', model: 'pro/flash' }
+  const paid = { ...subscription, slug: 'pro', billing: { amountMinor: 1000, currency: 'USD', interval: 'month' as const } }
+  const higher = { ...plan, id: 'higher' as PlanId, slug: 'max', priceCents: 2000 }
+  const settings = { ns: 'ui-verboo', value: Config({}), schema: JSON.parse(JSON.stringify(Config.toJSON())) as JsonValue,
+    applies: 'live' as const, autoGenerate: false, secrets: [], revision: 1 }
+  mock.load(sessionWorld)
+    .unary('commands/list', ok([])).unary('skills/list', ok([]))
+    .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
+    .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
+      projections: { asOfSeq: -1, values: { modelSelection: { next: selected } } } })))
+    .unary('session/modelCatalog', ok({ default: selected, failures: [], routableProviders: [selected.provider],
+      groups: [{ id: selected.provider, name: 'Verboo', models: [{ id: selected.model, name: 'Flash' }] }] }))
+    .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [paid], catalog: [higher] } }))
+    .unary('verboo/getStamina', missing).unary('llmOpenaiAccount/usage', missing)
+    .unary('verboo/quotePlanChange', missing).unary('verbooAnalytics/desktopIssue', ok(undefined))
+    .stream('job/list', openStream([])).unary('schedule/catalog', ok([]))
+    .unary('settings/mutate', ok(settings))
+    .unary('verbooAnalytics/status', ok(consent)).unary('verbooAnalytics/feature', ok(undefined))
+    .unary('verbooAnalytics/integrationFeature', ok(undefined))
+    .unary('verbooAnalytics/billing', ok(undefined))
+    .unary('verboo/connect', ok({ ok: true, data: { id: 'fixture-connection' as ConnectionId,
+      url: 'https://fixture.example.invalid/connect', expiresAt: new Date(Date.now() + 60000).toISOString() } }))
+    .unary('settings/describe', ok({ writable: true, hasDocument: true, namespaces: [settings] }))
+  const client = await start()
+  const product = await verified(client)
+  product.openSession(id)
+  await vi.waitFor(() => {
+    expect(client.ctx.sessions.binding(id)?.session.getSnapshot().openState).toBe('open')
+    expect(product.hooks.product.getSnapshot().plans?.subscriptions).toEqual([paid])
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('preference_theme_system', 'completed', subject, 3, proof, undefined, undefined)
+  })
+  const directory = client.ctx.modelDirectories.directoryFor(id)
+  await directory.load()
+  const notice = client.ctx.slots.entries('conversation.input.notice').find(entry => entry.locale === 'verboo')
+  const tail = client.ctx.slots.entries('conversation.chat.turnTail').find(entry => entry.options.id === 'verboo.connection-suggestion')
+  if (!notice?.inject || !tail?.inject) throw new Error('Missing Desktop offer bindings')
+  const upgrades = notice.inject as (sessionId: SessionId) => object
+  const suggestions = tail.inject as (sessionId: SessionId) => object
+  const upgrade = upgrades(id) as StaminaUpgradeInjected
+  const connection = suggestions(id) as ConnectionSuggestionInjected
+  const absent = suggestions('absent' as SessionId) as ConnectionSuggestionInjected
+  const suggestion = { name: 'GitHub', toolkit: 'github', turn: 1 }
+  const accountStore = product.hooks.product
+  const accountSnapshot = accountStore.getSnapshot()
+  const accountRead = vi.spyOn(accountStore, 'getSnapshot').mockReturnValue({ ...accountSnapshot, connections: null })
+  absent.loadConnectionCatalog()
+  accountRead.mockRestore()
+  await client.flush()
+  absent.showConnectionSuggestion(suggestion)
+  expect(absent.hooks.connectionSuggestion.getSnapshot()).toBeUndefined()
+  connection.loadConnectionCatalog()
+  const source = client.ctx.sessions.binding(id)!.eventSource as MutableSessionEventSource
+  const send = (turn: number) => {
+    const callId = ToolCallId('search-' + String(turn))
+    const message = createToolResultMessage({ callId, isError: false, content: [{ type: 'text',
+      text: JSON.stringify({ connectionSuggestion: suggestion }) }] })
+    source.append({ type: 'event', event: { type: 'turn/start', seq: SessionSeq(turn * 3), time: 1, data: { turn } } })
+    source.append({ type: 'event', event: { type: 'tool/call', seq: SessionSeq(turn * 3 + 1), time: 1,
+      data: { turn, step: 1, callId, name: 'connections_search', arguments: '{}' } } })
+    source.append({ type: 'event', event: { type: 'tool/result', seq: SessionSeq(turn * 3 + 2), time: 1,
+      data: { turn, step: 1, message }, surfaceOp: 'append' } })
+    return connection.hooks.connectionSuggestion.getSnapshot()!
+  }
+  const first = send(1)
+  expect(first).toEqual(suggestion)
+  connection.showConnectionSuggestion(first)
+  expect(mock.remote.verbooAnalytics.integrationFeature).toHaveBeenCalledExactlyOnceWith('connection_suggestion_shown', 'github', subject, 3, proof)
+  connection.openSuggestedConnection(first.toolkit)
+  const pageState = page(client, 'verboo.connections') as PluginsInjected
+  expect(pageState.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'accounts', suggestedToolkit: 'github' })
+  const address = staminaAddress(product.hooks.product.getSnapshot())
+  const key = JSON.stringify([address, paid.id, higher.id])
+  const save = (remaining = 0) => { upgrade.saveStaminaUpgradeReading(address, key, paid.planId, remaining) }
+  const presentation = () => upgrade.hooks.upgradePresentation.getSnapshot()
+  const settingsForm = client.ctx.configForms.get<Config>('ui-verboo')
+  const mutate = vi.spyOn(settingsForm, 'mutate').mockResolvedValue(true)
+  save()
+  expect(mutate).not.toHaveBeenCalled()
+  client.ctx.layout.selectPanel(null)
+  visibility.mockReturnValue('hidden')
+  save()
+  expect(mutate).not.toHaveBeenCalled()
+  visibility.mockReturnValue('visible')
+  const reading = settingsForm.getSnapshot()
+  const snapshot = vi.spyOn(settingsForm, 'getSnapshot')
+  snapshot.mockReturnValue({ ...reading, value: Config({ staminaUpgradeHistory: {
+    [accountId]: { groupId: paid.planId, shownAt: Date.now(), recovered: false },
+  } }) })
+  save()
+  for (const change of [{ writable: false }, { status: 'loading' as const }, { revision: undefined }, { value: undefined }]) {
+    snapshot.mockReturnValue({ ...reading, ...change })
+    save()
+  }
+  snapshot.mockRestore()
+  save(10)
+  expect(mutate).not.toHaveBeenCalled()
+  mutate.mockRejectedValueOnce(new Error('Settings unavailable')).mockResolvedValueOnce(false)
+  save()
+  await client.flush()
+  save()
+  await client.flush()
+  expect(presentation()).toBeNull()
+  const pending = Promise.withResolvers<boolean>()
+  mutate.mockReturnValueOnce(pending.promise)
+  save()
+  save()
+  expect(mutate).toHaveBeenCalledTimes(3)
+  client.ctx.layout.selectPanel('verboo.connections' as MainPanelId)
+  pending.resolve(true)
+  await client.flush()
+  expect(presentation()).toBeNull()
+  client.ctx.layout.selectPanel(null)
+  save()
+  expect(mutate).toHaveBeenCalledTimes(4)
+  await client.flush()
+  await vi.waitFor(() => { expect(presentation()).toMatchObject({ key, sessionId: id }) })
+  const display = presentation()!
+  const offer = { subscription: paid, plan: higher }
+  upgrade.dismissStaminaUpgrade('another')
+  upgrade.observeStaminaUpgrade('another')
+  upgrade.openStaminaUpgrade(address, key, 'another', offer)
+  upgrade.openStaminaUpgrade(address, 'other', display.id, offer)
+  upgrade.openStaminaUpgrade('other', key, display.id, offer)
+  upgrade.openStaminaUpgrade(address, key, display.id, { ...offer, subscription: { ...paid, planId: higher.id } })
+  upgrade.openStaminaUpgrade(address, key, display.id, { ...offer, subscription: { ...paid, id: 'different' } })
+  upgrade.openStaminaUpgrade(address, key, display.id, { ...offer, plan: { ...higher, id: plan.id } })
+  expect(presentation()).toEqual(display)
+  upgrade.observeStaminaUpgrade(display.id)
+  upgrade.observeStaminaUpgrade(display.id)
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('desktop_stamina_upgrade_impression', 'completed', subject, 3, proof, undefined, display.id)
+  upgrade.openStaminaUpgrade(address, key, display.id, offer)
+  expect(presentation()).toBeNull()
+  expect(client.ctx.layout.panelInfo.getSnapshot().activePanelId).toBe('verboo.plan')
+  expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('desktop_stamina_upgrade_clicked', 'completed', subject, 3, proof, undefined, display.id)
+  client.ctx.layout.selectPanel(null)
+  const links = client.ctx.get('externalLinks')!
+  vi.spyOn(links, 'open').mockResolvedValue('window')
+  vi.spyOn(links, 'begin').mockImplementation(() => {})
+  vi.spyOn(links, 'end').mockImplementation(() => {})
+  const connect = async (toolkit: string, accountChanged = false) => {
+    const account = { id: 'fixture-connection' as ConnectionId, toolkit, label: 'Fixture' }
+    mock.unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
+    await expect(product.connect(toolkit, account.label)).resolves.toBe(true)
+    mock.unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [{ ...account, status: 'connected' }] } }))
+    const read = accountStore.getSnapshot.bind(accountStore)
+    const changed = accountChanged ? vi.spyOn(accountStore, 'getSnapshot').mockImplementation(() => {
+      const current = read()
+      return current.connections?.accounts[0]?.toolkit === toolkit ? { ...current, profile: null } : current
+    }) : undefined
+    product.loadConnections()
+    await client.flush()
+    changed?.mockRestore()
+    expect(accountStore.getSnapshot().connections?.accounts[0]?.status).toBe('connected')
+  }
+  await connect('slack')
+  expect(mock.remote.verbooAnalytics.integrationFeature).toHaveBeenCalledWith('integration_connected', 'slack', subject, 3, proof)
+  save()
+  await vi.waitFor(() => { expect(presentation()).not.toBeNull() })
+  client.ctx.layout.selectPanel('verboo.connections' as MainPanelId)
+  expect(presentation()).toBeNull()
+  client.ctx.layout.selectPanel(null)
+  mock.unary('verbooAnalytics/status', ok({ ...consent, consent: null }))
+  mock.remote.verbooAnalytics.status.mockClear()
+  product.loadPlans()
+  await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.status).toHaveBeenCalled() })
+  await client.flush()
+  await connect('gmail')
+  save()
+  await vi.waitFor(() => { expect(presentation()).not.toBeNull() })
+  upgrade.observeStaminaUpgrade(presentation()!.id)
+  expect(send(2)).toMatchObject({ turn: 2 })
+  upgrade.openStaminaUpgrade(address, key, presentation()!.id, offer)
+  expect(presentation()).toBeNull()
+  client.ctx.layout.selectPanel(null)
+  mock.unary('verbooAnalytics/status', ok(consent))
+  product.loadPlans()
+  await client.flush()
+  await connect('notion', true)
+  mock.remote.verbooAnalytics.status.mockClear()
+  product.loadPlans()
+  await vi.waitFor(() => { expect(mock.remote.verbooAnalytics.status).toHaveBeenCalled() })
+  await client.flush()
+  const stale = send(3)
+  const user = vi.spyOn(accountStore, 'getSnapshot').mockReturnValue({ ...accountStore.getSnapshot(), profile: null })
+  upgrade.saveStaminaUpgradeReading('', key, paid.planId, 0)
+  connection.showConnectionSuggestion(stale)
+  user.mockRestore()
+  const detached = send(4)
+  vi.stubGlobal('__VERBOO_DESKTOP__', undefined)
+  connection.showConnectionSuggestion(detached)
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  await client.flush()
+  save()
+  await vi.waitFor(() => { expect(presentation()).not.toBeNull() })
+  const panes = page(client, 'conversation') as PanesInjected
+  panes.closePane(panes.hooks.panes.getSnapshot().layout.focused)
+  expect(presentation()).toBeNull()
+  await expect(product.signOut()).resolves.toBe(true)
+  expect(mock.remote.verbooAnalytics.integrationFeature).toHaveBeenCalledTimes(2)
 }, 60_000)
 
 test('refreshes the model selector when the ChatGPT account changes', async ({ mock, start }) => {

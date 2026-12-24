@@ -474,6 +474,7 @@ it.each([
   ['all addresses refused', ['ECONNREFUSED', 'EHOSTUNREACH'], 'VERBOO_CONNECT_UNAVAILABLE', true],
   ['mixed address failures', ['ECONNREFUSED', 'ECONNRESET'], 'VERBOO_CONNECTION_INTERRUPTED', false],
   ['unknown multi-address failure', [], 'VERBOO_CONNECTION_INTERRUPTED', false],
+  ['unknown multi-address failure', [], 'VERBOO_CONNECTION_INTERRUPTED', false],
 ] as const)('classifies a %s fetch rejection before the SDK flattens it', async (_stage, causeCode, code, retryable) => {
   const f = await fixture()
   const failure = (code: string) => Object.assign(new Error('local diagnostic'), { code })

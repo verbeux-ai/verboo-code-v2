@@ -55,6 +55,30 @@ it('does not reconstruct impressions from historical suggestions or arbitrary to
   observation.dispose()
 })
 
+it('rejects empty, oversized, malformed and already connected search results', () => {
+  const source = new MutableSessionEventSource()
+  const connections = accountConnections()
+  connections.set({ profile: null, connections: null })
+  const observation = observeConnectionSuggestions(source, connections, () => undefined)
+  for (const entry of entries) source.append(entry)
+  expect(observation.suggestion.getSnapshot()).toBeUndefined()
+  connections.set({ profile: { id: 'owner' }, connections: { accounts: [{ toolkit: 'github', status: 'connected' }] } })
+  const result = events[2]
+  for (const text of [undefined, 'x'.repeat(8193), 'null', '{}', '{"connectionSuggestion":{}}',
+    '{"connectionSuggestion":{"toolkit":"invalid name","name":"Invalid"}}', JSON.stringify({ connectionSuggestion: suggestion })]) {
+    source.append({ type: 'event', event: events[0] })
+    source.append({ type: 'event', event: events[1] })
+    source.append({ type: 'event', event: { ...result, data: { ...result.data,
+      message: { ...result.data.message, content: text === undefined ? [] : [{ type: 'text', text }] } } } })
+    expect(observation.suggestion.getSnapshot()).toBeUndefined()
+  }
+  connections.set({ profile: null, connections: null })
+  source.replace(entries, false)
+  source.prepend([], false)
+  expect(observation.suggestion.getSnapshot()).toBeUndefined()
+  observation.dispose()
+})
+
 it('shows an offer only under the originating turn and opens that service when clicked', () => {
   const source = new MutableSessionEventSource()
   const report = vi.fn()
@@ -76,7 +100,8 @@ it('shows an offer only under the originating turn and opens that service when c
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   const props: Omit<ComponentProps<typeof ConnectionSuggestion>, 'turn'> = {
     useConnectionSuggestion: select => select(observation.suggestion.getSnapshot()),
-    useConnectionCatalog: select => select({ connections: null }),
+    useConnectionCatalog: select => select({ connections: { available: true, accounts: [],
+      toolkits: [{ slug: 'github', name: 'GitHub', available: true }] } }),
     loadConnectionCatalog: vi.fn(),
     showConnectionSuggestion: (suggestion) => { observation.shown(suggestion) },
     openSuggestedConnection: open,
@@ -99,6 +124,19 @@ it('shows an offer only under the originating turn and opens that service when c
   fireEvent.click(card)
   expect(open).toHaveBeenCalledExactlyOnceWith('github')
   observation.dispose()
+})
+
+it('offers the action without reporting an impression when visibility cannot be observed', () => {
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const report = vi.fn()
+  render(<ConnectionSuggestion
+    useConnectionSuggestion={select => select(turnSuggestion)}
+    useConnectionCatalog={select => select({ connections: null })}
+    loadConnectionCatalog={vi.fn()} showConnectionSuggestion={report} openSuggestedConnection={vi.fn()}
+    t={t} turn={{ turn: 1 }}
+  />)
+  expect(screen.getByRole('button', { name: 'Conectar GitHub' })).toBeTruthy()
+  expect(report).not.toHaveBeenCalled()
 })
 
 it('dismisses the live suggestion only when the owning account connects that service', () => {

@@ -1208,6 +1208,29 @@ describe('provider profile lifecycle', () => {
 })
 
 describe('abort wiring', () => {
+  it('does not classify a fetch rejection caused by cancellation as a network failure', async () => {
+    const controller = new AbortController()
+    const classifyFetchFailure = vi.fn()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      controller.abort()
+      throw new DOMException('Request aborted', 'AbortError')
+    })
+    onTestFinished(() => { fetch.mockRestore() })
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ deepseek: {} }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      classifyFetchFailure,
+    })
+    const result = []
+    for await (const chunk of adapter.stream({
+      provider: 'deepseek', model: 'deepseek-flash', messages: [], signal: controller.signal,
+    })) result.push(chunk)
+    expect(result.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'aborted' } })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(classifyFetchFailure).not.toHaveBeenCalled()
+  })
+
   it('preserves an unknown pre-dispatch adapter Error exactly', async () => {
     const original = new Error('SDK context conversion exploded')
     const message = Object.defineProperty({}, 'content', {

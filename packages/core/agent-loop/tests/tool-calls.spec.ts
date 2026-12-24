@@ -8,7 +8,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage, ToolCallId, StreamChunk  } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmError, ToolCallId, StreamChunk  } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionEvent, SessionId, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
@@ -680,6 +680,23 @@ describe('tool-call scheduler: abort handling', () => {
 })
 
 describe('tool-call scheduler: failure quiescence', () => {
+  it('preserves a typed provider error raised during tool preparation', async () => {
+    const adapter = new MockAdapter([multiCall([{ id: 'c1', name: 'p', args: {} }])])
+    const ctx = await harness(adapter)
+    onTestFinished(() => ctx.fiber.dispose())
+    ctx.tools.register(defineContentToolFixture({
+      name: 'p', description: 'exclusive', parameters: {}, async execute() { return [] },
+    }))
+    const failure = new LlmError('Provider refused the tool', 'MIDDLEWARE')
+    ctx.toolPipeline.prepare = () => { throw failure }
+    const agent = await ctx.agentLoop.create(SessionId('tool-provider-error'), { provider: 'mock', model: 'mock' })
+    const done = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await done
+    expect(events(agent).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: failure.code } } } })
+    expect(adapter.requests).toHaveLength(1)
+  })
+
   it.each(['execution-mode', 'prepare', 'complete'] as const)('pairs outstanding requests after %s fails and preserves committed results', async (phase) => {
     const adapter = new MockAdapter([
       multiCall([
