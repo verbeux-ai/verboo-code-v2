@@ -114,7 +114,9 @@ macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式
 
 每个平台记录精确的源代码 SHA、安装包大小和 SHA-256。发布前会检查完整文件集，将轻量标签或附注标签解析到该 SHA，并确认 GitHub 上传的摘要。已有 release 会被复用；相同文件会跳过，缺失文件可继续上传，已发布但字节不同的文件绝不覆盖。手动构建仅在校验后将草稿公开；release 触发的构建会附加到已有发布。下载保留在 GitHub Releases，校验值包含在 `SHA256SUMS` 中。
 
-经操作者批准，不包含一个或两个 macOS 目标的发布使用 [Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml)。提供已完成的桌面构建运行、精确源提交 SHA 和显式省略标志；两个标志均默认为 false。工作流要求所选任务来自可信桌面发布工作流且已成功，并在发布前检查产品版本一致性、安装包哈希及更新器元数据。省略的平台不会出现在此版本的更新 feed 中。
+新发布必须包含 Apple Silicon，且 `master` 上的源提交必须通过 Verboo Code E2E 测试。定时 Beta 仅修改版本号，因此使用已通过测试的父提交。[Publish verified Verboo desktop artifacts](../../../.github/workflows/verboo-desktop-publish-existing.yml) 接受已完成的构建运行、精确的源提交 SHA 和可选的 Intel 省略标志。它会在发布前检查所选任务、产品版本、安装包哈希和更新器元数据。
+
+若要为当前稳定版补充缺失的 Apple Silicon DMG，请在 `master` 上手动触发发布工作流，在 `add_apple_silicon_to` 中填入精确的标签。任务会构建标签对应的提交，检查签名应用的首次启动，并上传标准版、网站版和仪表板版 DMG。现有更新 feed 和已发布文件的字节保持原样。
 
 安装包发布后，[Quackback 同步工作流](../../../.github/workflows/verboo-desktop-changelog.yml) 通过 Verboo Code Router 审核 GitHub 发布说明和安装包清单，并撰写英文更新日志。工作流直接发布审核后的内容，或更新并发布同一标签的现有草稿。重新运行会保留已发布和已排期的条目。审核失败会阻止发布并使任务失败。手动运行工作流时可以使用已发布的标签重试，无需重新构建安装包，也可以设置 `review_only` 在任务日志中预览审核后的内容。审核使用 `VERBOO_CODE_CI_API_KEY`，发布使用具有 `read:feedback` 和 `write:changelog` 权限的 `QUACKBACK_CHANGELOG_MCP_KEY`。
 

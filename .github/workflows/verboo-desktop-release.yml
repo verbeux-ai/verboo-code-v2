@@ -33,11 +33,10 @@ on:
         options:
           - macos-15-intel
           - macos-26-intel
-      omit_macos_arm64:
-        description: Skip Apple Silicon when its hosted runner is unavailable; ARM users will not receive this release.
-        type: boolean
+      add_apple_silicon_to:
+        description: Add only the Apple Silicon DMGs to the current stable release. Enter its exact tag.
+        type: string
         required: false
-        default: false
 
 permissions:
   contents: read
@@ -53,14 +52,20 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
     outputs:
-      source: ${{ steps.beta.outputs.source || (github.event_name != 'schedule' && github.sha) || '' }}
+      source: ${{ steps.apple_silicon.outputs.source || steps.beta.outputs.source || (github.event_name != 'schedule' && github.sha) || '' }}
+      apple_silicon_tag: ${{ steps.apple_silicon.outputs.tag }}
+      apple_silicon_release_id: ${{ steps.apple_silicon.outputs.release_id }}
       previous_tag: ${{ steps.beta.outputs.previous_tag }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.add_apple_silicon_to
+        with:
+          fetch-depth: ${{ github.event_name == 'schedule' && 1 || 0 }}
+          persist-credentials: ${{ github.event_name == 'schedule' }}
       - uses: actions/setup-node@v4
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.add_apple_silicon_to
         with:
           node-version: 26.4.0
       - name: Select the Desktop Beta source when its window opens
@@ -69,6 +74,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node apps/desktop/tauri/prepare-beta.mjs
+      - name: Resolve the published Apple Silicon source
+        id: apple_silicon
+        if: github.event_name == 'workflow_dispatch' && inputs.add_apple_silicon_to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.add_apple_silicon_to }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          VERIFY_WINDOWS_ONLY: ${{ inputs.verify_windows_only }}
+        run: node apps/desktop/tauri/publish-apple-silicon.mjs --prepare
 
   build:
     needs: prepare
@@ -76,7 +90,7 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || (github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64) && '{"include":[{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}' || '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || needs.prepare.outputs.apple_silicon_tag && '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"}]}' || '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
     # Only publishing builds on master may spend GetMac minutes.
     runs-on: >-
       ${{ (matrix.label == 'macOS-Apple-Silicon' && (github.ref != 'refs/heads/master' || inputs.verify_only) && (inputs.macos_arm64_runner || matrix.runner) == 'getmac-sequoia' && 'macos-26')
@@ -402,12 +416,13 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: read
     outputs:
       release_tag: ${{ steps.release.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare.outputs.source }}
+          ref: ${{ needs.prepare.outputs.apple_silicon_tag && github.sha || needs.prepare.outputs.source }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -420,17 +435,23 @@ jobs:
       - name: Verify the complete installer set without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.verify_only
         env:
-          VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ inputs.omit_macos_arm64 || false }}
           VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true'
         run: node apps/desktop/tauri/verify-release.mjs release-assets
+      - name: Attach the verified Apple Silicon DMGs to the published tag
+        if: needs.prepare.outputs.apple_silicon_tag && !inputs.verify_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.apple_silicon_tag }}
+          RELEASE_ID: ${{ needs.prepare.outputs.apple_silicon_release_id }}
+          VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
+        run: node apps/desktop/tauri/publish-apple-silicon.mjs release-assets
       - name: Verify the selected installer set and attach it to the release
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify_only
+        if: ${{ !needs.prepare.outputs.apple_silicon_tag && (github.event_name != 'workflow_dispatch' || !inputs.verify_only) }}
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           VERBOO_RELEASE_SOURCE: ${{ needs.prepare.outputs.source }}
           VERBOO_BETA_PREVIOUS_TAG: ${{ needs.prepare.outputs.previous_tag }}
-          VERBOO_RELEASE_OMIT_MACOS_ARM64: ${{ github.event_name == 'workflow_dispatch' && inputs.omit_macos_arm64 || false }}
         run: node apps/desktop/tauri/publish-release.mjs release-assets
       - name: Publish the production update feed for a stable release
         if: steps.release.outputs.release_prerelease == 'false'

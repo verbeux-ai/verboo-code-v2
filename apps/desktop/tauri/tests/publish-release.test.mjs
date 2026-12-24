@@ -4,12 +4,36 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
-import { publishRelease, releaseSpec } from '../publish-release.mjs'
+import { publishRelease, releaseSpec, requireReleaseE2E } from '../publish-release.mjs'
+import { publishAppleSilicon, resolveAppleSiliconRelease } from '../publish-apple-silicon.mjs'
 import { betaWindow, nextBetaVersion } from '../beta-cadence.mjs'
 
 const source = 'a'.repeat(40)
 const repository = 'verbeux-ai/verboo-code-v2'
 const spec = releaseSpec({ eventName: 'workflow_dispatch', event: {}, version: '0.2.2-alpha.3', source, repository })
+
+test('publication requires the successful Verboo Code E2E run for the exact master source', async () => {
+  const run = {
+    id: 42, head_sha: source, head_branch: 'master', head_repository: { full_name: repository },
+    path: '.github/workflows/e2e.yml', event: 'push', status: 'completed', conclusion: 'success',
+  }
+  const check = (...workflow_runs) => requireReleaseE2E(source, async (method, path) => {
+    assert.equal(method, 'GET')
+    assert.equal(path, `/repos/${repository}/actions/workflows/e2e.yml/runs?head_sha=${source}`)
+    return { workflow_runs }
+  })
+  await check(run)
+  await assert.rejects(check(), /E2E must pass/)
+  for (const change of [
+    { head_sha: 'b'.repeat(40) }, { event: 'pull_request' }, { head_branch: 'other' },
+    { head_repository: { full_name: 'other/fork' } }, { path: '.github/workflows/ci.yml' },
+    { status: 'queued' }, { conclusion: 'failure' }, { conclusion: 'skipped' },
+  ]) {
+    await assert.rejects(check({ ...run, ...change }), /E2E must pass/)
+  }
+  await assert.rejects(check({ ...run, conclusion: 'failure' }, run), /E2E must pass/)
+})
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'verboo-publish-'))
   t.after(() => rm(root, { force: true, recursive: true }))
@@ -42,8 +66,46 @@ async function fixture(t) {
     }
   }
   const publish = (input = spec) => publishRelease({ spec: input, directory, manifest, github, upload })
-  return { state, publish, directory }
+  return { state, publish, directory, github, upload }
 }
+test('attaches only missing Apple Silicon DMGs and verifies their digests on the exact stable release', async t => {
+  const f = await fixture(t)
+  const name = `Verboo-Code-v2-${spec.version}-macOS-Apple-Silicon`
+  const bytes = Buffer.from('verified dmg')
+  const installer = { name: name + '.dmg', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+  const filenames = ['-site', '-dashboard', ''].map(suffix => name + suffix + '.dmg')
+  await writeFile(join(f.directory, 'manifest-macOS-Apple-Silicon.json'), JSON.stringify({
+    source, productVersion: spec.version, installers: [installer],
+  }))
+  for (const filename of filenames) await writeFile(join(f.directory, filename), bytes)
+  f.state.tag = source
+  f.state.release = { id: 42, tag_name: spec.tag, draft: false, prerelease: false, assets: [{ name: 'latest.json', state: 'uploaded' }] }
+  const options = { tag: spec.tag, source, releaseId: 42, directory: f.directory, read: f.github, upload: f.upload }
+  await assert.rejects(publishAppleSilicon({ ...options, source: 'b'.repeat(40) }), /published source/)
+  await assert.rejects(publishAppleSilicon({ ...options, releaseId: 43 }), /release changed/)
+  await assert.rejects(publishAppleSilicon({ ...options, upload: async () => {} }), /Incomplete uploaded/)
+  assert.equal(f.state.uploads.length, 0)
+  assert.deepEqual(await publishAppleSilicon(options), filenames)
+  assert.deepEqual(f.state.uploads, [{ tag: spec.tag, files: filenames }])
+  await publishAppleSilicon(options)
+  assert.equal(f.state.uploads.length, 1)
+  assert.deepEqual(f.state.writes, [])
+  f.state.release.assets.at(-1).digest = 'sha256:' + '0'.repeat(64)
+  await assert.rejects(publishAppleSilicon(options), /differs/)
+  assert.equal(f.state.uploads.length, 1)
+})
+
+test('rejects a moved release, a prerelease and an immutable release before provisioning the Mac', async t => {
+  const f = await fixture(t)
+  f.state.tag = source
+  const stable = { id: 42, tag_name: spec.tag, draft: false, prerelease: false, assets: [{ name: 'latest.json', state: 'uploaded' }] }
+  for (const change of [{ tag_name: 'v0.2.2-alpha.5' }, { draft: true }, { prerelease: true }, { immutable: true }, { assets: [] }]) {
+    f.state.release = { ...stable, ...change }
+    await assert.rejects(resolveAppleSiliconRelease(spec.tag, f.github), /published stable/)
+  }
+  assert.deepEqual(f.state.writes, [])
+})
+
 test('accepts published releases and rejects an unrelated tag, source or repository before a build', () => {
   const event = { action: 'published', release: { tag_name: spec.tag, draft: false } }
   assert.equal(releaseSpec({ eventName: 'release', event, version: spec.version, source, repository }).tag, spec.tag)

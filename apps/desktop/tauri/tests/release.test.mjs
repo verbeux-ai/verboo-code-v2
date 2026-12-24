@@ -36,10 +36,11 @@ const platforms = {
   },
 }
 
-async function fixture(t, { includeAppleSilicon = true, omitAppleSilicon = false, includeIntel = true, omitIntel = false } = {}) {
+async function fixture(t, { includeAppleSilicon = true, includeIntel = true, omitIntel = false, appleSiliconOnly = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'verboo-release-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   for (const [label, platform] of Object.entries(platforms)) {
+    if (appleSiliconOnly && label !== 'macOS-Apple-Silicon') continue
     if (!includeAppleSilicon && label === 'macOS-Apple-Silicon') continue
     if (!includeIntel && label === 'macOS-Intel') continue
     const { target, extensions, updaters: updaterSpecs } = platform
@@ -68,7 +69,9 @@ async function fixture(t, { includeAppleSilicon = true, omitAppleSilicon = false
     await writeFile(join(directory, `manifest-${label}.json`), JSON.stringify({ version: 1, source, productVersion: configuration.version, label, target, installers, updaters }))
   }
   const feed = join(directory, '..', `feed-${randomUUID()}.json`)
-  return { directory, feed, verify: (env = {}) => run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], { env: { ...process.env, GITHUB_SHA: source, VERBOO_UPDATE_FEED_PATH: feed, VERBOO_RELEASE_OMIT_MACOS_ARM64: omitAppleSilicon ? 'true' : 'false', VERBOO_RELEASE_OMIT_MACOS_INTEL: omitIntel ? 'true' : 'false', ...env } }) }
+  const args = [join(desktop, 'tauri/verify-release.mjs'), directory]
+  if (appleSiliconOnly) args.push('--apple-silicon-only')
+  return { directory, feed, verify: (env = {}) => run(process.execPath, args, { env: { ...process.env, GITHUB_SHA: source, VERBOO_UPDATE_FEED_PATH: feed, VERBOO_RELEASE_OMIT_MACOS_INTEL: omitIntel ? 'true' : 'false', ...env } }) }
 }
 
 test('requires Authenticode evidence for production publishing', async t => {
@@ -121,22 +124,25 @@ test('publishes checksums only for the complete exact-source installer set', asy
   await assert.rejects(f.verify(), /invalid installer file|installer digest mismatch/)
 })
 
-test('publishes the other platforms when Apple Silicon is explicitly omitted', async t => {
-  const f = await fixture(t, { includeAppleSilicon: false, omitAppleSilicon: true })
-  const result = await f.verify()
-  assert.equal(JSON.parse(result.stdout).installers, 5)
-  const feed = JSON.parse(await readFile(f.feed, 'utf8'))
-  assert.deepEqual(Object.keys(feed.platforms).sort(), [
-    'darwin-x86_64', 'darwin-x86_64-app',
-    'linux-x86_64', 'linux-x86_64-appimage', 'linux-x86_64-deb', 'linux-x86_64-rpm',
-    'windows-x86_64', 'windows-x86_64-nsis',
-  ])
-  assert.match(await readFile(join(f.directory, 'RELEASE.md'), 'utf8'), /não inclui Apple Silicon/)
-})
-
-test('still rejects a missing Apple Silicon build unless it was explicitly omitted', async t => {
+test('requires Apple Silicon for a new release even with the old omission flag', async t => {
   const f = await fixture(t, { includeAppleSilicon: false })
   await assert.rejects(f.verify())
+  await assert.rejects(f.verify({ VERBOO_RELEASE_OMIT_MACOS_ARM64: 'true' }), /Apple Silicon is required/)
+})
+
+test('verifies the standalone Apple Silicon installer without generating replacement metadata', async t => {
+  const f = await fixture(t, { appleSiliconOnly: true })
+  await f.verify()
+  const name = `Verboo-Code-v2-${configuration.version}-macOS-Apple-Silicon`
+  const canonical = await readFile(join(f.directory, name + '.dmg'))
+  for (const suffix of ['-site', '-dashboard']) {
+    assert.deepEqual(await readFile(join(f.directory, name + suffix + '.dmg')), canonical)
+  }
+  for (const path of [f.feed, join(f.directory, 'RELEASE.md'), join(f.directory, 'SHA256SUMS')]) {
+    await assert.rejects(readFile(path), { code: 'ENOENT' })
+  }
+  await writeFile(join(f.directory, name + '.dmg'), 'corrupted')
+  await assert.rejects(f.verify(), /invalid installer file|installer digest mismatch/)
 })
 
 for (const failure of ['missing platform', 'tampered installer', 'wrong source', 'unexpected artifact', 'missing updater', 'unsigned updater', 'tampered updater']) {
@@ -157,17 +163,18 @@ for (const failure of ['missing platform', 'tampered installer', 'wrong source',
 }
 
 
-test('publishes only Windows and Linux when both macOS targets are explicitly omitted', async t => {
-  const f = await fixture(t, { includeAppleSilicon: false, omitAppleSilicon: true, includeIntel: false, omitIntel: true })
-  assert.equal(JSON.parse((await f.verify()).stdout).installers, 4)
+test('retains Apple Silicon when Intel is explicitly omitted', async t => {
+  const f = await fixture(t, { includeIntel: false, omitIntel: true })
+  assert.equal(JSON.parse((await f.verify()).stdout).installers, 5)
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
+    'darwin-aarch64', 'darwin-aarch64-app',
     'linux-x86_64', 'linux-x86_64-appimage', 'linux-x86_64-deb', 'linux-x86_64-rpm',
     'windows-x86_64', 'windows-x86_64-nsis',
   ])
   const notes = await readFile(join(f.directory, 'RELEASE.md'), 'utf8')
-  assert.match(notes, /não inclui Apple Silicon e macOS Intel/)
-  assert.doesNotMatch(notes, /notarizados pela Apple/)
+  assert.match(notes, /não inclui macOS Intel/)
+  assert.match(notes, /notarizados pela Apple/)
 })
 
 test('still requires Intel unless its omission is explicit', async t => {
@@ -175,8 +182,8 @@ test('still requires Intel unless its omission is explicit', async t => {
   await assert.rejects(f.verify())
 })
 
-test('rejects corrupted Linux bytes even when both macOS targets are omitted', async t => {
-  const f = await fixture(t, { includeAppleSilicon: false, omitAppleSilicon: true, includeIntel: false, omitIntel: true })
+test('rejects corrupted Linux bytes even when Intel is omitted', async t => {
+  const f = await fixture(t, { includeIntel: false, omitIntel: true })
   await writeFile(join(f.directory, `Verboo-Code-v2-${configuration.version}-Linux-x64.AppImage`), 'corrupted')
   await assert.rejects(f.verify())
 })
