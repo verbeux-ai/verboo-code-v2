@@ -45,6 +45,7 @@ export type {
  * after the scrub.
  */
 export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
+const GIT_COMMAND_LINE_CONFIG = /^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_\d+)$/i
 
 /**
  * The ambient parent environment minus credential-shaped names and minus all
@@ -66,7 +67,9 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
 export function scrubbedParentEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
+    // Git requires the count, numbered keys and numbered values as a complete set.
+    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !GIT_COMMAND_LINE_CONFIG.test(key) &&
+      !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
   }
   // A child Node ignores the inherited proxy variables unless the flag this adds is set, so an MCP
   // stdio server or subagent CLI would connect directly while its parent proxies. The same overlay
