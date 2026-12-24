@@ -23,9 +23,10 @@ export function selectStaminaUpgrade(plans: Plans, groupId: PlanId): StaminaUpgr
     subscription.activeChangeId !== undefined || subscription.cancelAtEnd || subscription.cancellation != null) return
   const billing = subscription.billing
   const currentTier = paidTiers.indexOf(subscription.slug ?? '')
-  if (billing === null || currentTier < 0) return
+  if (billing === null || billing.amountMinor <= 0 || currentTier < 0) return
+  const currency = billing.currency.toUpperCase()
   const eligible = (plans.changeCatalog ?? plans.catalog).filter(plan =>
-    !plan.unavailable && plan.id !== groupId && plan.interval === billing.interval && plan.currency === billing.currency &&
+    !plan.unavailable && plan.id !== groupId && plan.interval === billing.interval && plan.currency?.toUpperCase() === currency &&
     plan.priceCents !== null && plan.priceCents > billing.amountMinor && paidTiers.indexOf(plan.slug ?? '') > currentTier)
   const nextTier = paidTiers.slice(currentTier + 1).find(tier => eligible.some(plan => plan.slug === tier))
   const offers = eligible.filter(plan => plan.slug === nextTier)

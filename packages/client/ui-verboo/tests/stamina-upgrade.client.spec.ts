@@ -10,7 +10,7 @@ const subscription: Subscription = {
   renewsAt: null, cancelAtEnd: false, canUpgrade: true,
   billing: { amountMinor: 2000, currency: 'USD', interval: 'month' },
 }
-const maxPlan = { id: max, slug: 'max', name: 'MAX', description: '', currency: 'USD', priceCents: 4000, interval: 'month' }
+const maxPlan = { id: max, slug: 'max', name: 'MAX', description: '', currency: 'usd', priceCents: 4000, interval: 'month' }
 const ultraPlan = { ...maxPlan, id: ultra, slug: 'ultra', name: 'ULTRA', priceCents: 8000 }
 const plans: Plans = { subscriptions: [subscription], catalog: [ultraPlan, maxPlan] }
 
