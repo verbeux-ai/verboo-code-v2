@@ -48,8 +48,8 @@ import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
-import { DesktopComposerNotice, type StaminaUpgradeInjected } from './StaminaUpgrade.tsx'
-import { selectStaminaUpgrade } from './stamina-upgrade.ts'
+import { DesktopComposerNotice, type StaminaUpgradeInjected, type StaminaUpgradePresentation } from './StaminaUpgrade.tsx'
+import { advanceStaminaUpgradeHistory, selectStaminaUpgrade } from './stamina-upgrade.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { StaminaModelState } from './stamina-selection.ts'
@@ -1202,45 +1202,87 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
     return { ...product, hooks: { ...product.hooks, staminaModel } }
   }
-  const dismissedStaminaUpgrades = createSnapshotStore<ReadonlySet<string>>(new Set())
-  const staminaUpgradeObservations = new Map<string, {
-    id: string
-    owner: NonNullable<ReturnType<typeof captureOwnedConsent>>
-    clicked: boolean
-  }>()
-  const observeStaminaUpgrade = (offerKey: string) => {
-    if (staminaUpgradeObservations.has(offerKey)) return
+  const upgradeSettings = ctx.configForms.get<Pick<Config, 'staminaUpgradeHistory'>>('ui-verboo')
+  const upgradePresentation = createSnapshotStore<StaminaUpgradePresentation | null>(null)
+  const upgradeWrites = new Set<string>()
+  let upgradeObservation: { id: string; owner: NonNullable<ReturnType<typeof captureOwnedConsent>> } | undefined
+  const dismissStaminaUpgrade = (id: string) => {
+    if (upgradePresentation.getSnapshot()?.id !== id) return
+    upgradePresentation.set(null)
+    upgradeObservation = undefined
+  }
+  const focusedUpgradeAccount = (sessionId: SessionId, address: string) => {
+    const account = model.state.getSnapshot()
+    if (ctx.layout.panelInfo.getSnapshot().activePanelId !== null || staminaAddress(account) !== address ||
+      focusedBinding(panes.getSnapshot(), ctx.sessions).session !== sessionId) return
+    return account.profile?.id ?? undefined
+  }
+  if (desktop) ctx.effect(() => {
+    const clearOnNavigation = () => {
+      const shown = upgradePresentation.getSnapshot()
+      if (shown !== null && (ctx.layout.panelInfo.getSnapshot().activePanelId !== null ||
+        focusedBinding(panes.getSnapshot(), ctx.sessions).session !== shown.sessionId)) dismissStaminaUpgrade(shown.id)
+    }
+    const unsubscribeLayout = ctx.layout.panelInfo.subscribe(clearOnNavigation)
+    const unsubscribePanes = panes.subscribe(clearOnNavigation)
+    return () => { unsubscribeLayout(); unsubscribePanes() }
+  }, 'Verboo: retire Stamina upgrade on navigation')
+  const saveStaminaUpgradeReading = async (
+    sessionId: SessionId, address: string, key: string, groupId: string, remainingPercent: number,
+  ) => {
+    const accountId = focusedUpgradeAccount(sessionId, address)
+    if (accountId === undefined || upgradeWrites.has(accountId) || document.visibilityState !== 'visible') return
+    const snapshot = upgradeSettings.getSnapshot()
+    if (!snapshot.writable || snapshot.status !== 'ready' || snapshot.revision === undefined || snapshot.value === undefined) return
+    const history = snapshot.value.staminaUpgradeHistory
+    const previous = Object.hasOwn(history, accountId) ? history[accountId] : undefined
+    const next = advanceStaminaUpgradeHistory(previous, groupId, remainingPercent, Date.now())
+    if (next === undefined) return
+    upgradeWrites.add(accountId)
+    try {
+      const saved = await upgradeSettings.mutate([
+        { op: 'set', path: ['staminaUpgradeHistory', accountId], value: { ...next.history } },
+      ], snapshot.revision)
+      if (saved && next.show && focusedUpgradeAccount(sessionId, address) === accountId) {
+        upgradePresentation.set({ id: randomUUID(), sessionId, key })
+      }
+    } catch { /* An optional suggestion waits for durable frequency control. */ }
+    finally { upgradeWrites.delete(accountId) }
+  }
+  const observeStaminaUpgrade = (id: string) => {
+    if (upgradePresentation.getSnapshot()?.id !== id || upgradeObservation?.id === id) return
     const owner = captureOwnedConsent()
     if (owner === undefined) return
-    const id = randomUUID()
-    staminaUpgradeObservations.set(offerKey, { id, owner, clicked: false })
+    upgradeObservation = { id, owner }
     observeFeature('desktop_stamina_upgrade_impression', 'completed', owner.consent, undefined, id)
   }
   const staminaUpgradeFace = (sessionId: SessionId): ReturnType<typeof staminaFace> & StaminaUpgradeInjected => {
     const product = staminaFace(sessionId)
     return {
       ...product,
-      hooks: { ...product.hooks, staminaPanes: panes, dismissedStaminaUpgrades },
+      hooks: { ...product.hooks, staminaPanes: panes, upgradeSettings, upgradePresentation },
       staminaSession: sessionId,
-      upgradeRemainingPercent: config.staminaUpgradeRemainingPercent,
+      saveStaminaUpgradeReading: (address, key, groupId, percentage) => {
+        void saveStaminaUpgradeReading(sessionId, address, key, groupId, percentage)
+      },
       observeStaminaUpgrade,
-      dismissStaminaUpgrade: (key) => { dismissedStaminaUpgrades.set(new Set([...dismissedStaminaUpgrades.getSnapshot(), key])) },
-      openStaminaUpgrade: (address, key, requested) => {
+      dismissStaminaUpgrade,
+      openStaminaUpgrade: (address, key, id, requested) => {
         const account = model.state.getSnapshot()
-        const { session } = focusedBinding(panes.getSnapshot(), ctx.sessions)
-        if (session !== sessionId || staminaAddress(account) !== address || account.plans === null || account.plansFailed ||
-          billing.state.getSnapshot().busy) return
+        const presentation = upgradePresentation.getSnapshot()
+        if (presentation?.id !== id || presentation.key !== key || focusedUpgradeAccount(sessionId, address) === undefined ||
+          account.plans === null || account.plansFailed || billing.state.getSnapshot().busy) return
         const selected = ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current
         const { group } = selectStaminaForModel(account.plans, selected, undefined)
         if (group?.id !== requested.subscription.planId) return
         const offer = selectStaminaUpgrade(account.plans, requested.subscription.planId)
         if (offer?.subscription.id !== requested.subscription.id || offer.plan.id !== requested.plan.id) return
-        observeStaminaUpgrade(key)
-        const observation = staminaUpgradeObservations.get(key)
-        if (observation && !observation.clicked && observation.owner.current()) {
-          observation.clicked = true
-          observeFeature('desktop_stamina_upgrade_clicked', 'completed', observation.owner.consent, undefined, observation.id)
+        observeStaminaUpgrade(id)
+        const observation = upgradeObservation
+        if (observation?.id === id && observation.owner.current()) {
+          observeFeature('desktop_stamina_upgrade_clicked', 'completed', observation.owner.consent, undefined, id)
         }
+        dismissStaminaUpgrade(id)
         billing.manage(offer.subscription)
         ctx.layout.selectPanel('verboo.plan' as MainPanelId)
         void billing.preview(offer.subscription.id as BillingSubscriptionId, offer.plan)

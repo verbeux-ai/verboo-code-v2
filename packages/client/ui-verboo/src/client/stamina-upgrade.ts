@@ -1,4 +1,5 @@
 /** Choose the next paid tier for the enrolled plan that supplied the Stamina reading. */
+import type { StaminaUpgradeHistory } from '../config.ts'
 import type { Plan, PlanId, Plans, Subscription } from '@deepseek-ai/dsh-api-verboo-product/types'
 
 const paidTiers: readonly string[] = ['lite', 'pro', 'max', 'ultra']
@@ -31,4 +32,31 @@ export function selectStaminaUpgrade(plans: Plans, groupId: PlanId): StaminaUpgr
   const nextTier = paidTiers.slice(currentTier + 1).find(tier => eligible.some(plan => plan.slug === tier))
   const offers = eligible.filter(plan => plan.slug === nextTier)
   return offers.length === 1 && offers[0] ? { subscription, plan: offers[0] } : undefined
+}
+
+/** Require meaningful recovery before a new exhaustion can qualify. */
+export const staminaUpgradeRecoveryPercent = 50
+/** Minimum time between offers for the same account in this Host profile. */
+export const staminaUpgradeCooldownMs = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Advance the offer history using one confirmed reading from an eligible group.
+ * @param previous - last accepted history for the current account.
+ * @param groupId - group that owns this reading.
+ * @param remainingPercent - exact remaining Stamina reported by the backend.
+ * @param now - current Unix time in milliseconds.
+ * @returns a history change to persist, with a presentation only for a qualifying exhaustion.
+ */
+export function advanceStaminaUpgradeHistory(
+  previous: StaminaUpgradeHistory | undefined, groupId: string, remainingPercent: number, now: number,
+): { history: StaminaUpgradeHistory; show: boolean } | undefined {
+  if (previous === undefined) {
+    return remainingPercent === 0 ? { history: { shownAt: now, groupId, recovered: false }, show: true } : undefined
+  }
+  if (remainingPercent >= staminaUpgradeRecoveryPercent && (!previous.recovered || previous.groupId !== groupId)) {
+    return { history: { ...previous, groupId, recovered: true }, show: false }
+  }
+  if (remainingPercent !== 0 || !previous.recovered || previous.groupId !== groupId) return undefined
+  const show = now - previous.shownAt >= staminaUpgradeCooldownMs
+  return { history: { shownAt: show ? now : previous.shownAt, groupId, recovered: false }, show }
 }

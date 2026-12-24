@@ -5,6 +5,13 @@ export const CONVERSATION_WIDTHS = { narrow: 660, standard: 920, wide: 1200 } as
 /** Configurable transcript width preset. */
 export type ConversationWidth = keyof typeof CONVERSATION_WIDTHS
 
+/** The last upgrade impression reservation and the observed recovery for one account. */
+export interface StaminaUpgradeHistory {
+  shownAt: number
+  groupId: string
+  recovered: boolean
+}
+
 /** Browser refresh and reconciliation budgets. */
 export interface Config {
   /** Global conversation appearance, shared by all existing and future panes. */
@@ -24,8 +31,8 @@ export interface Config {
   refreshIntervalMs: number
   /** Interval in milliseconds between visible Stamina reads. */
   staminaRefreshIntervalMs: number
-  /** Show a paid plan upgrade at or below this confirmed remaining percentage. */
-  staminaUpgradeRemainingPercent: number
+  /** Suppress repeated upgrade prompts across windows and Desktop launches. */
+  staminaUpgradeHistory: Record<string, StaminaUpgradeHistory>
   /** Interval in milliseconds between visible Plans allowance reads. */
   usageWindowsRefreshIntervalMs: number
   /** Opt-in raw stamina percentage and server timestamp; never generation rates. */
@@ -44,7 +51,11 @@ export const ConfigFields = {
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),
   staminaRefreshIntervalMs: Schema.number().min(1000).max(30000).default(2000),
-  staminaUpgradeRemainingPercent: Schema.number().min(0).max(100).default(20),
+  staminaUpgradeHistory: Schema.dict(Schema.object({
+    shownAt: Schema.number().min(0).required(),
+    groupId: Schema.string().required(),
+    recovered: Schema.boolean().required(),
+  })).default({}),
   usageWindowsRefreshIntervalMs: Schema.number().min(1000).max(60000).default(15000),
   staminaDebug: Schema.boolean().default(false),
   handoffTimeoutMs: Schema.number().min(10000).max(600000).default(180000),
