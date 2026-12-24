@@ -119,6 +119,11 @@ it('reopens the Host and reconciles a lost card response to the original canonic
 
   const server = createServer((req, res) => {
     void (async () => {
+      // The capability applies to the list read only. Subscription actions and
+      // checkout quotes keep their existing wire contract.
+      expect(req.headers['x-verboo-quarterly-billing']).toBe(
+        req.method === 'GET' && req.url === '/api/me/subscriptions' ? '1' : undefined,
+      )
       let data: unknown
       if (req.url === '/api/me/checkout/quotes') {
         data = {
