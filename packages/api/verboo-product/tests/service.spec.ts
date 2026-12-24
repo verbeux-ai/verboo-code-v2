@@ -790,6 +790,12 @@ describe('failure classification', () => {
       subscriptions: [record], catalog: [{ name: 'Max', priceCents: 11900, interval: 'month' }],
     } })
     expect(await f.product.getUsageSubscriptions(f.signal)).toMatchObject({ ok: true, data: [record] })
+    expect(f.fetch.mock.calls.map(([url, init]) => [
+      new URL(url instanceof Request ? url.url : url).pathname,
+      new Headers(init?.headers).get('X-Verboo-Quarterly-Billing'),
+    ])).toEqual([
+      ['/api/me/subscriptions', '1'], ['/api/marketplace', null], ['/api/me/subscriptions', '1'],
+    ])
   })
 
   it('projects a priced subscription and an unpriced one', async () => {

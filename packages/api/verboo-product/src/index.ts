@@ -467,6 +467,10 @@ export class VerbooProduct extends TypertRemoteService {
   removePlugin(id: string): Promise<PluginResult<boolean>> {
     return this.plugins?.remove(id) ?? Promise.resolve({ ok: false, code: 'storage-error' })
   }
+  /**
+   * Send an authenticated product request. Only GET /api/me/subscriptions
+   * opts into quarterly billing because older clients share the same OAuth ID.
+   */
   private async request<T = unknown>(
     path: string,
     method = 'GET',
@@ -512,6 +516,7 @@ export class VerbooProduct extends TypertRemoteService {
           ...(signal ? { signal } : {}),
           headers: {
             authorization: `Bearer ${token}`,
+            ...(method === 'GET' && path === '/api/me/subscriptions' ? { 'X-Verboo-Quarterly-Billing': '1' } : {}),
             // Match the first-party origin required by the shared web widget signer.
             ...(path === SUPPORT_IDENTITY_PATH ? { origin: new URL(this.deployment.apiOrigin).origin } : {}),
             ...(body === undefined
