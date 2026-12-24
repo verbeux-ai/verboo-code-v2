@@ -226,7 +226,7 @@ it('delivers only bounded Connections stages for a consented current desktop acc
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
-  const report = (call: string, toolkit: string) => f.ctx.emit('verboo-account/integration-used', session.id, call, toolkit)
+  const report = (call: string, toolkit: string) => { f.ctx.emit('verboo-account/integration-used', session.id, call, toolkit) }
   report('private-call-id', 'github')
   report('private-call-id', 'github')
   report('public-provider-alias', 'posthog_mcp')

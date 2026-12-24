@@ -69,7 +69,7 @@ it('shows an offer only under the originating turn and opens that service when c
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private readonly onChange: (entries: VisibilityEntry[]) => void) {}
     observe(target: Element) {
-      intersect = visible => this.onChange([{ target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0 }])
+      intersect = (visible) => { this.onChange([{ target, isIntersecting: visible, intersectionRatio: visible ? 1 : 0 }]) }
     }
     disconnect() {}
   })
@@ -78,7 +78,7 @@ it('shows an offer only under the originating turn and opens that service when c
     useConnectionSuggestion: select => select(observation.suggestion.getSnapshot()),
     useConnectionCatalog: select => select({ connections: null }),
     loadConnectionCatalog: vi.fn(),
-    showConnectionSuggestion: observation.shown,
+    showConnectionSuggestion: (suggestion) => { observation.shown(suggestion) },
     openSuggestedConnection: open,
     t,
   }

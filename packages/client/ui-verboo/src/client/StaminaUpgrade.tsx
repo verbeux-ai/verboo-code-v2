@@ -87,7 +87,7 @@ function StaminaUpgrade(props: StaminaUpgradeProps) {
       document.removeEventListener('visibilitychange', report)
     }
   }, [id, observeStaminaUpgrade, visible])
-  if (!visible || offer === undefined || key === undefined || id === undefined) return null
+  if (!visible || offer === undefined) return null
   return <div className={styles.frame}>
     <div ref={ref} className={styles.card} data-verboo-stamina-upgrade>
       <span className={styles.icon}><Glyph name="sparkles" size={19} /></span>
@@ -96,12 +96,12 @@ function StaminaUpgrade(props: StaminaUpgradeProps) {
         <span>{props.t('staminaUpgradeDescription')}</span>
       </span>
       <Button variant="primary" className={styles.action}
-        onClick={() => props.openStaminaUpgrade(address, key, id, offer)}>
+        onClick={() => { props.openStaminaUpgrade(address, presentation.key, presentation.id, offer) }}>
         {props.t('staminaUpgradeAction', { plan: offer.plan.name })}
         <Glyph name="arrow-right" size={15} />
       </Button>
       <button type="button" className={styles.dismiss} aria-label={props.t('staminaUpgradeDismiss')}
-        onClick={() => dismissStaminaUpgrade(id)}><Glyph name="x" size={14} /></button>
+        onClick={() => { dismissStaminaUpgrade(presentation.id) }}><Glyph name="x" size={14} /></button>
     </div>
   </div>
 }

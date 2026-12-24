@@ -55,6 +55,7 @@ declare module '@deepseek-ai/cordis' {
   interface Context { verbooAnalytics: VerbooAnalytics }
 }
 
+const clientIntegrationFeatures: ReadonlySet<string> = new Set<ProductIntegrationClientFeature>(['connection_suggestion_shown', 'integration_connected'])
 const receiptSchema = z.object({ data: z.object({ status: z.literal('accepted'), receipt: z.object({ eventId: z.uuid(), payloadSha256: z.string().regex(/^[a-f0-9]{64}$/) }) }) })
 const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.iso.datetime({ offset: true }).optional(),
   serverOrder: z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
@@ -1188,7 +1189,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
     const at = Date.now()
     const work = (async () => {
       if (this.config.surface !== 'desktop' || !this.lastReference?.connectionsTelemetrySupported ||
-        (feature !== 'connection_suggestion_shown' && feature !== 'integration_connected')) return
+        !clientIntegrationFeatures.has(feature)) return
       const owner = await this.owner()
       if (!owner?.sessionId || owner.identity.consent?.subjectId !== subjectId ||
         owner.identity.consent.revision !== consentRevision) return
