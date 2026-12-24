@@ -6,6 +6,7 @@ import type {
   SignInAttemptId,
 } from '@deepseek-ai/dsh-deepseek-account/types'
 import type {
+  Connection,
   Connections,
   ConnectionId,
   Plans,
@@ -107,6 +108,11 @@ export interface ProductApi {
   ): Promise<
     Result<{ url: string; expiresAt: string; id: ConnectionId | null }>
   >
+  /**
+   * Capture permission to observe confirmation of the authorization about to start.
+   * @returns a callback that accepts only the confirmed service's catalog slug.
+   */
+  observeConnectionAuthorization?(this: void): ((toolkit: string) => void) | undefined
   /**
    * Disconnect one owned account and retain failures in its dialog.
    * @param id - current account’s connection identity.
@@ -240,7 +246,7 @@ export class ProductModel {
   private billingTarget: PlanId | null = null
   private readonly authorizations = new Map<
     string,
-    { url: string; expiresAt: number; id: ConnectionId | null }
+    { url: string; expiresAt: number; id: ConnectionId | null; observeConnected?: (accounts: readonly Connection[]) => boolean }
   >()
   private patch(value: Partial<ProductSnapshot>): void {
     if (!this.disposed)
@@ -486,6 +492,7 @@ export class ProductModel {
         }
         const previous = this.state.getSnapshot().profile
         if (previous !== null && previous.id !== profile.id) {
+          this.authorizations.clear()
           this.generation++
           this.planRequest = undefined
           this.connectionRequest = undefined
@@ -559,9 +566,9 @@ export class ProductModel {
             })
             .map(a => a.id)
           const target = this.state.getSnapshot().connectedTarget
-          const complete =
+          const confirmed =
             target &&
-            result.data.accounts.some(
+            result.data.accounts.find(
               a =>
                 (target.id
                   ? a.id === target.id
@@ -577,7 +584,7 @@ export class ProductModel {
             connections: result.data,
             loadingConnections: false,
             authorizationIds,
-            ...(complete
+            ...(confirmed
               ? {
                 handoff: null,
                 connectedTarget: null,
@@ -585,6 +592,10 @@ export class ProductModel {
               }
               : {}),
           })
+          for (const [key, link] of this.authorizations) {
+            if (link.expiresAt <= Date.now()) this.authorizations.delete(key)
+            else if (link.observeConnected?.(result.data.accounts)) delete link.observeConnected
+          }
         } else
           this.patch({ connectionsFailed: true, loadingConnections: false, connectionsFailureReason: result.code })
       } catch (_error) {
@@ -876,6 +887,7 @@ export class ProductModel {
   async connect(slug: string, label: string): Promise<boolean> {
     if (this.state.getSnapshot().busy !== null) return false
     const generation = this.generation
+    const observeConfirmation = this.api.observeConnectionAuthorization?.()
     const key = slug + '\0' + label
     this.patch({
       busy: slug,
@@ -902,8 +914,22 @@ export class ProductModel {
         this.authorizations.set(key, link)
       }
       created = true
+      const target = { id: link.id, toolkit: slug, label }
+      const accountsBefore = this.state.getSnapshot().connections?.accounts
+      const matchesConnected = (account: Connection) => account.status === 'connected' && account.toolkit === slug &&
+        (target.id === null ? account.label === label : account.id === target.id)
+      if (observeConfirmation && !link.observeConnected && (target.id !== null || accountsBefore !== undefined) &&
+        !accountsBefore?.some(matchesConnected)) {
+        link.observeConnected = (accounts) => {
+          if (generation !== this.generation) return true
+          const matches = accounts.filter(matchesConnected)
+          if (matches.length !== 1) return false
+          observeConfirmation(slug)
+          return true
+        }
+      }
       this.patch({
-        connectedTarget: { id: link.id, toolkit: slug, label },
+        connectedTarget: target,
         handoff: 'connection',
         handoffUntil: Math.min(
           link.expiresAt,

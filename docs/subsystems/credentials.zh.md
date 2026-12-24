@@ -472,9 +472,10 @@ Every request captures its owning login before I/O and fences its response.
 /**
  * Read account-scoped connections for an Agent tool.
  * @param signal - tool cancellation.
+ * @param requestedToolkit - exact catalog slug to check for an authorization suggestion.
  * @returns safe JSON text recorded by the tool pipeline.
  */
-async listAgentConnections(signal: AbortSignal): Promise<string>
+async listAgentConnections(signal: AbortSignal, requestedToolkit?: string): Promise<string>
 
 /**
  * Discover pinned tool definitions for one owned connection.
@@ -957,6 +958,27 @@ Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/cred
 <a id="verboo-account-events"></a>
 
 ### `verboo-account/*` events
+
+<a id="verboo-accountintegration-used--emit"></a>
+
+#### `verboo-account/integration-used` — emit
+
+A provider confirmed a live conversation's integration action.
+
+```ts cordis-catalog
+/**
+ * A provider confirmed a live conversation's integration action.
+ * @param sessionId - local session identity for live consent lookup.
+ * @param callId - local tool invocation identity for deduplication.
+ * @param toolkit - canonical provider catalog slug.
+ * @mode emit
+ */
+'verboo-account/integration-used'(sessionId: NonNullable<GenerateOptions['sessionId']>, callId: string, toolkit: string): void
+```
+
+Types: [GenerateOptions](llm-streaming.zh.md)
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 
 <a id="verboo-accountlogin-completed--emit"></a>
 

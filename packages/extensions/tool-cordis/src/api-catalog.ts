@@ -4405,8 +4405,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote feature(feature: ProductFeature, outcome: \'started\' | \'completed\' | \'failed\' | \'cancelled\', subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, model?: ProductModelDetails, operationId?: string): Promise<void>',
         description: 'Observe one allowlisted feature without tool names, arguments or page data.',
-        parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random per-opening correlation for the two trial CTA observations.' }],
+        parameters: [{ name: 'feature', description: 'fixed product category.' }, { name: 'outcome', description: 'fixed observation outcome.' }, { name: 'subjectId', description: 'consent subject observed when the user initiated the action.' }, { name: 'consentRevision', description: 'granted revision observed when the action began.' }, { name: 'consentProof', description: 'signed reference observed when the action began.' }, { name: 'model', description: 'bounded model and effort dimensions for a message attempt.' }, { name: 'operationId', description: 'random correlation for a CTA impression and click.' }],
         returns: 'after the eligible observation\'s local queue attempt settles.',
+      },
+      {
+        signature: '@Remote integrationFeature( feature: ProductIntegrationClientFeature, toolkit: string, subjectId: ProductAnalyticsSubject, consentRevision: number, consentProof: string, ): Promise<void>',
+        description: 'Queue a visible suggestion or server-confirmed authorization from the desktop UI.',
+        parameters: [{ name: 'feature', description: 'observed stage of the connection flow.' }, { name: 'toolkit', description: 'public catalog slug, reduced to a fixed category before collection.' }, { name: 'subjectId', description: 'consent subject for the current signed-in account.' }, { name: 'consentRevision', description: 'consent revision captured for the observation.' }, { name: 'consentProof', description: 'signed reference captured for the observation.' }],
+        returns: 'after the queue attempt settles.',
       },
     ],
   },
@@ -4513,9 +4519,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Whether an installation was removed, or the removal failure.',
       },
       {
-        signature: 'async listAgentConnections(signal: AbortSignal): Promise<string>',
+        signature: 'async listAgentConnections(signal: AbortSignal, requestedToolkit?: string): Promise<string>',
         description: 'Read account-scoped connections for an Agent tool.',
-        parameters: [{ name: 'signal', description: 'tool cancellation.' }],
+        parameters: [{ name: 'signal', description: 'tool cancellation.' }, { name: 'requestedToolkit', description: 'exact catalog slug to check for an authorization suggestion.' }],
         returns: 'safe JSON text recorded by the tool pipeline.',
       },
       {
@@ -5918,6 +5924,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Ask composed answerers for structured user input.',
     description: 'Ask composed answerers for structured user input. Return an answer to claim the request or call `next()` to delegate. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.',
     parameters: [{ name: 'request', description: 'pending user-question request.' }],
+  },
+  {
+    name: 'verboo-account/integration-used',
+    mode: 'emit',
+    signature: '\'verboo-account/integration-used\'(sessionId: NonNullable<GenerateOptions[\'sessionId\']>, callId: string, toolkit: string): void',
+    summary: 'A provider confirmed a live conversation\'s integration action.',
+    description: 'A provider confirmed a live conversation\'s integration action.',
+    parameters: [{ name: 'sessionId', description: 'local session identity for live consent lookup.' }, { name: 'callId', description: 'local tool invocation identity for deduplication.' }, { name: 'toolkit', description: 'canonical provider catalog slug.' }],
   },
   {
     name: 'verboo-account/login-completed',
@@ -8494,6 +8508,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProductFeature',
     declaration: 'export type ProductFeature = typeof PRODUCT_FEATURES[number];',
+  },
+  {
+    name: 'ProductIntegrationClientFeature',
+    declaration: 'export type ProductIntegrationClientFeature = Exclude<typeof INTEGRATION_FEATURES[number], \'integration_used\'>;',
   },
   {
     name: 'ProductIssue',

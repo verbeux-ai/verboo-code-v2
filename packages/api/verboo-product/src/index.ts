@@ -573,14 +573,24 @@ export class VerbooProduct extends TypertRemoteService {
   /**
  * Read account-scoped connections for an Agent tool.
  * @param signal - tool cancellation.
+ * @param requestedToolkit - exact catalog slug to check for an authorization suggestion.
  * @returns safe JSON text recorded by the tool pipeline.
  */
-  async listAgentConnections(signal: AbortSignal): Promise<string> {
+  async listAgentConnections(signal: AbortSignal, requestedToolkit?: string): Promise<string> {
     const data = connections.parse(
       await this.request('/api/me/connections?catalog=all', 'GET', undefined, signal, undefined, this.connectionListTimeoutMs),
     ).data
+    const accountPendingOrConnected = data.accounts.some(account =>
+      account.toolkit === requestedToolkit && (account.status === 'connected' || account.status === 'pending'))
+    const suggested = data.available && requestedToolkit !== undefined && !accountPendingOrConnected
+      ? data.toolkits.find(toolkit => toolkit.slug === requestedToolkit && toolkit.available &&
+        (toolkit.authType === 'oauth' || toolkit.authType === 'credentials'))
+      : undefined
     return JSON.stringify({ available: data.available, accounts: data.accounts,
       publicServices: data.toolkits.filter(toolkit => toolkit.authType === 'none' && toolkit.available).map(toolkit => ({ id: `public_${toolkit.slug}`, toolkit: toolkit.slug, label: toolkit.name })),
+      ...(suggested === undefined ? {} : {
+        connectableService: { toolkit: suggested.slug, name: suggested.name.trim().slice(0, 120) },
+      }),
     })
   }
   /**

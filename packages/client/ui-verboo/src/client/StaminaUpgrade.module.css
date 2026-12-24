@@ -1,0 +1,52 @@
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width);
+  margin-bottom: 6px;
+  box-sizing: border-box;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--verboo-border);
+  background: var(--verboo-surface);
+  color: var(--verboo-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--verboo-accent);
+  background: color-mix(in srgb, var(--verboo-accent) 12%, transparent);
+}
+
+.copy {
+  display: grid;
+  flex: 1 1 145px;
+  min-width: 0;
+  gap: 2px;
+}
+
+.copy strong { font-weight: 700; }
+.copy span { color: var(--verboo-muted); }
+
+.dismiss {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  min-height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--verboo-muted);
+  cursor: pointer;
+}
+
+.dismiss:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
+.dismiss:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--verboo-accent)); }

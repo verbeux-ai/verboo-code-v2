@@ -213,6 +213,76 @@ it.each(['desktop', 'dashboard', 'cli'] as const)('skips unsupported desktop bil
     .has('X-Verboo-Analytics-Desktop-Billing-Telemetry')).toBe(false)
 })
 
+it('delivers only bounded Connections stages for a consented current desktop account', async () => {
+  const f = await runtime('desktop', readyConsent({ desktopConnectionsTelemetrySupported: true }))
+  await f.analytics.integrationFeature('integration_connected', 'github', subject, 1, proof('2'))
+  await billingAccount(f)
+  expect(new Headers(f.http.mock.calls[0]?.[1]?.headers).get('X-Verboo-Analytics-Desktop-Connections-Telemetry')).toBe('1')
+  await f.analytics.integrationFeature('integration_connected', 'github', subject, 2, proof('2'))
+  await f.analytics.integrationFeature('connection_suggestion_shown', 'gmail', subject, 1, proof('2'))
+  await f.analytics.integrationFeature('integration_connected', 'github', subject, 1, proof('2'))
+  const session = f.ctx.sessions.create(SessionId('fixture-connections-private'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  const report = (call: string, toolkit: string) => f.ctx.emit('verboo-account/integration-used', session.id, call, toolkit)
+  report('private-call-id', 'github')
+  report('private-call-id', 'github')
+  report('public-provider-alias', 'posthog_mcp')
+  report('another-call', 'private-catalog-label@example.invalid')
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  report('too-late', 'github')
+  const observations = () => f.receipt.mock.calls.map(([event]) => event).filter(event => event.integration !== undefined)
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.waitFor(() => { expect(observations()).toHaveLength(5) })
+  expect(observations().map(({ feature, integration }) => [feature, integration])).toEqual(expect.arrayContaining([
+    ['connection_suggestion_shown', 'gmail'], ['integration_connected', 'github'],
+    ['integration_used', 'github'], ['integration_used', 'posthog'], ['integration_used', 'other'],
+  ]))
+  expect(JSON.stringify(observations())).not.toMatch(/private-call|private-catalog|fixture-connections/)
+  await f.analytics.choose('denied')
+  await f.analytics.integrationFeature('integration_connected', 'github', subject, 1, proof('2'))
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(observations()).toHaveLength(5)
+})
+
+it.each(['desktop', 'dashboard', 'cli'] as const)('skips unsupported Connections telemetry on %s', async (surface) => {
+  const f = await runtime(surface, readyConsent({ desktopConnectionsTelemetrySupported: surface !== 'desktop' }))
+  await billingAccount(f)
+  await f.analytics.integrationFeature('integration_connected', 'github', subject, 1, proof('2'))
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.receipt.mock.calls.some(([event]) => event.integration !== undefined)).toBe(false)
+})
+
+it.each([false, true])('collects the correlated Stamina CTA when backend support is %s', async (supported) => {
+  const f = await runtime('desktop', readyConsent({ desktopStaminaUpgradeTelemetrySupported: supported }))
+  await billingAccount(f)
+  expect(new Headers(f.http.mock.calls[0]?.[1]?.headers).get('X-Verboo-Analytics-Desktop-Stamina-Upgrade-Telemetry')).toBe('1')
+  const id = randomUUID()
+  await f.analytics.feature('desktop_stamina_upgrade_impression', 'completed', subject, 1, proof('2'), undefined)
+  await f.analytics.feature('desktop_stamina_upgrade_impression', 'completed', subject, 1, proof('2'), undefined, id)
+  await f.analytics.feature('desktop_stamina_upgrade_clicked', 'completed', subject, 1, proof('2'), undefined, id)
+  await vi.advanceTimersByTimeAsync(1000)
+  const observed = () => f.receipt.mock.calls.map(([event]) => event).filter(event => event.feature?.startsWith('desktop_stamina_upgrade_'))
+  await vi.waitFor(() => {
+    expect(observed().map(({ feature, operationId }) => [feature, operationId])).toEqual(supported ? [
+      ['desktop_stamina_upgrade_impression', id], ['desktop_stamina_upgrade_clicked', id],
+    ] : [])
+  })
+})
+
+it('rejects Connections payloads with private labels, extra dimensions or incompatible stages', () => {
+  const seed = eventSchema.parse(JSON.parse(queuedObservation('owner').json))
+  const wire = { ...seed, feature: 'integration_used', integration: 'github' }
+  expect(eventSchema.safeParse(wire).success).toBe(true)
+  for (const patch of [
+    { surface: 'dashboard' }, { feature: 'integration_connect' }, { integration: 'Team name' },
+    { integration: undefined }, { outcome: 'failed' }, { modelName: 'private-model' },
+    { label: 'personal' }, { name: 'product_opened' },
+  ]) expect(eventSchema.safeParse({ ...wire, ...patch }).success).toBe(false)
+})
+
 it('rejects invalid or mixed billing dimensions and admits only the defined step and outcome matrix', () => {
   const seed = eventSchema.parse(JSON.parse(queuedObservation('owner').json))
   const choice = { ...seed, ...billingChoice, operationId: randomUUID() }

@@ -315,7 +315,10 @@ describe('account-bound product presenter', () => {
   })
   it('ends polling after its deadline and only confirms the exact authorization target', async () => {
     const { api, model } = fixture()
+    const confirmed = vi.fn()
+    api.observeConnectionAuthorization = () => confirmed
     await model.connect('github', 'Work')
+    expect(confirmed).not.toHaveBeenCalled()
     expect(model.shouldPoll(Date.now())).toBe(true)
     api.connections = async () => ({
       ok: true as const,
@@ -333,6 +336,7 @@ describe('account-bound product presenter', () => {
     })
     await model.loadConnections()
     expect(model.state.getSnapshot().handoff).toBe('connection')
+    expect(confirmed).not.toHaveBeenCalled()
     api.connections = async () => ({
       ok: true as const,
       data: {
@@ -350,8 +354,56 @@ describe('account-bound product presenter', () => {
     await model.loadConnections()
     expect(model.state.getSnapshot().handoff).toBeNull()
     expect(model.state.getSnapshot().feedback).toBe('connectionSuccess')
+    await model.loadConnections()
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith('github')
     await model.billing(planId, true)
     expect(model.shouldPoll(Date.now() + 30001)).toBe(false)
+  })
+  it('does not observe an already connected account or a late confirmation after changing account', async () => {
+    const { api, model } = fixture()
+    const confirmed = vi.fn()
+    api.observeConnectionAuthorization = () => confirmed
+    const connected: Connections = {
+      ...emptyConnections, accounts: [{ id: connectionId, toolkit: 'github', label: 'Work', status: 'connected' }],
+    }
+    api.connections = async () => ({ ok: true as const, data: connected })
+    await model.loadConnections()
+    await model.connect('github', 'Work')
+    expect(confirmed).not.toHaveBeenCalled()
+    model.reset()
+    api.connections = async () => ({ ok: true as const, data: emptyConnections })
+    await model.connect('github', 'Work')
+    const pending = Promise.withResolvers<{ ok: true; data: Connections }>()
+    api.connections = () => pending.promise
+    const refresh = model.loadConnections()
+    model.reset()
+    pending.resolve({ ok: true, data: connected })
+    await refresh
+    expect(confirmed).not.toHaveBeenCalled()
+  })
+  it('reconciles separate pending links after the UI handoff and only accepts a unique label match without an ID', async () => {
+    const { api, model } = fixture()
+    const confirmed = vi.fn()
+    api.observeConnectionAuthorization = () => confirmed
+    api.connect = async () => ({
+      ok: true, data: { id: null, url: 'https://connect.composio.dev/link/example',
+        expiresAt: new Date(Date.now() + 300000).toISOString() },
+    })
+    await model.loadConnections()
+    await model.connect('github', 'Work')
+    await model.connect('gmail', 'Personal')
+    expect(model.shouldPoll(Date.now() + 30001)).toBe(false)
+    const gmail = { id: 'ca_mail' as ConnectionId, label: 'Personal', toolkit: 'gmail', status: 'connected' as const }
+    const github = { id: connectionId, label: 'Work', toolkit: 'github', status: 'connected' as const }
+    api.connections = async () => ({
+      ok: true, data: { ...emptyConnections, accounts: [github, { ...github, id: 'ca_second' as ConnectionId }, gmail] },
+    })
+    await model.loadConnections()
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith('gmail')
+    api.connections = async () => ({ ok: true, data: { ...emptyConnections, accounts: [github, gmail] } })
+    await model.loadConnections()
+    await model.loadConnections()
+    expect(confirmed.mock.calls).toEqual([['gmail'], ['github']])
   })
   it('does not infer a purchase from browser navigation or another plan’s update', async () => {
     const { api, model } = fixture()

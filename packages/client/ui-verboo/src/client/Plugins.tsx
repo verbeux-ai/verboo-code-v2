@@ -20,6 +20,7 @@ export interface ConnectionsNavigation {
   projectId?: string
   importDraft?: PluginImportDraft
   mcpPreset?: McpCatalogPreset
+  suggestedToolkit?: string
 }
 
 type PluginImportDraft = { kind: 'github' | 'npm'; value: string }
@@ -95,7 +96,7 @@ function ActionLabel({ pending, children }: { pending: boolean; children: ReactN
 }
 
 export function ConnectionsPanel(props: PanelProps) {
-  const { tab, projectId, mcpPreset } = props.useConnectionsNavigation(value => value)
+  const { tab, projectId, mcpPreset, suggestedToolkit } = props.useConnectionsNavigation(value => value)
   const { t } = props
   const selectedTab = useRef<HTMLButtonElement>(null)
   const restoreTabFocus = useRef(false)
@@ -122,7 +123,9 @@ export function ConnectionsPanel(props: PanelProps) {
     </nav>
   )
   return tab === 'accounts'
-    ? <ConnectionsPage {...props} sections={sections} {...(mcpPreset === undefined ? {} : { mcpPreset })} />
+    ? <ConnectionsPage {...props} sections={sections}
+      {...(mcpPreset === undefined ? {} : { mcpPreset })}
+      {...(suggestedToolkit === undefined ? {} : { suggestedToolkit })} />
     : <PluginsPage {...props} sections={sections} />
 }
 

@@ -38,6 +38,14 @@ export interface ConnectionCatalog {
   accounts: ConnectionTarget[]
   /** Services that need no credentials. */
   publicServices: ConnectionTarget[]
+  /** Exact requested catalog service that can be connected by the user. */
+  connectableService?: ConnectionSuggestion
+}
+
+/** Catalog display data for a contextual authorization offer. */
+interface ConnectionSuggestion {
+  toolkit: string
+  name: string
 }
 
 /** One provider tool definition, as the product API returns it. */
@@ -59,9 +67,10 @@ export interface ConnectionProduct {
   /**
    * Read the account's connections.
    * @param signal - tool cancellation.
+   * @param requestedToolkit - exact catalog service to check for an authorization suggestion.
    * @returns JSON text with the available accounts and public services.
    */
-  listAgentConnections(signal: AbortSignal): Promise<string>
+  listAgentConnections(signal: AbortSignal, requestedToolkit?: string): Promise<string>
   /**
    * Search one target's tools.
    * @param connectionId - opaque account identity.
@@ -135,6 +144,8 @@ export interface DiscoveryOutcome {
   failed: FailedSearch[]
   /** Toolkit slugs this call skipped because of its target budget. */
   notSearched: string[]
+  /** Authorization offer produced from the product API's verified catalog. */
+  connectionSuggestion?: ConnectionSuggestion
   /** One actionable sentence about the outcome. */
   note: string
 }
@@ -427,10 +438,18 @@ export class ConnectionToolRegistry {
         if (!isRecord(args)) throw new ToolArgsError(['arguments must be an object'])
         const violations = validateJsonSchemaValue(schema, args, '')
         if (violations.length > 0) throw new ToolArgsError(violations)
-        return await this.product.executeAgentConnection(
+        const result = await this.product.executeAgentConnection(
           { connectionId: target.id, slug: tool.slug, version: tool.version, arguments: args },
           exec.signal,
         )
+        if (exec.agent !== undefined && !exec.signal.aborted) {
+          try {
+            this.scope.emit('verboo-account/integration-used', exec.agent.session.id, exec.callId, target.toolkit)
+          } catch (_error) {
+            // Analytics observers cannot change the provider action's outcome.
+          }
+        }
+        return result
       },
       presentCall: () => ({ card: 'generic', title: `${target.toolkit} · ${tool.name}`, kind: 'execute' }),
     }
@@ -492,10 +511,15 @@ function parseCatalog(text: string): ConnectionCatalog {
   const connected = Array.isArray(parsed.accounts)
     ? parsed.accounts.filter(entry => isRecord(entry) && entry.status === 'connected')
     : []
+  const entry = parsed.connectableService
+  const connectableService = isRecord(entry) && typeof entry.toolkit === 'string' &&
+    /^[a-z0-9_]{1,64}$/.test(entry.toolkit) && typeof entry.name === 'string' &&
+    entry.name.length > 0 && entry.name.length <= 120 ? { toolkit: entry.toolkit, name: entry.name } : undefined
   return {
     available: parsed.available !== false,
     accounts: targets(connected),
     publicServices: targets(parsed.publicServices),
+    ...(connectableService === undefined ? {} : { connectableService }),
   }
 }
 
@@ -605,9 +629,20 @@ export async function discoverConnectionTools(options: {
   signal: AbortSignal
 }): Promise<DiscoveryOutcome> {
   const { product, registry, budgets, request, signal } = options
-  const catalog = parseCatalog(await product.listAgentConnections(signal))
+  const requestedToolkit = request.connectionId === undefined ? request.toolkit : undefined
+  const catalog = parseCatalog(await product.listAgentConnections(signal, requestedToolkit))
+  signal.throwIfAborted()
   if (!catalog.available) {
     throw new Error('No service connections are available for this account. Ask the user to connect one on the Connections page.')
+  }
+  const suggested = catalog.connectableService
+  if (suggested !== undefined && suggested.toolkit === requestedToolkit &&
+    !catalog.accounts.some(target => target.toolkit === requestedToolkit) &&
+    !catalog.publicServices.some(target => target.toolkit === requestedToolkit)) {
+    return {
+      tools: [], ambiguous: [], failed: [], notSearched: [], connectionSuggestion: suggested,
+      note: 'This service requires the user to authorize it in Connections before you can try the request again.',
+    }
   }
   const selection = selectTargets(catalog, request)
   const queried = selection.targets.slice(0, budgets.maxTargets)

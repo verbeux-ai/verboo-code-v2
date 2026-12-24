@@ -24,6 +24,8 @@ export interface Config {
   refreshIntervalMs: number
   /** Interval in milliseconds between visible Stamina reads. */
   staminaRefreshIntervalMs: number
+  /** Show a paid plan upgrade at or below this confirmed remaining percentage. */
+  staminaUpgradeRemainingPercent: number
   /** Interval in milliseconds between visible Plans allowance reads. */
   usageWindowsRefreshIntervalMs: number
   /** Opt-in raw stamina percentage and server timestamp; never generation rates. */
@@ -42,6 +44,7 @@ export const ConfigFields = {
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),
   staminaRefreshIntervalMs: Schema.number().min(1000).max(30000).default(2000),
+  staminaUpgradeRemainingPercent: Schema.number().min(0).max(100).default(20),
   usageWindowsRefreshIntervalMs: Schema.number().min(1000).max(60000).default(15000),
   staminaDebug: Schema.boolean().default(false),
   handoffTimeoutMs: Schema.number().min(10000).max(600000).default(180000),

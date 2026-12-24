@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { BILLING_FEATURES, PRODUCT_FEATURES, PRODUCT_ISSUE_REASONS, type ProductAnalyticsSubject } from './types.ts'
+import { BILLING_FEATURES, INTEGRATION_FEATURES, PRODUCT_FEATURES, PRODUCT_INTEGRATIONS, PRODUCT_ISSUE_REASONS, type ProductAnalyticsSubject } from './types.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 
 /** Stored preference response is checked before it can authorize collection. */
@@ -43,6 +43,10 @@ export const billingObservation = z.object({
   return outcome === 'completed'
 })
 
+const integrationDetails = z.object({
+  feature: z.enum(INTEGRATION_FEATURES), outcome: z.literal('completed'), integration: z.enum(PRODUCT_INTEGRATIONS),
+}).strict()
+
 /** Queue JSON is validated again before transmission, without reconstructing it. */
 export const eventSchema = z.object({
   schemaVersion: z.literal(1), eventId: z.uuid(),
@@ -55,7 +59,7 @@ export const eventSchema = z.object({
   operationId: z.uuid().optional(), modality: z.enum(['verboo_gateway', 'external']).optional(),
   outcome: z.enum(['started', 'completed', 'failed', 'cancelled']).optional(),
   feature: z.enum([
-    ...BILLING_FEATURES, ...PRODUCT_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
+    ...BILLING_FEATURES, ...PRODUCT_FEATURES, ...INTEGRATION_FEATURES, 'desktop_response_attempt', 'desktop_response_output_limit', 'queue_item_sent_automatically',
     'queue_item_sent_now', 'queue_item_removed',
     'desktop_turn_interrupted', 'desktop_turn_cancelled', 'desktop_turn_blocked', 'desktop_model_attempt',
     'desktop_queue_wait', 'desktop_trial_retry_wait', 'desktop_notice_shown', 'desktop_renderer_error', 'desktop_issue_tracking_ready',
@@ -74,7 +78,15 @@ export const eventSchema = z.object({
   modelName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/).optional(),
   modelEffort: z.enum(['default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'other']).optional(),
   modelChoiceOrigin: z.enum(['inherited', 'model_selected', 'effort_selected']).optional(),
+  integration: z.enum(PRODUCT_INTEGRATIONS).optional(),
 }).strict().refine((event) => {
+  const integrationEvent = INTEGRATION_FEATURES.some(feature => feature === event.feature)
+  if (integrationEvent) {
+    const { name, surface, schemaVersion: _schema, eventId: _id, consentRevision: _revision, consentProof: _proof,
+      occurredAt: _at, os: _os, appVersion: _version, ...details } = event
+    return name === 'product_feature_used' && surface === 'desktop' && integrationDetails.safeParse(details).success
+  }
+  if (event.integration !== undefined) return false
   if (!event.feature?.startsWith('billing_')) return !Object.keys(billingFields).some(key => Object.hasOwn(event, key))
   const { name, surface, schemaVersion: _schema, eventId: _id, consentRevision: _revision, consentProof: _proof,
     occurredAt: _at, os: _os, appVersion: _version, ...details } = event
