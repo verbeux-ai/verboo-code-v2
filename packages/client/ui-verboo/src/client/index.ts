@@ -600,7 +600,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       reportIssue({ kind: 'turn', sessionId, turn: notice.turn,
         reason: notice.kind === 'output-limit' ? 'output_limit' : productIssueReason(notice.code, notice.message) })
     })
-    ctx.effect(() => observeDesktopIssues(reportIssue), 'Verboo: visible Desktop alerts and renderer errors')
+    ctx.effect(() => observeDesktopIssues(
+      reportIssue,
+      listener => ctx.slots.onEntryError((_key, _registration, error) => { listener(error) }),
+    ), 'Verboo: visible Desktop alerts and renderer errors')
   }
   let analyticsOwner: string | undefined
   let analyticsRevision = 0

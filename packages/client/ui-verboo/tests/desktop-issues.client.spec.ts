@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { observeDesktopIssues } from '../src/client/desktop-issues.ts'
 
 const issueId: unknown = expect.stringMatching(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
+const noComponentErrors = () => () => {}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -28,7 +29,7 @@ it('reports only visible alerts and deduplicates uncaught errors without forward
   element.textContent = 'PRIVATE local alert'
   document.body.append(element)
   const report = vi.fn()
-  const stop = observeDesktopIssues(report)
+  const stop = observeDesktopIssues(report, noComponentErrors)
   try {
     expect(observe).toHaveBeenCalledExactlyOnceWith(element)
     Reflect.apply(notify!, undefined, [[{ target: element, isIntersecting: false, intersectionRatio: 0 }]])
@@ -59,19 +60,31 @@ it('reports only visible alerts and deduplicates uncaught errors without forward
   expect(disconnect).toHaveBeenCalledOnce()
 })
 
-it('continues monitoring uncaught renderer failures without viewport support', () => {
+it('observes contained renderer faults once and removes both listeners without viewport support', () => {
   vi.stubGlobal('IntersectionObserver', undefined)
   const report = vi.fn()
-  const stop = observeDesktopIssues(report)
+  const componentErrors = new Set<(error: unknown) => void>()
+  const stop = observeDesktopIssues(report, (listener) => {
+    componentErrors.add(listener)
+    return () => { componentErrors.delete(listener) }
+  })
+  const error = new Error('Private component error')
   const rejected = Object.assign(new Event('unhandledrejection'), { reason: 'Private arbitrary rejection' })
   try {
+    for (const emit of componentErrors) emit(error)
+    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'renderer', id: issueId, reason: 'renderer_exception' })
+    window.dispatchEvent(new ErrorEvent('error', { error }))
     window.dispatchEvent(rejected)
-    expect(report).toHaveBeenCalledExactlyOnceWith({ kind: 'renderer', id: issueId, reason: 'renderer_rejection' })
+    expect(report.mock.calls).toEqual([
+      [{ kind: 'renderer', id: issueId, reason: 'renderer_exception' }],
+      [{ kind: 'renderer', id: issueId, reason: 'renderer_rejection' }],
+    ])
   } finally {
     stop()
   }
   window.dispatchEvent(rejected)
-  expect(report).toHaveBeenCalledOnce()
+  expect(componentErrors.size).toBe(0)
+  expect(report).toHaveBeenCalledTimes(2)
 })
 
 it('tracks alerts added to existing elements and ignores notices removed before they became visible', async () => {
@@ -86,7 +99,7 @@ it('tracks alerts added to existing elements and ignores notices removed before 
   })
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   const report = vi.fn()
-  const stop = observeDesktopIssues(report)
+  const stop = observeDesktopIssues(report, noComponentErrors)
   const element = document.createElement('section')
   const removed = document.createElement('p')
   const container = document.createElement('section')
