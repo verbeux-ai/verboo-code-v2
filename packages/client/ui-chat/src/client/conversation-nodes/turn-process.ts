@@ -208,6 +208,7 @@ function processSpec(state: TurnProcessState, turn: TurnLocation): TurnProcessSp
 }
 
 function updateProcessState(state: TurnProcessState, event: ConversationEvent): TurnProcessState {
+  if (event.type === 'assistant/live-chunk' && state.assistantStartByStep.has(event.data.step)) return state
   let current = state
   if (event.type === 'assistant/message'
     && event.surfaceOp === 'append'
@@ -253,6 +254,7 @@ export const turnProcessDefinition: ConversationNodeDefinition<TurnProcessState>
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
     const turn = eventTurn(event)
     if (turn === undefined) return null
+    if (event.type === 'assistant/live-chunk' && !visibleChunk(event.data.chunk)) return null
     if (event.type === 'assistant/live-chunk'
       || event.type === 'assistant/message'
       || event.type === 'tool/call'

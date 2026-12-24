@@ -250,12 +250,17 @@ describe('ConversationNodeAssembler', () => {
     const stepStart = at(SessionSeq(2), 'step/start', { turn: 1, step: 9 })
     const stepEnd = at(SessionSeq(3), 'step/end', { turn: 1, step: 9 })
     const { event } = transientChunk(2.5, 1, 9, { type: 'text-delta', index: 0, text: 'a' })
+    const next = transientChunk(2.6, 1, 9, { type: 'text-delta', index: 0, text: 'b' }).event
     index.rebuild([input(turnStart), input(stepStart)])
     index.appendNonBoundary(event)
     const open = index.locationOf(event)
+    index.appendNonBoundary(next)
+    expect(index.locationOf(next)).toBe(open)
     index.appendBoundary(stepEnd)
     const closed = index.locationOf(event)
     expect(closed).toMatchObject({ kind: 'step', step: { status: 'closed', end: stepEnd } })
+    expect(index.locationOf(next)).toBe(closed)
+    expect(open).toMatchObject({ kind: 'step', step: { status: 'open' } })
     expect(closed).not.toEqual(open)
 
     index.rebuild([input(stepEnd)])

@@ -155,18 +155,15 @@ function updateChunk(
     next[changedIndex] = nextVisible
     visibleByIndex = next
   }
-  const firstToken = isTokenDelta(chunk)
+  const firstVisible = visibleBlocks > 0 && state.firstVisibleSeq === undefined
   return {
     ...state,
     blocks,
     visibleByIndex,
     visibleBlocks,
-    ...visibleBlocks > 0 && state.firstVisibleSeq === undefined
-      ? { firstVisibleSeq: seq, firstVisibleTime: time }
-      : {},
-    ...firstToken && state.firstTokenTime === undefined
-      ? { firstTokenTime: time }
-      : {},
+    firstVisibleSeq: firstVisible ? seq : state.firstVisibleSeq,
+    firstVisibleTime: firstVisible ? time : state.firstVisibleTime,
+    firstTokenTime: state.firstTokenTime ?? (isTokenDelta(chunk) ? time : undefined),
   }
 }
 
