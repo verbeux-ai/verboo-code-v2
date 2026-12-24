@@ -1995,21 +1995,28 @@ it('deduplicates the first observed opening across simultaneous Hosts sharing cr
   expect(firstOpenIds.size).toBe(1)
 })
 
-it('classifies fixed timeout codes and retains unknown code-free failures', () => {
+it('classifies fixed failure codes and retains unknown code-free failures', () => {
   expect(productIssueReason('REQUEST_TIMEOUT', 'fixture detail')).toBe('request_timeout')
+  expect(productIssueReason('VERBOO_CONNECT_UNAVAILABLE', 'fixture detail')).toBe('connection')
+  expect(productIssueReason('VERBOO_CONNECTION_INTERRUPTED', 'fixture detail')).toBe('connection')
+  expect(productIssueReason('TOOL_BATCH_INTERRUPTED', 'fixture detail')).toBe('tools')
   expect(productIssueReason(undefined, 'fixture detail')).toBe('unclassified')
 })
 
-it('correlates an attachment failure and a visible notice, with no raw diagnostic or duplicate', async () => {
+it.each([
+  ['UNKNOWN', 'Stored attachment metadata does not match its reference.', 'attachment_metadata_mismatch', 'unknown'],
+  ['VERBOO_CONNECT_UNAVAILABLE', 'Private network diagnostic', 'connection', 'connection'],
+  ['VERBOO_CONNECTION_INTERRUPTED', 'Private socket diagnostic', 'connection', 'connection'],
+  ['TOOL_BATCH_INTERRUPTED', 'Private tool diagnostic', 'tools', 'tools'],
+  ['NEW_EXECUTOR_FAILURE', 'Private unclassified diagnostic', 'unclassified', 'unknown'],
+] as const)('correlates a %s failure and its visible notice without raw diagnostics or duplicates', async (code, message, reason, errorCategory) => {
   const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true }))
   const session = f.ctx.sessions.create(SessionId('private-session'))
   session.append('turn/start', { turn: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private prompt' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
-  session.append('turn/end', { turn: 1, reason: { kind: 'error', error: {
-    code: 'UNKNOWN', message: 'Stored attachment metadata does not match its reference.',
-  } } })
-  const visible = { kind: 'turn', sessionId: session.id, turn: 1, reason: 'attachment_metadata_mismatch' } as const
+  session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { code, message } } })
+  const visible = { kind: 'turn', sessionId: session.id, turn: 1, reason } as const
   await f.analytics.desktopIssue(visible, subject, 1, proof('2'))
   await f.analytics.desktopIssue(visible, subject, 1, proof('2'))
   await f.analytics.desktopIssue({ ...visible, turn: 2 }, subject, 2, proof('2'))
@@ -2020,11 +2027,13 @@ it('correlates an attachment failure and a visible notice, with no raw diagnosti
   const events = await observations()
   const failure = events.find(event => event.feature === 'desktop_response_error')
   const shown = events.filter(event => event.feature === 'desktop_notice_shown')
-  expect(failure).toMatchObject({ outcome: 'failed', issueReason: 'attachment_metadata_mismatch' })
+  expect(failure).toMatchObject({ outcome: 'failed', issueReason: reason, errorCategory })
   expect(failure?.operationId).toEqual(expect.any(String))
   expect(shown).toHaveLength(1)
-  expect(shown[0]).toMatchObject({ operationId: failure?.operationId, outcome: 'completed', issueReason: 'attachment_metadata_mismatch' })
-  expect(JSON.stringify(events)).not.toMatch(/Private prompt|private-session|Stored attachment metadata/)
+  expect(shown[0]).toMatchObject({ operationId: failure?.operationId, outcome: 'completed', issueReason: reason })
+  const serialized = JSON.stringify(events)
+  expect(serialized).not.toMatch(/Private prompt|private-session/)
+  expect(serialized).not.toContain(message)
 })
 
 it('leaves issue-specific measurements disabled with an older collector', async () => {

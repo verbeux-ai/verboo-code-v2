@@ -36,8 +36,17 @@ export const inject = ['llm', 'deepseekAccount']
 // Preserve the account route of saved sessions while changing its provider and display identity.
 const PROVIDER = 'deepseek-account'
 const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
-const retryableCodes = [...normalRetry.retryableCodes, 'MALFORMED_RESPONSE']
-const resumeReplayCodes = new Set([...retryableCodes, CONTEXT_WINDOW_EXCEEDED_CODE])
+const connectUnavailable = 'VERBOO_CONNECT_UNAVAILABLE'
+const connectionInterrupted = 'VERBOO_CONNECTION_INTERRUPTED'
+const retryableCodes = [...normalRetry.retryableCodes.filter(code => code !== 'TRANSPORT'), connectUnavailable, 'MALFORMED_RESPONSE']
+const resumeReplayCodes = new Set([...retryableCodes, 'TRANSPORT', connectionInterrupted, CONTEXT_WINDOW_EXCEEDED_CODE])
+const preConnectCodes = new Set(['EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])
+
+function failedBeforeConnecting(error: unknown): boolean {
+  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeConnecting)
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' && preConnectCodes.has(error.code)
+}
+
 const number = z.number().positive().optional()
 const listing = z.object({
   capabilities: z.object({ included_access: z.boolean().optional() }).optional().catch(undefined),
@@ -337,6 +346,14 @@ class VerbooAdapter extends PiAiAdapter {
           return 'ACCOUNT_REQUEST_RETRY_STOPPED'
         }
       },
+      classifyFetchFailure: (error) => {
+        if (error instanceof Error && failedBeforeConnecting(error.cause)) {
+          return { code: connectUnavailable, message: 'Could not establish a connection to Verboo.' }
+        }
+        // A socket can close before the first response byte after the server
+        // has already received the request. Do not resend it automatically.
+        return { code: connectionInterrupted, message: 'The connection to Verboo was interrupted.' }
+      },
     })
     const replace = (models: PiAiModelProfile[], sessionId?: string, trialImageLimits?: ReadonlyMap<string, TrialImageLimits>) => {
       const profiles = resolveProfiles(
@@ -628,8 +645,8 @@ class VerbooAdapter extends PiAiAdapter {
     const resumeWindow = chatSession !== undefined && login !== undefined
       ? this.deployment.trialAccountingResumeWindowMs
       : 0
-    // Only the Router's accounting refusal proves this attempt stopped before
-    // inference. Keep these delays inside the same turn and cancel with it.
+    // Start the window only on a Router accounting refusal. Once resuming,
+    // a failed connection can also stay in the window if no request was sent.
     const interval = this.deployment.trialAccountingFinalRetryMs
     const delays = [this.deployment.trialAccountingFirstRetryMs, interval]
     if (resumeWindow > 0) delays.push(interval, interval * 1.5, interval * 2, interval * 2.5, interval * 3)
@@ -687,6 +704,14 @@ class VerbooAdapter extends PiAiAdapter {
             const catalogue = this.loaded
             const trialPending = failure.code === trialFailures.pending.code
             const configuredDelay = delays[attempt]
+            if (currentResume !== undefined && failure.code === connectUnavailable) {
+              if (configuredDelay !== undefined && performance.now() + configuredDelay < currentResume.deadline) {
+                retryDelay = configuredDelay
+                break
+              }
+              yield { type: 'finish', reason: { kind: 'error', failure: currentResume.failure } }
+              return
+            }
             if (trialPending && resumeWindow > 0 && configuredDelay !== undefined) {
               const now = performance.now()
               resume = { deadline: resume?.deadline ?? now + resumeWindow, failure }
@@ -724,8 +749,7 @@ class VerbooAdapter extends PiAiAdapter {
             }
           }
           if (emptyUsage) yield emptyUsage
-          // A resumed request may already have consumed tokens on a transport
-          // failure. Only an exact pre-inference refusal allows another send.
+          // After dispatch, a transport error can leave consumption uncertain.
           if (resumed && chunk.reason.kind === 'error' && resumeReplayCodes.has(chunk.reason.failure.code)) {
             yield { type: 'finish', reason: { kind: 'error', failure: { ...chunk.reason.failure, ...trialFailures.resumeUnconfirmed } } }
             return

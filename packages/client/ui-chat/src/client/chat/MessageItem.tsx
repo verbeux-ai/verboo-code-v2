@@ -68,6 +68,9 @@ function failureMessage(
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
   if (code === 'AUTH_FORBIDDEN') return t('message.failure.permission')
   if (code === 'ACCOUNT_REFRESH_FAILED') return t('message.failure.accountRefresh')
+  if (code === 'VERBOO_CONNECT_UNAVAILABLE') return t('message.failure.verbooConnectUnavailable')
+  if (code === 'VERBOO_CONNECTION_INTERRUPTED') return t('message.failure.verbooConnectionInterrupted')
+  if (code === 'TOOL_BATCH_INTERRUPTED') return t('message.failure.toolBatchInterrupted')
   if (code === 'TIMEOUT') return t('message.failure.timeout')
   if (code === 'UNKNOWN_MODEL') return t('message.failure.modelUnavailable')
   // A plan that does not serve the model is fixed by choosing another one, not

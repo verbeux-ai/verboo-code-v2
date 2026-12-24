@@ -2797,6 +2797,19 @@ describe('ChatView', () => {
     expect(failure.textContent).not.toContain(code)
   })
 
+  it.each([
+    ['VERBOO_CONNECT_UNAVAILABLE', 'Verifique a conexão e tente de novo.'],
+    ['VERBOO_CONNECTION_INTERRUPTED', 'Confira a conversa antes de tentar de novo.'],
+    ['TOOL_BATCH_INTERRUPTED', 'Confira os resultados das ferramentas antes de continuar.'],
+  ])('shows actionable Portuguese guidance for %s', (code, guidance) => {
+    const h = makeHarness({ nodes: [user(1, 'try'), { ...turnError(2, code), message: 'internal detail' }] })
+    h.props.t = makeTranslate(pt, commonEn)
+    const view = render(<h.ChatView {...h.props} />)
+    const notice = view.getByRole('status')
+    expect(notice.textContent).toContain(guidance)
+    expect(notice.textContent).not.toContain('internal detail')
+  })
+
   it('shows trial exhaustion without a failed-turn heading or technical code', () => {
     const h = makeHarness({ nodes: [user(1, 'oi'), turnError(2, 'VERBOO_TRIAL_EXHAUSTED')] })
     h.props.t = makeTranslate(pt, commonEn)

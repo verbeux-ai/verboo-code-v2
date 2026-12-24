@@ -14,6 +14,7 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['AUTH', 'authentication'], ['AUTH_FORBIDDEN', 'authentication'], ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
   ['ACCOUNT_REFRESH_FAILED', 'authentication'], ['ACCOUNT_TOKEN_INVALID', 'authentication'], ['INVALID_CREDENTIAL', 'authentication'],
   ['QUOTA', 'quota'], ['ACCOUNT_QUOTA', 'quota'], ['RATE_LIMIT', 'rate_limit'], ['TRANSPORT', 'connection'],
+  ['VERBOO_CONNECT_UNAVAILABLE', 'connection'], ['VERBOO_CONNECTION_INTERRUPTED', 'connection'], ['TOOL_BATCH_INTERRUPTED', 'tools'],
   ['STREAM_CLOSED', 'stream_interrupted'], ['TIMEOUT', 'timeout'], ['SERVER', 'service'], ['INVALID_RESPONSE', 'service'],
   ['MALFORMED_RESPONSE', 'stream_interrupted'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
   ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'request'], ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'request'],
