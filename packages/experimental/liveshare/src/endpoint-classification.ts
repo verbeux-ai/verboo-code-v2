@@ -150,6 +150,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verbooAnalytics/choose': 'owner-only',
   'verbooAnalytics/feature': 'owner-only',
   'verbooAnalytics/billing': 'owner-only',
+  'verbooAnalytics/integrationFeature': 'owner-only',
   'verbooAnalytics/desktopIssue': 'owner-only',
   'account/watchExpiry': 'owner-only', // owner account and sign-in; the served page never reads it
   'job/follow': 'owner-only', // owner background jobs'

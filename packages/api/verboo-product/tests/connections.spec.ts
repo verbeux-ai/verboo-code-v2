@@ -35,15 +35,16 @@ afterEach(async () => {
 /**
  * Serve one `/api/me/connections` payload to the product service.
  * @param toolkits - the catalog entries the backend returns.
+ * @param accounts - the backend's connection statuses, when present.
  * @returns the service, the recorded fetch, and a request signal.
  */
-function fixture(toolkits: unknown[]) {
+function fixture(toolkits: unknown[], accounts: unknown[] = []) {
   const ctx = new Context()
   contexts.push(ctx)
   const account = new FixtureAccount(ctx)
   account.getPlatformSession.mockResolvedValue(session('account-a'))
   account.resolveToken.mockResolvedValue('fixture-token')
-  const body = { data: { available: true, toolkits, accounts: [] } }
+  const body = { data: { available: true, toolkits, accounts } }
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(body))
   vi.stubGlobal('fetch', fetch)
   const product = new VerbooProduct(ctx, {})
@@ -112,5 +113,24 @@ describe('service catalog brand marks', () => {
       accounts: [],
       publicServices: [{ id: 'public_searxng', toolkit: 'searxng', label: 'SearXNG' }],
     })
+  })
+
+  it('only offers the requested, available integration that still requires authorization', async () => {
+    const f = fixture([
+      { slug: 'github', name: 'GitHub', available: true, authType: 'oauth' },
+      { slug: 'gmail', name: 'Gmail', available: true, authType: 'oauth' },
+      { slug: 'notion', name: 'Notion', available: true, authType: 'credentials' },
+      { slug: 'searxng', name: 'SearXNG', available: true, authType: 'none' },
+      { slug: 'linear', name: 'Linear', available: false, authType: 'setup' },
+    ], [
+      { id: 'already_connected', toolkit: 'gmail', label: 'Existing', status: 'connected' },
+      { id: 'authorization_pending', toolkit: 'notion', label: 'Pending', status: 'pending' },
+    ])
+    expect(JSON.parse(await f.product.listAgentConnections(f.signal, 'github'))).toMatchObject({
+      connectableService: { toolkit: 'github', name: 'GitHub' },
+    })
+    for (const toolkit of [undefined, 'gmail', 'notion', 'searxng', 'linear', 'invalid']) {
+      expect(JSON.parse(await f.product.listAgentConnections(f.signal, toolkit))).not.toHaveProperty('connectableService')
+    }
   })
 })

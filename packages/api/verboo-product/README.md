@@ -41,6 +41,8 @@ Connections requests opt into the complete provider catalog with `catalog=all` a
 
 Trial commerce reads server-decided attention and exposes display-only offers to the Client. The optional token balance arrives as soon as the token trial is active and reports confirmed quota separately from the accounting hold. Trial status includes the current login’s inference holds and releases a hold when a subscription confirms paid access to the same group. Signed conversion and checkout authorizations remain in the Host's bounded, expiring quote cache. Every request captures its owning account, and confirmation rechecks that identity before submitting the exact offer. A quote, card setup, plan transfer and payment confirmation remain distinct operations. The server’s `X-Verboo-Quote-Rejected` marker releases a rejected authorization for a fresh quote only when no charge started; an unconfirmed write retains its original recovery identity. New Pix checkouts use a separately signed BRL quote; pending purchases resume their original attempt. Payment URLs are restricted to the supported Stripe destinations. Commercial endpoints remain owner-only in shared sessions; this data is not exposed to the model or its context cache.
 
+An Agent search may supply one exact catalog slug. The Host returns that service’s display name for an authorization offer if the catalog enables account authorization and the user has no connected or pending account for the service.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

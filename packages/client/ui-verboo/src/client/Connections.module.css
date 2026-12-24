@@ -58,6 +58,22 @@
 
 .actions { gap: 8px; }
 
+.contextSuggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--verboo-accent) 24%, var(--verboo-border));
+  border-radius: var(--dsw-radius-md);
+  background: var(--verboo-surface);
+  color: var(--verboo-ink);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .heading .action {
   height: 32px;
   padding: 0 12px;

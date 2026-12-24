@@ -18,10 +18,10 @@ import {
   AnalyticsStorageStore, billingObservation, consentSchema, eventSchema, type AnalyticsIdentity, type AnalyticsStorage,
 } from './storage.ts'
 import { productIssueReason } from './issue-reason.ts'
-import { PRODUCT_ISSUE_REASONS } from './types.ts'
+import { PRODUCT_INTEGRATIONS, PRODUCT_ISSUE_REASONS } from './types.ts'
 import type {
   ProductAnalyticsStatus, ProductAnalyticsSubject, ProductBillingActivity, ProductConsentResult,
-  ProductFeature, ProductIssue, ProductModelDetails, ProductSurface,
+  ProductFeature, ProductIntegrationClientFeature, ProductIssue, ProductModelDetails, ProductSurface,
 } from './types.ts'
 export type * from './types.ts'
 
@@ -69,6 +69,7 @@ const consentResponse = z.object({ data: consentSchema.extend({ serverTime: z.is
   desktopResponseDiagnosticsSupported: z.boolean().optional(),
   desktopTechnicalSupported: z.boolean().optional(),
   desktopIssueTrackingSupported: z.boolean().optional(),
+  desktopConnectionsTelemetrySupported: z.boolean().optional(),
 }) })
 
 interface Owner {
@@ -107,6 +108,7 @@ interface OrderReference {
   responseDiagnosticsSupported: boolean
   technicalSupported: boolean
   issueTrackingSupported: boolean
+  connectionsTelemetrySupported: boolean
 }
 interface TurnCheckpoint { turn: number; reference: OrderReference | undefined }
 interface QueueCapture {
@@ -131,6 +133,11 @@ function toolCategory(name: string): ToolCategory {
   if (name.startsWith('shell_') || /^(bash|sh|pwsh|powershell|terminal|exec_command|write_stdin)$/.test(name)) return 'shell'
   if (/^(read|write|edit|glob|grep|apply_patch|read_file|write_file|list_files)$/.test(name)) return 'file'
   return 'other'
+}
+
+function integrationDimension(toolkit: string): typeof PRODUCT_INTEGRATIONS[number] {
+  const slug = toolkit === 'posthog_mcp' ? 'posthog' : toolkit
+  return PRODUCT_INTEGRATIONS.find(allowed => allowed === slug) ?? 'other'
 }
 
 function durationMs(start: number, end: number): number {
@@ -295,6 +302,14 @@ export default class VerbooAnalytics extends TypertRemoteService {
       const capture = session === undefined ? undefined : this.turnOwners.get(session)
       if (capture?.attempted && capture.reference?.trialTelemetrySupported) capture.trialRetryStartedAt ??= Date.now()
     })
+    ctx.on('verboo-account/integration-used', (sessionId, callId, toolkit) => {
+      if (this.config.surface !== 'desktop') return
+      const session = ctx.sessions.get(sessionId)
+      if (session === undefined) return
+      const capture = this.turnOwners.get(session)
+      if (!capture?.attempted || !capture.reference?.connectionsTelemetrySupported) return
+      this.background(this.recordIntegrationUse(session, callId, toolkit, Date.now(), capture))
+    }, { global: true })
     ctx.on('verboo-account/login-started', (attemptId) => {
       // Snapshot only a response already received before OAuth starts; a later
       // response must never authorize this attempt retroactively.
@@ -574,6 +589,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       headers.set('X-Verboo-Analytics-Desktop-Response-Diagnostics', '1')
       headers.set('X-Verboo-Analytics-Desktop-Technical', '1')
       headers.set('X-Verboo-Analytics-Desktop-Issues', '1')
+      headers.set('X-Verboo-Analytics-Desktop-Connections-Telemetry', '1')
     }
     const value = await this.http.request(this.deployment.apiOrigin + path, {
       method, headers, signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(8000)]),
@@ -604,7 +620,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
       serverTime, serverOrder, serverProof, region: _region, regionalDefault: _regionalDefault,
       desktopAcquisitionSupported: _desktopAcquisitionSupported, desktopTurnErrorReasonSupported,
       desktopDetailedUsageSupported, desktopTrialTelemetrySupported, desktopBillingTelemetrySupported, desktopResponseDiagnosticsSupported,
-      desktopTechnicalSupported, desktopIssueTrackingSupported,
+      desktopTechnicalSupported, desktopIssueTrackingSupported, desktopConnectionsTelemetrySupported,
       ...consent
     } = response
     // The server supplies this separately from the persisted consent. Missing
@@ -620,6 +636,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
         responseDiagnosticsSupported: desktopResponseDiagnosticsSupported === true,
         technicalSupported: desktopTechnicalSupported === true,
         issueTrackingSupported: desktopIssueTrackingSupported === true,
+        connectionsTelemetrySupported: desktopConnectionsTelemetrySupported === true,
       }
     const next = { ...consent, ...(reference === undefined ? {} : { referenceProof: reference.proof }) }
     const outcome = { committed: false, firstOpenDiscarded: false }
@@ -877,6 +894,15 @@ export default class VerbooAnalytics extends TypertRemoteService {
     }
   }
 
+  private async recordIntegrationUse(session: Session, callId: string, toolkit: string, at: number, capture: TurnOwner): Promise<void> {
+    const current = await this.currentCaptureOwner(capture)
+    if (!current?.owner.sessionId) return
+    const id = responseOperationId(`integration:${session.id}:${callId}`, capture.turn)
+    const integration = integrationDimension(toolkit)
+    await this.enqueue('product_feature_used', { feature: 'integration_used', outcome: 'completed', integration },
+      at, id, at, current.owner, current.reference.proof)
+  }
+
   private async completedTool(
     session: Session, seq: number, at: number, startedAt: number, outcome: ToolOutcome, capture: TurnOwner,
     observation: ToolObservation | undefined,
@@ -1130,6 +1156,38 @@ export default class VerbooAnalytics extends TypertRemoteService {
       // this anonymous grant and scope still own the queued observation.
       this.background(work.then(async () => { await this.draining; await this.tick() }))
     }
+    return work
+  }
+
+  /**
+   * Queue a visible suggestion or server-confirmed authorization from the desktop UI.
+   * @param feature - observed stage of the connection flow.
+   * @param toolkit - public catalog slug, reduced to a fixed category before collection.
+   * @param subjectId - consent subject for the current signed-in account.
+   * @param consentRevision - consent revision captured for the observation.
+   * @param consentProof - signed reference captured for the observation.
+   * @returns after the queue attempt settles.
+   */
+  @Remote
+  integrationFeature(
+    feature: ProductIntegrationClientFeature,
+    toolkit: string,
+    subjectId: ProductAnalyticsSubject,
+    consentRevision: number,
+    consentProof: string,
+  ): Promise<void> {
+    const at = Date.now()
+    const work = (async () => {
+      if (this.config.surface !== 'desktop' || !this.lastReference?.connectionsTelemetrySupported ||
+        (feature !== 'connection_suggestion_shown' && feature !== 'integration_connected')) return
+      const owner = await this.owner()
+      if (!owner?.sessionId || owner.identity.consent?.subjectId !== subjectId ||
+        owner.identity.consent.revision !== consentRevision) return
+      const integration = integrationDimension(toolkit)
+      await this.enqueue('product_feature_used', { feature, outcome: 'completed', integration },
+        at, randomUUID(), at, owner, consentProof)
+    })()
+    this.background(work)
     return work
   }
 

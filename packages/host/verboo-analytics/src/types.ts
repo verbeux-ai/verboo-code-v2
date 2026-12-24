@@ -65,6 +65,18 @@ export const PRODUCT_FEATURES = [
 /** Fixed categories accepted for a new product feature event. */
 export type ProductFeature = typeof PRODUCT_FEATURES[number]
 
+/** Completed stages of a Connections flow, with the service selected from a fixed vocabulary. */
+export const INTEGRATION_FEATURES = ['connection_suggestion_shown', 'integration_connected', 'integration_used'] as const
+
+/** Stages the desktop UI can observe; successful use is observed by the Host. */
+export type ProductIntegrationClientFeature = Exclude<typeof INTEGRATION_FEATURES[number], 'integration_used'>
+
+/** Public catalog slugs eligible for reporting individually. */
+export const PRODUCT_INTEGRATIONS = [
+  'asana', 'clickup', 'discordbot', 'figma', 'github', 'gmail', 'googlecalendar', 'googledocs', 'googledrive', 'googlesheets',
+  'hubspot', 'jira', 'linear', 'microsoft_teams', 'notion', 'outlook', 'posthog', 'slack', 'stripe', 'trello', 'custom_mcp', 'other',
+] as const
+
 /** Desktop billing UI steps. The server owns payment and subscription facts. */
 export const BILLING_FEATURES = [
   'billing_interval_selected', 'billing_plan_selected', 'billing_preview', 'billing_confirm', 'billing_cancelled', 'billing_result',

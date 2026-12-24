@@ -6,7 +6,7 @@
  * @module
  */
 import type { PluginCatalogMcp } from '@deepseek-ai/dsh-api-verboo-product/plugin-types'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { Button, Input, Modal, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PageProps, ProductProps } from './contracts.ts'
@@ -488,10 +488,15 @@ function SettingRows({
  * @param props - product snapshot hook, commands, and the locale seat.
  * @returns the page, its confirmation dialogs, and its transient failure toast.
  */
-export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPreset?: McpCatalogPreset }) {
+export function ConnectionsPage(props: PageProps & {
+  sections?: ReactNode
+  mcpPreset?: McpCatalogPreset
+  suggestedToolkit?: string
+}) {
   const externalStatus = props.useExternalStatus(state => state)
   const state = props.useProduct(s => s)
-  const [query, setQuery] = useState('')
+  const { suggestedToolkit } = props
+  const [query, setQuery] = useState(suggestedToolkit ?? '')
   const [visibleCount, setVisibleCount] = useState(40)
   const [category, setCategory] = useState<CategoryId | null>(null)
   const [disconnecting, setDisconnecting] = useState<Connection | null>(null)
@@ -511,6 +516,9 @@ export function ConnectionsPage(props: PageProps & { sections?: ReactNode; mcpPr
   const accountsRef = useRef<HTMLElement | null>(null)
   const mcpRef = useRef<HTMLElement | null>(null)
   const catalogRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (suggestedToolkit !== undefined) setQuery(suggestedToolkit)
+  }, [suggestedToolkit])
 
   const data = state.connections
   const servers = state.mcpServers

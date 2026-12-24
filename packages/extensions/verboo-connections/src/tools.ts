@@ -23,6 +23,7 @@ const output = {
 const CONNECTIONS_GUIDANCE = [
   'The user has connected services (for example Gmail, GitHub, Slack, Drive, Notion) available through Composio.',
   'When a request needs one of those services, run `connections_search` with the capability in plain words before concluding you cannot do it.',
+  'When the user explicitly names a service, pass its catalog toolkit to `connections_search`. If the result includes `connectionSuggestion`, wait for the user to connect that service.',
   'The search registers the matching provider tools for this conversation with their real names and argument schemas; call them on your next step to do the work.',
   'Search again when a task needs a capability you do not have a tool for yet, and prefer one search that names both the read and the write action over two separate searches.',
   'Inspect each discovered tool’s name, description and argument schema before calling it; search results can include actions unrelated to the user’s request.',

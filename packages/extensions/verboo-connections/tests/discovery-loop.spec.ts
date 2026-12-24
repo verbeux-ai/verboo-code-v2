@@ -138,6 +138,30 @@ async function send(agent: Agent, message: string): Promise<void> {
 }
 
 describe('dynamic connection tools in a real turn', () => {
+  it('records a contextual offer without contacting or authorizing the service', async () => {
+    const search = vi.fn(async () => '[]')
+    const execute = vi.fn(async () => '{}')
+    const adapter = new ScriptedAdapter([
+      toolCall('suggestion-search', 'connections_search', { query: 'show my issues', toolkit: 'github' }),
+      text('Connect GitHub to access your issues.'),
+    ])
+    const { agent } = await harness(adapter, execute, {
+      catalog: JSON.stringify({
+        available: true, accounts: [], publicServices: [],
+        connectableService: { toolkit: 'github', name: 'GitHub' },
+      }),
+      search,
+    })
+
+    await send(agent, 'Show my GitHub issues')
+
+    expect(search).not.toHaveBeenCalled()
+    expect(execute).not.toHaveBeenCalled()
+    expect(JSON.stringify(agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data))
+      .toContain('connectionSuggestion')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('GitHub')
+  })
+
   it('discovers and uses an MCP dispatcher for nested tools in one turn', async () => {
     const mcpCatalog = JSON.stringify({
       available: true,
@@ -222,7 +246,9 @@ describe('dynamic connection tools in a real turn', () => {
       toolCall('call-3', 'connection__gmail__GMAIL_SEND_EMAIL', { to: 'ana@example.com', body: 'Thanks!' }),
       text('Sent the reply.'),
     ])
-    const { agent } = await harness(adapter, execute)
+    const { ctx, agent } = await harness(adapter, execute)
+    const observed = vi.fn()
+    ctx.on('verboo-account/integration-used', observed, { global: true })
     await send(agent, 'Find Ana’s email and reply')
 
     // The first request cannot know the provider tools; the second one must.
@@ -251,6 +277,7 @@ describe('dynamic connection tools in a real turn', () => {
       version: '20240101_00',
       arguments: { to: 'ana@example.com', body: 'Thanks!' },
     }, expect.any(AbortSignal))
+    expect(observed.mock.calls).toEqual([[agent.session.id, 'call-2', 'gmail'], [agent.session.id, 'call-3', 'gmail']])
 
     // The provider results reach the transcript, and the turn ends with the answer.
     const results = agent.session.snapshotEvents()
@@ -258,6 +285,21 @@ describe('dynamic connection tools in a real turn', () => {
       .map(event => JSON.stringify(event.data))
     expect(results.some(result => result.includes('m1'))).toBe(true)
     expect(results.some(result => result.includes('sent'))).toBe(true)
+  })
+
+  it('does not report an integration call rejected by the provider', async () => {
+    const execute = vi.fn(async () => { throw new Error('Provider rejected the action') })
+    const adapter = new ScriptedAdapter([
+      toolCall('search', 'connections_search', { query: 'find email' }),
+      toolCall('action', 'connection__gmail__GMAIL_SEARCH_EMAILS', { query: 'in:inbox' }),
+      text('The request failed.'),
+    ])
+    const { ctx, agent } = await harness(adapter, execute)
+    const observed = vi.fn()
+    ctx.on('verboo-account/integration-used', observed, { global: true })
+    await send(agent, 'Find email')
+    expect(execute).toHaveBeenCalledOnce()
+    expect(observed).not.toHaveBeenCalled()
   })
 
   it('tells the model to search when a task needs a connected service', async () => {

@@ -91,6 +91,8 @@ Desktop updater telemetry records bounded phase transitions only when measuremen
 
 Desktop product action observations cover openings of the terminal, file explorer and file previews, attachment intake and uploads, manual task management, conversation navigation and search, commands, and connection setup. They carry bounded categories and outcomes, not paths, attachment content, task instructions, command text, connection names, or credentials. A request failure does not establish whether a remote write happened.
 
+A live Desktop conversation can offer to open a service that still needs authorization. The offer opens Connections filtered to that service and closes when the same account connects it. Desktop records the impression once when the offer enters the visible window and measurement is authorized. Loading conversation history does not recreate the offer.
+
 </details>
 
 <a id="further-exploration"></a>

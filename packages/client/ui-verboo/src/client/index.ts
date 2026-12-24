@@ -30,7 +30,7 @@ import { Config } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-host-verboo-analytics/remote'
 import { productIssueReason } from '@deepseek-ai/dsh-host-verboo-analytics/issue-reason'
 import { observeDesktopIssues } from './desktop-issues.ts'
-import type { ProductAnalyticsStatus, ProductFeature, ProductIssue, ProductModelDetails } from '@deepseek-ai/dsh-host-verboo-analytics/types'
+import type { ProductAnalyticsStatus, ProductFeature, ProductIntegrationClientFeature, ProductIssue, ProductModelDetails } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import { modelDimensions } from './model-dimensions.ts'
 import { captureFeatureConsent, type FeatureConsent } from './feature-consent.ts'
 export { Config } from '../config.ts'
@@ -67,6 +67,9 @@ import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
 import { BillingModel, type BillingApi } from './billing-model.ts'
 import { BillingToolRow, billingToolNames } from './BillingToolRow.tsx'
+import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './ConnectionSuggestion.tsx'
+import { observeConnectionSuggestions } from './connection-suggestions.ts'
+import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { BillingInjected } from './contracts.ts'
 import type { Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
@@ -207,6 +210,14 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       } catch (_error) { /* Optional measurement cannot interrupt the product action. */ }
     })()
   }
+  const observeIntegration = (feature: ProductIntegrationClientFeature, toolkit: string, consent: FeatureConsent | undefined): void => {
+    if (!consent || !globalThis.__VERBOO_DESKTOP__) return
+    void (async () => {
+      try {
+        await ctx.remote.verbooAnalytics.integrationFeature(feature, toolkit, consent.subjectId, consent.revision, consent.proof)
+      } catch (_error) { /* Optional measurement cannot interrupt the connection flow. */ }
+    })()
+  }
   const trackFeatureOperation = async <T>(
     feature: 'mcp' | 'checkout', request: () => Promise<T>, completed: (value: T) => boolean, enabled = true,
   ): Promise<T> => {
@@ -275,6 +286,14 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       connect: async (slug, label) => {
         const r = await trackProductOperation('integration_connect', () => trackFeatureOperation('mcp', () => ctx.remote.verboo.connect(slug, label), result => result.ok && result.value.ok), result => result.ok && result.value.ok)
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
+      },
+      observeConnectionAuthorization: () => {
+        if (!globalThis.__VERBOO_DESKTOP__) return undefined
+        const observation = captureOwnedConsent()
+        if (!observation) return undefined
+        return (toolkit) => {
+          if (observation.current()) observeIntegration('integration_connected', toolkit, observation.consent)
+        }
       },
       disconnect: async (id) => {
         const r = await ctx.remote.verboo.disconnect(id)
@@ -1377,6 +1396,42 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, BillingToolRow)
     }
   })
+  const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
+  const noConnectionSuggestion = createSnapshotStore<undefined>(undefined)
+  ctx.effect(() => () => {
+    for (const observation of connectionSuggestions.values()) observation.dispose()
+    connectionSuggestions.clear()
+  }, 'Verboo: dispose connection suggestions')
+  if (desktop) ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+    name: 'conversation.composer.dock',
+    id: 'verboo.connection-suggestion',
+    order: -15,
+    locale: 'verboo',
+    inject: (sessionId: SessionId): ConnectionSuggestionInjected => {
+      const binding = ctx.sessions.binding(sessionId)
+      let observation = binding === undefined ? undefined : connectionSuggestions.get(binding)
+      if (binding !== undefined && observation === undefined) {
+        const created = observeConnectionSuggestions(binding.eventSource, model.state, () => {
+          const owner = captureOwnedConsent()
+          if (owner === undefined) return
+          return (toolkit) => {
+            if (owner.current()) observeIntegration('connection_suggestion_shown', toolkit, owner.consent)
+          }
+        })
+        connectionSuggestions.set(binding, created)
+        observation = created
+        binding.ctx.effect(() => () => {
+          created.dispose()
+          connectionSuggestions.delete(binding)
+        }, 'Verboo: live connection suggestions')
+      }
+      return {
+        hooks: { connectionSuggestion: observation?.suggestion ?? noConnectionSuggestion },
+        showConnectionSuggestion: (suggestion) => { observation?.shown(suggestion) },
+        openSuggestedConnection: (suggestedToolkit) => { showConnections({ tab: 'accounts', suggestedToolkit }) },
+      }
+    },
+  }, ConnectionSuggestion))
   ctx.slots.inject('conversation.input.context', () =>
     ctx.slots.register({ name: 'conversation.input.context' }, OmittedDiagnostic),
   )

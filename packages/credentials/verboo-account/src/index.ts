@@ -23,6 +23,14 @@ declare module '@deepseek-ai/cordis' {
      */
     'verboo-account/trial-retry-started'(sessionId: NonNullable<GenerateOptions['sessionId']>): void
     /**
+     * A provider confirmed a live conversation's integration action.
+     * @param sessionId - local session identity for live consent lookup.
+     * @param callId - local tool invocation identity for deduplication.
+     * @param toolkit - canonical provider catalog slug.
+     * @mode emit
+     */
+    'verboo-account/integration-used'(sessionId: NonNullable<GenerateOptions['sessionId']>, callId: string, toolkit: string): void
+    /**
      * The account service verified whether this login has a plan.
      * @param sessionId - local login identity.
      * @param hasPlan - the trial status for this login confirms an active plan.
