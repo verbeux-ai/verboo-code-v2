@@ -106,6 +106,8 @@ Tauri 更新器在每次启动 Host 后检查一次更新源，并自动下载�
 
 [发布工作流](../../../.github/workflows/verboo-desktop-release.yml) 会在 GitHub release 发布时运行，也支持手动创建首次发布。标签必须为 `v` 加上已提交的桌面版本。它会原生构建 macOS Apple Silicon 和 Intel DMG，以及 Linux x64 AppImage、Debian 和 RPM 安装包，并保留已有的 Windows x64 安装包。Linux 构建机需要 `musl-tools`；工作流会在打包运行时前构建完整的主机原生文件，包括 Landlock launcher。
 
+定时构建、发布事件和手动运行中的 Apple Silicon 任务默认使用 GetMac 的 `getmac-tahoe` 镜像。GetMac 项目需要有权访问此仓库，并有可用的计算分钟数。手动运行时，`macos_arm64_runner` 也可以选择工作流中列出的 GitHub 托管镜像。
+
 调度器每小时检查一次。距最近一次桌面发布满 72 小时后，它从 master 构建 Beta 版；源码树没有变化时跳过。每次构建使用独立 Git 引用预留 alpha 版本，master 仍可继续合并变更。手动发布 Beta 也遵循相同的最短间隔。稳定版推广和兼容更新源沿用原有流程。
 
 macOS 的可执行文件和应用显示名称均为 `Verboo Code`；开发模式也嵌入相同的显示名称。打包时会先校验 `CFBundleName`、`CFBundleDisplayName` 和 `CFBundleExecutable`，再检查签名，并通过原生 `hdiutil create` 和 `verify` 生成 DMG，无需挂载可写镜像来定制 Finder。临时文件归当前构建所有，完成或失败后都会删除。AppImage 打包使用 `NO_STRIP` 禁用打包器的符号剥离。
