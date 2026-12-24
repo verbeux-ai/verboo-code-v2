@@ -471,10 +471,14 @@ it.each(['while queued', 'during request preparation'])('stops trial resume when
 it.each([
   ['pre-connect', 'UND_ERR_CONNECT_TIMEOUT', 'VERBOO_CONNECT_UNAVAILABLE', true],
   ['socket reset', 'ECONNRESET', 'VERBOO_CONNECTION_INTERRUPTED', false],
+  ['all addresses refused', ['ECONNREFUSED', 'EHOSTUNREACH'], 'VERBOO_CONNECT_UNAVAILABLE', true],
+  ['mixed address failures', ['ECONNREFUSED', 'ECONNRESET'], 'VERBOO_CONNECTION_INTERRUPTED', false],
+  ['unknown multi-address failure', [], 'VERBOO_CONNECTION_INTERRUPTED', false],
 ] as const)('classifies a %s fetch rejection before the SDK flattens it', async (_stage, causeCode, code, retryable) => {
   const f = await fixture()
+  const failure = (code: string) => Object.assign(new Error('local diagnostic'), { code })
   const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', {
-    cause: Object.assign(new Error('local diagnostic'), { code: causeCode }),
+    cause: typeof causeCode === 'string' ? failure(causeCode) : new AggregateError(causeCode.map(failure)),
   }))
   const prepared = await f.ctx.llm.prepareCall({ provider, model })
   const result = await collect(prepared.stream({ ...prepared.config, messages: [] }))
@@ -617,6 +621,112 @@ it('classifies a token renewal failure while binding the request', async () => {
     type: 'finish',
     reason: { kind: 'error', failure: { code: 'ACCOUNT_REFRESH_FAILED' } },
   })
+})
+
+it.each([
+  { scenario: 'blank reasoning cutoff', capability: true, postTool: false, recovered: true },
+  { scenario: 'after a tool result', capability: true, postTool: true, recovered: true },
+  { scenario: 'repeated tool attempted by provider', capability: true, postTool: true, recovered: false },
+  { scenario: 'empty continuation', capability: true, postTool: false, recovered: false },
+  { scenario: 'second cutoff', capability: true, postTool: false, recovered: false },
+  { scenario: 'visible partial text', capability: true, postTool: false, recovered: false },
+  { scenario: 'route capability absent', capability: false, postTool: false, recovered: false },
+  { scenario: 'failed tool result', capability: true, postTool: true, recovered: false },
+  { scenario: 'session disposed during cutoff', capability: true, postTool: false, recovered: false },
+  { scenario: 'turn changed before dispatch', capability: true, postTool: false, recovered: false },
+  { scenario: 'cutoff after recovered tool', capability: true, postTool: false, recovered: false },
+])('handles a trial turn with $scenario through the Desktop agent and streaming adapter', async ({ scenario, capability, postTool, recovered }) => {
+  const { default: Sessions, SessionId } = await import('@deepseek-ai/dsh-session')
+  const { default: Projections } = await import('@deepseek-ai/dsh-session-projection')
+  const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+  const { default: Tools } = await import('@deepseek-ai/dsh-tools')
+  const { default: Agents } = await import('@deepseek-ai/dsh-agent')
+  const { default: Loop } = await import('@deepseek-ai/dsh-agent-loop')
+  const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+  const f = await fixture(0, true)
+  const route = 'trial/deepseek-v4.1-flash'
+  f.http.mockResolvedValue({ data: [{ id: route, trial_only: true, trial_output_recovery: capability,
+    context_window: 1_048_576, max_output_tokens: 8192 }] })
+  const { ctx } = f
+  await ctx.plugin(Sessions)
+  await ctx.plugin(Projections)
+  await ctx.plugin(SystemPrompt, { personaPrefix: '' })
+  await ctx.plugin(Tools)
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await ctx.plugin(Agents)
+  await ctx.plugin(Loop, { agents: [] })
+  const execute = vi.fn(async () => {
+    if (scenario === 'failed tool result') throw new Error('The write was rejected')
+    return [{ type: 'text' as const, text: 'Confirmed write: report.md' }]
+  })
+  ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write a file',
+    parameters: { file_path: { type: 'string' } }, execute }))
+  const session = SessionId('trial-cutoff')
+  const agent = await ctx.agentLoop.create(session, { provider, model: route })
+  const idle = new Promise<void>((resolve) => {
+    ctx.on('agent/status', ({ status }) => { if (status === 'idle') resolve() })
+  })
+  ctx.on('verboo-account/trial-turn-id', () => 'trial-turn-fixture')
+  const requests: { marker: string | null; turn: string | null; body: unknown }[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = new Request(input, init)
+    requests.push({ marker: request.headers.get('X-Verboo-Trial-Output-Recovery'),
+      turn: request.headers.get('X-Verboo-Trial-Turn-Id'), body: await request.json() })
+    const toolFirst = postTool && requests.length === 1
+    const retry = requests.at(-1)?.marker === 'v1'
+    if (scenario === 'session disposed during cutoff') ctx.emit('session/disposed', agent.session)
+    if (scenario === 'turn changed before dispatch') {
+      f.account.resolveToken.mockImplementationOnce(async () => {
+        ctx.emit('deepseek-account/signed-out')
+        return initial.token
+      })
+    }
+    const retryTool = retry && (scenario === 'repeated tool attempted by provider' || scenario === 'cutoff after recovered tool')
+    const toolCall = toolFirst || retryTool
+    const cutoff = !toolCall && (!retry || scenario === 'second cutoff')
+    const delta = toolCall ? { tool_calls: [{ index: 0, id: 'written-once', type: 'function',
+      function: { name: 'write', arguments: '{"file_path":"report.md"}' } }] }
+      : cutoff && scenario !== 'visible partial text' ? { reasoning_content: 'Analysis used the allowance.' }
+        : { content: cutoff ? 'Visible partial text' : scenario === 'empty continuation' ? ' ' : 'Completed the requested report.' }
+    const event = { id: 'trial-replay', object: 'chat.completion.chunk', model: route, created: 12345,
+      choices: [{ index: 0, delta: { role: 'assistant', ...delta },
+        finish_reason: toolCall ? 'tool_calls' : cutoff ? 'length' : 'stop' }] }
+    const usageEvent = { ...event, choices: [], usage: { prompt_tokens: 79430, completion_tokens: cutoff ? 8192 : 26,
+      completion_tokens_details: { reasoning_tokens: cutoff && scenario !== 'visible partial text' ? 8192 : 0 } } }
+    return new Response(`data: ${JSON.stringify(event)}\n\ndata: ${JSON.stringify(usageEvent)}\n\ndata: [DONE]\n\n`,
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Finish the requested report.' }], source: { kind: 'user' } }))
+  await idle
+
+  const shouldRetry = capability && !['visible partial text', 'failed tool result',
+    'session disposed during cutoff', 'turn changed before dispatch'].includes(scenario)
+  expect(requests.map(({ marker, turn }) => [marker, turn])).toEqual([
+    ...Array.from({ length: postTool ? 2 : 1 }, () => [null, 'trial-turn-fixture']),
+    ...(shouldRetry ? [['v1', 'trial-turn-fixture']] : []),
+    ...(scenario === 'cutoff after recovered tool' ? [[null, 'trial-turn-fixture']] : []),
+  ])
+  if (shouldRetry) {
+    const { body } = requests.at(-1)!
+    expect(body).toMatchObject({ model: route, max_completion_tokens: 8192 })
+    if (postTool) {
+      expect(body).toHaveProperty('tools', [])
+      expect(JSON.stringify(body)).toContain('Confirmed write: report.md')
+      expect(JSON.stringify(body)).toContain('Do not repeat completed actions')
+    }
+  }
+  const events = agent.session.snapshotEvents()
+  expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
+  const terminal = recovered ? 'completed'
+    : scenario === 'repeated tool attempted by provider' || scenario === 'empty continuation'
+      || scenario === 'turn changed before dispatch' ? 'error' : 'max-tokens'
+  expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : [])).toEqual([terminal])
+  if (recovered) {
+    const answer = events.findLast(event => event.type === 'assistant/message')
+    expect(JSON.stringify(answer?.data.message.content)).toContain('Completed the requested report.')
+    expect(answer?.data.usage).toMatchObject({ inputTokens: 79430, outputTokens: 26 })
+  }
+  expect(execute).toHaveBeenCalledTimes(postTool || scenario === 'cutoff after recovered tool' ? 1 : 0)
 })
 
 it.each([
