@@ -15,6 +15,7 @@ Installed qualification can opt into `DSH_DESKTOP_UPDATE_JOURNAL_DIR`, an absolu
 - [Native overlay visibility](#verification-overlay)
 - [Evidence](#verification-evidence)
 - [Manual walkthrough](#verification-interactive)
+- [Output recovery](#verification-output-recovery)
 - [Open verification](#verification-open)
 
 <a id="verification-diagnostics"></a>
@@ -99,6 +100,12 @@ The [Windows signature runner](../scripts/test-windows-update-signature.mjs) use
 The [signed-download runner](../scripts/test-signed-updates.mjs) connects real Electron HTTP, `NsisUpdater`, Windows Authenticode, and the built coordinator. Four scenarios pass: valid-hash wrong-publisher rejection, valid-hash unsigned rejection, corrupt-transfer rejection before signature verification, and explicit retry to signed readiness with separate installation handoff. Rejected executable caches are empty, automatic checks issue no retry request, prepared downloads are retained, and original inputs keep their SHA-512. The synthetic feed and test application adapter do not establish installed-version compatibility; no installer or Host starts.
 
 With an old installer and both original blockmaps, the same runner additionally verifies single-range and multipart-range reconstruction, missing-old-blockmap fallback, and rejected-range fallback. Reconstructed executables pass SHA-512 and Authenticode checks. Request records distinguish differential payload bytes from full downloads; a full fallback cannot satisfy a differential-success assertion. These loopback results do not certify CDN Range support or an installed application's cache.
+
+<a id="verification-output-recovery"></a>
+
+## Output recovery
+
+Run `pnpm run build:artifacts` from the repository root, then `VERBOO_QA_OUTPUT_RECOVERY=1 node apps/desktop/tauri/product-qa.mjs`. The isolated Desktop Host uses loopback account and model responses. The test runs a foreground shell command, ends the next model response at the reasoning token limit, and checks that the Desktop finishes with visible text and no output-limit notice. The continuation must include the recorded command result and omit tools. The [recorded-session scenario](../../../snapshots/web/confirmed-shell-output-recovery/snapshot.yml) checks that the completed response also renders after reopening the session.
 
 <a id="verification-open"></a>
 

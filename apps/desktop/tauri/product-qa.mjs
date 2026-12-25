@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { verifyPanes, verifySendLifecycle, verifyHeaderHover, verifyComposerActivation } from './panes-qa.mjs'
 import { billingConversationFixture } from './billing-qa.mjs'
+import { outputRecoveryFixture } from './output-recovery-qa.mjs'
 const root = process.cwd(),
   require = createRequire(join(root, 'apps/web/package.json'))
 const { chromium, webkit } = require('playwright')
@@ -52,7 +53,8 @@ const plans = [
   { ...plan('00000000-0000-4000-8000-000000000006', 'Plano personalizado', 0), description: '', currency: 'USD' },
 ]
 const requests = []
-const signInQa = process.env.VERBOO_QA_SIGNIN === '1'
+const outputRecoveryQa = process.env.VERBOO_QA_OUTPUT_RECOVERY === '1' ? outputRecoveryFixture() : undefined
+const signInQa = Boolean(outputRecoveryQa) || process.env.VERBOO_QA_SIGNIN === '1'
 const supportQa = process.env.VERBOO_QA_SUPPORT === '1'
 const navigationQa = supportQa || process.env.VERBOO_QA_NAVIGATION === '1'
 const productEvents = []
@@ -216,6 +218,7 @@ const server = createServer(async (req, res) => {
             context_length: 262144,
             max_output_tokens: 8192,
             ...(navigationQa ? { reasoning: { effort_levels: ['off', 'medium', 'high'] } } : {}),
+            ...(outputRecoveryQa ? { output_recovery: true, reasoning: { effort_levels: ['none', 'medium', 'high'] } } : {}),
           },
         ].filter(model => model.id !== state.retiredModel),
       }),
@@ -238,6 +241,7 @@ const server = createServer(async (req, res) => {
       chunk({}, 'stop', { prompt_tokens: 200, completion_tokens: 10, total_tokens: 210 })
       res.end('data: [DONE]\n\n')
     }
+    if (outputRecoveryQa?.model(input, req.headers['x-verboo-output-recovery'] === 'v1', chunk, finish, res)) return
     if (signInQa) { finish('QA primeira resposta'); return }
     if (billingConversation.model(input, chunk, finish, res) || state.agentFixture?.(input, chunk, finish, res)) return
     if (state.nativeBilling) {
@@ -1023,6 +1027,11 @@ async function runQa() {
     if (requests.filter(value => value === 'GET /oauth/authorize').length !== 1 ||
         productEvents.filter(event => event.feature === 'desktop_startup_recovered_timeout').length !== 1) {
       throw new Error('The reopening repeated authorization or the startup diagnostic')
+    }
+    if (outputRecoveryQa) {
+      const result = await outputRecoveryQa.verify(page, composer)
+      await writeFile(join(dir, 'output-recovery-result.json'), JSON.stringify(result, null, 2) + '\n')
+      await capture('output-recovery-completed.png')
     }
     console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
     return
