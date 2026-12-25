@@ -57,7 +57,7 @@ export function ServersPage(props: Props) {
   const until = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   return <main className={base.page} data-verboo-page="servers">
     <PageHead title={t('servers')} description={t('serversSubtitle')} t={t} onRefresh={props.loadServers} />
-    {outcome !== null && <Notice text={t(outcome === 'sent' ? 'serverCommandSent' : 'serverCommandFailed')} error={outcome === 'failed'} />}
+    {outcome !== null && <Notice text={t(outcome === 'sent' ? 'serverCommandSent' : 'serverCommandFailed')} error={outcome === 'failed'} icon="circle-check" />}
     {failed && <Notice error text={t('serversFailed')} retry={props.loadServers} label={t('retry')} />}
     {servers === null ? !failed && <Busy label={t('loading')} /> : <>
       {servers.servers.length === 0 && servers.waiting === 0 && <p className={css.muted}>{t('serversEmpty')}</p>}
