@@ -43,6 +43,8 @@ Trial commerce reads server-decided attention and exposes display-only offers to
 
 An Agent search may supply one exact catalog slug. The Host returns that service’s display name for an authorization offer if the catalog enables account authorization and the user has no connected or pending account for the service.
 
+Server reads return the account's own servers with one status, address, plan resources and paid period. The provider behind a server never enters this projection. Power and reinstall commands are fenced to the login that sent them, and the backend verifies ownership; reinstalling also requires the exact server name. `hasServers` answers from the last read of the same login and refreshes in the background after a minute. Purchases and renewals open the official servers page.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

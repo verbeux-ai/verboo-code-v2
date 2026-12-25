@@ -50,6 +50,7 @@ function fixture() {
       ok: true as const,
       data: emptyConnections,
     })),
+    servers: vi.fn(async () => ({ ok: true as const, data: { enabled: true, canBuy: false, waiting: 0, servers: [] } })),
     connect: vi.fn(async () => ({
       ok: true as const,
       data: {
@@ -129,6 +130,24 @@ const settle = async () => {
 }
 
 describe('account-bound product presenter', () => {
+  it('keeps the last servers through a failed read and drops them with the account', async () => {
+    const { api, model } = fixture()
+    model.adopt(view('a'))
+    await model.loadServers()
+    expect(model.state.getSnapshot()).toMatchObject({ servers: { enabled: true }, serversFailed: false })
+    vi.mocked(api.servers).mockRejectedValueOnce(new Error('offline'))
+    await model.loadServers()
+    expect(model.state.getSnapshot()).toMatchObject({ servers: { enabled: true }, serversFailed: true })
+    const late = Promise.withResolvers<Awaited<ReturnType<ProductApi['servers']>>>()
+    vi.mocked(api.servers).mockReturnValueOnce(late.promise)
+    const read = model.loadServers()
+    model.adopt(view('b'))
+    late.resolve({ ok: true, data: { enabled: true, canBuy: true, waiting: 0, servers: [] } })
+    await read
+    await settle()
+    expect(model.state.getSnapshot()).toMatchObject({ servers: { canBuy: false }, serversFailed: false })
+  })
+
   it('does not repeat account and catalog reads for an unchanged account observation', async () => {
     const { api, model } = fixture()
     model.adopt(view('a'))

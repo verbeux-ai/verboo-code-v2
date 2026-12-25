@@ -19,6 +19,7 @@ import { pluginCatalog } from './plugin-sources.ts'
 import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
+import { CloudServerAccess } from './vps.ts'
 import type { AgentBilling } from './agent-billing.ts'
 export type { AgentBilling, PreparedAgentPlanChange } from './agent-billing.ts'
 import {
@@ -44,6 +45,7 @@ import type {
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
+  CloudServerAction, CloudServerId, CloudServers,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -388,6 +390,7 @@ export class VerbooProduct extends TypertRemoteService {
   /** Deadline for one provider tool search, which answers past the general ceiling. */
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
+  private readonly cloudServers: CloudServerAccess
   private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooProduct', { namespace: 'verboo' })
@@ -411,6 +414,10 @@ export class VerbooProduct extends TypertRemoteService {
         if (session?.sessionId === undefined) throw new AccountRequestError('authentication_invalid')
         return session.sessionId
       },
+    )
+    this.cloudServers = new CloudServerAccess(
+      (path, session, method, body, signal) => this.request(path, method, body, signal, undefined, undefined, session),
+      async () => (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId,
     )
     ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
       this.plugins = new VerbooSkillPlugins(scope)
@@ -1923,6 +1930,50 @@ export class VerbooProduct extends TypertRemoteService {
       }
       return url.href
     })
+  }
+  /**
+   * Read the customer servers of the signed-in account.
+   * @param signal - caller cancellation.
+   * @returns servers, or a safe failure when the account or backend cannot answer.
+   */
+  @Remote
+  getServers(signal: AbortSignal): Promise<Result<CloudServers>> {
+    return this.result(() => this.cloudServers.list(signal))
+  }
+
+  /**
+   * Send one command to an owned server.
+   * @param id - server from the latest read.
+   * @param action - requested command.
+   * @param confirmName - exact server name, required to reinstall.
+   * @param signal - caller cancellation.
+   * @returns whether the backend queued the command.
+   */
+  @Remote
+  controlServer(
+    id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal,
+  ): Promise<Result<null>> {
+    return this.result(async () => {
+      await this.cloudServers.control(id, action, confirmName ?? undefined, signal)
+      return null
+    })
+  }
+
+  /**
+   * Build the official page where servers are bought and renewed.
+   * @returns public URL without credentials.
+   */
+  @Remote
+  serversURL(): string {
+    return new URL('/dashboard/vps', this.deployment.apiOrigin).href
+  }
+
+  /**
+   * Whether the signed-in account is known to have a server. Never waits for the network.
+   * @returns the last observation for this login.
+   */
+  hasServers(): Promise<boolean> {
+    return this.cloudServers.available()
   }
 }
 function lifecycleProgress(

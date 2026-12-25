@@ -795,6 +795,35 @@ agentBilling(): Promise<Result<AgentBilling>>
  * @returns public URL without credentials.
  */
 @Remote billingURL( planId: PlanId | null, purchase: boolean, ): Promise<Result<string>>
+
+/**
+ * Read the customer servers of the signed-in account.
+ * @param signal - caller cancellation.
+ * @returns servers, or a safe failure when the account or backend cannot answer.
+ */
+@Remote getServers(signal: AbortSignal): Promise<Result<CloudServers>>
+
+/**
+ * Send one command to an owned server.
+ * @param id - server from the latest read.
+ * @param action - requested command.
+ * @param confirmName - exact server name, required to reinstall.
+ * @param signal - caller cancellation.
+ * @returns whether the backend queued the command.
+ */
+@Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
+
+/**
+ * Build the official page where servers are bought and renewed.
+ * @returns public URL without credentials.
+ */
+@Remote serversURL(): string
+
+/**
+ * Whether the signed-in account is known to have a server. Never waits for the network.
+ * @returns the last observation for this login.
+ */
+hasServers(): Promise<boolean>
 ```
 
 Source: [`packages/api/verboo-product/src/index.ts`](../../packages/api/verboo-product/src/index.ts)

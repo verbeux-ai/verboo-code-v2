@@ -7,6 +7,7 @@ import type {
 } from '@deepseek-ai/dsh-deepseek-account/types'
 import type {
   Connection,
+  CloudServers,
   Connections,
   ConnectionId,
   Plans,
@@ -52,6 +53,9 @@ export interface ProductSnapshot {
   connectionsFailureReason?: ProductError | 'unexpected' | undefined
   loadingPlans: boolean
   loadingConnections: boolean
+  /** Customer servers; `null` until a read succeeds for this account. */
+  servers: CloudServers | null
+  serversFailed: boolean
   busy: string | null
   handoff: 'connection' | 'billing' | null
   handoffUntil: number
@@ -96,6 +100,7 @@ export interface ProductApi {
   signOut(this: void): Promise<AccountView>
   plans(this: void): Promise<Result<Plans>>
   connections(this: void): Promise<Result<Connections>>
+  servers(this: void): Promise<Result<CloudServers>>
   /**
    * Create or reopen one authorization and reconcile its server resource.
    * @param slug - configured service toolkit.
@@ -201,6 +206,8 @@ export const initialProductSnapshot = (): ProductSnapshot => ({
   connectionsFailed: false,
   loadingPlans: false,
   loadingConnections: false,
+  servers: null,
+  serversFailed: false,
   busy: null,
   handoff: null,
   handoffUntil: 0,
@@ -232,6 +239,7 @@ export class ProductModel {
   private mcpRequest: Promise<void> | undefined
   /** Bumped by every MCP write, so a read that started before it never publishes. */
   private mcpRead = 0
+  private serverRead = 0
   private initiated: SignInAttemptId | undefined
   private opened: SignInAttemptId | undefined
   private openingLogin: SignInAttemptId | undefined
@@ -332,6 +340,8 @@ export class ProductModel {
           profile: null,
           plans: null,
           connections: null,
+          servers: null,
+          serversFailed: false,
           accountFailed: false,
           plansFailed: false,
           connectionsFailed: false,
@@ -497,11 +507,12 @@ export class ProductModel {
           this.planRequest = undefined
           this.connectionRequest = undefined
           this.mcpRequest = undefined
-          this.patch({ plans: null, connections: null })
+          this.patch({ plans: null, connections: null, servers: null, serversFailed: false })
         }
         this.patch({ profile, profilePreviouslyVerified: true, accountFailed: false })
         void this.loadPlans()
         void this.loadConnections()
+        void this.loadServers()
         void this.loadMcpServers()
         if (previous === null) void this.initializeModel()
       } catch (_error) {
@@ -607,6 +618,17 @@ export class ProductModel {
     })
     this.connectionRequest = task
     return task
+  }
+  /**
+   * Refresh the account's servers while retaining the last valid projection.
+   * @returns after the current read settles.
+   */
+  async loadServers(): Promise<void> {
+    const generation = this.generation
+    const read = ++this.serverRead
+    const result = await this.api.servers().catch(() => ({ ok: false as const }))
+    if (generation !== this.generation || read !== this.serverRead) return
+    this.patch(result.ok ? { servers: result.data, serversFailed: false } : { serversFailed: true })
   }
   private planSignature(plans: Plans, target: PlanId | null): string {
     return JSON.stringify(

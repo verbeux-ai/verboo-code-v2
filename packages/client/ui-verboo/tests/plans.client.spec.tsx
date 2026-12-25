@@ -33,7 +33,7 @@ function fixture(locale = 'pt') {
   const state: ProductSnapshot = {
     view: null, profile: null, profilePreviouslyVerified: false, initialized: true, accountFailed: false, actionFailed: null,
     starting: false, plans: { subscriptions: [subscription()], catalog: [max, pro] },
-    connections: null, plansFailed: false, connectionsFailed: false,
+    connections: null, plansFailed: false, connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false, loadingConnections: false, busy: null, handoff: null,
     handoffUntil: 0, connectedTarget: null, feedback: null, modelFailed: false,
     initializingModel: false, browserBlocked: false, navigationFailed: false, authorizationIds: [],
