@@ -1,0 +1,17 @@
+.list { display:grid; gap:12px; margin:0; padding:0; list-style:none; }
+.server { padding:18px; border:1px solid var(--verboo-border); border-radius:var(--dsw-radius-lg); }
+.heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.heading > div { min-width:0; }
+.heading h2 { overflow-wrap:anywhere; }
+.muted { margin:4px 0 0; color:var(--verboo-muted); font-size:12px; line-height:1.5; }
+.status { display:inline-flex; flex:none; align-items:center; gap:6px; font-size:12px; }
+.facts { display:flex; flex-wrap:wrap; gap:10px 32px; margin:14px 0 0; font-size:12px; }
+.facts dt { color:var(--verboo-muted); }
+.facts dd { margin:3px 0 0; }
+.address { user-select:all; font-variant-numeric:tabular-nums; }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:14px; }
+.actions:empty { display:none; }
+.actions button { gap:5px; }
+.buy { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:20px; }
+.buy .muted { margin:0; }
+.confirm { display:grid; gap:8px; font-size:13px; }

@@ -24,6 +24,7 @@ import css from './Product.module.css'
 const panels = {
   analytics: 'verboo.analytics' as MainPanelId,
   connections: 'verboo.connections' as MainPanelId,
+  servers: 'verboo.servers' as MainPanelId,
   plan: 'verboo.plan' as MainPanelId,
   preferences: 'verboo.preferences' as MainPanelId,
 }
@@ -507,6 +508,7 @@ export function Sidebar(props: SidebarProps) {
   const railEntries = [
     { id: null, label: t('navHome'), icon: 'house' },
     { id: panels.connections, label: t('connections'), icon: 'cable' },
+    ...(state.servers?.enabled === true ? [{ id: panels.servers, label: t('servers'), icon: 'server' } as const] : []),
     ...(automation === undefined ? [] : [{ id: automation.id, label: t('automations'), icon: 'clock-3' } as const]),
   ] as const
   const searchResults: NavigationResult[] = !navigationSearch ? [] : [
@@ -705,6 +707,13 @@ export function Sidebar(props: SidebarProps) {
               ) && <i className={css.dot} />}
           </button>
         </Tooltip>
+        {state.servers?.enabled === true && <Tooltip portal label={t('servers')} disabled={wide}>
+          <button className={css.navRow} data-active={selected === panels.servers} aria-label={t('servers')}
+            aria-current={selected === panels.servers ? 'page' : undefined} onClick={() => { go(panels.servers) }}>
+            <Glyph name="server" />
+            {wide && <span>{t('servers')}</span>}
+          </button>
+        </Tooltip>}
         {extras.map(panel => (
           <Tooltip portal key={panel.id} label={panel.label} disabled={wide}>
             <button

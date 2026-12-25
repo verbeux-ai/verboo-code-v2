@@ -25,6 +25,8 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
+import type { CloudServer } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
@@ -76,6 +78,7 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: true, canBuy: false, waiting: 0, servers: [] } }))
     .unary('verbooMcp/list', ok({ ok: true, data: [] }))
     .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: new Date().toISOString(), trials: [] } }))
     .unary('verboo/currentPurchase', ok({ ok: true, data: null }))
@@ -144,6 +147,7 @@ test('initializes the model after a Desktop sign-in and clears account data on s
     .unary('session/initializeDefaultModel', ok(undefined))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
     .unary('verbooMcp/list', ok({ ok: true, data: [] }))
     .unary('verboo/currentPurchase', ok({ ok: true, data: null }))
@@ -1286,6 +1290,33 @@ test('keeps analytics requests attached to the selected subscription, period and
     await expect(iterator.next()).resolves.toMatchObject({ done: true })
     await iterator.return?.()
   }
+}, 60_000)
+
+test('commands servers, rereads them and opens the official page', async ({ mock, start }) => {
+  authenticated(mock)
+  mock.unary('verboo/controlServer', ok({ ok: true, data: null }))
+    .unary('verboo/serversURL', ok('https://code.verboo.ai/dashboard/vps'))
+  const client = await start()
+  const product = await verified(client)
+  const servers = page(client, 'verboo.servers') as ServersActions
+  const server = { id: '00000000-0000-4000-8000-000000000701', name: 'Loja' } as CloudServer
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().servers).toMatchObject({ enabled: true }) })
+  const reads = mock.log.calls('verboo/getServers').length
+  await expect(servers.controlServer(server, 'stop')).resolves.toBe(true)
+  await expect(servers.controlServer(server, 'reinstall')).resolves.toBe(true)
+  expect(mock.remote.verboo.controlServer.mock.calls.map(call => call.slice(0, 3)))
+    .toEqual([[server.id, 'stop', null], [server.id, 'reinstall', 'Loja']])
+  servers.loadServers()
+  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 3)
+  const links = client.ctx.get('externalLinks')!
+  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
+  servers.openServersSite()
+  await vi.waitFor(() => { expect(open).toHaveBeenCalledWith('https://code.verboo.ai/dashboard/vps', { notice: false }) })
+  mock.unary('verboo/controlServer', missing).unary('verboo/serversURL', missing).unary('verboo/getServers', missing)
+  await expect(servers.controlServer(server, 'start')).resolves.toBe(false)
+  expect(product.hooks.product.getSnapshot()).toMatchObject({ servers: { enabled: true }, serversFailed: true })
+  servers.openServersSite()
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).toBe('global') })
 }, 60_000)
 
 test('publishes allowance and usage refresh only to the current account resource readers', async ({ mock, start }) => {

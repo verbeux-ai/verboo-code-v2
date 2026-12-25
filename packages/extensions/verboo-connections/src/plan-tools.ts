@@ -110,7 +110,16 @@ function cancellationReason(subscription: Subscription, accessUntil: string, pt:
   return text + (pt ? ' Isso também afeta a troca de plano em andamento.' : ' This also affects the plan change in progress.')
 }
 
-async function approvalFor(ctx: Context, exec: ToolRunContext, billing: AgentBilling,
+/**
+ * Ask the user in the app, fenced to the login that prepared the action.
+ * @param ctx - scoped approval service.
+ * @param exec - running tool call.
+ * @param billing - login observed when the action was prepared.
+ * @param expiresAt - instant after which the decision no longer applies.
+ * @param displayReason - exact consequence shown to the user.
+ * @returns null when allowed, or the refusal code.
+ */
+export async function approvalFor(ctx: Context, exec: ToolRunContext, billing: Pick<AgentBilling, 'isCurrent' | 'watchOwner'>,
   expiresAt: number, displayReason: { en: string; pt: string }): Promise<string | null> {
   const approval = ctx.get('approval')
   if (approval === undefined || exec.agent === undefined) return 'approval_unavailable'

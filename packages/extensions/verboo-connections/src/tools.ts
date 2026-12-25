@@ -8,6 +8,7 @@ import { ConnectionToolRegistry, discoverConnectionTools } from './discovery.ts'
 import type { DiscoveryBudgets } from './discovery.ts'
 import { installMcpTools } from './mcp-tools.ts'
 import * as PlanTools from './plan-tools.ts'
+import * as ServerTools from './server-tools.ts'
 import type { Config } from './index.ts'
 export const inject = ['tools', 'verbooProduct', 'verbooMcp']
 const output = {
@@ -112,4 +113,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.effect(() => () => { registry.dispose() }, 'Verboo: discovered connection tools')
   installMcpTools(ctx, config.timeoutMs)
   await ctx.plugin(PlanTools, config.timeoutMs).await()
+  await ctx.plugin(ServerTools, config.timeoutMs).await()
 }

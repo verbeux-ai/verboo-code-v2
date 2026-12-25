@@ -40,6 +40,7 @@ const SEARCH_EMAIL = {
 /** Provide the two account-backed services this extension declares. */
 function provideProductStubs(ctx: Context): void {
   ctx.provide('verbooProduct', {
+    hasServers: async () => false,
     listAgentConnections: async () => CATALOG,
     searchAgentConnections: async () => JSON.stringify([SEARCH_EMAIL]),
     executeAgentConnection: async () => '{}',

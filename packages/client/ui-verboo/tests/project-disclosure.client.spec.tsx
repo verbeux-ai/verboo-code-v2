@@ -196,6 +196,23 @@ describe('project conversation disclosure', () => {
 })
 
 describe('compact product sidebar', () => {
+  it.each(['compact', 'desktop'])('lists servers in the %s navigation only for accounts that may use them', (layout) => {
+    if (layout === 'desktop') vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+    const { sidebar, product, state } = navigation()
+    const view = render(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('button', { name: pt.servers })).toBeNull()
+    product.servers = { enabled: false, canBuy: false, waiting: 0, servers: [] }
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('button', { name: pt.servers })).toBeNull()
+    product.servers = { ...product.servers, enabled: true }
+    view.rerender(<Sidebar {...sidebar} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.servers }))
+    expect(sidebar.selectPanel).toHaveBeenLastCalledWith('verboo.servers')
+    state.selected = 'verboo.servers' as MainPanelId
+    view.rerender(<Sidebar {...sidebar} collapsed={layout === 'compact'} />)
+    expect(screen.getByRole('button', { name: pt.servers }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('shows only the current running indicator while preserving a separate conversation menu', () => {
     const { sidebar, active, other, state } = navigation()
     const view = render(<Sidebar {...sidebar} />)
