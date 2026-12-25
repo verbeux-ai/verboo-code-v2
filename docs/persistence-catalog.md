@@ -7881,7 +7881,7 @@ Sources: [`packages/interaction/user-questions/src/types.ts:162`](../packages/in
 
 SHA-256: `f51717668ba682748c1badd62b6e9bf339ee4e534fd0e1da69daedc63ca0de56`
 
-Sources: [`packages/credentials/verboo-account/src/output-recovery.ts:23`](../packages/credentials/verboo-account/src/output-recovery.ts)
+Sources: [`packages/credentials/verboo-account/src/output-recovery.ts:24`](../packages/credentials/verboo-account/src/output-recovery.ts)
 
 | Property | Presence | Type |
 |---|---|---|
