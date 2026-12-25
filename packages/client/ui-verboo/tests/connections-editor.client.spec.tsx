@@ -80,7 +80,7 @@ function fixture(overrides: Partial<ProductSnapshot> = {}) {
     plans: null,
     connections,
     plansFailed: false,
-    connectionsFailed: false,
+    connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false,
     loadingConnections: false,
     busy: null,

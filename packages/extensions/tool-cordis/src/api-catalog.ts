@@ -2079,10 +2079,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The `openai-account` route and its usage reading.\n\nThe adapter registers with this plugin\'s fiber, so disposal withdraws the route; the usage method never throws, because a reading is display data and a failed read must not fail the caller\'s request.',
     methods: [
       {
-        signature: '@Remote(\'discoverModels\') async discoverModels(): Promise<SweepResult>',
-        description: 'Discover which models this account may use, cheapest first.\n\nCalled after a sign-in. A second trigger while a sweep runs joins it rather than spending the account\'s quota twice.',
+        signature: '@Remote(\'discoverModels\') discoverModels(): Promise<boolean>',
+        description: 'Read the signed-in account\'s model list now, as after a sign-in. The read runs no inference and spends none of the plan\'s usage.',
         parameters: [],
-        returns: 'what the sweep concluded, or an empty result while signed out.',
+        returns: 'whether the list was read; false leaves the previous one in use.',
       },
       {
         signature: '@Remote(\'usage\') async usage(signal: AbortSignal): Promise<SubscriptionUsage | undefined>',
@@ -4819,6 +4819,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'planId', description: 'catalog or owned plan.' }, { name: 'purchase', description: 'open the website\'s subscribe flow.' }],
         returns: 'public URL without credentials.',
       },
+      {
+        signature: '@Remote getServers(signal: AbortSignal): Promise<Result<CloudServers>>',
+        description: 'Read the customer servers of the signed-in account.',
+        parameters: [{ name: 'signal', description: 'caller cancellation.' }],
+        returns: 'servers, or a safe failure when the account or backend cannot answer.',
+      },
+      {
+        signature: '@Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>',
+        description: 'Send one command to an owned server.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'action', description: 'requested command.' }, { name: 'confirmName', description: 'exact server name, required to reinstall.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether the backend queued the command.',
+      },
+      {
+        signature: '@Remote serversURL(): string',
+        description: 'Build the official page where servers are bought and renewed.',
+        parameters: [],
+        returns: 'public URL without credentials.',
+      },
+      {
+        signature: 'hasServers(): Promise<boolean>',
+        description: 'Whether the signed-in account is known to have a server. Never waits for the network.',
+        parameters: [],
+        returns: 'the last observation for this login.',
+      },
     ],
   },
   {
@@ -6549,6 +6573,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ClientArtifactBaseline',
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'CloudServer',
+    declaration: 'export interface CloudServer {\n    id: CloudServerId;\n    name: string;\n    plan: {\n        name: string;\n        vcpu: number;\n        memoryGb: number;\n        diskGb: number;\n    } | null;\n    status: \'creating\' | \'running\' | \'stopped\' | \'reinstalling\' | \'suspended\' | \'terminating\' | \'terminated\' | \'unknown\';\n    address: string | null;\n    expiresAt: string;\n    renewable: boolean;\n}',
+  },
+  {
+    name: 'CloudServerAction',
+    declaration: 'export type CloudServerAction = \'start\' | \'stop\' | \'restart\' | \'reinstall\';',
+  },
+  {
+    name: 'CloudServerId',
+    declaration: 'export type CloudServerId = Branded<\'CloudServerId\'>;',
+  },
+  {
+    name: 'CloudServers',
+    declaration: 'export interface CloudServers {\n    enabled: boolean;\n    canBuy: boolean;\n    waiting: number;\n    servers: CloudServer[];\n}',
   },
   {
     name: 'CollectedOutput',
@@ -10345,10 +10385,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceSnapshot',
     declaration: 'export interface SurfaceSnapshot {\n    readonly generation: number;\n    readonly tree: readonly SerializedNode[] | null;\n}',
-  },
-  {
-    name: 'SweepResult',
-    declaration: 'export interface SweepResult {\n    readonly supported: readonly string[];\n    readonly unsupported: readonly string[];\n    readonly skipped: readonly string[];\n    readonly stoppedAtLimit: boolean;\n}',
   },
   {
     name: 'SystemMessage',

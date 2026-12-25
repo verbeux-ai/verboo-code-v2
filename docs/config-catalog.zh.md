@@ -374,7 +374,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-product`
 
 - `inject`: `deepseekAccount`
-- `source`: [`packages/api/verboo-product/src/index.ts:59`](../packages/api/verboo-product/src/index.ts)
+- `source`: [`packages/api/verboo-product/src/index.ts:61`](../packages/api/verboo-product/src/index.ts)
 
 ```ts config-catalog
 /** Public product deployment configuration; provider credentials remain server-side. */
@@ -2049,8 +2049,12 @@ export interface Config {
   baseURL?: string
   /** Allow a cleartext loopback origin for local integration fixtures. */
   allowLoopbackHttp?: boolean
-  /** Deadline in milliseconds of the key check made while connecting. */
-  verifyTimeoutMs?: number
+  /** Deadline in milliseconds of one model-list read, which also verifies a key while connecting. */
+  modelListTimeoutMs?: number
+  /** Milliseconds between model-list reads while the application is open. */
+  modelListRefreshIntervalMs?: number
+  /** Newest generations offered of each Claude model line. */
+  generationsPerLine?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-api-key -->
@@ -2104,6 +2108,12 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 export interface Config {
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */
   usageTimeoutMs?: number
+  /** Deadline in milliseconds of one model-list read, including the release lookup before it. */
+  modelListTimeoutMs?: number
+  /** Milliseconds between model-list reads while the application is open. */
+  modelListRefreshIntervalMs?: number
+  /** Codex release (`major.minor.patch`) to request the list for until a newer one is found. */
+  minimumCodexRelease?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-openai-account -->

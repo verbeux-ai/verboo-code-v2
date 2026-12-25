@@ -337,3 +337,26 @@ export interface PlanChangeProgress {
   effectiveAt: string | null
   url: string | null
 }
+/** Opaque identity of one customer server. */
+export type CloudServerId = Branded<'CloudServerId'>
+/** Commands a customer or the Agent may send to a server. */
+export type CloudServerAction = 'start' | 'stop' | 'restart' | 'reinstall'
+/** One customer server without any provider detail. */
+export interface CloudServer {
+  id: CloudServerId
+  name: string
+  plan: { name: string; vcpu: number; memoryGb: number; diskGb: number } | null
+  status: 'creating' | 'running' | 'stopped' | 'reinstalling' | 'suspended' | 'terminating' | 'terminated' | 'unknown'
+  address: string | null
+  /** End of the paid period, when the server and its files are erased. */
+  expiresAt: string
+  renewable: boolean
+}
+/** Servers of the account and what it may do next. */
+export interface CloudServers {
+  enabled: boolean
+  canBuy: boolean
+  /** Paid servers not created yet. */
+  waiting: number
+  servers: CloudServer[]
+}

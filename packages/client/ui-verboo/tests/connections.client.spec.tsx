@@ -56,7 +56,7 @@ function fixture(locale: 'pt' | 'en' | 'zh' = 'pt', overrides: Partial<ProductSn
     plans: null,
     connections,
     plansFailed: false,
-    connectionsFailed: false,
+    connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false,
     loadingConnections: false,
     busy: null,

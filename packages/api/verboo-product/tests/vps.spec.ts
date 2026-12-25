@@ -1,0 +1,144 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
+import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
+import { VerbooProduct } from '../src/index.ts'
+import type { CloudServerId } from '../src/types.ts'
+
+class FixtureAccount extends DeepSeekAccount {
+  getState = vi.fn<DeepSeekAccount['getState']>()
+  getProfile = vi.fn<DeepSeekAccount['getProfile']>()
+  getBalance = vi.fn<DeepSeekAccount['getBalance']>()
+  getUnnotifiedBonuses = vi.fn<DeepSeekAccount['getUnnotifiedBonuses']>()
+  ackBonusNotified = vi.fn<DeepSeekAccount['ackBonusNotified']>()
+  startSignIn = vi.fn<DeepSeekAccount['startSignIn']>()
+  cancelSignIn = vi.fn<DeepSeekAccount['cancelSignIn']>()
+  signOut = vi.fn<DeepSeekAccount['signOut']>()
+  watch = vi.fn<DeepSeekAccount['watch']>()
+  resolveToken = vi.fn<DeepSeekAccount['resolveToken']>()
+  rejectToken = vi.fn<DeepSeekAccount['rejectToken']>()
+  getPlatformSession = vi.fn<DeepSeekAccount['getPlatformSession']>()
+  getDeviceIdentity = vi.fn<DeepSeekAccount['getDeviceIdentity']>()
+}
+
+const contexts: Context[] = []
+afterEach(async () => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  while (contexts.length) await contexts.pop()!.fiber.dispose()
+})
+
+const id = '00000000-0000-4000-8000-000000000401' as CloudServerId
+const period = '00000000-0000-4000-8000-000000000402'
+const expiresAt = '2027-01-24T12:00:00Z'
+const machine = {
+  id, entitlementId: period, name: 'Loja', planCode: 'start', state: 'ready', guestState: 'running',
+  ipv4: '203.0.113.7', expiresAt,
+}
+const account = {
+  enabled: true, canBuy: true, offers: [], bindings: [],
+  plans: [{ code: 'start', name: 'Start', vcpu: 2, memoryMb: 3072, diskGb: 30, priceUsdCents: 1463 }],
+  entitlements: [{ id: period, planCode: 'start', quantity: 2, expiresAt, renewable: true, available: 1 }],
+  machines: [machine],
+}
+
+function fixture(data: unknown = account) {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const host = new FixtureAccount(ctx)
+  const login = (session: string | undefined) => host.getPlatformSession.mockResolvedValue(session === undefined ? null : {
+    origin: 'https://code.verboo.ai', token: 'fixture-token', userId: null, sessionId: session as AccountSessionId,
+  })
+  login('login-a')
+  host.resolveToken.mockResolvedValue('fixture-token')
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data }))
+  vi.stubGlobal('fetch', fetch)
+  return { product: new VerbooProduct(ctx, {}), fetch, login, signal: new AbortController().signal }
+}
+
+describe('customer servers', () => {
+  it('projects the account without provider or internal period details', async () => {
+    const f = fixture({ ...account, machines: [{ ...machine, provider: 'never-return', failureCode: 'never-return' }] })
+    const result = await f.product.getServers(f.signal)
+    expect(result).toEqual({ ok: true, data: { enabled: true, canBuy: true, waiting: 1, servers: [{
+      id, name: 'Loja', plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, status: 'running',
+      address: '203.0.113.7', expiresAt, renewable: true,
+    }] } })
+    expect(f.fetch.mock.calls[0]![0]).toBe('https://code.verboo.ai/api/me/vps')
+  })
+
+  it.each([
+    ['ready', 'stopped', 'stopped'], ['ready', 'installing', 'reinstalling'], ['creating', '', 'creating'],
+    ['suspended', 'running', 'suspended'], ['terminating', '', 'terminating'], ['terminated', '', 'terminated'],
+    ['a-later-state', 'running', 'unknown'],
+  ])('reads %s with the environment "%s" as %s', async (state, guestState, status) => {
+    const { ipv4: _address, ...unaddressed } = machine
+    const f = fixture({ ...account, plans: [], entitlements: [], machines: [{ ...unaddressed, state, guestState }] })
+    const result = await f.product.getServers(f.signal)
+    expect(result.ok && result.data.servers[0]).toMatchObject({ status, plan: null, address: null, renewable: false })
+  })
+
+  it('sends the server name only to erase it and never sends an unknown command', async () => {
+    const f = fixture()
+    expect(await f.product.controlServer(id, 'stop', null, f.signal)).toEqual({ ok: true, data: null })
+    expect(await f.product.controlServer(id, 'reinstall', 'Loja', f.signal)).toEqual({ ok: true, data: null })
+    expect(f.fetch.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      [`https://code.verboo.ai/api/me/vps/${id}/commands`, 'POST', '{"kind":"stop"}'],
+      [`https://code.verboo.ai/api/me/vps/${id}/commands`, 'POST', '{"kind":"reinstall","confirmName":"Loja"}'],
+    ])
+    expect(await f.product.controlServer('../admin' as CloudServerId, 'stop', null, f.signal)).toEqual({ ok: false, code: 'contract_error' })
+    expect(await f.product.controlServer(id, 'delete' as 'stop', null, f.signal)).toEqual({ ok: false, code: 'contract_error' })
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses to read or command without a signed-in account', async () => {
+    const f = fixture()
+    f.login(undefined)
+    expect(await f.product.getServers(f.signal)).toEqual({ ok: false, code: 'signed_out' })
+    expect(await f.product.controlServer(id, 'start', null, f.signal)).toEqual({ ok: false, code: 'signed_out' })
+    expect(await f.product.hasServers()).toBe(false)
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
+
+  it('points purchases at the official servers page', () => {
+    expect(fixture().product.serversURL()).toBe('https://code.verboo.ai/dashboard/vps')
+  })
+})
+
+describe('whether the account has servers', () => {
+  it('answers at once and learns in the background, separately for each login', async () => {
+    const f = fixture()
+    expect(await f.product.hasServers()).toBe(false)
+    await vi.waitFor(async () => { expect(await f.product.hasServers()).toBe(true) })
+    expect(f.fetch).toHaveBeenCalledOnce()
+    f.login('login-b')
+    expect(await f.product.hasServers()).toBe(false)
+  })
+
+  it('stays off for an account without servers and does not ask again for a minute', async () => {
+    vi.useFakeTimers()
+    const f = fixture({ ...account, machines: [] })
+    await f.product.getServers(f.signal)
+    expect(await f.product.hasServers()).toBe(false)
+    expect(f.fetch).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await f.product.hasServers()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the last answer when a refresh fails, and off when nothing was ever read', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    await f.product.getServers(f.signal)
+    f.fetch.mockImplementation(async () => Response.json({ data: { enabled: 'invalid' } }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await f.product.hasServers()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await f.product.hasServers()).toBe(true)
+    f.login('login-b')
+    expect(await f.product.hasServers()).toBe(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await f.product.hasServers()).toBe(false)
+  })
+})

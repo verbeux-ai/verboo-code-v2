@@ -36,6 +36,8 @@ import { captureFeatureConsent, type FeatureConsent } from './feature-consent.ts
 export { Config } from '../config.ts'
 import { ExternalNavigation, ExternalNavigationError } from './navigation.ts'
 import { AnalyticsPage, type AnalyticsActions } from './Analytics.tsx'
+import { ServersPage, type ServersActions } from './Servers.tsx'
+import { ServerToolRow } from './ServerToolRow.tsx'
 import { DesktopQuitHold } from './QuitHold.tsx'
 import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
@@ -288,6 +290,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       },
       connections: async () => {
         const r = await ctx.remote.verboo.getConnections()
+        return r.ok ? r.value : { ok: false, code: 'request_failed' }
+      },
+      servers: async () => {
+        const r = await ctx.remote.verboo.getServers()
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       connect: async (slug, label) => {
@@ -1554,8 +1560,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register({ name: 'conversation.chat.assistant.mark' }, AssistantMark),
   )
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of billingToolNames) {
-      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, BillingToolRow)
+    for (const key of [...billingToolNames, 'vps']) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, key === 'vps' ? ServerToolRow : BillingToolRow)
     }
   })
   const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
@@ -1700,6 +1706,27 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
     )
+    const serversFace = (): ProductInjected & ServersActions => ({
+      ...face(),
+      loadServers: () => { void model.loadServers() },
+      controlServer: async (server, action) => {
+        const sent = await ctx.remote.verboo.controlServer(server.id, action, action === 'reinstall' ? server.name : null)
+        await model.loadServers()
+        return sent.ok && sent.value.ok
+      },
+      openServersSite: () => {
+        navigation.reserve()
+        void (async () => {
+          const url = await ctx.remote.verboo.serversURL()
+          if (!url.ok) throw new Error('servers_url_unavailable')
+          await open(url.value)
+        })().catch(() => { model.reportActionFailure() }).finally(() => { navigation.release() })
+      },
+    })
+    yield ctx.slots.register(
+      { name: 'main', key: 'verboo.servers', locale: 'verboo', inject: serversFace },
+      ServersPage,
+    )
     yield ctx.slots.register(
       {
         name: 'main',
@@ -1789,6 +1816,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         if (state.profile) {
           void model.loadPlans()
           void model.loadConnections()
+          void model.loadServers()
         }
       }
     }
