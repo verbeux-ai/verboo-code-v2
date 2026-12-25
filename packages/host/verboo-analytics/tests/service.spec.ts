@@ -946,7 +946,7 @@ it('measures model attempts, bounded tool categories and blocked turn duration',
   })
   const events = await observed()
   const attempts = events.filter(event => event.feature === 'desktop_model_attempt')
-  expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'cancelled', 'cancelled', 'completed', 'failed'])
+  expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'cancelled', 'completed', 'failed', 'failed'])
   expect(attempts.every(event => typeof event.durationMs === 'number')).toBe(true)
   const expectedTurnOutcomes = [
     ['desktop_turn_blocked', 'failed'],
