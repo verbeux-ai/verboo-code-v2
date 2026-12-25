@@ -27,7 +27,19 @@ export function releaseSpec({ eventName, event, version, source, repository }) {
   return { tag, version, source, repository, eventName }
 }
 
-async function tagSource(github, prefix, tag) {
+/** Require a successful Verboo Code E2E run for the exact revision being published. */
+export async function requireReleaseE2E(source, read) {
+  if (!/^[a-f0-9]{40}$/.test(source ?? '')) throw new Error('Exact E2E source SHA is required')
+  const repository = 'verbeux-ai/verboo-code-v2'
+  const response = await read('GET', `/repos/${repository}/actions/workflows/e2e.yml/runs?head_sha=${source}`)
+  const run = response?.workflow_runs?.find(item => item.head_sha === source && item.head_branch === 'master'
+    && item.head_repository?.full_name === repository && item.path === '.github/workflows/e2e.yml'
+    && ['push', 'workflow_dispatch', 'schedule'].includes(item.event))
+  if (run?.status !== 'completed' || run.conclusion !== 'success') throw new Error('Verboo Code E2E must pass before publication')
+  console.log(`Verified Verboo Code E2E run ${run.id} for ${source}`)
+}
+
+export async function tagSource(github, prefix, tag) {
   let reference = await github('GET', `${prefix}/git/ref/tags/${encodeURIComponent(tag)}`)
   if (reference === null) return null
   let object = reference.object
@@ -51,7 +63,7 @@ async function findRelease(github, prefix, tag) {
   }
   throw new Error('Release search exceeded the pagination limit')
 }
-function verifyAssets(release, files, complete) {
+export function verifyAssets(release, files, complete) {
   if (!Array.isArray(release.assets)) throw new Error('Release asset metadata is unavailable')
   const seen = new Set()
   for (const asset of release.assets) {
@@ -168,6 +180,8 @@ async function main() {
   if (stdout.trim() !== spec.source) throw new Error('Checkout differs from the release source')
   if (process.argv[2] === '--check') { console.log(JSON.stringify(spec)); return }
   if (!process.env.GH_TOKEN) throw new Error('GitHub release token is required')
+  // Scheduled Beta commits only change version fields on the tested master revision.
+  await requireReleaseE2E(spec.eventName === 'schedule' ? process.env.GITHUB_SHA : spec.source, github)
   const directory = resolve(process.argv[2])
   await run(process.execPath, [join(desktop, 'tauri/verify-release.mjs'), directory], {
     env: { ...process.env, VERBOO_REQUIRE_WINDOWS_AUTHENTICODE: 'true' },
@@ -180,10 +194,8 @@ async function main() {
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT,
     `release_url=${result.url}\nrelease_tag=${result.tag}\nrelease_prerelease=${result.prerelease}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) {
-    const platforms = process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL === 'true' && process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 === 'true'
-      ? 'Linux x64 and Windows x64; macOS omitted from this version'
-      : process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 === 'true'
-      ? 'macOS Intel, Linux x64 and Windows x64; Apple Silicon omitted from this version'
+    const platforms = process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL === 'true'
+      ? 'macOS Apple Silicon, Linux x64 and Windows x64. macOS Intel omitted from this version'
       : 'macOS Apple Silicon, macOS Intel, Linux x64 and Windows x64'
     await appendFile(process.env.GITHUB_STEP_SUMMARY, `[Verboo Code ${configuration.version}](${result.url}) — ${platforms}.\n`)
   }

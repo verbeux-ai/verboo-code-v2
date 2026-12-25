@@ -14,7 +14,7 @@
   box-sizing: border-box;
   padding: 10px 9px 10px 12px;
   border: 1px solid color-mix(in srgb, var(--verboo-accent) 22%, var(--verboo-border));
-  border-radius: 15px;
+  border-radius: var(--dsw-radius-lg);
   background:
     radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--verboo-accent) 16%, transparent), transparent 64%),
     var(--verboo-surface);
@@ -28,7 +28,7 @@
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-md);
   color: var(--verboo-accent);
   background:
     linear-gradient(150deg, color-mix(in srgb, var(--verboo-accent) 20%, var(--verboo-surface)), var(--verboo-surface));
@@ -53,7 +53,7 @@
   height: auto;
   min-height: 34px;
   padding: 6px 12px;
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-sm);
   background: linear-gradient(130deg,
     color-mix(in srgb, var(--verboo-accent-solid) 87%, #441465),
     color-mix(in srgb, var(--verboo-accent-solid) 64%, #441465));
@@ -63,10 +63,6 @@
   font-weight: 750;
   line-height: 18px;
   white-space: normal;
-}
-
-.card .action:hover {
-  background: color-mix(in srgb, var(--verboo-accent-hover) 86%, #441465);
 }
 
 .action svg { flex: none; }
@@ -79,19 +75,25 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--verboo-muted);
   cursor: pointer;
 }
 
-.dismiss:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--verboo-ink);
+@media (hover: hover) {
+  .card .action:hover {
+    background: color-mix(in srgb, var(--verboo-accent-hover) 86%, #441465);
+  }
+
+  .dismiss:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--verboo-ink);
+  }
 }
 
 .card :is(.action, .dismiss):focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--verboo-accent));
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 

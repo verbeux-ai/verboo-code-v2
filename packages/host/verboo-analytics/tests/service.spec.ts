@@ -226,7 +226,7 @@ it('delivers only bounded Connections stages for a consented current desktop acc
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private request' }],
     source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('step/start', { turn: 1, step: 1 })
-  const report = (call: string, toolkit: string) => f.ctx.emit('verboo-account/integration-used', session.id, call, toolkit)
+  const report = (call: string, toolkit: string) => { f.ctx.emit('verboo-account/integration-used', session.id, call, toolkit) }
   report('private-call-id', 'github')
   report('private-call-id', 'github')
   report('public-provider-alias', 'posthog_mcp')
@@ -251,6 +251,27 @@ it.each(['desktop', 'dashboard', 'cli'] as const)('skips unsupported Connections
   const f = await runtime(surface, readyConsent({ desktopConnectionsTelemetrySupported: surface !== 'desktop' }))
   await billingAccount(f)
   await f.analytics.integrationFeature('integration_connected', 'github', subject, 1, proof('2'))
+  f.ctx.emit('verboo-account/integration-used', SessionId('missing'), 'call', 'github')
+  const session = f.ctx.sessions.create(SessionId('no-telemetry'))
+  session.append('turn/start', { turn: 1 })
+  f.ctx.emit('verboo-account/integration-used', session.id, 'call', 'github')
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(f.receipt.mock.calls.some(([event]) => event.integration !== undefined)).toBe(false)
+})
+
+it.each(['no session', 'account changed'] as const)('discards an integration event with %s before delivery', async (caseName) => {
+  const f = await runtime('desktop', readyConsent({ desktopConnectionsTelemetrySupported: true }))
+  if (caseName === 'account changed') await billingAccount(f)
+  const session = f.ctx.sessions.create(SessionId('stale-connection'))
+  session.append('turn/start', { turn: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Fixture' }],
+    source: { kind: 'user' } }), { surfaceOp: 'append' })
+  session.append('step/start', { turn: 1, step: 1 })
+  f.ctx.emit('verboo-account/integration-used', session.id, 'call', 'github')
+  if (caseName === 'account changed') {
+    f.account.getPlatformSession.mockResolvedValue(null)
+    f.ctx.emit('credentials/record-updated', authorization)
+  }
   await vi.advanceTimersByTimeAsync(1_000)
   expect(f.receipt.mock.calls.some(([event]) => event.integration !== undefined)).toBe(false)
 })

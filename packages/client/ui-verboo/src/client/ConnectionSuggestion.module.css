@@ -7,7 +7,7 @@
   width: min(100%, 384px);
   padding: 9px 12px 9px 9px;
   border: 1px solid var(--verboo-border);
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-md);
   background: var(--verboo-surface);
   color: var(--verboo-ink);
   font: inherit;
@@ -17,20 +17,15 @@
   animation: appear 180ms ease-out both;
 }
 
-.card:hover {
-  border-color: color-mix(in srgb, var(--verboo-accent) 32%, var(--verboo-border));
-  background-color: color-mix(in srgb, var(--verboo-accent) 5%, var(--verboo-surface));
-}
-
 .card:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--verboo-accent));
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 
 .card .icon {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background-color: color-mix(in srgb, var(--verboo-accent) 11%, var(--verboo-surface));
 }
 
@@ -54,7 +49,15 @@
 }
 
 .chevron { color: var(--verboo-muted); }
-.card:hover .chevron { color: var(--verboo-accent); }
+
+@media (hover: hover) {
+  .card:hover {
+    border-color: color-mix(in srgb, var(--verboo-accent) 32%, var(--verboo-border));
+    background-color: color-mix(in srgb, var(--verboo-accent) 5%, var(--verboo-surface));
+  }
+
+  .card:hover .chevron { color: var(--verboo-accent); }
+}
 
 @keyframes appear {
   from { opacity: 0; transform: translateY(3px); }

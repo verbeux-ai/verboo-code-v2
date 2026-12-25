@@ -34,17 +34,18 @@ const platforms = {
     ],
   },
 }
-const omitAppleSilicon = process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 === 'true'
-if (process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 !== undefined && !['true', 'false'].includes(process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64)) {
-  throw new Error('invalid Apple Silicon release omission setting')
-}
+const appleSiliconOnly = process.argv[3] === '--apple-silicon-only'
+if (process.env.VERBOO_RELEASE_OMIT_MACOS_ARM64 === 'true') throw new Error('Apple Silicon is required for publication')
 const omitIntel = process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL === 'true'
 if (process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL !== undefined && !['true', 'false'].includes(process.env.VERBOO_RELEASE_OMIT_MACOS_INTEL)) {
   throw new Error('invalid macOS Intel release omission setting')
 }
-if (omitAppleSilicon) delete platforms['macOS-Apple-Silicon']
-if (omitIntel) delete platforms['macOS-Intel']
-const allowed = new Set(['SHA256SUMS', 'RELEASE.md'])
+if (appleSiliconOnly) {
+  delete platforms['Windows-x64']
+  delete platforms['Linux-x64']
+}
+if (appleSiliconOnly || omitIntel) delete platforms['macOS-Intel']
+const allowed = new Set(appleSiliconOnly ? [] : ['SHA256SUMS', 'RELEASE.md'])
 const checksums = []
 let installerCount = 0
 let windowsSigned = false
@@ -115,49 +116,52 @@ for (const [label, platform] of Object.entries(platforms)) {
     if (expected.alias) feed.platforms[expected.alias] = platform
   }
 }
-if (Object.keys(feed.platforms).length !== (10 - (omitAppleSilicon ? 2 : 0) - (omitIntel ? 2 : 0))) throw new Error('incomplete update feed')
+if (Object.keys(feed.platforms).length !== (appleSiliconOnly ? 2 : omitIntel ? 8 : 10)) throw new Error('incomplete update feed')
 for (const name of await readdir(directory)) if (!allowed.has(name)) throw new Error('unexpected release artifact')
-await writeFile(join(directory, 'SHA256SUMS'), checksums.sort().join('\n') + '\n')
-const availablePlatforms = Object.keys(platforms).join(', ')
-const omitted = [omitAppleSilicon ? 'Apple Silicon' : null, omitIntel ? 'macOS Intel' : null].filter(Boolean)
-const platformNote = omitted.length
-  ? `\n\nEsta versão não inclui ${omitted.join(' e ')}; esses sistemas não receberão a atualização nesta versão.`
-  : ''
-const appleSigningNote = omitAppleSilicon && omitIntel ? '' : 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
-const highlights = [
-  'O Desktop respeita os limites de imagem informados por cada modelo do trial. '
-    + 'Quando uma imagem excede a dimensão permitida, o app ajusta o tamanho e preserva a proporção.',
-  'Uma tentativa de recuperação do trial com confirmação de consumo zero volta a liberar o orçamento de recuperação. '
-    + 'O app respeita o intervalo de retentativa informado pelo servidor.',
-  'Respostas em andamento podem continuar quando o token de acesso expira, desde que a sessão e o plano permaneçam válidos.',
-  'Nos planos ativos elegíveis, o app tenta retomar uma vez em silêncio quando o modelo esgota a saída durante o raciocínio.',
-  'Uma mensagem acima do orçamento do trial deixa o modelo disponível para a próxima mensagem.',
-  'A interface do trial mostra o saldo disponível e as reservas pendentes separadamente.',
-  'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
-  'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
-]
-const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
-const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')
-  ? ['Alterações acumuladas na master. [Comparar com a versão anterior](https://github.com/verbeux-ai/verboo-code-v2/compare/' + previousTag + '...' + source + ').']
-  : ['Beta programada a partir da master.']
-const releaseNotes = [
-  'Verboo Code v2 ' + configuration.version,
-  '',
-  ...(process.env.GITHUB_EVENT_NAME === 'schedule' ? scheduledNotes : highlights.map(highlight => '- ' + highlight)),
-  '',
-  'Instaladores para ' + availablePlatforms + '.' + platformNote,
-  '',
-  `[Baixar Windows x64 (${windowsInstallerName})](${downloadBase}/${windowsInstallerName})`,
-  '',
-  appleSigningNote + (windowsSigned ? 'O instalador Windows tem assinatura Authenticode verificada. ' : 'O instalador Windows de teste está sem assinatura. ') + 'Confira a integridade em SHA256SUMS.',
-  '',
-  'Source: ' + source,
-  '',
-].join('\n')
-await writeFile(join(directory, 'RELEASE.md'), releaseNotes)
-// Generate the update manifest from the verified platform manifests. The
-// publisher attaches it alongside the installers after verification.
-const feedPath = process.env.VERBOO_UPDATE_FEED_PATH ?? join(dirname(directory), 'update-feed', 'latest.json')
-await mkdir(dirname(feedPath), { recursive: true })
-await writeFile(feedPath, JSON.stringify(feed, null, 2) + '\n')
-console.log(JSON.stringify({ verified: true, source, installers: installerCount, feed: feedPath }))
+if (!appleSiliconOnly) await writeReleaseMetadata()
+
+async function writeReleaseMetadata() {
+  await writeFile(join(directory, 'SHA256SUMS'), checksums.sort().join('\n') + '\n')
+  const availablePlatforms = Object.keys(platforms).join(', ')
+  const platformNote = omitIntel
+    ? '\n\nEsta versão não inclui macOS Intel. Esses sistemas não receberão a atualização nesta versão.'
+    : ''
+  const appleSigningNote = 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
+  const highlights = [
+    'O Desktop respeita os limites de imagem informados por cada modelo do trial. '
+      + 'Quando uma imagem excede a dimensão permitida, o app ajusta o tamanho e preserva a proporção.',
+    'Uma tentativa de recuperação do trial com confirmação de consumo zero volta a liberar o orçamento de recuperação. '
+      + 'O app respeita o intervalo de retentativa informado pelo servidor.',
+    'Respostas em andamento podem continuar quando o token de acesso expira, desde que a sessão e o plano permaneçam válidos.',
+    'Nos planos ativos elegíveis, o app tenta retomar uma vez em silêncio quando o modelo esgota a saída durante o raciocínio.',
+    'Uma mensagem acima do orçamento do trial deixa o modelo disponível para a próxima mensagem.',
+    'A interface do trial mostra o saldo disponível e as reservas pendentes separadamente.',
+    'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
+    'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
+  ]
+  const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
+  const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')
+    ? ['Alterações acumuladas na master. [Comparar com a versão anterior](https://github.com/verbeux-ai/verboo-code-v2/compare/' + previousTag + '...' + source + ').']
+    : ['Beta programada a partir da master.']
+  const releaseNotes = [
+    'Verboo Code v2 ' + configuration.version,
+    '',
+    ...(process.env.GITHUB_EVENT_NAME === 'schedule' ? scheduledNotes : highlights.map(highlight => '- ' + highlight)),
+    '',
+    'Instaladores para ' + availablePlatforms + '.' + platformNote,
+    '',
+    `[Baixar Windows x64 (${windowsInstallerName})](${downloadBase}/${windowsInstallerName})`,
+    '',
+    appleSigningNote + (windowsSigned ? 'O instalador Windows tem assinatura Authenticode verificada. ' : 'O instalador Windows de teste está sem assinatura. ') + 'Confira a integridade em SHA256SUMS.',
+    '',
+    'Source: ' + source,
+    '',
+  ].join('\n')
+  await writeFile(join(directory, 'RELEASE.md'), releaseNotes)
+  // Generate the update manifest from the verified platform manifests. The
+  // publisher attaches it alongside the installers after verification.
+  const feedPath = process.env.VERBOO_UPDATE_FEED_PATH ?? join(dirname(directory), 'update-feed', 'latest.json')
+  await mkdir(dirname(feedPath), { recursive: true })
+  await writeFile(feedPath, JSON.stringify(feed, null, 2) + '\n')
+  console.log(JSON.stringify({ verified: true, source, installers: installerCount, feed: feedPath }))
+}

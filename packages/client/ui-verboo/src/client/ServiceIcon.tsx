@@ -72,7 +72,7 @@ export function ServiceIcon({ slug, logo, className }: {
   const host = brandedHosts.get(slug)
   const fallback = Object.hasOwn(serviceGlyphs, slug) ? serviceGlyphs[slug] : undefined
   return (
-    <span className={className === undefined ? css.serviceIcon : css.serviceIcon + ' ' + className} aria-hidden="true">
+    <span className={[css.serviceIcon, className].filter(Boolean).join(' ')} aria-hidden="true">
       {logo && logo !== failedLogo
         ? <img
           className={css.serviceLogo}

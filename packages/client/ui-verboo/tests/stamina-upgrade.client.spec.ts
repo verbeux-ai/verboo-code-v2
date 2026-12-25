@@ -29,6 +29,12 @@ describe('Stamina upgrade eligibility', () => {
   })
 
   it('requires one matching source and a purchasable higher tier on its existing cycle', () => {
+    const withoutSlug = { ...subscription }
+    delete withoutSlug.slug
+    const unnamed: import('@deepseek-ai/dsh-api-verboo-product/types').Plan = { ...maxPlan }
+    delete unnamed.slug
+    expect(selectStaminaUpgrade({ ...plans, subscriptions: [withoutSlug] }, pro)).toBeUndefined()
+    expect(selectStaminaUpgrade({ ...plans, changeCatalog: [unnamed] }, pro)).toBeUndefined()
     expect(selectStaminaUpgrade({ ...plans, subscriptions: [subscription, { ...subscription, id: 'other' }] }, pro)).toBeUndefined()
     expect(selectStaminaUpgrade({ ...plans, changeCatalog: [maxPlan, { ...maxPlan, id: 'duplicate' as PlanId }] }, pro)).toBeUndefined()
     expect(selectStaminaUpgrade({ ...plans, changeCatalog: [

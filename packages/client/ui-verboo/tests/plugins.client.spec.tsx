@@ -71,7 +71,7 @@ it.each([
 })
 
 it('switches between Accounts and Plugins with the selected project and restores focus', async () => {
-  const f = fixture({ navigation: { tab: 'accounts', projectId: alpha.workspaceId } })
+  const f = fixture({ navigation: { tab: 'accounts', projectId: alpha.workspaceId, suggestedToolkit: 'github' } })
   const view = render(<ConnectionsPanel {...f.props} />)
   const pluginTab = button(en.plugins)
   fireEvent.click(pluginTab)

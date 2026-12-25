@@ -1,6 +1,7 @@
 /** Recover a clipped reasoning step before the agent observes a terminal finish. */
 import { createSystemMessage, LlmError, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 
+/** Request purpose reserved for the single authorized trial continuation. */
 export const trialOutputRecoveryPurpose = 'verboo-trial-output-recovery' as const
 const continuationLimit = 8_192
 const maxBufferedChunks = 16_384
@@ -75,7 +76,7 @@ function assertRecoveryToolBoundary(chunk: StreamChunk, textOnly: boolean): void
  * authorized request. Normal text and tools flow as soon as they are observed.
  * @param first - normal trial stream, including its usage and finish.
  * @param retry - claim one recovery and open its stream, or decline it.
- * @yields the original result or the bounded continuation.
+ * @returns An async stream of the original result or the bounded continuation.
  */
 export async function* recoverTrialOutput(
   first: AsyncIterable<StreamChunk>,

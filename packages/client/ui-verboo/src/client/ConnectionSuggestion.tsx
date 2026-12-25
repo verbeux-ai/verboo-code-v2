@@ -64,7 +64,7 @@ function SuggestionCard({
       data-verboo-connection-suggestion
       aria-label={title}
       aria-describedby={descriptionId}
-      onClick={() => openSuggestedConnection(suggestion.toolkit)}
+      onClick={() => { openSuggestedConnection(suggestion.toolkit) }}
     >
       <ServiceIcon slug={suggestion.toolkit} logo={logo} className={styles.icon} />
       <span className={styles.copy}>

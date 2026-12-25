@@ -112,6 +112,13 @@ function fixture(locale: 'pt' | 'en' | 'zh' = 'pt', overrides: Partial<ProductSn
 }
 
 describe('connections page structure', () => {
+  it('filters the catalog when a conversation suggests a service', () => {
+    const { props } = fixture()
+    render(<ConnectionsPage {...props} suggestedToolkit="github" />)
+    expect(screen.getByRole('heading', { name: 'GitHub' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Slack' })).toBeNull()
+  })
+
   it('keeps previous connections and provides sign-in or retry for a signed-out account', () => {
     const { props } = fixture('pt', { connectionsFailed: true, connectionsFailureReason: 'signed_out' })
     render(<ConnectionsPage {...props} />)

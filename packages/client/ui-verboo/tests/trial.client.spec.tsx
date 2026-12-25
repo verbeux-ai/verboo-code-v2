@@ -10,6 +10,9 @@ import type { OpenAiStatus, PreferenceSnapshot } from '../src/client/contracts.t
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import type { AccountProfile } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { AccountCredentialRevision } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { DesktopComposerNotice } from '../src/client/StaminaUpgrade.tsx'
 import { en, pt, zh } from '../src/client/locales.ts'
 afterEach(() => { cleanup(); sessionStorage.clear() })
 function fixture(locale = 'pt') {
@@ -178,6 +181,104 @@ function fixture(locale = 'pt') {
   }
   return { state, props, product }
 }
+it('shows the upgrade only for a focused session with a confirmed reading and reports visible actions', () => {
+  const { product, props, state } = fixture()
+  const sessionId = 'fixture-session' as SessionId
+  const groupId = 'pro' as PlanId
+  product.view = { status: 'credential-stored', attempt: null, credentialRevision: 'fixture' as AccountCredentialRevision,
+    links: { usageUrl: '', topUpUrl: '' } }
+  const subscription = {
+    id: 'fixture-pro', planId: groupId, name: 'Pro', slug: 'pro', status: 'active', renewsAt: null,
+    canUpgrade: true, cancelAtEnd: false, billing: { amountMinor: 6900, currency: 'USD', interval: 'month' as const },
+  }
+  const plan = product.plans!.catalog.find(row => row.slug === 'max')!
+  product.plans!.subscriptions = [subscription]
+  state.notices = []
+  const save = vi.fn()
+  const observe = vi.fn()
+  const open = vi.fn()
+  const dismiss = vi.fn()
+  const offer = { id: 'display', sessionId, key: JSON.stringify(['dsh-resource://verboo-stamina/fixture/owner', subscription.id, plan.id]) }
+  let presentation: typeof offer | null = null
+  let focused = false
+  let writable = false
+  const reading = { groupId, groupName: 'Pro', remainingPercent: 0, nextOutputTps: 5, recovering: false,
+    fullAt: null, accountingPending: false, asOf: '2026-11-04T15:00:00Z' }
+  let status = 'live'
+  const renderNotice = () => {
+    const input = {
+      ...props, staminaSession: sessionId, setTrialPromptBlock: vi.fn(),
+      useStaminaPanes: select => select({
+        layout: { version: 1, root: { kind: 'pane', id: 'pane', sessionId }, focused: 'pane' },
+        references: new Map([['pane', { sessionId: focused ? sessionId : null } as import('@deepseek-ai/dsh-api-session-controller/client').SessionReference]]),
+        restoring: false, choosing: null, busy: null, failure: null, focusRequest: null,
+      }),
+      useStaminaModel: select => select({ current: { provider: 'deepseek-account', model: 'pro/flash' } }),
+      useUpgradeSettings: select => select({ revision: 1, writable }),
+      useUpgradePresentation: select => select(presentation),
+      useResource: () => ({ status, value: [reading], failure: undefined }),
+      saveStaminaUpgradeReading: save, observeStaminaUpgrade: observe, dismissStaminaUpgrade: dismiss, openStaminaUpgrade: open,
+    } as ComponentProps<typeof DesktopComposerNotice>
+    return <DesktopComposerNotice {...input} />
+  }
+  let intersect: ((value: boolean) => void) | undefined
+  const disconnect = vi.fn()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly report: (entries: Pick<IntersectionObserverEntry, 'isIntersecting' | 'intersectionRatio'>[]) => void) {}
+    observe() {
+      intersect = (visible) => { this.report([{ isIntersecting: visible, intersectionRatio: visible ? 1 : 0 }]) }
+    }
+    disconnect = disconnect
+  })
+  try {
+    const view = render(renderNotice())
+    expect(save).not.toHaveBeenCalled()
+    writable = true
+    view.rerender(renderNotice())
+    expect(save).not.toHaveBeenCalled()
+    focused = true
+    reading.accountingPending = true
+    view.rerender(renderNotice())
+    reading.accountingPending = false
+    status = 'failed'
+    view.rerender(renderNotice())
+    expect(save).not.toHaveBeenCalled()
+    status = 'live'
+    view.rerender(renderNotice())
+    expect(save).toHaveBeenCalledExactlyOnceWith('dsh-resource://verboo-stamina/fixture/owner', offer.key, groupId, 0)
+    presentation = { ...offer, sessionId: 'other-session' as SessionId }
+    view.rerender(renderNotice())
+    expect(view.container.textContent).toBe('')
+    presentation = offer
+    view.rerender(renderNotice())
+    intersect?.(false)
+    intersect?.(true)
+    expect(observe).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(observe).toHaveBeenCalledExactlyOnceWith(offer.id)
+    fireEvent.click(screen.getByRole('button', { name: /Max/ }))
+    expect(open).toHaveBeenCalledWith('dsh-resource://verboo-stamina/fixture/owner', offer.key, offer.id, { subscription, plan })
+    fireEvent.click(screen.getByRole('button', { name: pt.staminaUpgradeDismiss }))
+    expect(dismiss).toHaveBeenCalledWith(offer.id)
+    reading.remainingPercent = 50
+    view.rerender(renderNotice())
+    expect(view.container.textContent).toBe('')
+    expect(disconnect).toHaveBeenCalledOnce()
+    product.view = null
+    view.rerender(renderNotice())
+    product.view = { status: 'credential-stored', attempt: null, credentialRevision: 'fixture' as AccountCredentialRevision,
+      links: { usageUrl: '', topUpUrl: '' } }
+    product.plansFailed = true
+    view.rerender(renderNotice())
+    expect(view.container.textContent).toBe('')
+  } finally {
+    visibility.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('trial conversion interface', () => {
   it('opens the Boo offer before fetching plans, with a dismissible subscription invitation', () => {
     const f = fixture()
