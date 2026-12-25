@@ -15,12 +15,18 @@ const STAT_BATCH = 256
 
 /** Rebuilt on the server, and often specific to this computer's system. */
 const localOnly = [...GLOB_VCS_EXCLUDES, 'node_modules', '.venv', '__pycache__', '.DS_Store']
+/** Finds credentials that ".gitignore" hides; {@link isSecret} decides. */
+const secretGlobs = [
+  '.env*', '.npmrc', '.netrc', '.pypirc', '.git-credentials', 'credentials', 'credentials.json', 'service*account*.json', 'id_*',
+  '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', '*.tfstate',
+  '**/.ssh/**', '**/.gnupg/**', '**/.kube/**', '**/.azure/**', '**/.aws/config', '**/.docker/config.json',
+]
 const secretNames = [
   /^\.env(?:\..+)?$/i, /^\.(?:npmrc|netrc|pypirc|git-credentials)$/i, /^credentials(?:\.json)?$/i, /^service[-_]?account.*\.json$/i,
   /^id_(?:rsa|dsa|ecdsa|ed25519)/i, /\.(?:pem|key|p12|pfx|jks|keystore|tfstate)$/i,
 ]
 const example = /^\.env\.(?:example|sample|template|dist)$/i
-const secretFolder = /(?:^|\/)\.(?:ssh|aws|azure|gnupg|kube|docker)\//i
+const secretPath = /\/\.(?:(?:ssh|gnupg|kube|azure)\/|(?:aws\/config|docker\/config\.json)$)/i
 
 /** Files that may go to the server. */
 export interface ServerFiles {
@@ -32,9 +38,10 @@ export interface ServerFiles {
   bytes: number
 }
 
+/** Takes the full path: the chosen folder itself may be the one that holds credentials. */
 function isSecret(path: string): boolean {
   const name = path.slice(path.lastIndexOf('/') + 1)
-  return secretFolder.test(path) || !example.test(name) && secretNames.some(pattern => pattern.test(name))
+  return secretPath.test(path) || !example.test(name) && secretNames.some(pattern => pattern.test(name))
 }
 
 /**
@@ -57,13 +64,14 @@ export async function chooseFiles(
       RAW_OUTPUT_MAX_BYTES, SEARCH_GRACE_MS, SEARCH_STDERR_MAX_BYTES)
     return found.stdout.split('\0').filter(Boolean).map(path => relative(root, path).replaceAll('\\', '/'))
   }
-  // A ".gitignore" applies outside a repository too. It usually hides ".env",
-  // which a second pass finds so the user learns that it stayed behind.
-  const [visible, environments] = await Promise.all([
-    list('--no-require-git', '--no-ignore-dot'), list('--no-ignore', '--iglob=.env*'),
+  // A ".gitignore" applies outside a repository too. It usually hides the
+  // credentials, which a second pass finds so the user learns they stayed behind.
+  const [visible, hidden] = await Promise.all([
+    list('--no-require-git', '--no-ignore-dot'), list('--no-ignore', ...secretGlobs.map(glob => `--iglob=${glob}`)),
   ])
-  const secrets = [...new Set([...visible, ...environments])].filter(isSecret).sort()
-  const files = [...visible.filter(path => !isSecret(path)), ...includeSecrets ? secrets : []]
+  const held = (path: string) => isSecret(`${root.replaceAll('\\', '/')}/${path}`)
+  const secrets = [...new Set([...visible, ...hidden])].filter(held).sort()
+  const files = [...visible.filter(path => !held(path)), ...includeSecrets ? secrets : []]
   if (files.length === 0) return 'folder_empty'
   if (files.length > MAX_FILES) return 'too_large'
   let bytes = 0

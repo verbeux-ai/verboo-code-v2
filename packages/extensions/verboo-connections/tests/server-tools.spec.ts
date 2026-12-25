@@ -25,7 +25,7 @@ async function project(...files: string[]) {
   folders.push(root)
   for (const file of files) {
     await mkdir(file.endsWith('/') ? join(root, file) : dirname(join(root, file)), { recursive: true })
-    if (!file.endsWith('/')) await writeFile(join(root, file), file.endsWith('.gitignore') ? '.env*\nbuild/\n' : 'content')
+    if (!file.endsWith('/')) await writeFile(join(root, file), file.endsWith('.gitignore') ? '.env*\nbuild/\nprivate/\n' : 'content')
   }
   return root
 }
@@ -282,6 +282,26 @@ describe('project on a server', () => {
     const f = await mount([shop], await project(...names))
     expect(await f.run({ action: 'upload' })).toMatchObject({ files: 3, secretsNotSent: names.slice(0, 6).sort() })
     expect([...f.uploadToServer.mock.calls[0]![1].files].sort()).toEqual(['.env.example', 'keys.ts', 'monkey'])
+  })
+
+  it('names credentials that git ignores', async () => {
+    const f = await mount([shop], await project('.gitignore', 'index.html', 'private/service-account.json', 'private/site.pem', 'private/notes.txt'))
+    expect(await f.run({ action: 'upload' })).toMatchObject({ files: 2, secretsNotSent: ['private/service-account.json', 'private/site.pem'] })
+  })
+
+  it.each([
+    ['.kube', 'config'], ['.docker', 'config.json'], ['.aws', 'config'], ['.ssh/keys', 'work'],
+  ])('holds back credentials when %s itself is the chosen folder', async (folder, file) => {
+    const f = await mount([shop], await project(`${folder}/${file}`, `${folder}/.npmrc`))
+    Object.assign(f.access, { approval: 'never', mode: 'danger-full-access' })
+    expect(await f.run({ action: 'upload', folder })).toEqual({ ok: false, code: 'folder_empty' })
+    expect(await f.run({ action: 'upload', folder, includeSecrets: true })).toEqual({ ok: false, code: 'confirm_needed', secrets: ['.npmrc', file].sort() })
+    expect(f.uploadToServer).not.toHaveBeenCalled()
+  })
+
+  it('sends ordinary project files kept in a tool folder', async () => {
+    const f = await mount([shop], await project('.docker/nginx.conf', '.aws/task-definition.json'))
+    expect(await f.run({ action: 'upload' })).toMatchObject({ files: 2, secretsNotSent: [] })
   })
 
   it('shortens a long list of credentials without hiding how many there are', async () => {
