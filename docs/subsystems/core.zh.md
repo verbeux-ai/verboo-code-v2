@@ -201,6 +201,8 @@ type AssistantStreamFrame =
         readonly kind: 'committed'
         readonly eventType: 'assistant/message' | 'assistant/attempt'
         readonly seq: SessionSeq
+        /** The Agent cancelled the active attempt before settling its stream. */
+        readonly cancelled?: true
       }
       | { readonly kind: 'abandoned' }
   }
