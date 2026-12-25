@@ -5,6 +5,7 @@ import {
   ToolCallId, createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage,
   type GenerateOptions, type ImageBlock, type StreamChunk, type UserMessage,
 } from '@deepseek-ai/dsh-llm'
+import type { ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { outputRecovery } from '../src/output-recovery.ts'
 
@@ -44,9 +45,18 @@ function fixture(root: UserMessage = prompt(), capability = grant) {
   const transport = outputRecovery(ctx, { outputRecovery: true, outputRecoveryRead: true })
   const signal = new AbortController().signal
   const request = (messages: GenerateOptions['messages']): GenerateOptions => ({ ...route, sessionId: session.id, messages, signal })
-  async function* complete(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+  async function* complete(): AsyncIterable<StreamChunk> {
+    yield { type: 'text-delta', index: 0, text: 'Completed the response.' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
   const send = vi.fn((_request: GenerateOptions, _beforeDispatch?: () => Promise<void>): AsyncIterable<StreamChunk> => complete())
   const emit = (event: SessionEvent) => { ctx.emit('session/event', session, event) }
+  const toolOutcome = (call: { id: ToolCallId; name: string }, result: ToolExecutionResult) => {
+    ctx.emit('tools/result', {
+      callId: call.id, rootCallId: call.id, name: call.name, arguments: {}, agent, signal,
+      token: Symbol('fixture') as ToolExecutionToken,
+    }, result)
+  }
   const start = async () => {
     await dispatch.waterfall('agent/pre-step', { messages: [root], modelSelection: route, signal, turn: 1, step: 1 },
       async () => ({ kind: 'enter', messages: [root] }))
@@ -77,7 +87,7 @@ function fixture(root: UserMessage = prompt(), capability = grant) {
     turn: 1, step: 1, provider: route.provider, failure: { code: 'TIMEOUT', message: 'Fixture timeout' }, retryPolicy: undefined, signal,
   }, async () => ({ kind: 'retry' }))
   return {
-    dispatch, start, stage, claim, send, enqueue, remove, emit, receipt, end, streamed, retry,
+    dispatch, start, stage, claim, send, enqueue, remove, emit, toolOutcome, receipt, end, streamed, retry,
     active: () => transport.active(session.id), grantChanged: () => transport.stream(request([root]), { ...grant, login: 'new-login' }, send),
     switchModel: () => { current = { ...route, model: 'another-model' } },
     queued: () => { if (!queued) throw new Error('expected a queued continuation'); return queued },
@@ -244,6 +254,63 @@ it('keeps instructions and confirmed results while dropping prior prompts and ac
   expect(compact).not.toMatch(/Obsolete previous task|toolCallId/)
   await expect(checkpoint?.()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
   await expect(checkpoint?.()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
+})
+
+it.each([
+  ['bash', 'confirmed'], ['pwsh', 'confirmed'], ['bash', 'missing'], ['bash', 'no confirmation'],
+  ['pwsh', 'unlinked'], ['bash', 'failed'], ['delegate', 'confirmed'], ['bash', 'timeout'],
+  ['pwsh', 'promoted'], ['pwsh', 'background'], ['bash', 'aborted'], ['pwsh', 'stopped'],
+  ['bash', 'signal'], ['bash', 'nonzero'], ['pwsh', 'sandbox denied'], ['bash', 'sandbox runner failure'],
+  ['bash', 'pending tool'], ['pwsh', 'sandbox allowed'], ['bash', 'different call'],
+] as const)('continues in text only after a confirmed foreground %s result (%s)', async (name, outcome) => {
+  const original = prompt('Report the command result.')
+  const f = fixture(original, { ...grant, canDisableThinking: true })
+  await f.start()
+  const id = ToolCallId('run-once')
+  const call = SessionSeq(1)
+  const command = { type: 'tool-call', id, name, arguments: '{"command":"printf example"}' } as const
+  const result = createToolResultMessage({
+    callId: id, isError: outcome === 'failed', content: [{ type: 'text', text: 'Verified command output' }],
+  })
+  f.emit({ type: 'tool/call', seq: call, time: 0, data: {
+    turn: 1, step: 1, name, callId: id, arguments: command.arguments,
+  } })
+  if (outcome !== 'no confirmation') f.toolOutcome({
+    ...command, id: outcome === 'different call' ? ToolCallId('another-call') : command.id,
+  }, { isError: false, content: [...result.content], value: {
+    kind: outcome === 'promoted' || outcome === 'background' ? outcome : 'foreground',
+    exitCode: outcome === 'nonzero' ? 4 : 0,
+    signal: outcome === 'signal' ? 'SIGTERM' : null,
+    timedOut: outcome === 'timeout', aborted: outcome === 'aborted',
+    ...outcome === 'stopped' ? { stopped: 'user request' } : {},
+    ...outcome.startsWith('sandbox') ? { sandbox: { denied: outcome === 'sandbox denied', runnerFailed: outcome === 'sandbox runner failure' } } : {},
+  } })
+  if (outcome !== 'missing') f.emit({
+    type: 'tool/result', seq: SessionSeq(2), time: 0, surfaceOp: 'append',
+    sourceEventSeqs: outcome === 'unlinked' ? [SessionSeq(0)] : [call],
+    data: { turn: 1, step: 1, message: result },
+  })
+  f.receipt(reasoningMessage(), outcome === 'pending tool' ? [{
+    type: 'tool-call-chunks', time0: 0, index: 0, id: ToolCallId('discarded'), name: 'write', dt: [0], args: ['{'],
+  }] : [], 1, 8192)
+  await f.stage()
+  f.end('max-tokens')
+  if ((outcome !== 'confirmed' && outcome !== 'sandbox allowed') || name === 'delegate') {
+    expect(f.enqueue).not.toHaveBeenCalled()
+    expect(f.send).not.toHaveBeenCalled()
+    return
+  }
+  const queued = f.queued()
+  await f.claim()
+  const receipt = createAssistantMessage({ source: route, content: [command] })
+  for await (const _chunk of f.streamed([original, receipt, result, queued])!) { /* Read the resumed response. */ }
+  expect(f.send).toHaveBeenCalledTimes(1)
+  const request = f.send.mock.calls[0]?.[0]
+  expect(request?.tools).toEqual([])
+  expect(request?.reasoningEffort).toBe('off')
+  const context = JSON.stringify(request?.messages)
+  expect(context).toContain('Verified command output')
+  expect(context).not.toMatch(/printf example|toolCallId/)
 })
 
 it('stops accepting chunks after the continuation has completed', async () => {
