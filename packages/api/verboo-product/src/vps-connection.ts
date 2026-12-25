@@ -32,6 +32,7 @@ export const serverConnection = z.object({
     ticket: z.string().regex(/^[\w.-]+$/),
   }),
 }).transform(value => value.data)
+/** The server's answer to a connection request, once validated. */
 export type ServerConnection = z.infer<typeof serverConnection>
 
 /** Hand over a connection only after the peer proved to be the expected server. */
