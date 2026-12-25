@@ -4807,6 +4807,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the backend queued the command.',
       },
       {
+        signature: 'runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult>',
+        description: 'Run one command inside an owned server. Host-only: the caller asks the user first.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'command', description: 'script, folder and time limit.' }, { name: 'signal', description: 'caller cancellation, which also ends the command.' }],
+        returns: 'exit code and output tails, or a fixed reason.',
+      },
+      {
+        signature: 'uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Promise<ServerRunResult>',
+        description: 'Copy local files into an owned server. Host-only: the caller selects them and asks the user first.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'upload', description: 'local folder, files and server folder.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'result of the unpacking, or a fixed reason.',
+      },
+      {
         signature: '@Remote serversURL(): string',
         description: 'Build the official page where servers are bought and renewed.',
         parameters: [],
@@ -9162,8 +9174,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SerializedNode = SerializedElement | string;',
   },
   {
+    name: 'ServerCommand',
+    declaration: 'export interface ServerCommand {\n    command: string;\n    directory: string;\n    timeoutSeconds: number;\n}',
+  },
+  {
     name: 'ServerResponse',
     declaration: 'export interface ServerResponse {\n    readonly type: \'server-response\';\n    readonly rpcId: RpcId;\n    readonly result: ConnectionRpcResult<unknown>;\n}',
+  },
+  {
+    name: 'ServerRun',
+    declaration: 'export interface ServerRun {\n    exitCode: number;\n    stdout: string;\n    stderr: string;\n    truncated: boolean;\n    timedOut: boolean;\n}',
+  },
+  {
+    name: 'ServerRunError',
+    declaration: 'export type ServerRunError = ProductError | \'server_busy\' | \'server_suspended\' | \'server_stopped\' | \'server_unreachable\' | \'server_unverified\' | \'invalid_request\' | \'command_not_run\' | \'connection_lost\' | \'files_unreadable\' | \'cancelled\';',
+  },
+  {
+    name: 'ServerRunResult',
+    declaration: 'export type ServerRunResult = {\n    ok: true;\n    data: ServerRun;\n} | {\n    ok: false;\n    code: ServerRunError;\n};',
+  },
+  {
+    name: 'ServerUpload',
+    declaration: 'export interface ServerUpload {\n    root: string;\n    files: readonly string[];\n    directory: string;\n}',
   },
   {
     name: 'Session',

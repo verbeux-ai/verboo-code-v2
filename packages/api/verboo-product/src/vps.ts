@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { AccountRequestError } from '@deepseek-ai/dsh-verboo-account'
+import { serverConnection, type ServerConnection } from './vps-connection.ts'
 import type { CloudServer, CloudServerAction, CloudServerId, CloudServers } from './types.ts'
 
 /** How long one observation answers whether this account has servers. */
@@ -100,6 +101,18 @@ export class CloudServerAccess {
       kind: z.enum(['start', 'stop', 'restart', 'reinstall']).parse(action),
       ...(confirmName === undefined ? {} : { confirmName }),
     }, signal)
+  }
+
+  /**
+   * Authorize one direct request to an owned server.
+   * @param id - server from the latest list.
+   * @param signal - caller cancellation.
+   * @returns address, certificate hash and a ticket valid once, for about a minute.
+   */
+  async connection(id: CloudServerId, signal?: AbortSignal): Promise<ServerConnection> {
+    const session = await this.session()
+    if (session === undefined) throw new AccountRequestError('authentication_invalid')
+    return serverConnection.parse(await this.request(`/api/me/vps/${serverId.parse(id)}/connection`, session, 'POST', {}, signal))
   }
 
   /**

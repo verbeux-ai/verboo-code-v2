@@ -814,6 +814,24 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
 
 /**
+ * Run one command inside an owned server. Host-only: the caller asks the user first.
+ * @param id - server from the latest read.
+ * @param command - script, folder and time limit.
+ * @param signal - caller cancellation, which also ends the command.
+ * @returns exit code and output tails, or a fixed reason.
+ */
+runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult>
+
+/**
+ * Copy local files into an owned server. Host-only: the caller selects them and asks the user first.
+ * @param id - server from the latest read.
+ * @param upload - local folder, files and server folder.
+ * @param signal - caller cancellation.
+ * @returns result of the unpacking, or a fixed reason.
+ */
+uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Promise<ServerRunResult>
+
+/**
  * Build the official page where servers are bought and renewed.
  * @returns public URL without credentials.
  */

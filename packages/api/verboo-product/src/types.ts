@@ -354,3 +354,45 @@ export interface CloudServers {
   waiting: number
   servers: CloudServer[]
 }
+/** One command for a customer server. */
+export interface ServerCommand {
+  /** Bash script text. */
+  command: string
+  /** Absolute folder on the server. */
+  directory: string
+  timeoutSeconds: number
+}
+/** Local files to place on a customer server. */
+export interface ServerUpload {
+  /** Absolute local folder. */
+  root: string
+  /** Files relative to `root`, with forward slashes. */
+  files: readonly string[]
+  /** Absolute folder on the server, created when missing. */
+  directory: string
+}
+/** Settled command on a customer server. Each stream keeps only its last 64 KiB. */
+export interface ServerRun {
+  exitCode: number
+  stdout: string
+  stderr: string
+  truncated: boolean
+  timedOut: boolean
+}
+/** Why a server gave no result. Only `connection_lost` and `files_unreadable` may have had an effect. */
+export type ServerRunError =
+  | ProductError
+  | 'server_busy'
+  | 'server_suspended'
+  | 'server_stopped'
+  | 'server_unreachable'
+  | 'server_unverified'
+  | 'invalid_request'
+  | 'command_not_run'
+  | 'connection_lost'
+  | 'files_unreadable'
+  | 'cancelled'
+/** Result of work on a customer server, without its address or ticket on failure. */
+export type ServerRunResult =
+  | { ok: true; data: ServerRun }
+  | { ok: false; code: ServerRunError }

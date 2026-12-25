@@ -20,6 +20,7 @@ import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, 
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
 import { CloudServerAccess } from './vps.ts'
+import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
 import type { AgentBilling } from './agent-billing.ts'
 export type { AgentBilling, PreparedAgentPlanChange } from './agent-billing.ts'
 import {
@@ -45,7 +46,7 @@ import type {
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
-  CloudServerAction, CloudServerId, CloudServers,
+  CloudServerAction, CloudServerId, CloudServers, ServerCommand, ServerRunResult, ServerUpload,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -1957,6 +1958,35 @@ export class VerbooProduct extends TypertRemoteService {
       await this.cloudServers.control(id, action, confirmName ?? undefined, signal)
       return null
     })
+  }
+
+  /**
+   * Run one command inside an owned server. Host-only: the caller asks the user first.
+   * @param id - server from the latest read.
+   * @param command - script, folder and time limit.
+   * @param signal - caller cancellation, which also ends the command.
+   * @returns exit code and output tails, or a fixed reason.
+   */
+  runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult> {
+    return this.onServer(id, signal, server => runCommand(server, command, signal))
+  }
+
+  /**
+   * Copy local files into an owned server. Host-only: the caller selects them and asks the user first.
+   * @param id - server from the latest read.
+   * @param upload - local folder, files and server folder.
+   * @param signal - caller cancellation.
+   * @returns result of the unpacking, or a fixed reason.
+   */
+  uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Promise<ServerRunResult> {
+    return this.onServer(id, signal, server => sendFiles(server, upload, signal))
+  }
+
+  private async onServer(
+    id: CloudServerId, signal: AbortSignal, work: (server: ServerConnection) => Promise<ServerRunResult>,
+  ): Promise<ServerRunResult> {
+    const server = await this.result(() => this.cloudServers.connection(id, signal))
+    return server.ok ? work(server.data) : server
   }
 
   /**

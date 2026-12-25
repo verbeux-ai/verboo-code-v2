@@ -41,7 +41,9 @@ The same contribution installs the [MCP server tools](src/mcp-tools.ts) over `ct
 
 The first-party [plan tools](src/plan-tools.ts) let a user check their subscriptions, review an exact server quote, confirm a plan change, cancel renewal, and check the original operation in the conversation. The approval names the target billing cycle, including when only the cycle changes. The Host binds each approval to the login that prepared it. A plan change uses its signed, expiring quote once. Cancellation checks the displayed period and current permission again before submission. The tools share the Plans page's canonical API, recovery records and Revenue Journey identity. Payment authorization, when required, continues from Plans.
 
-The [`vps` tool](src/server-tools.ts) reads the status of the user's own servers and starts, stops, restarts or reinstalls one. It is declared only while the Host knows that the account has a server; that check answers from memory and never delays a step. Stopping, restarting and reinstalling require the user's confirmation in the app, and the prompt names the server and the consequence. A conversation with full access cannot show prompts: stopping and restarting then run directly, while reinstalling, which erases the server, is refused and left to the Servers page. With several servers, the tool returns the list and asks for an exact ID. Buying and renewing stay on the website.
+The [`vps` tool](src/server-tools.ts) reads the status of the user's own servers, runs commands on one, copies a local project to it, and starts, stops, restarts or reinstalls it. It is declared only while the Host knows that the account has a server; that check answers from memory and never delays a step. Everything except reading and starting requires the user's confirmation in the app, and the prompt names the server and the command, files or consequence. A conversation with full access cannot show prompts: these actions then run directly, while reinstalling, which erases the server, is refused and left to the Servers page, and sending credentials is refused until the user can confirm. With several servers, the tool returns the list and asks for an exact ID. Buying and renewing stay on the website.
+
+[Project selection](src/server-files.ts) for a copy follows `.gitignore` even without a repository or an installed git, and leaves out version history and dependency folders. Files that look like credentials, such as `.env` and private keys, stay behind and are named in the result; the user confirms their list before they are ever sent.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -85,6 +87,7 @@ The base tools and prompt prefixes remain unchanged. A search that registers new
 - OAuth providers without managed authorization need a product auth config on the server. A provider action can commit before a network failure; writes are never retried automatically.
 - Discovered tools are scoped to the conversation that searched for them, so a provider action the model needs later costs another search step.
 - A provider tool whose compacted arguments exceed `discoveryMaxSchemaBytes` cannot be registered until its definition fits the configured budget.
+- A copy to a server adds and replaces files but never deletes one, and nothing is copied back. Credentials are recognized by file name, so a password written in ordinary source code is not detected.
 - An MCP server added from a conversation is stored for the Host, not for that conversation, and stays enabled until the user switches it off or removes it.
 
 <a id="dev-note"></a>

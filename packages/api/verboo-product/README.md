@@ -45,6 +45,8 @@ An Agent search may supply one exact catalog slug. The Host returns that service
 
 Server reads return the account's own servers with one status, address, plan resources and paid period. The provider behind a server never enters this projection. Power and reinstall commands are fenced to the login that sent them, and the backend verifies ownership; reinstalling also requires the exact server name. `hasServers` answers from the last read of the same login and refreshes in the background after a minute. Purchases and renewals open the official servers page.
 
+Host-only calls run a command on a server or copy files to it. Each call gets a single-use ticket from the account API and connects directly to the server over TLS 1.3. The server signs its own certificate, so the Host compares the certificate hash with the one from the account API before sending anything. These calls never retry: a connection lost after sending leaves the outcome unknown, and failures return fixed codes without the address or ticket.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
