@@ -1,8 +1,8 @@
 /**
  * The [OI] subscription provider route.
  *
- * Registers the `openai-account` route on `ctx.llm`, serving the GPT models of
- * a ChatGPT plan through the installed `openai-codex` catalog and the
+ * Registers the `openai-account` route on `ctx.llm`, serving the GPT models
+ * the ChatGPT backend lists for the signed-in account over the
  * `openai-codex-responses` protocol, and exposes the subscription's usage
  * reading to Host consumers.
  *
@@ -25,19 +25,17 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { ACCOUNT_QUOTA_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
-import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { LiveModelCatalog, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { DISPLAY_NAME, OpenAiAccountAdapter } from './adapter.ts'
-import { ModelAvailability, cheapestFirst, isUnsupportedModel } from './availability.ts'
-import type { SweepResult } from './types.ts'
+import { ModelAvailability } from './availability.ts'
 import { CATALOG_PROVIDER, Config, PROVIDER, resolveConfig } from './config.ts'
+import type { ResolvedConfig } from './config.ts'
+import { codexRelease, readModels } from './models.ts'
 import { readUsage } from './usage.ts'
-import { classifyLimit } from './limits.ts'
 import type { SubscriptionUsage } from './types.ts'
 
-export { Config, BASE_URL, CATALOG_PROVIDER, PROVIDER, USAGE_PATH } from './config.ts'
+export { Config, BASE_URL, CATALOG_PROVIDER, MODELS_PATH, PROVIDER, USAGE_PATH } from './config.ts'
 export type { ResolvedConfig } from './config.ts'
 export { CREDITS_MESSAGE, DISPLAY_NAME, SIGN_IN_MESSAGE, USAGE_LIMIT_MESSAGE } from './adapter.ts'
 export { classifyLimit, creditsDepleted, reachedTypeOf } from './limits.ts'
@@ -70,15 +68,15 @@ export class OpenAiAccountRoute extends TypertRemoteService {
   static inject = ['llm']
   static Config = Config
 
-  private readonly usageTimeoutMs: number
-  /** Deadline one discovery request keeps, in milliseconds. */
-  private readonly probeTimeoutMs = 20_000
-  private readonly profiles: ReadonlyMap<string, ResolvedPiAiProviderProfile>
+  private readonly config: ResolvedConfig
+  private readonly catalog: LiveModelCatalog
+  /** Newest Codex release seen, which decides how recent the listed models can be. */
+  private codexRelease: string
   /** Remembered per-model verdicts for the signed-in account. */
   private readonly availability = new ModelAvailability()
 
   /**
-   * Identifier the discovery verdicts are scoped by.
+   * Identifier the model list and the refusals are scoped by.
    * @returns the stored account id, or undefined while no session exists.
    */
   private async accountIdentifier(): Promise<string | undefined> {
@@ -93,93 +91,14 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     }
   }
 
-  private sweeping: { readonly account: string; readonly result: Promise<SweepResult> } | undefined
-
   /**
-   * Discover which models this account may use, cheapest first.
-   *
-   * Called after a sign-in. A second trigger while a sweep runs joins it rather
-   * than spending the account's quota twice.
-   * @returns what the sweep concluded, or an empty result while signed out.
+   * Read the signed-in account's model list now, as after a sign-in. The read
+   * runs no inference and spends none of the plan's usage.
+   * @returns whether the list was read; false leaves the previous one in use.
    */
   @Remote('discoverModels')
-  async discoverModels(): Promise<SweepResult> {
-    const account = await this.accountIdentifier()
-    if (account === undefined) return { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }
-    if (this.sweeping?.account === account) return this.sweeping.result
-    const result = this.sweep(account).finally(() => {
-      if (this.sweeping?.result === result) this.sweeping = undefined
-    })
-    this.sweeping = { account, result }
-    return result
-  }
-
-  private async sweep(account: string): Promise<SweepResult> {
-    const profile = this.profiles.get(CATALOG_PROVIDER)
-    const installed = profile?.piProvider
-    if (installed === undefined) return { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }
-    const ordered = cheapestFirst(installed.getModels().map(model => ({
-      id: model.id,
-      input: model.cost.input,
-    })))
-    const supported: string[] = []
-    const unsupported: string[] = []
-    const skipped: string[] = []
-    let stoppedAtLimit = false
-    for (const [index, model] of ordered.entries()) {
-      const verdict = await this.probe(model)
-      if (await this.accountIdentifier() !== account) {
-        return { supported: [], unsupported: [], skipped: ordered.slice(), stoppedAtLimit: false }
-      }
-      if (verdict === 'supported') supported.push(model)
-      else if (verdict === 'unsupported') unsupported.push(model)
-      else if (verdict === 'limit') { stoppedAtLimit = true; skipped.push(...ordered.slice(index)); break }
-      // An inconclusive probe records nothing and the sweep moves on.
-    }
-    const result: SweepResult = { supported, unsupported, skipped, stoppedAtLimit }
-    this.availability.recordSweep(account, result)
-    return result
-  }
-
-  /**
-   * Ask the provider whether this account may use one model.
-   *
-   * The request is deliberately tiny: one word out, one token in, so the sweep
-   * costs as little of the subscription as the protocol allows.
-   * @param model - catalog model id.
-   * @returns what the attempt proved.
-   */
-  private async probe(model: string): Promise<'supported' | 'unsupported' | 'limit' | 'unknown'> {
-    let failure: string | undefined
-    let code: string | undefined
-    let completed = false
-    try {
-      for await (const chunk of this.ctx.llm.stream({
-        provider: PROVIDER,
-        model,
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'ok' }] }],
-        maxTokens: 1,
-        signal: AbortSignal.timeout(this.probeTimeoutMs),
-      })) {
-        if (chunk.type !== 'finish') continue
-        completed = chunk.reason.kind === 'stop' || chunk.reason.kind === 'max-tokens'
-        if (chunk.reason.kind === 'error') {
-          failure = chunk.reason.failure.message
-          code = chunk.reason.failure.code
-        }
-      }
-    } catch (error) {
-      failure = error instanceof Error ? error.message : String(error)
-      code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined
-    }
-    if (failure === undefined) return completed ? 'supported' : 'unknown'
-    // This route translates the provider's refusal before the probe sees it, so
-    // the message no longer carries the provider's wording. The code does.
-    if (code === 'UNSUPPORTED_MODEL' || isUnsupportedModel(failure)) return 'unsupported'
-    // A limit is the one failure that must stop the sweep rather than continue
-    // through models that would each be refused the same way.
-    if (code === QUOTA_EXCEEDED_CODE || code === ACCOUNT_QUOTA_EXCEEDED_CODE || classifyLimit({ message: failure }) !== undefined) return 'limit'
-    return 'unknown'
+  discoverModels(): Promise<boolean> {
+    return this.catalog.refresh()
   }
 
   /**
@@ -190,24 +109,36 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     // Typert resolves the gateway service key from source, so it must be a
     // string literal at the call site rather than a module constant.
     super(ctx, 'llmOpenaiAccount')
-    this.usageTimeoutMs = resolveConfig(config).usageTimeoutMs
-    // One route over the installed catalog: the catalog supplies the endpoint,
-    // the wire protocol, and the GPT model list, so this profile states only
-    // what this deployment decides — the route label and the credential the
-    // request carries.
-    this.profiles = resolveProfiles({
-      [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: DISPLAY_NAME },
+    this.config = resolveConfig(config)
+    this.codexRelease = this.config.minimumCodexRelease
+    this.catalog = new LiveModelCatalog({
+      profiles: resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: DISPLAY_NAME } }),
+      scope: () => this.accountIdentifier(),
+      timeoutMs: this.config.modelListTimeoutMs,
+      refreshIntervalMs: this.config.modelListRefreshIntervalMs,
+      read: async (accountId, installed, signal) => {
+        const accessToken = await this.accessToken()
+        if (accessToken === undefined) throw new Error('the ChatGPT session has no access token')
+        // Half of the deadline stays for the list, which an unreachable registry must not prevent.
+        this.codexRelease = await codexRelease(this.codexRelease,
+          AbortSignal.any([signal, AbortSignal.timeout(this.config.modelListTimeoutMs / 2)]))
+        return readModels({ accessToken, accountId, installed, signal, clientVersion: this.codexRelease })
+      },
+      onFailure: (error) => {
+        ctx.logger.warn(`llm-openai-account: the ChatGPT model list could not be read (${error instanceof Error ? error.message : 'unknown failure'}); the previous list stays in use`)
+      },
     })
-    ctx.llm.registerAdapter([PROVIDER], new OpenAiAccountAdapter({
-      profiles: () => this.profiles,
+    const registration = ctx.llm.registerAdapter([PROVIDER], new OpenAiAccountAdapter({
+      catalog: this.catalog,
       accessToken: () => this.accessToken(),
       resolveAttachments: () => ctx.get('attachments'),
-      // Discovery is scoped to the signed-in account, so a second sign-in never
-      // inherits the previous one's refusals.
+      // Refusals are scoped to the signed-in account, so a second sign-in never
+      // inherits the previous one's.
       accountId: () => this.accountIdentifier(),
       availability: account => this.availability.read(account),
       record: (account, model, verdict) => { this.availability.record(account, model, verdict) },
     }))
+    this.catalog.mount(ctx, () => { registration.replace([PROVIDER]) })
   }
 
   /**
@@ -248,7 +179,7 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     return readUsage({
       accessToken: token,
       ...accountId === undefined ? {} : { accountId },
-      timeoutMs: this.usageTimeoutMs,
+      timeoutMs: this.config.usageTimeoutMs,
       signal,
     })
   }

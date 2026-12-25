@@ -2,9 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
-import { resolveConfig } from '../src/config.ts'
+import { LiveModelCatalog, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import { CATALOG_PROVIDER, PROVIDER } from '../src/config.ts'
 import { OpenAiAccountAdapter, quotaFailure, translatedChunks } from '../src/adapter.ts'
 import { ModelAvailability, offeredModels } from '../src/availability.ts'
@@ -15,12 +13,12 @@ function tokenFor(accountId: string): string {
   return `${encode({ alg: 'RS256' })}.${encode({ 'https://api.openai.com/auth': { chatgpt_account_id: accountId } })}.sig`
 }
 
-/** Credential reference a profile must name so pi-ai honours the request token. */
-const TOKEN_REF = 'CHATGPT_ACCESS_TOKEN'
-
-/** A resolved profile map over the installed Codex catalog. */
-function profiles(): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
-  return resolveProfiles({ [CATALOG_PROVIDER]: { displayName: 'ChatGPT' } })
+/** The account's catalog, before the provider's list was read. */
+function catalog(): LiveModelCatalog {
+  return new LiveModelCatalog({
+    profiles: resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: 'CHATGPT_ACCESS_TOKEN', displayName: 'ChatGPT' } }),
+    scope: async () => undefined, read: async () => [], timeoutMs: 1_000, refreshIntervalMs: 60_000, onFailure: () => {},
+  })
 }
 
 /** One failure with the fields this route rewrites. */
@@ -37,7 +35,7 @@ async function drain(chunks: AsyncIterable<StreamChunk>): Promise<StreamChunk[]>
 
 it('accepts the optional request hooks the plugin supplies', () => {
   const adapter = new OpenAiAccountAdapter({
-    profiles,
+    catalog: catalog(),
     accessToken: async () => tokenFor('acct-1'),
     resolveAttachments: () => undefined,
     resolveImageAccess: () => undefined,
@@ -47,25 +45,25 @@ it('accepts the optional request hooks the plugin supplies', () => {
 })
 
 it('resolves the account model through the installed catalog', async () => {
-  const adapter = new OpenAiAccountAdapter({ profiles, accessToken: async () => 'fixture-token' })
-  await expect(adapter.resolveModel(PROVIDER, 'gpt-5.5')).resolves.toMatchObject({ provider: PROVIDER, id: 'gpt-5.5' })
+  const adapter = new OpenAiAccountAdapter({ catalog: catalog(), accessToken: async () => 'fixture-token' })
+  await expect(adapter.resolveModel(PROVIDER, 'gpt-6-sol')).resolves.toMatchObject({ provider: PROVIDER, id: 'gpt-6-sol' })
 })
 
 it('rejects a model the installed catalog does not describe', async () => {
-  const adapter = new OpenAiAccountAdapter({ profiles, accessToken: async () => 'fixture-token' })
+  const adapter = new OpenAiAccountAdapter({ catalog: catalog(), accessToken: async () => 'fixture-token' })
   await expect(adapter.resolveModel(PROVIDER, 'no-such-model')).rejects.toMatchObject({ code: 'UNKNOWN_MODEL' })
 })
 
 it('refuses a stop sequence, which the shared transport does not support', async () => {
-  const adapter = new OpenAiAccountAdapter({ profiles, accessToken: async () => 'fixture-token' })
-  await expect(drain(adapter.stream({ provider: PROVIDER, model: 'gpt-5.5', messages: [], stop: ['x'] })))
+  const adapter = new OpenAiAccountAdapter({ catalog: catalog(), accessToken: async () => 'fixture-token' })
+  await expect(drain(adapter.stream({ provider: PROVIDER, model: 'gpt-6-sol', messages: [], stop: ['x'] })))
     .rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
 })
 
 it('reports a request-image target for an account model', () => {
-  const adapter = new OpenAiAccountAdapter({ profiles, accessToken: async () => 'fixture-token' })
+  const adapter = new OpenAiAccountAdapter({ catalog: catalog(), accessToken: async () => 'fixture-token' })
   const image = { id: 'image-1', variant: 'normalized', width: 1024, height: 512, bytes: 100 } as never
-  expect(adapter.imageRequestTarget(PROVIDER, 'gpt-5.5', image)).toMatchObject({ width: 1024, height: 512 })
+  expect(adapter.imageRequestTarget(PROVIDER, 'gpt-6-sol', image)).toMatchObject({ width: 1024, height: 512 })
 })
 
 it('keeps the provider text and code when the failure names no limit', () => {
@@ -75,17 +73,17 @@ it('keeps the provider text and code when the failure names no limit', () => {
 it('names the model as the remedy when the plan does not serve it', () => {
   // Waiting never helps here, so the sentence must send the reader to another
   // model rather than to a reset window.
-  const refused = quotaFailure(failure("The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.", 400))
+  const refused = quotaFailure(failure("The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.", 400))
   expect(refused.code).toBe('UNSUPPORTED_MODEL')
   expect(refused.message).toContain('Choose another model')
   expect(refused.message).not.toContain('Codex')
-  expect(refused.message).not.toContain('gpt-5.5')
+  expect(refused.message).not.toContain('gpt-6-sol')
 })
 
 it('keeps a limit a limit even when the model is also named', () => {
   // A spent window is the fact that governs the request; the model is not the
   // reason it was refused.
-  const limited = quotaFailure(failure('rate limit reached for gpt-5.5, try again later', 429))
+  const limited = quotaFailure(failure('rate limit reached for gpt-6-sol, try again later', 429))
   expect(limited.code).not.toBe('UNSUPPORTED_MODEL')
 })
 
@@ -100,12 +98,6 @@ it('keeps the provider text for a transient 429', () => {
   expect(transient.message).toBe('You have hit your ChatGPT usage limit (plus plan).')
 })
 
-it('rejects a usage deadline outside the timer bound', () => {
-  expect(resolveConfig({ usageTimeoutMs: 250 })).toEqual({ usageTimeoutMs: 250 })
-  expect(() => resolveConfig({ usageTimeoutMs: -1 })).toThrow(/usageTimeoutMs/)
-  expect(() => resolveConfig({ usageTimeoutMs: 1_000 })).not.toThrow()
-})
-
 it('streams through the route key with the account credential', async () => {
   const requests: Array<{ url: string; headers: Headers }> = []
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -114,10 +106,10 @@ it('streams through the route key with the account credential', async () => {
     return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 })
   })
   const adapter = new OpenAiAccountAdapter({
-    profiles: () => resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: 'ChatGPT' } }),
+    catalog: catalog(),
     accessToken: async () => tokenFor('acct-1'),
   })
-  const chunks = await drain(adapter.stream({ provider: PROVIDER, model: 'gpt-5.5', messages: [] }))
+  const chunks = await drain(adapter.stream({ provider: PROVIDER, model: 'gpt-6-sol', messages: [] }))
   expect(requests[0]?.url).toBe('https://chatgpt.com/backend-api/codex/responses')
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
 })
@@ -125,19 +117,19 @@ it('streams through the route key with the account credential', async () => {
 it('serves prepareCall with the route key and the same translation', async () => {
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 }))
   const adapter = new OpenAiAccountAdapter({
-    profiles: () => resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: 'ChatGPT' } }),
+    catalog: catalog(),
     accessToken: async () => tokenFor('acct-1'),
   })
-  const prepared = await adapter.prepareCall(PROVIDER, 'gpt-5.5')
-  expect(prepared.model).toMatchObject({ provider: PROVIDER, id: 'gpt-5.5' })
-  const chunks = await drain(prepared.stream({ provider: PROVIDER, model: 'gpt-5.5', messages: [] }))
+  const prepared = await adapter.prepareCall(PROVIDER, 'gpt-6-sol')
+  expect(prepared.model).toMatchObject({ provider: PROVIDER, id: 'gpt-6-sol' })
+  const chunks = await drain(prepared.stream({ provider: PROVIDER, model: 'gpt-6-sol', messages: [] }))
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
 })
 
 it('delivers the unsupported-model code in the finish chunk the loop records', async () => {
   // The turn's recorded failure comes from this chunk, so the code must survive
   // the translation rather than only existing in a helper.
-  const refusal = "The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."
+  const refusal = "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account."
   const chunks = translatedChunks((async function* () {
     yield { type: 'finish', reason: { kind: 'error', failure: { message: refusal, code: 'PI_AI_ERROR' } } } as never
   })())
@@ -153,7 +145,7 @@ it('delivers the unsupported-model code in the finish chunk the loop records', a
 it('passes the reasoning levels the catalog declares through to the picker', async () => {
   // The effort rail reads these from the resolved model, so a level the catalog
   // declares must survive this route rather than being flattened away.
-  const adapter = new OpenAiAccountAdapter({ profiles, accessToken: async () => 'fixture-token' })
+  const adapter = new OpenAiAccountAdapter({ catalog: catalog(), accessToken: async () => 'fixture-token' })
   const info = await adapter.resolveModel(PROVIDER, 'gpt-6-sol')
   expect(info.provider).toBe(PROVIDER)
   expect(info.id).toBe('gpt-6-sol')
@@ -168,9 +160,9 @@ it('withholds a model whose refusal arrives already translated', async () => {
   // sees the failure, so discovery must recognise the translated code too.
   // Reading only the message made every refused model stay in the menu.
   const store = new ModelAvailability()
-  store.record('acct-1', 'gpt-5.5', 'unsupported')
+  store.record('acct-1', 'gpt-6-astra', 'unsupported')
   store.record('acct-1', 'gpt-6-sol', 'supported')
-  expect(offeredModels(['gpt-5.5', 'gpt-6-sol'], store.read('acct-1'))).toEqual(['gpt-6-sol'])
+  expect(offeredModels(['gpt-6-astra', 'gpt-6-sol'], store.read('acct-1'))).toEqual(['gpt-6-sol'])
 })
 
 it('recognises the translated code as a refusal, not a limit', () => {

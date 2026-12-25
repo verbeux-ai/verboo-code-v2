@@ -361,6 +361,31 @@ it('keeps split actions in the desktop toolbar and the titles and close controls
   }
 })
 
+it('opens the chooser inside the conversation panel when its title sits in the window toolbar', () => {
+  const f = conversationView()
+  const toolbar = document.createElement('div')
+  document.body.append(toolbar)
+  const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('[data-conversation-selector]')) return new DOMRect(80, 9, 150, 28)
+    return this.parentElement === view.container ? new DOMRect(68, 48, 700, 500) : new DOMRect()
+  })
+  f.snapshot.layout = { ...f.snapshot.layout, root: f.left }
+  const toolbarProps: PaneProps = { ...f.props, useWindowHeaderTarget: select => select(toolbar) }
+  const view = render(<Pane {...toolbarProps} />)
+  const menuTop = () => document.querySelector<HTMLElement>('[data-conversation-choices]')?.closest<HTMLElement>('[role="menu"]')?.style.top
+  try {
+    f.snapshot.choosing = f.left.id
+    view.rerender(<Pane {...toolbarProps} />)
+    expect(menuTop()).toBe('60px')
+    // A title inside the pane already sits within the panel, so its chooser stays beside it.
+    view.rerender(<Pane {...f.props} />)
+    expect(menuTop()).toBe('41px')
+  } finally {
+    rects.mockRestore()
+    toolbar.remove()
+  }
+})
+
 it('leaves an empty pane attached to its own chooser and split commands', () => {
   const f = conversationView()
   f.snapshot.focusRequest = { pane: f.right.id, sequence: 1 }

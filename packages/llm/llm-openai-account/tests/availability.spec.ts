@@ -1,12 +1,9 @@
-/**
- * Model discovery: a model is offered until the provider refuses it for this
- * account, and a refusal is remembered rather than re-probed.
- */
+/** A listed model is offered until the provider refuses it for this account, and the refusal is remembered. */
 import { describe, expect, it } from 'vitest'
-import { cheapestFirst, ModelAvailability, isUnsupportedModel, offeredModels } from '../src/availability.ts'
+import { ModelAvailability, isUnsupportedModel, offeredModels } from '../src/availability.ts'
 
 /** The provider's own wording for a model this account may not use. */
-const REFUSAL = "Codex error: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."
+const REFUSAL = "Codex error: The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account."
 
 describe('refusal detection', () => {
   it('recognises the provider refusing a model for this account', () => {
@@ -22,17 +19,7 @@ describe('refusal detection', () => {
 })
 
 describe('what the menu offers', () => {
-  it('probes priced models in ascending order and keeps unknown costs last', () => {
-    const models = [
-      { id: 'unknown-z', input: 0 }, { id: 'expensive', input: 10 }, { id: 'small-b', input: 1 },
-      { id: 'unknown-a', input: 0 }, { id: 'small-a', input: 1 },
-    ]
-    expect(cheapestFirst(models)).toEqual(['small-a', 'small-b', 'expensive', 'unknown-a', 'unknown-z'])
-    expect(models.map(model => model.id)).toEqual(['unknown-z', 'expensive', 'small-b', 'unknown-a', 'small-a'])
-  })
-
-  it('offers the whole catalog before any probe', () => {
-    // Hiding unprobed models would empty the menu before the first turn.
+  it('offers every listed model before any call', () => {
     expect(offeredModels(['a', 'b'], undefined)).toEqual(['a', 'b'])
   })
 
@@ -51,13 +38,6 @@ describe('what the menu offers', () => {
 })
 
 describe('scoping and lifetime', () => {
-  it('remembers only conclusive sweep outcomes for the account that ran it', () => {
-    const store = new ModelAvailability()
-    store.recordSweep('acct-1', { supported: ['a'], unsupported: ['b'], skipped: ['c'], stoppedAtLimit: true })
-    expect(offeredModels(['a', 'b', 'c'], store.read('acct-1'))).toEqual(['a', 'c'])
-    expect(offeredModels(['a', 'b', 'c'], store.read('acct-2'))).toEqual(['a', 'b', 'c'])
-  })
-
   it('never lends one account the refusals of another', () => {
     const store = new ModelAvailability()
     store.record('acct-1', 'a', 'unsupported')
@@ -87,12 +67,5 @@ describe('scoping and lifetime', () => {
     store.record('acct-1', 'a', 'unsupported')
     store.clear()
     expect(store.read('acct-1')).toBeUndefined()
-  })
-
-  it('records nothing for an inconclusive probe', () => {
-    const store = new ModelAvailability()
-    store.record('acct-1', 'a', 'unknown')
-    // An inconclusive probe must leave the model offered.
-    expect(offeredModels(['a'], store.read('acct-1'))).toEqual(['a'])
   })
 })

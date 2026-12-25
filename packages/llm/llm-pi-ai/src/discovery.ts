@@ -126,8 +126,12 @@ function listingUrl(baseURL: string, api: string): string {
  * is checked first so an honest server is turned away without transferring
  * anything; the accumulated total is what actually enforces the bound, because
  * a server that under-declares (or streams) tells us nothing up front.
+ * @param response - reply whose body has not been read.
+ * @param url - address named in the refusal.
+ * @returns the decoded body.
+ * @throws LlmError `DISCOVERY_FAILED` when the body exceeds the ceiling.
  */
-async function readBounded(response: Response, url: string): Promise<string> {
+export async function readBounded(response: Response, url: string): Promise<string> {
   const oversized = (): LlmError =>
     new LlmError(`${url} answered with more than ${MAX_RESPONSE_BYTES} bytes`, 'DISCOVERY_FAILED')
   const declared = Number(response.headers.get('content-length') ?? Number.NaN)

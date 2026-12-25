@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在 `ctx.llm` 上注册 `openai-account` 路由，提供 ChatGPT 套餐包含的 GPT 模型。本插件组合在 [pi-ai 适配器](../llm-pi-ai/README.zh.md)之上：已安装的 `openai-codex` 目录提供端点、`openai-codex-responses` 协议和模型列表，因此本包只负责路由名称、每次请求的账号令牌、订阅拒绝的分类以及用量读取。已存储的 [OI] 账号会话来自可选的 `ctx.openaiAccount` 服务；缺少该服务时本路由不提供任何模型，而不是让启动失败。
+在 `ctx.llm` 上注册 `openai-account` 路由，提供 ChatGPT 套餐包含的 GPT 模型。本插件组合在 [pi-ai 适配器](../llm-pi-ai/README.zh.md)之上：已安装的 `openai-codex` 目录提供端点和 `openai-codex-responses` 协议，因此本包只负责路由名称、账号的模型列表、每次请求的账号令牌、订阅拒绝的分类以及用量读取。已存储的 [OI] 账号会话来自可选的 `ctx.openaiAccount` 服务；缺少该服务时本路由不提供任何模型，而不是让启动失败。
 
 ## 目录
 
@@ -31,14 +31,25 @@ kind: "package-reference"
 - id: llm-openai-account
   name: '@deepseek-ai/dsh-llm-openai-account'
   config:
-    usageTimeoutMs: 10000
+    modelListRefreshIntervalMs: 3600000
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `usageTimeoutMs` | `10,000` | 一次用量读取的期限；超过期限的读取不产生读数 |
+| `modelListTimeoutMs` | `10,000` | 一次模型列表读取的期限；其中查询 Codex 版本最多使用一半 |
+| `modelListRefreshIntervalMs` | `3,600,000` | 应用打开期间两次读取模型列表的间隔；至少一分钟 |
+| `minimumCodexRelease` | `0.180.0` | npm registry 未给出更新版本时，请求列表所用的 Codex 版本 |
 
 路由以 `Authorization: Bearer <access token>` 和 `chatgpt-account-id` 发送 `POST https://chatgpt.com/backend-api/codex/responses`，其中账号标识由传输层从令牌的 `https://api.openai.com/auth` 声明中读取。每个请求同时携带 Harness 归属请求头。任何令牌、账号标识或请求文本都不会进入日志、错误消息或 Session 事件。
+
+### 模型列表
+
+本路由提供 `GET https://chatgpt.com/backend-api/codex/models` 为已登录账号列出的模型，并沿用 provider 的顺序和名称。列表在选择器首次请求时、登录之后以及按配置的间隔读取，因此 [OI] 发布或撤下的模型无需更新应用即可出现或消失。`discoverModels()` 是登录后读取所用的 Remote 方法，返回列表是否已读取。读取不执行推理，也不消耗套餐用量。
+
+如果某些模型需要的 Codex 版本高于请求中 `client_version` 指明的版本，provider 会省略它们。因此本路由使用最新发布的版本号，该版本号读取自 `registry.npmjs.org` 上 `@openai/codex` 的 `latest` 标签。该请求不携带任何账号数据。
+
+尚未为账号读取到列表时，本路由提供已安装的目录。读取失败后继续使用先前的列表，日志会记录失败，但不包含令牌或账号标识。provider 不再列出的已安装模型会离开选择器，但仍可调用，因此使用它的对话可以继续。
 
 ### 订阅限额
 
@@ -60,7 +71,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-适配器在键为 `openai-codex` 的配置之上构建一个 pi-ai 适配器实例，该键是 Codex responses 协议的已安装目录 provider，而注册为 `openai-account` 所有者的是本类——不是那个实例。每次调用转换路由键、每个请求解析一次账号令牌，并原样转发流。终止性失败在出口处被重写：`error` 结束原因和抛出的 `LlmError` 都经过同一分类器，因此无论传输层以哪种方式交付拒绝，分类结果都相同。
+适配器在键为 `openai-codex` 的配置之上构建一个 pi-ai 适配器实例，该键是 Codex responses 协议的已安装目录 provider，而注册为 `openai-account` 所有者的是本类——不是那个实例。每次调用转换路由键、每个请求解析一次账号令牌，并原样转发流。对于已安装目录中没有的模型，[列表读取器](src/models.ts)只使用 provider 给出的信息来描述：名称、上下文窗口、输入类型和推理强度。未给出上下文窗口的模型不会提供。列出的价格始终为零，因为套餐不按 token 计费。终止性失败在出口处被重写：`error` 结束原因和抛出的 `LlmError` 都经过同一分类器，因此无论传输层以哪种方式交付拒绝，分类结果都相同。
 
 pi-ai 集合需要凭据存储与 ambient 鉴权上下文；两者都以空实现提供，因为本路由总是把账号令牌作为请求自身的键，账号插件是会话的唯一所有者。配置中命名一个凭据引用，使 pi-ai 采信该请求级令牌而不是它自己的 OAuth 存储，且从环境中读取该引用的情况从不发生。
 
@@ -85,10 +96,10 @@ None, as this route adds no model-visible text of its own and the shared pi-ai t
 <a id="known-limitations-and-deferred-work"></a>
 
 - Codex 传输层把每个 429 折叠成它自己的句子并丢弃响应头，因此在模型路径上，额度耗尽与窗口用尽的区别只在 provider 文本保留了该区别时可见。权威读数来自用量端点，它同时携带请求头和结构。
-- 路由列出整个已安装的 Codex 目录；套餐不包含某模型时，由 provider 的拒绝告知，而不是目录。
+- provider 可能拒绝它列出的模型。首次拒绝会呈现给用户，之后该模型在六小时内不出现在选择器中。
+- provider 会标记某些为其自有 Codex 客户端的请求功能而设的模型。本路由提供这些模型但不显示该标记，因为列表没有说明它们是否拒绝其他请求。
 - 用量读数不做缓存。每次调用执行一次请求，因此轮询的客户端每次轮询都付出一次请求。
 - 读数没有流式形式；客户端只能再次询问才能观察到新读数。
-- 本包只提供英文 README；中文对应版本随后续常规翻译补上。
 
 <a id="dev-note"></a>
 ### 开发备注

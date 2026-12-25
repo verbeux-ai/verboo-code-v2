@@ -25,7 +25,7 @@ This package provides the Web GUI's three-column AppFrame, edge-column widths, a
 <a id="use-this-package"></a>
 ## Use this package
 
-Desktop Mod+B toggles the left sidebar through the same layout action used by its controls. The shortcut remains available inside the navigation drawer, is unavailable behind other modal dialogs, and yields to terminal input.
+Desktop Mod+B toggles the left sidebar through the same layout action used by its controls. The shortcut remains available inside the navigation drawer, is unavailable behind other modal dialogs, and yields to terminal input. In the desktop rail layout, global panels show only the rail. `toggleSidebar` and the shortcut have no effect there, and returning to the Conversation restores the saved sidebar choice.
 
 The root slot composes the sidebar, main content, and right column. The sidebar spans 264–420px, defaults to 280px, and retains a 56px rail when collapsed at widths of 768px and above. Below 768px, without a native Windows caption, it uses a modal drawer without reserving a column; the header retains the reopen controls, and navigation closes the drawer. Below 1024px it collapses automatically, and opening the right panel collapses a manually expanded sidebar. The right panel first opens at 45% of the viewport, then retains the user's pixel preference, capped at 70%. The frame protects at least 400px for the center and reduces the docked right panel to a minimum of 300px. A conversation workspace can request more width through `ctx.layout.setConversationMinimumWidth(px)`. When it needs that extra width and the panel cannot dock, the frame requests automatic fullscreen. Dragging has no transition delay; the right handle is absent while closed or fullscreen.
 

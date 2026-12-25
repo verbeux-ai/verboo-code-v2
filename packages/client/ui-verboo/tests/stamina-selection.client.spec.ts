@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PlanId, Plans, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
-import { selectStaminaForModel } from '../src/client/stamina-selection.ts'
+import { recentStamina, selectStaminaForModel } from '../src/client/stamina-selection.ts'
 
 const max = '00000000-0000-4000-8000-000000000001' as PlanId
 const tests = '00000000-0000-4000-8000-000000000002' as PlanId
@@ -15,6 +17,33 @@ const rows: StaminaStatus[] = [
   { groupId: max, groupName: 'Max', remainingPercent: 37.125, nextOutputTps: 50, recovering: false, fullAt: null, accountingPending: false, asOf: '2026-11-07T20:00:00Z' },
 ]
 const selected = (model: string, provider = 'deepseek-account') => ({ provider, model })
+
+describe('last group with stamina in the conversation list', () => {
+  type Selection = ReturnType<typeof selected> | null
+  const row = (id: string, updatedAt: number, selection?: { lastUsed: Selection; next: Selection }, origin?: 'subagent'): SessionSummary => ({
+    id: id as SessionId, displayTitle: id, running: false, blank: false, updatedAt, retainedBy: {},
+    ...origin === undefined ? {} : { origin }, ...selection === undefined ? {} : { projectionValues: { modelSelection: selection } },
+  })
+  const list = (...rows: SessionSummary[]) => ({ byId: Object.fromEntries(rows.map(entry => [entry.id, entry])) })
+  const used = (model: string, provider?: string) => ({ lastUsed: selected(model, provider), next: null })
+
+  it('reads the latest used group that has stamina, past external models, subagents and groups without a reading', () => {
+    const history = list(
+      row('older', 1, used('testes/model')), row('verboo', 5, used('max/model')), row('between', 3, used('testes/model')),
+      row('codex', 9, used('gpt', 'openai-codex')), row('child', 8, used('testes/model'), 'subagent'),
+      row('retired', 7, used('legacy/model')), row('blank', 10),
+    )
+    expect(recentStamina(plans, history, rows)).toBe(rows[1])
+    expect(recentStamina(plans, history, [rows[0]!])).toBe(rows[0])
+  })
+  it('prefers the pending selection and answers nothing without plans, readings or history', () => {
+    const pending = list(row('switched', 1, { lastUsed: selected('max/model'), next: selected('testes/model') }))
+    expect(recentStamina(plans, pending, rows)).toBe(rows[0])
+    expect(recentStamina(null, pending, rows)).toBeUndefined()
+    expect(recentStamina(plans, pending, undefined)).toBeUndefined()
+    expect(recentStamina(plans, list(row('unused', 1, { lastUsed: null, next: null })), rows)).toBeUndefined()
+  })
+})
 
 describe('stamina of the selected model group', () => {
   it('joins the server routing slug to its group ID, regardless of order or another balance', () => {

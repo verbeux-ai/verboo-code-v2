@@ -1,0 +1,23 @@
+.meters {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-block-start: 4px;
+}
+.meters[data-wide='true'] {
+  flex-direction: row;
+  padding-inline: 9px;
+}
+.meters:empty { display: none; }
+
+/* The official artwork is a cutout, so masking it draws the mascot in the ring's own color. */
+.mascot { background: currentColor; mask: center / contain no-repeat; }
+
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--verboo-border);
+}

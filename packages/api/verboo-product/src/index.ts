@@ -813,9 +813,9 @@ export class VerbooProduct extends TypertRemoteService {
   }
 
   /**
-   * Stream account generation speed from the same service as the web dashboard.
+   * Stream account generation speed and requests in progress from the same service as the web dashboard.
    * @param signal - lifetime of the authenticated speed stream.
-   * @returns server measurements without private credentials or concurrency data.
+   * @returns server measurements without private credentials.
    */
   @Remote({ mode: 'stream' })
   async *watchUsageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame> {

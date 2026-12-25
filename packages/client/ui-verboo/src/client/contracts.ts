@@ -21,6 +21,7 @@ import type {
   PlanId,
   StaminaStatus,
   UsageWindowsStatus,
+  SpeedFrame,
   ProfileSettings, PasswordResult, Result,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { McpServerInput } from '@deepseek-ai/dsh-api-verboo-mcp/types'
@@ -29,7 +30,9 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { Key } from './locales.ts'
 import type { Config, ConversationWidth } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-openai-account/remote'
+import type { ClaudeConnectionStatus } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SubscriptionUsage } from './subscription-usage-resource.ts'
+import type { StaminaModelState } from './stamina-selection.ts'
 import type { ConnectionStateSource } from '@deepseek-ai/dsh-client-connection/client'
 /** Transport observations; a disconnected conversation cannot report a confirmed idle state. */
 export interface ExecutionInjected {
@@ -63,8 +66,10 @@ export interface ProductInjected {
     product: HostObservable<ProductSnapshot>
     preferences: HostObservable<PreferenceSnapshot>
     navigation: HostObservable<readonly { id: MainPanelId; label: string }[]>
-    /** Stored [OI] session facts, refreshed on every read of the account page. */
+    /** Stored [OI] session facts, read after the Verboo sign-in and whenever the account dialog opens. */
     externalStatus: HostObservable<OpenAiStatus>
+    /** Whether an Anthropic API key is stored, read at the same moments as {@link OpenAiStatus}. */
+    claudeStatus: HostObservable<ClaudeConnectionStatus>
   }
   start(): void
   reopen(): void
@@ -104,6 +109,8 @@ export interface ProductInjected {
   openOpenAiDialog(): void
   /** Close the [OI] dialog. */
   closeOpenAiDialog(): void
+  /** Re-read whether an Anthropic API key is stored and open the dialog that manages it. */
+  openClaudeDialog(): void
   refreshStamina(): void
   connect(slug: string, label: string): Promise<boolean>
   reopenConnection(id: ConnectionId): void
@@ -142,18 +149,20 @@ export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 /** Product capabilities and the central page renderer. */
 export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
-export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row' | 'sidebar.context'>
+export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
   & InjectFace<ExecutionInjected & {
     hooks: {
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
-      connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation>
       projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
+      /** Last Verboo model accepted by a focused conversation; null before one resolves. */
+      staminaModel: HostObservable<StaminaModelState>
     }
     openSupport(url: string): void
+    /** Live account speed and requests in progress; the stream lasts until the signal aborts. */
+    usageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>
     setProjectExpanded(workspaceId: WorkspaceId, expanded: boolean): Promise<boolean>
     setNavigationSearch(open: boolean): void
-    showConnectionTab(tab: 'accounts' | 'plugins'): void
     installDesktopUpdate(confirmed: boolean): Promise<void>
     pauseDesktopUpdate(paused: boolean): Promise<void>
     cancelDesktopUpdate(): Promise<void>

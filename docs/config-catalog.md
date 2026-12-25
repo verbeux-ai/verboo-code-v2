@@ -2032,6 +2032,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-api-key -->
+<a id="deepseek-aidsh-llm-anthropic-api-key"></a>
+
+## `@deepseek-ai/dsh-llm-anthropic-api-key`
+
+- `inject`: `llm`
+- `source`: [`packages/llm/llm-anthropic-api-key/src/config.ts:10`](../packages/llm/llm-anthropic-api-key/src/config.ts)
+
+```ts config-catalog
+/** Configuration accepted by this plugin. The API key is never configuration. */
+export interface Config {
+  /** Origin of the Anthropic API, without the `/v1` segment. */
+  baseURL?: string
+  /** Allow a cleartext loopback origin for local integration fixtures. */
+  allowLoopbackHttp?: boolean
+  /** Deadline in milliseconds of the key check made while connecting. */
+  verifyTimeoutMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-api-key -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-deepseek-account -->
 <a id="deepseek-aidsh-llm-deepseek-account"></a>
 

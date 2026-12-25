@@ -30,12 +30,12 @@ export function PageHead({ title, description, t, onRefresh, onClose }: {
   )
 }
 
-/** The shared page frame for the accounts and plugins views. */
+/** The shared page frame for the accounts, providers and plugins views. */
 export function ConnectionsLayout({ title, section, tabs, actions, children }: {
   title: string
-  section?: 'plugins'
+  section?: 'providers' | 'plugins'
   tabs?: ReactNode
-  actions: ReactNode
+  actions?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -43,7 +43,7 @@ export function ConnectionsLayout({ title, section, tabs, actions, children }: {
       <div className={connectionsCss.content}>
         <header className={connectionsCss.heading}>
           <h1>{title}</h1>
-          <div className={connectionsCss.actions}>{actions}</div>
+          {actions !== undefined && <div className={connectionsCss.actions}>{actions}</div>}
         </header>
         {tabs}
         {children}

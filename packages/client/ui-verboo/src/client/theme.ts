@@ -6,15 +6,18 @@ const pair = (light: string, dark = light) => ({ light, dark })
 const systemFont = "'Verboo Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
 /** Product colors preserve readable neutral surfaces in both user-selected themes. */
 export const tokens: ThemeTokenOverrides = {
-  '--dsh-composer-primary-size': pair('42px'),
+  // Add (28px) and Send share their centers with the composer card's bottom corners, so the gap to the border stays even around each curve.
   '--dsh-composer-toolbar-action-inset': pair('4px'),
+  '--dsh-composer-primary-size': pair('calc(2 * (var(--dsw-radius-panel) - var(--dsh-composer-toolbar-action-inset)))'),
+  '--dsh-composer-toolbar-leading-inset': pair('calc(var(--dsw-radius-panel) - 14px)'),
   '--dsh-composer-caret-color': pair('var(--verboo-accent)'),
   '--verboo-accent': pair('#8E22D3', '#C078FF'),
   '--verboo-accent-solid': pair('hsl(275.9406 99.0196% 58%)'),
   '--verboo-on-accent': pair('#FFFFFF'),
   '--verboo-accent-hover': pair('hsl(275.9406 99.0196% 55%)'),
   '--verboo-accent-wash': pair('hsl(275.9406 99.0196% 60% / .10)'),
-  '--verboo-stamina-empty': pair('#3B254A', '#251C2E'),
+  '--verboo-avatar': pair('#E4E4EA', '#4A4A54'),
+  '--verboo-avatar-ink': pair('#27272A', '#FAFAFA'),
   '--verboo-bg': pair('#FFFFFF', '#0A0A0A'),
   '--verboo-surface': pair('#F8F8FA', '#171717'),
   '--verboo-subtle': pair('#FAFAFB', '#0A0A0A'),
