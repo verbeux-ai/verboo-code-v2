@@ -22,7 +22,7 @@ import { MemoryCredentials } from '../../../credentials/credentials/tests/memory
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import { createMessage, createToolResultMessage, LlmAttemptId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { createMessage, createToolResultMessage, LlmAttemptId, MessageId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
 import { productIssueReason } from '../src/issue-reason.ts'
 import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
@@ -888,6 +888,77 @@ it('reports a resumed interruption once and leaves its execution duration unknow
   expect(typeof reports[0]![0].operationId).toBe('string')
   expect(reports[0]![0]).not.toHaveProperty('durationMs')
   expect(reports[0]![1]).not.toContain('Private input')
+})
+
+it.each([
+  ['completed continuation', 1, 1],
+  ['original with partial text', 1, 1],
+  ['completed compact continuation after a second cut', 1, 1],
+  ['wrong root', 0, 0],
+  ['wrong parent', 0, 0],
+  ['nonadjacent turn', 0, 0],
+  ['cancelled continuation', 1, 0],
+  ['continuation without saved text', 1, 0],
+  ['continuation without a step', 0, 0],
+  ['external model', 0, 0],
+  ['revoked consent', 0, 0],
+] as const)('observes a Desktop output recovery under its human turn: %s', async (scenario, firstTexts, completions) => {
+  const f = await runtime('desktop', readyConsent({ desktopResponseDiagnosticsSupported: true }))
+  const startedAt = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(startedAt)
+  const session = f.ctx.sessions.create(SessionId('fixture-paid-recovery'))
+  const input = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } })
+  const dispatch = agentEvents(f.ctx, { session } as Agent)
+  const streamText = (turn: number) => {
+    const attemptId = LlmAttemptId(`fixture-paid-continuation-${turn}`)
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId, revision: 1, turn, step: 1 } })
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 2, index: 0,
+      time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'Private continuation' } } })
+  }
+  const beginRecovery = (turn: number, parentTurn: number) => {
+    session.append('turn/start', { turn })
+    if (scenario !== 'continuation without a step') session.append('step/start', { turn, step: 1 })
+    session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private recovery context' }],
+      source: { kind: 'verboo-output-recovery', parentTurn, root: scenario === 'wrong root' ? MessageId('unrelated-input') : input.id,
+        form: 'notice', summary: 'Private recovery' },
+    }), { surfaceOp: 'append' })
+  }
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', input, { surfaceOp: 'append' })
+  if (scenario === 'original with partial text') streamText(1)
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+  await vi.advanceTimersByTimeAsync(2_000)
+  clock.mockReturnValue(startedAt + 2_000)
+  if (scenario === 'revoked consent') expect(await f.analytics.choose('denied')).toMatchObject({ ok: true })
+  const turn = scenario === 'nonadjacent turn' || scenario === 'completed compact continuation after a second cut' ? 3 : 2
+  if (scenario === 'completed compact continuation after a second cut') {
+    beginRecovery(2, 1)
+    streamText(2)
+    session.append('turn/end', { turn: 2, reason: { kind: 'max-tokens' } })
+  }
+  beginRecovery(turn, scenario === 'wrong parent' ? 0 : scenario === 'completed compact continuation after a second cut' ? 2 : 1)
+  if (scenario !== 'external model') streamText(turn)
+  session.append('assistant/message', { turn, step: 1, stream: [], message: createMessage({ role: 'assistant',
+    content: scenario === 'continuation without saved text' ? [] : [{ type: 'text', text: 'Private continuation' }],
+    source: { kind: 'model', provider: scenario === 'external model' ? 'fixture-provider' : 'deepseek-account', model: 'fixture' },
+  }) }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn, reason: scenario === 'cancelled continuation'
+    ? { kind: 'aborted', reason: { kind: 'user' } } : { kind: 'completed' } })
+
+  await vi.advanceTimersByTimeAsync(1_000)
+  const events = f.receipt.mock.calls.map(([event]) => event)
+  expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(1)
+  expect(events.filter(event => event.feature === 'desktop_response_output_limit')).toHaveLength(1)
+  expect(events.filter(event => event.name === 'product_first_text_observed')).toEqual(firstTexts === 0 ? [] : [expect.objectContaining({
+    operationId: responseOperationId(`first-text:${session.id}`, 1),
+    durationMs: scenario === 'original with partial text' ? 0 : 2_000,
+  })])
+  expect(events.filter(event => event.name === 'product_response_completed')).toEqual(completions === 0 ? [] : [expect.objectContaining({
+    operationId: responseOperationId(session.id, 1), modality: 'verboo_gateway', outcome: 'completed', durationMs: 2_000,
+  })])
+  expect(JSON.stringify(events)).not.toMatch(/Private|fixture-paid-recovery/)
 })
 
 it('measures model attempts, bounded tool categories and blocked turn duration', async () => {

@@ -64,6 +64,8 @@ After an authorized desktop account is observed, `product_authenticated_observed
 
 For an authorized desktop root turn with human input, the first nonempty streamed text delta records elapsed time since turn start without its text. This observation can precede a failed or cancelled turn; turns without a text delta have no first-text observation. Completed response duration remains a separate measurement.
 
+After an output cut, the Desktop attributes first text and completion during automatic continuation to the original human turn. Completion requires a saved final response with text and a completed turn. Both durations include time spent in the original turn and any continuation.
+
 When the collector advertises desktop response diagnostics before a consented human turn starts, reaching the output-token ceiling records one `desktop_response_output_limit` observation. The ceiling has its own series, separate from completed responses and HTTP failures. With the same capability, known request failures carry a bounded reason for trial image limits, trial request size, trial exhaustion, context size, or model availability.
 
 With desktop technical telemetry enabled in the collector, the Host records elapsed time for model attempts, tool calls, logged turn outcomes, queue waits, trial retries, and completed sign-ins. Tool duration includes the time waiting for approval and uses a fixed category. Reopening a cold transcript or resuming a session can observe an interrupted turn once for the current consent owner. It records the observation time without a crash cause or elapsed duration.
