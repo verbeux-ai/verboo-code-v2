@@ -621,9 +621,9 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .desktopWelcome .welcomeBody h1 { color:#f8f6fb; font-size:30px; font-weight:700; letter-spacing:-.8px; }
 .desktopWelcome .welcomeDescription { color:#ccc4d2; margin:8px 0 22px; }
 .desktopWelcome .loginArea { align-items:flex-start; }
-.desktopWelcome .primary { background:#8d2cdb; color:#fff; font-weight:700; }
+.desktopWelcome .primary { background:var(--verboo-accent-solid); color:var(--verboo-on-accent); font-weight:700; }
 @media (hover: hover) {
-  .desktopWelcome .primary:hover:not(:disabled) { background:#7c22c5; }
+  .desktopWelcome .primary:hover:not(:disabled) { background:var(--verboo-accent-hover); }
 }
 .desktopWelcome .secondary { color:#f8f6fb; border-color:#665775; }
 .desktopWelcome .textButton,.desktopWelcome .waiting,.desktopWelcome .fine { color:#ccc4d2; }

@@ -351,6 +351,7 @@
 .frame[data-desktop-rail] {
   --dsh-frame-desktop-rail-width: 52px;
   --dsh-frame-leading-clearance: 0px;
+  --dsh-frame-content-end-radius: var(--dsw-radius-lg);
   background: var(--dsh-frame-chrome-background, var(--dsw-specific-sidebar-fill));
 }
 
@@ -359,6 +360,11 @@
   border-start-start-radius: var(--dsw-radius-lg);
   border-end-start-radius: var(--dsw-radius-lg);
   corner-shape: round;
+}
+
+/* With its own track, the right panel meets the window edge and draws this corner. */
+.frame[data-desktop-rail][data-rightbar-collapsed] .centerCol {
+  border-start-end-radius: var(--dsh-frame-content-end-radius);
 }
 
 /* Only the rail extends into the toolbar. The rest of the sidebar starts
