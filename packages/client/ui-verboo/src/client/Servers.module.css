@@ -11,7 +11,7 @@
 .address { user-select:all; font-variant-numeric:tabular-nums; }
 .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:14px; }
 .actions:empty { display:none; }
-.actions button { gap:5px; }
+.actions button { display:inline-flex; align-items:center; gap:5px; }
 .buy { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:20px; }
 .buy .muted { margin:0; }
 .confirm { display:grid; gap:8px; font-size:13px; }
