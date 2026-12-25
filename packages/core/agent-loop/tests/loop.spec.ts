@@ -1465,8 +1465,11 @@ describe('agent loop', () => {
     expect(lastTurnEnd?.type === 'turn/end' && lastTurnEnd.data.reason).toEqual({ kind: 'completed' })
   })
 
-  it('cancel() mid-stream ends the turn with reason aborted', async () => {
-    const adapter = new MockAdapter(['hang'])
+  it.each([
+    { output: 'partial output', response: 'hang' as const, eventType: 'assistant/message' },
+    { output: 'no output', response: { hangAfter: [] }, eventType: 'assistant/attempt' },
+  ])('identifies a cancelled model attempt with $output', async ({ response, eventType }) => {
+    const adapter = new MockAdapter([response])
     const ctx = await harness(adapter)
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
@@ -1476,18 +1479,20 @@ describe('agent loop', () => {
     ctx.on('agent/assistant-stream', ({ frame }) => { frames.push(frame) })
 
     send(agent, 'go')
-    // wait until the stream is hanging, then cancel
-    await new Promise(r => setTimeout(r, 30))
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.type === (eventType === 'assistant/message' ? 'chunk' : 'start'))).toBe(true)
+    })
     expect(agent.status).toBe('running')
+    const idle = waitForIdle(ctx, agent)
     agent.cancel({ kind: 'user' })
-    await waitForIdle(ctx, agent)
+    await idle
 
     expect(reasons).toEqual([{ kind: 'aborted', reason: { kind: 'user' } }])
     const chunks = frames.filter(frame => frame.type === 'chunk')
     expect(frames.at(-1)).toMatchObject({
       type: 'end',
       index: chunks.length,
-      outcome: { kind: 'committed', eventType: 'assistant/message' },
+      outcome: { kind: 'committed', eventType, cancelled: true },
     })
   })
 

@@ -905,12 +905,15 @@ it('measures model attempts, bounded tool categories and blocked turn duration',
   } })
   dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId, revision: 1, index: 0, outcome: { kind: 'abandoned' } } })
   dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId, revision: 3, index: 0, outcome: { kind: 'abandoned' } } })
-  for (const [index, eventType] of (['assistant/message', 'assistant/attempt'] as const).entries()) {
+  for (const [index, [eventType, cancelled]] of ([
+    ['assistant/message', false], ['assistant/attempt', false],
+    ['assistant/message', true], ['assistant/attempt', true],
+  ] as const).entries()) {
     const revision = 4 + index * 3
-    const id = LlmAttemptId(`fixture-${eventType}`)
+    const id = LlmAttemptId(`fixture-${index}`)
     dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId: id, revision, turn: 1, step: 1 } })
     dispatch.emit('agent/assistant-stream', { frame: { type: 'end', attemptId: id, revision: revision + 2, index: 0,
-      outcome: { kind: 'committed', eventType, seq: 2 as never },
+      outcome: { kind: 'committed', eventType, seq: 2 as never, ...(cancelled ? { cancelled } : {}) },
     } })
   }
   const names = ['bash', 'read', 'browser_open', 'mcp__fixture__example', 'schedule_create', 'private_custom_name']
@@ -943,7 +946,7 @@ it('measures model attempts, bounded tool categories and blocked turn duration',
   })
   const events = await observed()
   const attempts = events.filter(event => event.feature === 'desktop_model_attempt')
-  expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'completed', 'failed'])
+  expect(attempts.map(event => event.outcome).sort()).toEqual(['cancelled', 'cancelled', 'cancelled', 'completed', 'failed'])
   expect(attempts.every(event => typeof event.durationMs === 'number')).toBe(true)
   const expectedTurnOutcomes = [
     ['desktop_turn_blocked', 'failed'],

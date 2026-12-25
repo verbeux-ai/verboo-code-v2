@@ -562,11 +562,12 @@ export class ReactLoopAgent implements Agent {
                 interrupted: true,
                 ...live.usage === undefined ? {} : { usage: live.usage },
                 stream: live.stream,
-              }, { surfaceOp: 'append' }).seq)
+              }, { surfaceOp: 'append' }).seq, { cancelled: true })
             } else {
               live.settle(
                 'assistant/attempt',
                 () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
+                { cancelled: true },
               )
             }
           } else {
