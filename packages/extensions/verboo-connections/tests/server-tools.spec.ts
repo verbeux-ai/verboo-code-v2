@@ -33,7 +33,9 @@ async function mount(servers: CloudServer[] = [shop]) {
   const hasServers = vi.fn<VerbooProduct['hasServers']>().mockResolvedValue(true)
   ctx.provide('verbooProduct', { agentBilling, getServers, controlServer, hasServers } as never)
   const approval = vi.fn<ApprovalService['request']>().mockResolvedValue('allowed-once')
-  ctx.provide('approval', { request: approval } as never)
+  const access = { approval: 'ask', mode: 'workspace-write' }
+  ctx.provide('approval', { request: approval, overrideOf: () => access.approval } as never)
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: access.mode }) } as never)
   await ctx.plugin(ServerTools, 10_000).await()
   const run = async (args: Record<string, unknown>) => {
     const definition = ctx.tools.get('vps')
@@ -43,7 +45,7 @@ async function mount(servers: CloudServer[] = [shop]) {
       agent: { session: { append: () => undefined } }, signal: new AbortController().signal,
     } as never)
   }
-  return { ctx, run, agentBilling, getServers, controlServer, hasServers, approval }
+  return { ctx, run, agentBilling, getServers, controlServer, hasServers, approval, access }
 }
 
 describe('server tool', () => {
@@ -86,6 +88,24 @@ describe('server tool', () => {
     expect(await f.run({ action, serverId: shop.id })).toMatchObject({ ok: true, queued: action })
     expect(f.approval.mock.calls[0]![0].displayReason?.pt).toMatch(text)
     expect(f.controlServer).toHaveBeenCalledExactlyOnceWith(shop.id, action, name, expect.any(AbortSignal))
+  })
+
+  it('stops and restarts without a prompt under full access, but never erases', async () => {
+    const f = await mount()
+    f.access.approval = 'never'
+    f.access.mode = 'danger-full-access'
+    for (const action of ['stop', 'restart']) expect(await f.run({ action })).toMatchObject({ ok: true, queued: action })
+    expect(await f.run({ action: 'reinstall' })).toEqual({ ok: false, code: 'confirm_on_servers_page' })
+    expect(f.approval).not.toHaveBeenCalled()
+    expect(f.controlServer).toHaveBeenCalledTimes(2)
+  })
+
+  it('still asks when prompts are off without full access', async () => {
+    const f = await mount()
+    f.access.approval = 'never'
+    f.approval.mockResolvedValueOnce('rejected')
+    expect(await f.run({ action: 'stop' })).toEqual({ ok: false, code: 'not_approved' })
+    expect(f.controlServer).not.toHaveBeenCalled()
   })
 
   it('names a server that has no address yet', async () => {

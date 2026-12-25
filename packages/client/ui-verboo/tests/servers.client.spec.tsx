@@ -130,6 +130,7 @@ it.each([
   ['{"ok":false,"code":"not_approved"}', 'billingConversationDeclined'], ['{"ok":false,"code":"cancelled"}', 'billingConversationDeclined'],
   ['{"ok":false,"code":"account_changed"}', 'billingConversationAccountChanged'], ['{"ok":false,"code":"server_required"}', 'serverChoose'],
   ['{"ok":false,"code":"server_not_ready"}', 'serverNotReady'], ['{"ok":false,"code":"request_failed"}', 'serverCommandFailed'],
+  ['{"ok":false,"code":"confirm_on_servers_page"}', 'serverReinstallOnPage'],
   ['null', 'serverCommandFailed'], ['not json', 'serverCommandFailed'], [undefined, 'serverCommandFailed'],
 ] as const)('summarizes the tool result %s', (text, key) => {
   const block: ToolResultNode = {

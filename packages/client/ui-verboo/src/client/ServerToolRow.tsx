@@ -17,6 +17,7 @@ function outcome(text: string | undefined): Key {
     case 'account_changed': return 'billingConversationAccountChanged'
     case 'server_required': return 'serverChoose'
     case 'server_not_ready': return 'serverNotReady'
+    case 'confirm_on_servers_page': return 'serverReinstallOnPage'
     default: return 'serverCommandFailed'
   }
 }
