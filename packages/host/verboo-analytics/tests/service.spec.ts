@@ -1134,6 +1134,7 @@ it('requires consent and sends only a completed root response through the real s
   const rejectedDeliveries: string[] = []
   const receipts = new Map<string, { scope: string; payloadSha256: string }>()
   const receiptConflicts: string[] = []
+  const advertisedCapabilities = new Map<string, Record<string, boolean>>()
   const installationSecrets = new Set<string>()
   let rejectEvents = false
   let includeServerProof = true
@@ -1141,6 +1142,7 @@ it('requires consent and sends only a completed root response through the real s
   let supportsTrialTelemetry = false
   let supportsResponseDiagnostics = false
   let supportsTechnical = false
+  let nextConsentReply: { captured: PromiseWithResolvers<undefined>; release: PromiseWithResolvers<undefined> } | undefined
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -1155,22 +1157,27 @@ it('requires consent and sends only a completed root response through the real s
         consent = { ...consent, decision, revision: consent.revision + 1, decisionOrder: String(++serverOrder) }
       }
       const issued = String(++serverOrder)
-      res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
-        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
-          ? { desktopTurnErrorReasonSupported: true }
-          : {}),
-        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
-          ? { desktopDetailedUsageSupported: true }
-          : {}),
-        ...(supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
-          ? { desktopTrialTelemetrySupported: true } : {}),
-        ...(supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1'
-          ? { desktopResponseDiagnosticsSupported: true } : {}),
-        ...(supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1'
-          ? { desktopTechnicalSupported: true } : {}),
+      const serverProof = proof(issued)
+      const capabilities = {
+        desktopTurnErrorReasonSupported: supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1',
+        desktopDetailedUsageSupported: supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1',
+        desktopTrialTelemetrySupported: supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1',
+        desktopResponseDiagnosticsSupported: supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1',
+        desktopTechnicalSupported: supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1',
+      }
+      if (includeServerProof) advertisedCapabilities.set(serverProof, capabilities)
+      const data = { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
+        ...capabilities,
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
-        ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
+        ...(includeServerProof ? { serverProof } : {}) }
+      const held = nextConsentReply
+      if (held !== undefined) {
+        nextConsentReply = undefined
+        held.captured.resolve(undefined)
+        await held.release.promise
+      }
+      res.end(JSON.stringify({ data }))
       return
     }
     if (req.url === '/api/analytics/product-events') {
@@ -1293,6 +1300,12 @@ it('requires consent and sends only a completed root response through the real s
   // A completed response follows the tool burst in the persistent queue.
   // Observe the receiver, including all three root signals, before inspecting it.
   const delivery = { timeout: 20_000 }
+  const synchronizeCapabilities = async (expected: Record<string, boolean>) => {
+    await vi.waitFor(async () => {
+      const { consent: observed } = await ctx.verbooAnalytics.status()
+      expect(advertisedCapabilities.get(observed?.referenceProof ?? '')).toMatchObject(expected)
+    }, delivery)
+  }
   const store = new AnalyticsStorageStore(ctx.credentials)
   const firstResponseId = responseOperationId(session.id, 1)
   await vi.waitFor(async () => {
@@ -1377,7 +1390,9 @@ it('requires consent and sends only a completed root response through the real s
   expect(legacyError).not.toHaveProperty('errorReason')
   supportsTurnErrorReason = true
   supportsTechnical = true
-  await ctx.verbooAnalytics.status()
+  await synchronizeCapabilities({
+    desktopTurnErrorReasonSupported: true, desktopDetailedUsageSupported: true, desktopTechnicalSupported: true,
+  })
   const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
   expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
   expect(typeof catalogue?.durationMs).toBe('number')
@@ -1427,8 +1442,20 @@ it('requires consent and sends only a completed root response through the real s
   expect(events).not.toContainEqual(expect.objectContaining({ feature: 'desktop_trial_modal_balance_refused' }))
   ctx.emit('verboo-account/trial-retry-started', 'unknown-session' as typeof session.id)
   ctx.emit('verboo-account/trial-retry-started', session.id)
-  supportsTrialTelemetry = true
-  await ctx.verbooAnalytics.status()
+  const heldReply = { captured: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+  cleanup.push(async () => { heldReply.release.resolve(undefined) })
+  nextConsentReply = heldReply
+  const staleConsent = ctx.verbooAnalytics.status()
+  try {
+    await heldReply.captured.promise
+    supportsTrialTelemetry = true
+    const synchronized = synchronizeCapabilities({ desktopTrialTelemetrySupported: true })
+    heldReply.release.resolve(undefined)
+    await synchronized
+  } finally {
+    heldReply.release.resolve(undefined)
+    await staleConsent
+  }
   const pending = await observeFailure(15, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(pending).toMatchObject({ errorCategory: 'service', errorReason: 'trial_accounting_pending', httpStatus: 503 })
   expect(await observeFailure(16, 'VERBOO_TRIAL_BALANCE', 'SECRET HTTP BODY')).toMatchObject({ errorCategory: 'quota', httpStatus: 422 })
@@ -1513,7 +1540,7 @@ it('requires consent and sends only a completed root response through the real s
   startRequest(26)
   supportsTechnical = false
   supportsResponseDiagnostics = true
-  await ctx.verbooAnalytics.status()
+  await synchronizeCapabilities({ desktopResponseDiagnosticsSupported: true, desktopTechnicalSupported: false })
   session.append('turn/end', { turn: 26, reason: { kind: 'max-tokens' } })
   startRequest(27)
   session.append('assistant/message', { turn: 27, step: 1, stream: [], message: createMessage({
