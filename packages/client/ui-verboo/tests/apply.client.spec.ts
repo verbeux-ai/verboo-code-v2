@@ -1623,6 +1623,7 @@ test('routes the first desktop draft, plugin command and model selection through
   }
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
+  const creditsDock = sessionHooks('conversation.composer.dock', 'verboo.credits-notice')
   const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
     entry.options.key === 'model-retry' && entry.options.priority === -100)
   if (silentRetry === undefined) throw new Error('Expected the Desktop retry renderer')
@@ -1644,10 +1645,22 @@ test('routes the first desktop draft, plugin command and model selection through
     ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
   ])
   expect(client.ctx.slots.entries('conversation.input.primary.background').filter(entry => entry.locale === 'verboo')).toEqual([])
-  for (const view of [trialDock, usageDock]) {
+  for (const view of [trialDock, usageDock, creditsDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
   }
+  const paid = creditsDock(id) as object as CreditsInjected
+  const topup = { id: '00000000-0000-4000-8000-000000000802' as CreditTopupId, status: 'pending' as const, url: 'https://checkout.stripe.com/c/pay/fixture' }
+  vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
+  for (const [response, phase, outcome] of [
+    [{ ok: false, code: 'unavailable' }, 'failed', 'failed'], [{ ok: true, data: topup }, 'waiting', 'completed'],
+  ] as const) {
+    mock.unary('verboo/startCreditTopup', ok(response))
+    paid.startCreditTopup(25)
+    await vi.waitFor(() => { expect(paid.hooks.creditTopup.getSnapshot().phase).toBe(phase) })
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', outcome, subject, 3, proof, undefined, undefined)
+  }
+  paid.dismissCreditTopup()
   expect(sessionHooks('conversation.composer.dock', 'verboo.execution')().hooks.executionConnection?.getSnapshot()).toBe('connected')
   const suppressed = client.ctx.slots.entriesOfSlot('conversation.composer.dock').find(row =>
     row.options.id === 'activity' && row.options.priority === -100)
