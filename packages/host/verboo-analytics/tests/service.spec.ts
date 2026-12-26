@@ -22,7 +22,7 @@ import { MemoryCredentials } from '../../../credentials/credentials/tests/memory
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import { createMessage, createToolResultMessage, LlmAttemptId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { createMessage, createToolResultMessage, LlmAttemptId, MessageId, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import VerbooAnalytics, { responseOperationId } from '../src/index.ts'
 import { productIssueReason } from '../src/issue-reason.ts'
 import { AnalyticsStorageStore, eventSchema, type AnalyticsIdentity, type AnalyticsItem } from '../src/storage.ts'
@@ -890,6 +890,77 @@ it('reports a resumed interruption once and leaves its execution duration unknow
   expect(reports[0]![1]).not.toContain('Private input')
 })
 
+it.each([
+  ['completed continuation', 1, 1],
+  ['original with partial text', 1, 1],
+  ['completed compact continuation after a second cut', 1, 1],
+  ['wrong root', 0, 0],
+  ['wrong parent', 0, 0],
+  ['nonadjacent turn', 0, 0],
+  ['cancelled continuation', 1, 0],
+  ['continuation without saved text', 1, 0],
+  ['continuation without a step', 0, 0],
+  ['external model', 0, 0],
+  ['revoked consent', 0, 0],
+] as const)('observes a Desktop output recovery under its human turn: %s', async (scenario, firstTexts, completions) => {
+  const f = await runtime('desktop', readyConsent({ desktopResponseDiagnosticsSupported: true }))
+  const startedAt = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(startedAt)
+  const session = f.ctx.sessions.create(SessionId('fixture-paid-recovery'))
+  const input = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private input' }],
+    source: { kind: 'user' } })
+  const dispatch = agentEvents(f.ctx, { session } as Agent)
+  const streamText = (turn: number) => {
+    const attemptId = LlmAttemptId(`fixture-paid-continuation-${turn}`)
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'start', attemptId, revision: 1, turn, step: 1 } })
+    dispatch.emit('agent/assistant-stream', { frame: { type: 'chunk', attemptId, revision: 2, index: 0,
+      time: Date.now(), chunk: { type: 'text-delta', index: 0, text: 'Private continuation' } } })
+  }
+  const beginRecovery = (turn: number, parentTurn: number) => {
+    session.append('turn/start', { turn })
+    if (scenario !== 'continuation without a step') session.append('step/start', { turn, step: 1 })
+    session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private recovery context' }],
+      source: { kind: 'verboo-output-recovery', parentTurn, root: scenario === 'wrong root' ? MessageId('unrelated-input') : input.id,
+        form: 'notice', summary: 'Private recovery' },
+    }), { surfaceOp: 'append' })
+  }
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', input, { surfaceOp: 'append' })
+  if (scenario === 'original with partial text') streamText(1)
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+  await vi.advanceTimersByTimeAsync(2_000)
+  clock.mockReturnValue(startedAt + 2_000)
+  if (scenario === 'revoked consent') expect(await f.analytics.choose('denied')).toMatchObject({ ok: true })
+  const turn = scenario === 'nonadjacent turn' || scenario === 'completed compact continuation after a second cut' ? 3 : 2
+  if (scenario === 'completed compact continuation after a second cut') {
+    beginRecovery(2, 1)
+    streamText(2)
+    session.append('turn/end', { turn: 2, reason: { kind: 'max-tokens' } })
+  }
+  beginRecovery(turn, scenario === 'wrong parent' ? 0 : scenario === 'completed compact continuation after a second cut' ? 2 : 1)
+  if (scenario !== 'external model') streamText(turn)
+  session.append('assistant/message', { turn, step: 1, stream: [], message: createMessage({ role: 'assistant',
+    content: scenario === 'continuation without saved text' ? [] : [{ type: 'text', text: 'Private continuation' }],
+    source: { kind: 'model', provider: scenario === 'external model' ? 'fixture-provider' : 'deepseek-account', model: 'fixture' },
+  }) }, { surfaceOp: 'append' })
+  session.append('turn/end', { turn, reason: scenario === 'cancelled continuation'
+    ? { kind: 'aborted', reason: { kind: 'user' } } : { kind: 'completed' } })
+
+  await vi.advanceTimersByTimeAsync(1_000)
+  const events = f.receipt.mock.calls.map(([event]) => event)
+  expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(1)
+  expect(events.filter(event => event.feature === 'desktop_response_output_limit')).toHaveLength(1)
+  expect(events.filter(event => event.name === 'product_first_text_observed')).toEqual(firstTexts === 0 ? [] : [expect.objectContaining({
+    operationId: responseOperationId(`first-text:${session.id}`, 1),
+    durationMs: scenario === 'original with partial text' ? 0 : 2_000,
+  })])
+  expect(events.filter(event => event.name === 'product_response_completed')).toEqual(completions === 0 ? [] : [expect.objectContaining({
+    operationId: responseOperationId(session.id, 1), modality: 'verboo_gateway', outcome: 'completed', durationMs: 2_000,
+  })])
+  expect(JSON.stringify(events)).not.toMatch(/Private|fixture-paid-recovery/)
+})
+
 it('measures model attempts, bounded tool categories and blocked turn duration', async () => {
   const f = await runtime('desktop', readyConsent({ desktopTechnicalSupported: true, desktopResponseDiagnosticsSupported: true }))
   const session = f.ctx.sessions.create(SessionId('fixture-technical-operations'))
@@ -1127,6 +1198,11 @@ it('requires consent and sends only a completed root response through the real s
   const home = await mkdtemp(join(tmpdir(), 'verboo-product-analytics-'))
   cleanup.push(() => rm(home, { recursive: true, force: true }))
   const events: Record<string, unknown>[] = []
+  const responseDeliveries: string[] = []
+  const rejectedDeliveries: string[] = []
+  const receipts = new Map<string, { scope: string; payloadSha256: string }>()
+  const receiptConflicts: string[] = []
+  const advertisedCapabilities = new Map<string, Record<string, boolean>>()
   const installationSecrets = new Set<string>()
   let rejectEvents = false
   let includeServerProof = true
@@ -1134,6 +1210,7 @@ it('requires consent and sends only a completed root response through the real s
   let supportsTrialTelemetry = false
   let supportsResponseDiagnostics = false
   let supportsTechnical = false
+  let nextConsentReply: { captured: PromiseWithResolvers<undefined>; release: PromiseWithResolvers<undefined> } | undefined
   let serverNow = Date.now()
   let serverOrder = 9007199254740992n // Above Number.MAX_SAFE_INTEGER.
   let consent = { subjectId: 'a'.repeat(64), decision: 'unknown', revision: 0, policyVersion: 1,
@@ -1148,32 +1225,61 @@ it('requires consent and sends only a completed root response through the real s
         consent = { ...consent, decision, revision: consent.revision + 1, decisionOrder: String(++serverOrder) }
       }
       const issued = String(++serverOrder)
-      res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
-        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
-          ? { desktopTurnErrorReasonSupported: true }
-          : {}),
-        ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
-          ? { desktopDetailedUsageSupported: true }
-          : {}),
-        ...(supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
-          ? { desktopTrialTelemetrySupported: true } : {}),
-        ...(supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1'
-          ? { desktopResponseDiagnosticsSupported: true } : {}),
-        ...(supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1'
-          ? { desktopTechnicalSupported: true } : {}),
+      const serverProof = proof(issued)
+      const capabilities = {
+        desktopTurnErrorReasonSupported: supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1',
+        desktopDetailedUsageSupported: supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1',
+        desktopTrialTelemetrySupported: supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1',
+        desktopResponseDiagnosticsSupported: supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1',
+        desktopTechnicalSupported: supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1',
+      }
+      if (includeServerProof) advertisedCapabilities.set(serverProof, capabilities)
+      const data = { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
+        ...capabilities,
         ...(consent.decision === 'unknown' && consent.revision === 0 ? { regionalDefault: true } : {}),
         serverTime: new Date(serverNow).toISOString(), serverOrder: issued,
-        ...(includeServerProof ? { serverProof: proof(issued) } : {}) } }))
+        ...(includeServerProof ? { serverProof } : {}) }
+      const held = nextConsentReply
+      if (held !== undefined) {
+        nextConsentReply = undefined
+        held.captured.resolve(undefined)
+        await held.release.promise
+      }
+      res.end(JSON.stringify({ data }))
       return
     }
     if (req.url === '/api/analytics/product-events') {
       installationSecrets.add(String(req.headers['x-verboo-analytics-installation'] ?? ''))
       const event = eventSchema.parse(JSON.parse(body))
-      events.push(event)
-      if (rejectEvents) { res.statusCode = 503; res.end('{}'); return }
+      if (rejectEvents) {
+        if (event.feature === 'browser') rejectedDeliveries.push(event.eventId)
+        res.statusCode = 503
+        res.end('{}')
+        return
+      }
+      const scope = String(req.headers['x-verboo-analytics-scope'] ?? '')
+      const payloadSha256 = createHash('sha256').update(body).digest('hex')
+      const previous = receipts.get(event.eventId)
+      if (previous === undefined) {
+        receipts.set(event.eventId, { scope, payloadSha256 })
+        events.push(event)
+      } else if (previous.scope !== scope || previous.payloadSha256 !== payloadSha256) {
+        receiptConflicts.push(event.eventId)
+        res.statusCode = 409
+        res.end('{}')
+        return
+      }
+      if (event.name === 'product_response_completed') {
+        responseDeliveries.push(event.eventId)
+        // A stored event can be retried when its acknowledgement is lost.
+        if (responseDeliveries.length === 1) {
+          res.destroy()
+          return
+        }
+      }
       res.statusCode = 202
       res.end(JSON.stringify({ data: { status: 'accepted', eventId: event.eventId,
-        receipt: { eventId: event.eventId, payloadSha256: createHash('sha256').update(body).digest('hex') } } }))
+        receipt: { eventId: event.eventId, payloadSha256 } } }))
       return
     }
     res.statusCode = 404
@@ -1262,7 +1368,18 @@ it('requires consent and sends only a completed root response through the real s
   // A completed response follows the tool burst in the persistent queue.
   // Observe the receiver, including all three root signals, before inspecting it.
   const delivery = { timeout: 20_000 }
-  await vi.waitFor(() => {
+  const synchronizeCapabilities = async (expected: Record<string, boolean>) => {
+    await vi.waitFor(async () => {
+      const { consent: observed } = await ctx.verbooAnalytics.status()
+      expect(advertisedCapabilities.get(observed?.referenceProof ?? '')).toMatchObject(expected)
+    }, delivery)
+  }
+  const store = new AnalyticsStorageStore(ctx.credentials)
+  const firstResponseId = responseOperationId(session.id, 1)
+  await vi.waitFor(async () => {
+    expect(responseDeliveries.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(responseDeliveries)).toEqual(new Set([firstResponseId]))
+    expect((await store.read()).pending.some(item => item.eventId === firstResponseId)).toBe(false)
     expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(1)
     expect(events.filter(event => event.feature === 'desktop_response_attempt')).toHaveLength(1)
     expect(events.filter(event => event.name === 'product_first_text_observed')).toHaveLength(1)
@@ -1341,7 +1458,9 @@ it('requires consent and sends only a completed root response through the real s
   expect(legacyError).not.toHaveProperty('errorReason')
   supportsTurnErrorReason = true
   supportsTechnical = true
-  await ctx.verbooAnalytics.status()
+  await synchronizeCapabilities({
+    desktopTurnErrorReasonSupported: true, desktopDetailedUsageSupported: true, desktopTechnicalSupported: true,
+  })
   const catalogue = await observeFailure(6, 'MODEL_LISTING_FAILED', 'SECRET ACCOUNT MESSAGE')
   expect(catalogue).toMatchObject({ errorReason: 'model_listing_failed', errorCategory: 'service' })
   expect(typeof catalogue?.durationMs).toBe('number')
@@ -1391,8 +1510,20 @@ it('requires consent and sends only a completed root response through the real s
   expect(events).not.toContainEqual(expect.objectContaining({ feature: 'desktop_trial_modal_balance_refused' }))
   ctx.emit('verboo-account/trial-retry-started', 'unknown-session' as typeof session.id)
   ctx.emit('verboo-account/trial-retry-started', session.id)
-  supportsTrialTelemetry = true
-  await ctx.verbooAnalytics.status()
+  const heldReply = { captured: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() }
+  cleanup.push(async () => { heldReply.release.resolve(undefined) })
+  nextConsentReply = heldReply
+  const staleConsent = ctx.verbooAnalytics.status()
+  try {
+    await heldReply.captured.promise
+    supportsTrialTelemetry = true
+    const synchronized = synchronizeCapabilities({ desktopTrialTelemetrySupported: true })
+    heldReply.release.resolve(undefined)
+    await synchronized
+  } finally {
+    heldReply.release.resolve(undefined)
+    await staleConsent
+  }
   const pending = await observeFailure(15, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(pending).toMatchObject({ errorCategory: 'service', errorReason: 'trial_accounting_pending', httpStatus: 503 })
   expect(await observeFailure(16, 'VERBOO_TRIAL_BALANCE', 'SECRET HTTP BODY')).toMatchObject({ errorCategory: 'quota', httpStatus: 422 })
@@ -1477,7 +1608,7 @@ it('requires consent and sends only a completed root response through the real s
   startRequest(26)
   supportsTechnical = false
   supportsResponseDiagnostics = true
-  await ctx.verbooAnalytics.status()
+  await synchronizeCapabilities({ desktopResponseDiagnosticsSupported: true, desktopTechnicalSupported: false })
   session.append('turn/end', { turn: 26, reason: { kind: 'max-tokens' } })
   startRequest(27)
   session.append('assistant/message', { turn: 27, step: 1, stream: [], message: createMessage({
@@ -1556,10 +1687,11 @@ it('requires consent and sends only a completed root response through the real s
   rejectEvents = true
   const oldRevision = consent.revision
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), oldRevision, oldProof)
-  await vi.waitFor(() => { expect(recentBrowserEvents().length).toBeGreaterThan(0) }, delivery)
-  const [failed] = recentBrowserEvents()
-  expect(failed).toBeDefined()
+  await vi.waitFor(() => { expect(rejectedDeliveries.length).toBeGreaterThan(0) }, delivery)
+  const [failedId] = rejectedDeliveries
+  expect(failedId).toBeDefined()
   expect((await ctx.verbooAnalytics.choose('denied')).ok).toBe(true)
+  expect((await store.read()).pending.some(item => item.eventId === failedId)).toBe(false)
   rejectEvents = false
   expect((await ctx.verbooAnalytics.choose('granted')).ok).toBe(true)
   const newProof = (await ctx.verbooAnalytics.status()).consent?.referenceProof ?? ''
@@ -1568,19 +1700,28 @@ it('requires consent and sends only a completed root response through the real s
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), oldRevision, oldProof)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), 0, newProof)
   await delay(1500)
-  expect(events.filter(event => event.eventId === failed?.eventId)).toHaveLength(1)
-  expect(recentBrowserEvents()).toHaveLength(1)
+  expect(events.some(event => event.eventId === failedId)).toBe(false)
+  expect(recentBrowserEvents()).toHaveLength(0)
   await ctx.verbooAnalytics.feature('browser', 'completed', brandString<ProductAnalyticsSubject>(consent.subjectId), consent.revision, newProof)
-  await vi.waitFor(() => { expect(recentBrowserEvents().length).toBeGreaterThanOrEqual(2) }, delivery)
-  expect(recentBrowserEvents()).toHaveLength(2)
+  await vi.waitFor(() => { expect(recentBrowserEvents()).toHaveLength(1) }, delivery)
 
+  const synchronizeConsent = async () => {
+    const { decision, revision, decidedAt } = consent
+    await vi.waitFor(async () => {
+      const { consent: observed } = await ctx.verbooAnalytics.status()
+      expect(observed).toMatchObject({ decision, revision, decidedAt })
+      expect(typeof observed?.referenceProof).toBe(includeServerProof ? 'string' : 'undefined')
+    }, delivery)
+  }
+  const completedResponseIds = () => events.filter(event => event.name === 'product_response_completed').map(event => event.eventId)
+  const toolObservationIds = () => observations('tool').map(event => event.eventId)
   // The account can grant consent elsewhere while the Host is still reading
   // the owner for a turn that began with no grant. The local device is ahead.
   consent = { ...consent, decision: 'unknown', revision: consent.revision + 1 }
   serverNow = Date.now()
-  await ctx.verbooAnalytics.status()
-  const beforeResponses = events.filter(event => event.name === 'product_response_completed').length
-  const beforeTools = events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool').length
+  await synchronizeConsent()
+  const beforeResponses = completedResponseIds()
+  const beforeTools = toolObservationIds()
   const account = ctx.deepseekAccount as AnonymousAccount
   let release!: () => void
   const barrier = new Promise<void>((resolve) => { release = resolve })
@@ -1602,18 +1743,18 @@ it('requires consent and sends only a completed root response through the real s
     await vi.waitFor(() => { expect(captured).toBe(true) })
     consent = { ...consent, decision: 'granted', revision: consent.revision + 1, decidedAt: new Date(serverNow - 60_000).toISOString(), decisionOrder: String(++serverOrder) }
     serverNow += 2000
-    await ctx.verbooAnalytics.status()
+    await synchronizeConsent()
     release()
     await delay(1500)
-    expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(beforeResponses)
-    expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')).toHaveLength(beforeTools)
+    expect(completedResponseIds()).toEqual(beforeResponses)
+    expect(toolObservationIds()).toEqual(beforeTools)
   } finally { release(); clock.mockRestore(); account.getPlatformSession.mockResolvedValue(null) }
 
   // A compatible older server can still serve privacy settings, but it cannot
   // authorize a turn without a reference received before that turn started.
   includeServerProof = false
   consent = { ...consent, decidedAt: '2020-01-01T00:00:00Z' }
-  await ctx.verbooAnalytics.status()
+  await synchronizeConsent()
   session.append('turn/start', { turn: 3 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'PRIVATE' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('step/start', { turn: 3, step: 1 })
@@ -1621,32 +1762,31 @@ it('requires consent and sends only a completed root response through the real s
   session.append('assistant/message', { turn: 3, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'PRIVATE' }], source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
   session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
   await delay(1200)
-  expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(beforeResponses)
-  expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')).toHaveLength(beforeTools)
+  expect(completedResponseIds()).toEqual(beforeResponses)
+  expect(toolObservationIds()).toEqual(beforeTools)
 
   // A later server synchronization before user/message cannot replace the
   // reference already frozen at turn/start.
   includeServerProof = true
   consent = { ...consent, decision: 'unknown', revision: consent.revision + 1 }
   serverNow = Date.now()
-  await ctx.verbooAnalytics.status()
+  await synchronizeConsent()
   const nextClock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 60_000)
   try {
     session.append('turn/start', { turn: 4 })
     consent = { ...consent, decision: 'granted', revision: consent.revision + 1, decidedAt: new Date(serverNow - 60_000).toISOString(), decisionOrder: String(++serverOrder) }
     serverNow += 2000
-    await ctx.verbooAnalytics.status()
+    await synchronizeConsent()
     session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'PRIVATE' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     session.append('step/start', { turn: 4, step: 1 })
     session.append('tool/result', { turn: 4, step: 1, message: createToolResultMessage({ callId: 'fixture' as never, content: [], isError: false }) }, { surfaceOp: 'append' })
     session.append('assistant/message', { turn: 4, step: 1, stream: [], message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'PRIVATE' }], source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 4, reason: { kind: 'completed' } })
     await delay(1500)
-    expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(beforeResponses)
-    expect(events.filter(event => event.name === 'product_feature_used' && event.feature === 'tool')).toHaveLength(beforeTools)
+    expect(completedResponseIds()).toEqual(beforeResponses)
+    expect(toolObservationIds()).toEqual(beforeTools)
   } finally { nextClock.mockRestore() }
 
-  const store = new AnalyticsStorageStore(ctx.credentials)
   const beforeLost = (await store.read()).lost
   const legacyId = randomUUID()
   await store.update((state) => {
@@ -1691,6 +1831,7 @@ it('requires consent and sends only a completed root response through the real s
   expect(second.installationSecret).toBe([...installationSecrets][0])
   expect(first.identity.anonymousLink).toBeNull()
   expect(second.identity.anonymousLink).toBeNull()
+  expect(receiptConflicts).toEqual([])
 }, Math.max(45_000, Number(process.env.DSH_COVERAGE_TEST_TIMEOUT_MS ?? 0)))
 
 it('retries the same queued observation after a Host restart', async () => {
