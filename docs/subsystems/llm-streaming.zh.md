@@ -1197,39 +1197,6 @@ Types: [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
-<a id="ctxllmanthropicapikey--anthropicapikeyroute"></a>
-
-### `ctx.llmAnthropicApiKey` — `AnthropicApiKeyRoute`
-
-The Claude route and the connection that authenticates it.
-
-```ts cordis-catalog
-/**
- * Report whether a key is stored.
- * @returns the connection state, without any part of the key.
- */
-@Remote('status') async status(): Promise<ClaudeConnectionStatus>
-
-/**
- * Verify one API key against Anthropic's model list and store it.
- *
- * The check is a free read; it runs no inference and never bills the key.
- * @param apiKey - the key the user pasted.
- * @param signal - caller cancellation; an aborted attempt stores nothing.
- * @returns the outcome; a failure keeps the previously stored key.
- */
-@Remote('connect') async connect(apiKey: string, signal: AbortSignal): Promise<ClaudeConnectResult>
-
-/**
- * Remove the stored key from this computer. The key itself stays valid until
- * the user revokes it in the Claude Console.
- * @throws when a stored key could not be removed.
- */
-@Remote('disconnect') async disconnect(): Promise<void>
-```
-
-Source: [`packages/llm/llm-anthropic-api-key/src/index.ts`](../../packages/llm/llm-anthropic-api-key/src/index.ts)
-
 <a id="ctxllmopenaiaccount--openaiaccountroute"></a>
 
 ### `ctx.llmOpenaiAccount` — `OpenAiAccountRoute`

@@ -47,11 +47,11 @@ function fixture(options: { items?: WorkspaceView[]; navigation?: ConnectionsNav
   const installPlugin = vi.fn<PluginsInjected['installPlugin']>()
   const removePlugin = vi.fn<PluginsInjected['removePlugin']>().mockResolvedValue({ ok: true, value: true })
   const owned: Pick<Panel, 't' | 'useConnectionsNavigation' | 'usePluginWorkspaces' | 'usePreferences'
-  | 'useExternalStatus' | 'useClaudeStatus' | 'showConnections' | 'listPlugins' | 'readPluginCatalog' | 'pickPluginFolder' | 'inspectPlugin' | 'installPlugin' | 'removePlugin'> = {
+  | 'useExternalStatus' | 'showConnections' | 'listPlugins' | 'readPluginCatalog' | 'pickPluginFolder' | 'inspectPlugin' | 'installPlugin' | 'removePlugin'> = {
     t, useConnectionsNavigation: select => select(state.navigation), usePluginWorkspaces: select => select(state.workspaces),
     usePreferences: select => select({ locale: 'en', theme: 'system', languages: [],
       fontSizes: { text: 14, code: 13, terminal: 13 }, conversationWidth: 'standard', canSetConversationWidth: true }),
-    useExternalStatus: select => select({ signedIn: false }), useClaudeStatus: select => select({ connected: false }),
+    useExternalStatus: select => select({ signedIn: false }),
     showConnections, readPluginCatalog, listPlugins, pickPluginFolder, inspectPlugin, installPlugin, removePlugin,
   }
   return { props: owned as Panel, state, readPluginCatalog, listPlugins, pickPluginFolder, inspectPlugin,
@@ -96,14 +96,13 @@ it('keeps Providers between Accounts and Plugins, without the actions of either'
   const view = render(<ConnectionsPanel {...f.props} />)
   expect(within(screen.getByRole('navigation', { name: en.connections })).getAllByRole('button').map(item => item.textContent))
     .toEqual([en.connectionsAccountsMcp, en.connectionsProviders, en.plugins])
-  expect(screen.queryByRole('group', { name: 'Claude' })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'ChatGPT' })).toBeNull()
   fireEvent.click(button(en.connectionsProviders))
   expect(f.showConnections).toHaveBeenCalledExactlyOnceWith({ tab: 'providers' })
   f.state.navigation = { tab: 'providers' }
   view.rerender(<ConnectionsPanel {...f.props} />)
   expect(button(en.connectionsProviders)).toBe(document.activeElement)
   expect(screen.getByRole('group', { name: 'ChatGPT' })).toBeTruthy()
-  expect(screen.getByRole('group', { name: 'Claude' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: en.mcpAdd })).toBeNull()
 })
 

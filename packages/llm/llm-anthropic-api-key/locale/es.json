@@ -1,5 +1,0 @@
-{
-  "meta": {
-    "description": "Usa los modelos Claude con tu propia clave de API de Anthropic, guardada en el almacén de credenciales del sistema."
-  }
-}

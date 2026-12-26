@@ -34,10 +34,6 @@ describe('product roster', () => {
     }
   })
 
-  it('mounts the Claude route', () => {
-    expect(inserted).toContain('@deepseek-ai/dsh-llm-anthropic-api-key')
-  })
-
   it('depends on every package it mounts', () => {
     // Packaging resolves a bare plugin name through this manifest, so a mount
     // without a dependency fails at package time, not at review time.

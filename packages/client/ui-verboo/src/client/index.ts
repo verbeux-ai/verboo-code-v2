@@ -59,8 +59,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ProductAction } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SubscriptionUsage } from './SubscriptionUsage.tsx'
 import { OpenAiSignInOverlay as OpenAiSignInDialog } from './OpenAiSignIn.tsx'
-import { ClaudeConnectionOverlay, type ClaudeConnectionActions } from './ClaudeConnection.tsx'
-import type { ClaudeConnectionStatus } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { ExecutionStatus } from './Execution.tsx'
 import { tokens, icons } from './theme.ts'
@@ -82,9 +80,6 @@ import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type P
 import { installPanes } from './panes/install.ts'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
-/** Claude Console page that creates and revokes the keys the Claude provider uses. */
-const claudeConsoleKeysUrl = 'https://platform.claude.com/keys/api-keys'
-
 /** Product replacement for optional diagnostic readouts. */
 function OmittedDiagnostic() { return null }
 
@@ -103,7 +98,6 @@ export const inject = [
   'remote.account',
   'remote.openaiAccountLogin',
   'remote.llmOpenaiAccount',
-  'remote.llmAnthropicApiKey',
   'remote.session',
   'remote.verboo',
   'remote.verbooMcp',
@@ -629,44 +623,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     } catch (_error) { /* The dialog re-reads the stored session after a refused sign-out. */ }
   }
   const externalStatus = createSnapshotStore<OpenAiStatus>({ signedIn: false })
-  const claudeStatus = createSnapshotStore<ClaudeConnectionStatus>({ connected: false })
-  const claudeDialogOpen = createSnapshotStore({ open: false })
-  const reloadClaudeStatus = async (): Promise<void> => {
-    try {
-      const status = await ctx.remote.llmAnthropicApiKey.status()
-      if (status.ok) claudeStatus.set(status.value)
-    } catch (_error) { /* An unreadable status keeps the last one; opening the dialog reads it again. */ }
-  }
-  // Connecting changes which models are offered and nothing else: each token is
-  // billed to the reader, so only they move a conversation or the default to Claude.
-  const claudeConnection: ClaudeConnectionActions = {
-    connect: async (apiKey, signal) => {
-      try {
-        const attempt = await ctx.remote.llmAnthropicApiKey.connect(apiKey, signal)
-        if (attempt.ok) {
-          if (attempt.value.connected) {
-            claudeStatus.set({ connected: true })
-            ctx.modelDirectories.refreshCatalog()
-          }
-          return attempt.value
-        }
-      } catch (_error) { /* A lost Host answers nothing, which the shared result below reports. */ }
-      // The Host may have stored the key before the answer was lost.
-      void reloadClaudeStatus()
-      return { connected: false, reason: 'unverified' }
-    },
-    disconnect: async () => {
-      try {
-        const removed = await ctx.remote.llmAnthropicApiKey.disconnect()
-        if (!removed.ok) return false
-      } catch (_error) { return false } // The dialog reports that the key is still stored.
-      claudeStatus.set({ connected: false })
-      ctx.modelDirectories.refreshCatalog()
-      return true
-    },
-    openConsole: () => { void open(claudeConsoleKeysUrl).catch(() => { model.reportActionFailure() }) },
-    close: () => { claudeDialogOpen.set({ open: false }) },
-  }
   const analyticsStatus = createSnapshotStore<ProductAnalyticsStatus | null>(null)
   if (globalThis.__VERBOO_DESKTOP__) {
     const reportIssue = (issue: ProductIssue): void => {
@@ -1006,7 +962,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     externalStatus.set(await openAiStatus())
   }
   const face = (): ProductInjected => ({
-    hooks: { product: model.state, preferences, navigation: navigationEntries, externalStatus, claudeStatus },
+    hooks: { product: model.state, preferences, navigation: navigationEntries, externalStatus },
     refreshStamina: () => { stamina.refresh() },
     beginOpenAiSignIn: openAiSignIn,
     completeOpenAiSignIn,
@@ -1018,10 +974,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       void reloadExternalStatus()
     },
     closeOpenAiDialog: () => { externalDialogOpen.set({ open: false }) },
-    openClaudeDialog: () => {
-      claudeDialogOpen.set({ open: true })
-      void reloadClaudeStatus()
-    },
     start: () => {
       try {
         navigation.reserve()
@@ -1400,7 +1352,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         // A stored external session predates this window; its usage reading needs the connection facts.
         if (frame.value.status === 'credential-stored' && was?.status !== 'credential-stored') {
           void reloadExternalStatus()
-          void reloadClaudeStatus()
         }
         if (
           frame.value.attempt &&
@@ -1488,13 +1439,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         },
       },
       OpenAiSignInDialog,
-    )
-    yield ctx.slots.register(
-      {
-        name: 'shell.overlay', id: 'verboo.claude-connection', order: 131, locale: 'verboo',
-        inject: () => ({ hooks: { claudeStatus, claudeDialogOpen }, claudeConnection }),
-      },
-      ClaudeConnectionOverlay,
     )
     yield ctx.slots.register({ name: 'shell.overlay', id: 'verboo.quit-hold', order: 120, locale: 'verboo' }, DesktopQuitHold)
     yield ctx.slots.register({ name: 'shell.overlay', id: 'verboo.window-zoom', order: 121, locale: 'verboo' }, WindowZoom)
