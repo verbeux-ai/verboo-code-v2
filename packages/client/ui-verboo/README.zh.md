@@ -30,7 +30,7 @@ ChatGPT 使用 `remote.openaiAccountLogin` 与 `remote.llmOpenaiAccount`。登�
 
 方案或连接读取失败时保留先前数据，并提示数据可能过期及提供重试；账号退出时还提供重新登录。更新失败时，侧边栏显示错误并提供重试操作。
 
-**连接 → 提供方**为每个提供方显示单独的一行。ChatGPT 打开账号登录。Claude 通过 `remote.llmAnthropicApiKey` 接收 Anthropic API 密钥，因为 [Anthropic 不允许](../../llm/llm-anthropic-api-key/README.zh.md#api-keys-only)其他应用使用 Claude 套餐登录。连接或断开 Claude 会刷新选择器，但绝不更改对话的模型或默认模型，因为 Anthropic 按 token 向用户收费。
+**连接 → 提供方**为每个提供方显示单独的一行。ChatGPT 打开账号登录。
 
 打开 **连接 → 插件**，或在对话中输入 `/plugin`。发现页列出精选技能包。选择**查看详情**可以在选定项目或配置档案并安装前预览技能。导入菜单支持 GitHub 链接、npm 软件包和本地文件夹。`/plugin install <来源>` 会打开已填写来源的 GitHub 或 npm 导入表单。
 

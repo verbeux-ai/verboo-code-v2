@@ -29,7 +29,6 @@ import type { CloudServer } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
-import type { ClaudeConnectionActions } from '../src/client/ClaudeConnection.tsx'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
 import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
@@ -77,7 +76,6 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
     .unary('openaiAccountLogin/status', ok({ signedIn: false }))
-    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
@@ -149,7 +147,6 @@ test('initializes the model after a Desktop sign-in and clears account data on s
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
     .unary('openaiAccountLogin/status', ok({ signedIn: false }))
-    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
     .unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } }))
@@ -880,80 +877,6 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
     })
   } finally {
     discovery.resolve(read)
-  }
-}, 60_000)
-
-test('connects Claude without moving a conversation or the default model to it', async ({ mock, start }) => {
-  authenticated(mock)
-  const key = 'sk-ant-api03-fixture'
-  mock.unary('llmAnthropicApiKey/status', ok({ connected: true }))
-    .unary('llmAnthropicApiKey/connect', ok({ connected: false, reason: 'rejected' }))
-    .unary('llmAnthropicApiKey/disconnect', ok(undefined))
-  const client = await start()
-  const product = await verified(client)
-  const remote = mock.remote.llmAnthropicApiKey
-  const seat = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.claude-connection')
-  const { hooks, claudeConnection } = seat!.inject!() as {
-    hooks: { claudeDialogOpen: { getSnapshot(): { open: boolean } } }
-    claudeConnection: ClaudeConnectionActions
-  }
-  const status = () => product.hooks.claudeStatus.getSnapshot()
-  // The stored key is known before anyone opens the dialog.
-  await vi.waitFor(() => { expect(status()).toEqual({ connected: true }) })
-  await client.flush()
-  const defaults = mock.remote.session.initializeDefaultModel.mock.calls.length
-  const refresh = vi.spyOn(client.ctx.modelDirectories, 'refreshCatalog')
-  const signal = new AbortController().signal
-
-  await expect(claudeConnection.disconnect()).resolves.toBe(true)
-  expect(status()).toEqual({ connected: false })
-  expect(refresh).toHaveBeenCalledTimes(1)
-  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'rejected' })
-  expect(refresh).toHaveBeenCalledTimes(1)
-  mock.unary('llmAnthropicApiKey/connect', ok({ connected: true }))
-  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: true })
-  expect(remote.connect.mock.lastCall?.[0]).toBe(key)
-  expect(status()).toEqual({ connected: true })
-  expect(refresh).toHaveBeenCalledTimes(2)
-  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(defaults)
-
-  const reads = remote.status.mock.calls.length
-  product.openClaudeDialog()
-  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: true })
-  await vi.waitFor(() => { expect(remote.status.mock.calls).toHaveLength(reads + 1) })
-  claudeConnection.close()
-  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: false })
-  const navigation = vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
-  claudeConnection.openConsole()
-  await vi.waitFor(() => { expect(navigation.mock.lastCall?.[0]).toBe('https://platform.claude.com/keys/api-keys') })
-  navigation.mockRejectedValueOnce(new Error('Fixture browser refused the page'))
-  claudeConnection.openConsole()
-  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).not.toBeNull() })
-
-  // An answer lost on the way leaves the stored state to a new read.
-  mock.unary('llmAnthropicApiKey/connect', missing).unary('llmAnthropicApiKey/disconnect', missing)
-    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
-  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'unverified' })
-  await vi.waitFor(() => { expect(status()).toEqual({ connected: false }) })
-  mock.unary('llmAnthropicApiKey/status', missing)
-  await expect(claudeConnection.disconnect()).resolves.toBe(false)
-  const answered = remote.status.mock.calls.length
-  product.openClaudeDialog()
-  await vi.waitFor(() => { expect(remote.status.mock.calls).toHaveLength(answered + 1) })
-  await client.flush()
-  expect(status()).toEqual({ connected: false })
-  const rpc = client.connection.rpc
-  const call = rpc.call.bind(rpc)
-  const closed = vi.spyOn(rpc, 'call').mockImplementation((channel, endpoint, payload, abort) => {
-    if (endpoint.startsWith('llmAnthropicApiKey/')) throw new Error('Fixture carrier was already disposed')
-    return call(channel, endpoint, payload, abort)
-  })
-  try {
-    await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'unverified' })
-    await expect(claudeConnection.disconnect()).resolves.toBe(false)
-    expect(status()).toEqual({ connected: false })
-  } finally {
-    closed.mockRestore()
   }
 }, 60_000)
 

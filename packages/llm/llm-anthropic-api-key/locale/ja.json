@@ -1,5 +1,0 @@
-{
-  "meta": {
-    "description": "自分の Anthropic API キーで Claude モデルを利用します。キーはシステムの資格情報ストアに保存されます。"
-  }
-}
