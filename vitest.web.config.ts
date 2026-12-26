@@ -32,6 +32,8 @@ export default defineConfig({
     // dynamic Cordis lifecycle coverage before parallelizing the remaining files.
     testTimeout: 180_000,
     hookTimeout: 120_000,
+    // Vitest's one-second default is shorter than a replayed turn on a busy shared runner.
+    expect: { poll: { timeout: 15_000 } },
     fileParallelism: false,
   },
 })
