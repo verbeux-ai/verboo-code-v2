@@ -568,6 +568,9 @@ export function PaneControls(
   )
 }
 
+/** With the pane padding and menu gap, this matches the chooser's 14px toolbar inset from the panel's leading edge. */
+const CHOOSER_PANEL_INSET = 8
+
 /** Reuse the shipped header, transcript and composer Factories under an explicit Session binding. */
 export function Pane(props: PaneProps) {
   const {
@@ -600,6 +603,14 @@ export function Pane(props: PaneProps) {
   const root = useRef<HTMLDivElement>(null)
   const getChooserAnchor = useCallback(() =>
     (headerTarget ?? root.current)?.querySelector<HTMLElement>('[data-conversation-selector]') ?? null, [headerTarget])
+  const getChooserRect = useCallback(() => {
+    const selector = getChooserAnchor()?.getBoundingClientRect()
+    const panel = root.current?.getBoundingClientRect()
+    if (selector === undefined || panel === undefined) return null
+    if (headerTarget === null) return selector
+    // The window toolbar sits above the rounded panel; open the chooser inside that panel, not over its edge.
+    return new DOMRect(selector.x, selector.y, selector.width, panel.top + CHOOSER_PANEL_INSET - selector.y)
+  }, [getChooserAnchor, headerTarget])
   useEffect(() => {
     if (focusRequest === 0 || appliedFocus.current === focusRequest) return
     appliedFocus.current = focusRequest
@@ -654,6 +665,7 @@ export function Pane(props: PaneProps) {
         }}
         portal
         getAnchorElement={getChooserAnchor}
+        getAnchorRect={getChooserRect}
         returnFocus={() => props.paneFocusTarget(pane.id)}
         listClassName={css.choiceMenu}
         anchor={null}

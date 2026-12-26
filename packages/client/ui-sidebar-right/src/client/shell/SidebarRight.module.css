@@ -96,6 +96,12 @@
   --dsh-dockkit-dock-layer: 40;
 }
 
+/* The desktop frame publishes this radius when its toolbar spans the window above the panel. */
+.panel:not([data-sidebar-right-panel='fullscreen']) {
+  border-start-end-radius: var(--dsh-frame-content-end-radius, 0px);
+  corner-shape: round;
+}
+
 /* No whole-box subtraction here: Electron drag regions are window geometry,
    not stacking, so a strip row inside this fullscreen content that marks itself
    `data-window-drag` (ui-dockkit) still owns the drag over its own box, and

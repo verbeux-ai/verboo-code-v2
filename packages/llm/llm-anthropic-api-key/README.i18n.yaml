@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/llm-anthropic-api-key/README.md
+/:
+  en: 56ce3f9dbac2b686
+  zh: fd02600ed171cbaa
+/deepseek-ai-dsh-llm-anthropic-api-key:
+  en: b2f0cf1fd43684fa
+  zh: 8aad6e12bc0a5e15
+/deepseek-ai-dsh-llm-anthropic-api-key/summary:
+  en: ebd2e8ea26b91bb8
+  zh: 9c8eea11b0b5b376
+/deepseek-ai-dsh-llm-anthropic-api-key/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-llm-anthropic-api-key/use-this-package:
+  en: bf3962436769247d
+  zh: 8d0f5f10dfaa0dc0
+/deepseek-ai-dsh-llm-anthropic-api-key/use-this-package/model-list:
+  en: a5ccc73c843cc34b
+  zh: 97922594b98e2d90
+/deepseek-ai-dsh-llm-anthropic-api-key/use-this-package/api-keys-only:
+  en: bf488ee717ffaa78
+  zh: 63a304ecf482b5d7
+/deepseek-ai-dsh-llm-anthropic-api-key/understand-the-implementation:
+  en: 7fff78080269e4fc
+  zh: 4bb2e0559a166fe9
+/deepseek-ai-dsh-llm-anthropic-api-key/further-exploration:
+  en: f0c355c8ff05d518
+  zh: cc133f399957ce29
+/deepseek-ai-dsh-llm-anthropic-api-key/model-experience:
+  en: 143c84127565e6ac
+  zh: 8e2c122d300c2ec2
+/deepseek-ai-dsh-llm-anthropic-api-key/model-experience/kv-cache-effect:
+  en: 57e4e31071c93903
+  zh: 8bc5e74f9655dc00
+/deepseek-ai-dsh-llm-anthropic-api-key/known-limitations-and-deferred-work:
+  en: 46abc61f08520962
+  zh: 1ddbb263804c267b
+/deepseek-ai-dsh-llm-anthropic-api-key/known-limitations-and-deferred-work/dev-note:
+  en: ce377578f83c8d63
+  zh: b35b4a38182ade75

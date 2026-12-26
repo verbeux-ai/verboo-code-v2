@@ -15,20 +15,21 @@ export interface WindowHeaderInjected {
 
 /**
  * Keep application navigation above the chat and docked panels.
+ * Global pages always arrive with a collapsed sidebar, so they omit its toggle.
  * @param props - Sidebar posture, native controls and conversation header outlet.
  * @returns The desktop toolbar.
  */
 export function WindowHeader({
-  titlebar, sidebarCollapsed, drawer, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot, t,
-}: Pick<PropsRuntime<'shell.header'>, 'sidebarCollapsed' | 'drawer' | 'usePanelInfo'> &
+  titlebar, sidebarCollapsed, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot, t,
+}: Pick<PropsRuntime<'shell.header'>, 'sidebarCollapsed' | 'usePanelInfo'> &
   PropsRenderSlots<'shell.header.rightbar'> & PropsLocale<'verboo'> & InjectFace<WindowHeaderInjected>) {
   const inConversation = usePanelInfo(panel => panel.activePanelId === null)
   const sidebarLabel = t(sidebarCollapsed ? 'expand' : 'collapse')
   return (
     <div className={css.bar} data-verboo-window-bar={titlebar}
-      data-navigation-compact={sidebarCollapsed || !inConversation || undefined} data-tauri-drag-region="deep">
+      data-navigation-compact={sidebarCollapsed || undefined} data-tauri-drag-region="deep">
       <div className={css.navigation}>
-        <Tooltip label={sidebarLabel} portal>
+        {inConversation && <Tooltip label={sidebarLabel} portal>
           <button type="button" className={product.iconButton} aria-label={sidebarLabel}
             aria-expanded={!sidebarCollapsed} aria-controls="verboo-desktop-context" onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true })
@@ -36,13 +37,10 @@ export function WindowHeader({
             }} data-sidebar-toggle>
             <Glyph name={sidebarCollapsed ? 'panel-left-open' : 'panel-left-close'} />
           </button>
-        </Tooltip>
-        {(sidebarCollapsed || !inConversation) && <>
+        </Tooltip>}
+        {sidebarCollapsed && <>
           <Tooltip label={t('newTask')} portal>
-            <button type="button" className={product.iconButton} aria-label={t('newTask')} onClick={() => {
-              if (drawer && !sidebarCollapsed) toggleSidebar()
-              startSession()
-            }}>
+            <button type="button" className={product.iconButton} aria-label={t('newTask')} onClick={startSession}>
               <Glyph name="square-pen" />
             </button>
           </Tooltip>

@@ -80,6 +80,8 @@ export type { PiAiAdapterOptions } from './adapter.ts'
 export type { PiAiRequestHeaderContext } from './types.ts'
 export { Config } from './config.ts'
 export { resolveProfiles } from './config.ts'
+export { fetchProviderJson, LiveCatalogAdapter, LiveModelCatalog } from './live-catalog.ts'
+export type { LiveModelCatalogOptions } from './live-catalog.ts'
 export type {
   Options,
   PiAiCompatProfile,

@@ -524,6 +524,11 @@ async function verifyNativeBilling() {
     await writeFile(join(dir, 'native-requests.json'), JSON.stringify(requests.slice(nativeRequestsStart), null, 2) + '\n')
   }
 }
+/** Wait for the 52px rail column; the sidebar inside it is narrower by the divider width. */
+function waitForCollapsedRail() {
+  return page.waitForFunction(() =>
+    Number.parseFloat(getComputedStyle(document.querySelector('[data-desktop-rail]')).gridTemplateColumns) === 52)
+}
 async function verifyDesktopNavigation() {
   const toggle = page.locator('[data-sidebar-toggle]')
   const shell = page.locator('[data-verboo-shell]')
@@ -536,6 +541,22 @@ async function verifyDesktopNavigation() {
     const styles = getComputedStyle(el)
     return [styles.backgroundColor, styles.getPropertyValue('--dsw-elevation-stroke-color')]
   })
+  // Round controls that share their centers with the card's corners keep an even gap around each curve.
+  const verifyComposerCorners = layout => composerCard.evaluate((card, layout) => {
+    const box = card.getBoundingClientRect()
+    const style = getComputedStyle(card)
+    const add = card.querySelector('[data-composer-tools] button').getBoundingClientRect()
+    const send = card.querySelector('[data-composer-primary]').getBoundingClientRect()
+    const corners = [
+      ['Add', Number.parseFloat(style.borderBottomLeftRadius), add.x + add.width / 2 - box.x, box.bottom - add.y - add.height / 2],
+      ['Send', Number.parseFloat(style.borderBottomRightRadius), box.right - send.x - send.width / 2, box.bottom - send.y - send.height / 2],
+    ]
+    for (const [name, radius, side, bottom] of corners) {
+      if (Math.abs(side - radius) > 0.5 || Math.abs(bottom - radius) > 0.5) {
+        throw new Error(`${name} leaves the ${layout} composer corner: center ${side}px, ${bottom}px; radius ${radius}px`)
+      }
+    }
+  }, layout)
   const sidebarSurface = () => shell.evaluate(el => getComputedStyle(el).backgroundColor)
   const verifyRailClearance = async () => {
     await home.waitFor()
@@ -565,6 +586,11 @@ async function verifyDesktopNavigation() {
     if (!uniformToolbar) throw new Error('The desktop toolbar should share one surface with the sidebar')
     if (!roundedPanel) throw new Error('The conversation corners should round into the sidebar surface')
   }
+  const verifyRailOnly = async () => {
+    await waitForCollapsedRail()
+    await toggle.waitFor({ state: 'detached' })
+    await verifyRailClearance()
+  }
   const verifyConversationGutters = minimum => page.locator('[data-conversation-scroll]').evaluate((scroll, minimum) => {
     const transcript = scroll.querySelector('[data-chat-flow]').getBoundingClientRect()
     const card = scroll.querySelector('[data-composer-card]').getBoundingClientRect()
@@ -582,6 +608,7 @@ async function verifyDesktopNavigation() {
   await verifyRailClearance()
 
   const [heroFill, heroStroke] = await composerColors()
+  await verifyComposerCorners('home')
   await composer.fill('Revisar a navegação do projeto.')
   await composer.press('Enter')
   await page.locator('[data-verboo-session][data-state=working]').first().waitFor({ timeout: 30000 })
@@ -599,6 +626,7 @@ async function verifyDesktopNavigation() {
     return width === 28 && height === width && Number.parseFloat(getComputedStyle(button).borderTopLeftRadius) >= width / 2
   })
   if (!circularAdd) throw new Error('The compact composer should use the circular Add button')
+  await verifyComposerCorners('conversation')
 
   const shortcuts = composerCard.getByText('/ comandos · @ referências', { exact: true })
   await page.mouse.move(360, 430)
@@ -633,10 +661,10 @@ async function verifyDesktopNavigation() {
   if (previousScroll === 0) throw new Error('Navigation fixture does not scroll')
   await shell.getByRole('button', { name: 'Conexões', exact: true }).click()
   await page.locator('[data-verboo-page=connections]').waitFor()
-  await shell.getByRole('button', { name: 'Plugins', exact: true }).waitFor()
+  await verifyRailOnly()
   await shell.getByRole('button', { name: 'Automações', exact: true }).click()
   await page.getByTestId('task-manager-page').waitFor()
-  await shell.getByRole('button', { name: 'Nova tarefa de automação', exact: true }).waitFor()
+  await verifyRailOnly()
   await shell.getByRole('button', { name: 'Início', exact: true }).click()
   if (await scroll.evaluate(el => el.scrollTop) !== previousScroll) throw new Error('Home scroll position was lost')
   await scroll.evaluate(el => { el.style.removeProperty('max-height') })
@@ -668,7 +696,7 @@ async function verifyDesktopNavigation() {
     const sidebarFill = await sidebarSurface()
     await capture(`navigation-open-${theme}.png`)
     await toggle.click()
-    await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').getBoundingClientRect().width - 52) < 1)
+    await waitForCollapsedRail()
     await verifyRailClearance()
     if (await sidebarSurface() !== sidebarFill) throw new Error('Collapsing changed the sidebar surface')
     if ((await toggle.boundingBox()).x !== left || !await toggle.evaluate(button => button === document.activeElement)) {
@@ -809,7 +837,7 @@ async function verifyDesktopUpdater() {
   await capture('update-downloading-open.png')
 
   await toggle.click()
-  await page.waitForFunction(() => Math.abs(document.querySelector('[data-verboo-shell]').getBoundingClientRect().width - 52) < 1)
+  await waitForCollapsedRail()
   await publish('downloading', 32)
   await progress.getByText('32%', { exact: true }).waitFor()
   const [meter, pauseTarget, cancelTarget] = await Promise.all([
@@ -844,18 +872,18 @@ async function verifyDesktopUpdater() {
 async function verifySupportLink(context) {
   const destination = 'https://verboo.quackback.io/support'
   await context.route(destination, route => route.fulfill({ contentType: 'text/html', body: '<title>Support fixture</title>' }))
-  const support = page.getByRole('link', { name: 'Suporte', exact: true })
-  if (await support.getAttribute('href') !== destination) throw new Error('The rail support link points to the wrong portal')
+  if (await page.getByRole('link', { name: 'Suporte', exact: true }).count()) throw new Error('Support still occupies the rail')
+  const account = page.getByRole('button', { name: 'Conta Verboo', exact: true })
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme })
     await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, colorScheme === 'dark')
-    const colors = await support.evaluate(link => [
-      getComputedStyle(link.querySelector('svg')).color,
-      getComputedStyle(link.closest('[data-verboo-shell]')).backgroundColor,
-    ])
-    const contrast = contrastRatio(...colors)
-    if (contrast < 4.5) throw new Error(`Support rail link contrast in ${colorScheme} mode is ${contrast.toFixed(2)}:1`)
-    console.log(`Support rail link contrast in ${colorScheme} mode: ${contrast.toFixed(2)}:1`)
+    await account.click()
+    const support = page.getByRole('menuitem', { name: 'Suporte', exact: true })
+    const icons = await page.getByRole('menuitem').locator('svg').evaluateAll(glyphs => glyphs.map((glyph) => {
+      const box = glyph.getBoundingClientRect()
+      return `${box.width}x${box.height} ${getComputedStyle(glyph).color}`
+    }))
+    if (new Set(icons).size !== 1) throw new Error(`Account menu icons differ in ${colorScheme} mode: ${icons.join(', ')}`)
     await capture(`support-${colorScheme}.png`)
     const popup = page.waitForEvent('popup')
     await support.press('Enter')
@@ -863,6 +891,7 @@ async function verifySupportLink(context) {
     await portal.waitForURL(destination)
     await portal.close()
     if (await page.getByRole('dialog', { name: 'Suporte', exact: true }).count()) throw new Error('Opened an embedded support dialog')
+    console.log(`Account menu support matches its ${icons.length} neighbouring icons in ${colorScheme} mode`)
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }

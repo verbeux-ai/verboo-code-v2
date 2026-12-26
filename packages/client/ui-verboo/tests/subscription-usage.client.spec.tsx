@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
-import { CODEX_PROVIDER, subscriptionUsageState, subscriptionUsageVisible } from '../src/client/subscription-usage-resource.ts'
+import { resetText, CODEX_PROVIDER, subscriptionUsageState, subscriptionUsageVisible } from '../src/client/subscription-usage-resource.ts'
 import type { SubscriptionUsage as Reading } from '../src/client/subscription-usage-resource.ts'
 import { SubscriptionUsage } from '../src/client/SubscriptionUsage.tsx'
 import { pt } from '../src/client/locales.ts'
@@ -58,6 +58,10 @@ describe('subscription usage classification', () => {
     // A full window is not an unlimited plan, and an absent reading is not one either.
     expect(subscriptionUsageState(reading({ usedPercent: 100 }))).not.toBe('unlimited')
     expect(subscriptionUsageState(undefined)).not.toBe('unlimited')
+  })
+
+  it('counts long resets in days, dropping an empty remainder', () => {
+    expect([86_400, 108_000, 172_800, 82_800].map(seconds => resetText(seconds, 'en'))).toEqual(['1 day', '1 day 6 hr', '2 days', '23 hr'])
   })
 
   it('keeps the states a Verboo route can never paint out of the visible set', () => {

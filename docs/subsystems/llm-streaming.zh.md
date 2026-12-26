@@ -1197,6 +1197,39 @@ Types: [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
+<a id="ctxllmanthropicapikey--anthropicapikeyroute"></a>
+
+### `ctx.llmAnthropicApiKey` — `AnthropicApiKeyRoute`
+
+The Claude route and the connection that authenticates it.
+
+```ts cordis-catalog
+/**
+ * Report whether a key is stored.
+ * @returns the connection state, without any part of the key.
+ */
+@Remote('status') async status(): Promise<ClaudeConnectionStatus>
+
+/**
+ * Verify one API key against Anthropic's model list and store it.
+ *
+ * The check is a free read; it runs no inference and never bills the key.
+ * @param apiKey - the key the user pasted.
+ * @param signal - caller cancellation; an aborted attempt stores nothing.
+ * @returns the outcome; a failure keeps the previously stored key.
+ */
+@Remote('connect') async connect(apiKey: string, signal: AbortSignal): Promise<ClaudeConnectResult>
+
+/**
+ * Remove the stored key from this computer. The key itself stays valid until
+ * the user revokes it in the Claude Console.
+ * @throws when a stored key could not be removed.
+ */
+@Remote('disconnect') async disconnect(): Promise<void>
+```
+
+Source: [`packages/llm/llm-anthropic-api-key/src/index.ts`](../../packages/llm/llm-anthropic-api-key/src/index.ts)
+
 <a id="ctxllmopenaiaccount--openaiaccountroute"></a>
 
 ### `ctx.llmOpenaiAccount` — `OpenAiAccountRoute`
@@ -1207,13 +1240,11 @@ The adapter registers with this plugin's fiber, so disposal withdraws the route;
 
 ```ts cordis-catalog
 /**
- * Discover which models this account may use, cheapest first.
- *
- * Called after a sign-in. A second trigger while a sweep runs joins it rather
- * than spending the account's quota twice.
- * @returns what the sweep concluded, or an empty result while signed out.
+ * Read the signed-in account's model list now, as after a sign-in. The read
+ * runs no inference and spends none of the plan's usage.
+ * @returns whether the list was read; false leaves the previous one in use.
  */
-@Remote('discoverModels') async discoverModels(): Promise<SweepResult>
+@Remote('discoverModels') discoverModels(): Promise<boolean>
 
 /**
  * Read the subscription usage of the signed-in account.

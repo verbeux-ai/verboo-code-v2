@@ -31,6 +31,8 @@ export interface Config {
   refreshIntervalMs: number
   /** Interval in milliseconds between visible Stamina reads. */
   staminaRefreshIntervalMs: number
+  /** Interval in milliseconds between visible reads of the external subscription's own limit service. */
+  subscriptionUsageRefreshIntervalMs: number
   /** Suppress repeated upgrade prompts across windows and Desktop launches. */
   staminaUpgradeHistory: Record<string, StaminaUpgradeHistory>
   /** Interval in milliseconds between visible Plans allowance reads. */
@@ -51,6 +53,7 @@ export const ConfigFields = {
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),
   staminaRefreshIntervalMs: Schema.number().min(1000).max(30000).default(2000),
+  subscriptionUsageRefreshIntervalMs: Schema.number().min(5000).max(300000).default(30000),
   staminaUpgradeHistory: Schema.dict(Schema.object({
     shownAt: Schema.number().min(0).required(),
     groupId: Schema.string().required(),

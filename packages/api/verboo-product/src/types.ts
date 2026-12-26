@@ -218,8 +218,14 @@ export interface TrialPayment {
 }
 /** A server measurement of generation speed, scoped to the signed-in account. */
 export interface SpeedMeasurement { value: number; quality: 'measured' | 'estimated'; partial: boolean; at: string; previous: boolean }
-/** A safe live speed projection; account credentials and concurrency stay on the Host. */
-export interface SpeedFrame { at: string; stale: boolean; measurement: SpeedMeasurement | null }
+/** A safe live usage projection of the signed-in account; tickets and credentials stay on the Host. */
+export interface SpeedFrame {
+  at: string
+  stale: boolean
+  measurement: SpeedMeasurement | null
+  /** Requests in progress across the account, or null when the service did not report a fresh count. */
+  requests: number | null
+}
 
 /** Billing period accepted by the commerce API. */
 export type BillingInterval = 'month' | 'quarter' | 'year'

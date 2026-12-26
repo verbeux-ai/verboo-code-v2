@@ -2049,15 +2049,40 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'llmAnthropicApiKey',
+    summary: 'The Claude route and the connection that authenticates it.',
+    description: 'The Claude route and the connection that authenticates it.',
+    methods: [
+      {
+        signature: '@Remote(\'status\') async status(): Promise<ClaudeConnectionStatus>',
+        description: 'Report whether a key is stored.',
+        parameters: [],
+        returns: 'the connection state, without any part of the key.',
+      },
+      {
+        signature: '@Remote(\'connect\') async connect(apiKey: string, signal: AbortSignal): Promise<ClaudeConnectResult>',
+        description: 'Verify one API key against Anthropic\'s model list and store it.\n\nThe check is a free read; it runs no inference and never bills the key.',
+        parameters: [{ name: 'apiKey', description: 'the key the user pasted.' }, { name: 'signal', description: 'caller cancellation; an aborted attempt stores nothing.' }],
+        returns: 'the outcome; a failure keeps the previously stored key.',
+      },
+      {
+        signature: '@Remote(\'disconnect\') async disconnect(): Promise<void>',
+        description: 'Remove the stored key from this computer. The key itself stays valid until the user revokes it in the Claude Console.',
+        parameters: [],
+        throws: ['when a stored key could not be removed.'],
+      },
+    ],
+  },
+  {
     key: 'llmOpenaiAccount',
     summary: 'The `openai-account` route and its usage reading.',
     description: 'The `openai-account` route and its usage reading.\n\nThe adapter registers with this plugin\'s fiber, so disposal withdraws the route; the usage method never throws, because a reading is display data and a failed read must not fail the caller\'s request.',
     methods: [
       {
-        signature: '@Remote(\'discoverModels\') async discoverModels(): Promise<SweepResult>',
-        description: 'Discover which models this account may use, cheapest first.\n\nCalled after a sign-in. A second trigger while a sweep runs joins it rather than spending the account\'s quota twice.',
+        signature: '@Remote(\'discoverModels\') discoverModels(): Promise<boolean>',
+        description: 'Read the signed-in account\'s model list now, as after a sign-in. The read runs no inference and spends none of the plan\'s usage.',
         parameters: [],
-        returns: 'what the sweep concluded, or an empty result while signed out.',
+        returns: 'whether the list was read; false leaves the previous one in use.',
       },
       {
         signature: '@Remote(\'usage\') async usage(signal: AbortSignal): Promise<SubscriptionUsage | undefined>',
@@ -4586,9 +4611,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *watchUsageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>',
-        description: 'Stream account generation speed from the same service as the web dashboard.',
+        description: 'Stream account generation speed and requests in progress from the same service as the web dashboard.',
         parameters: [{ name: 'signal', description: 'lifetime of the authenticated speed stream.' }],
-        returns: 'server measurements without private credentials or concurrency data.',
+        returns: 'server measurements without private credentials.',
       },
       {
         signature: '@Remote getStamina(signal: AbortSignal): Promise<Result<StaminaStatus[]>>',
@@ -6532,6 +6557,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ClaimOutcome',
     declaration: 'export interface ClaimOutcome {\n    readonly claimed: number;\n    readonly skipped: number;\n}',
+  },
+  {
+    name: 'ClaudeConnectFailure',
+    declaration: 'export type ClaudeConnectFailure = \'malformed\' | \'subscription-token\' | \'rejected\' | \'unverified\' | \'no-models\' | \'store-unavailable\';',
+  },
+  {
+    name: 'ClaudeConnectionStatus',
+    declaration: 'export interface ClaudeConnectionStatus {\n    readonly connected: boolean;\n}',
+  },
+  {
+    name: 'ClaudeConnectResult',
+    declaration: 'export type ClaudeConnectResult = {\n    readonly connected: true;\n} | {\n    readonly connected: false;\n    readonly reason: ClaudeConnectFailure;\n};',
   },
   {
     name: 'ClientArtifactBaseline',
@@ -10079,7 +10116,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpeedFrame',
-    declaration: 'export interface SpeedFrame {\n    at: string;\n    stale: boolean;\n    measurement: SpeedMeasurement | null;\n}',
+    declaration: 'export interface SpeedFrame {\n    at: string;\n    stale: boolean;\n    measurement: SpeedMeasurement | null;\n    requests: number | null;\n}',
   },
   {
     name: 'SpeedMeasurement',
@@ -10348,10 +10385,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SurfaceSnapshot',
     declaration: 'export interface SurfaceSnapshot {\n    readonly generation: number;\n    readonly tree: readonly SerializedNode[] | null;\n}',
-  },
-  {
-    name: 'SweepResult',
-    declaration: 'export interface SweepResult {\n    readonly supported: readonly string[];\n    readonly unsupported: readonly string[];\n    readonly skipped: readonly string[];\n    readonly stoppedAtLimit: boolean;\n}',
   },
   {
     name: 'SystemMessage',

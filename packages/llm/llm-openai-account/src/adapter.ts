@@ -1,13 +1,12 @@
 /**
  * The `openai-account` route: a thin composition over the pi-ai adapter that
- * serves the installed `openai-codex` catalog (GPT models over the
- * `openai-codex-responses` protocol at the ChatGPT backend) under this
- * plugin's own route key, and rewrites a subscription refusal into the harness
- * provider-neutral quota codes.
+ * serves the account's GPT models (over the `openai-codex-responses` protocol
+ * at the ChatGPT backend) under this plugin's own route key, and rewrites a
+ * subscription refusal into the harness provider-neutral quota codes.
  *
  * Composition rather than a second transport: the pi-ai adapter already owns
  * the protocol, the transcript projection, replay state, and the streaming
- * vocabulary, and the installed catalog already owns the model list and
+ * vocabulary, and the live catalog already owns the model list and
  * capacities. This adapter translates the route key, supplies the account
  * access token per request, and classifies the one failure this subscription
  * adds to the provider-neutral taxonomy.
@@ -30,8 +29,8 @@ import type {
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
-import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
+import { LiveCatalogAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { LiveModelCatalog } from '@deepseek-ai/dsh-llm-pi-ai'
 import { ACCOUNT_QUOTA_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import { CATALOG_PROVIDER } from './config.ts'
 import { classifyLimit } from './limits.ts'
@@ -81,13 +80,8 @@ const NO_AMBIENT_AUTH = {
 
 /** Construction inputs the plugin owns. */
 export interface OpenAiAccountAdapterOptions {
-  /**
-   * The resolved pi-ai profiles this route serves. The plugin builds them from
-   * the installed Codex catalog and memoizes them, so an unchanged
-   * configuration is recognized by identity.
-   * @returns the profile map keyed by {@link CATALOG_PROVIDER}.
-   */
-  profiles: () => ReadonlyMap<string, ResolvedPiAiProviderProfile>
+  /** Models the signed-in account is served, over the profile keyed by {@link CATALOG_PROVIDER}. */
+  catalog: LiveModelCatalog
   /**
    * Resolve the account access token for one request. Called once per stream
    * call and frozen for that call.
@@ -178,19 +172,18 @@ export async function* translatedChunks(chunks: AsyncIterable<StreamChunk>): Asy
 }
 
 /**
- * The `openai-account` route over the installed Codex catalog.
+ * The `openai-account` route over the account's model list.
  *
  * One pi-ai adapter instance is built here and never registered on `ctx.llm`;
  * this class is the registered adapter, so the pi-ai adapter keeps serving
  * exactly one route and every call crosses one explicit translation.
  */
 export class OpenAiAccountAdapter extends LlmAdapter {
-  private readonly inner: PiAiAdapter
+  private readonly inner: LiveCatalogAdapter
 
   constructor(private readonly options: OpenAiAccountAdapterOptions) {
     super()
-    this.inner = new PiAiAdapter({
-      profiles: options.profiles,
+    this.inner = new LiveCatalogAdapter(options.catalog, {
       resolveApiKey: () => this.resolveAccessToken(),
       auth: { credentials: NO_CREDENTIALS, authContext: NO_AMBIENT_AUTH },
       ...options.resolveAttachments === undefined ? {} : { resolveAttachments: options.resolveAttachments },
@@ -226,8 +219,8 @@ export class OpenAiAccountAdapter extends LlmAdapter {
 
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve().then(async () => {
-      // The catalog is the installed one, and a signed-out account can serve
-      // none of it: an empty list is how this route reports unavailable.
+      // A signed-out account can serve no model: an empty list is how this
+      // route reports unavailable.
       let token: string | undefined
       try {
         token = await this.options.accessToken()
@@ -237,20 +230,11 @@ export class OpenAiAccountAdapter extends LlmAdapter {
         return []
       }
       if (token === undefined || token.length === 0) return []
-      const profile = this.options.profiles().get(CATALOG_PROVIDER)
-      const installed = profile?.piProvider
-      if (installed === undefined) return []
-      // The catalog lists every model the wire protocol knows; this account may
-      // serve fewer, and a refused one is withheld rather than offered.
+      const models = await this.inner.listModels(CATALOG_PROVIDER)
+      // The provider can refuse a model it lists; that model is withheld rather than offered again.
       const account = await this.options.accountId?.()
-      const models = installed.getModels()
       const allowed = new Set(offeredModels(models.map(model => model.id), this.options.availability?.(account)))
-      return models.filter(model => allowed.has(model.id)).map(model => ({
-        provider,
-        id: model.id,
-        name: model.name,
-        inputModalities: [...model.input],
-      }))
+      return models.filter(model => allowed.has(model.id)).map(model => ({ ...model, provider }))
     })
   }
 

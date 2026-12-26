@@ -123,6 +123,11 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Routes the subscription models and reports the usage and limit readings the composer shows.',
   },
   {
+    key: 'llmAnthropicApiKey', pkg: 'llm-anthropic-api-key', title: 'Claude routing', mode: 'service',
+    consumers: ['client-ui-verboo'],
+    note: 'Routes the Claude models and stores the Anthropic API key that authenticates them.',
+  },
+  {
     key: 'verbooMcp', pkg: 'api-verboo-mcp', title: 'Verboo account MCP servers', mode: 'service',
     consumers: ['client-ui-verboo', 'verboo-connections'],
     note: 'Stores account-owned server definitions and reconciles their credential-backed MCP registrations.',

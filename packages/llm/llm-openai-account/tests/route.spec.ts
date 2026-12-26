@@ -1,19 +1,17 @@
 /**
- * The route composes over the installed Codex catalog: it offers the GPT
- * models only while a session is stored, classifies a subscription refusal
- * into the harness quota codes, and reads usage without ever throwing.
+ * The route offers the GPT models the ChatGPT backend lists for the signed-in
+ * account, classifies a subscription refusal into the harness quota codes, and
+ * reads usage without ever throwing.
  */
+import { zstdDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { BlockAssembler, LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, LlmRuntime, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { OpenAiAccountAdapter } from '../src/adapter.ts'
-import * as piAi from '@deepseek-ai/dsh-llm-pi-ai'
-import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
-import { CATALOG_PROVIDER } from '../src/index.ts'
 import OpenAiAccountRoute from '../src/index.ts'
+import type { Config } from '../src/index.ts'
+import { CODEX_RELEASE_URL } from '../src/models.ts'
 import type { OpenAiAccountService } from '../src/types.ts'
-import { cheapestFirst } from '../src/availability.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -44,19 +42,19 @@ function session(options: { accountId?: string; signedOut?: boolean; throws?: bo
 }
 
 /** Mount the shared runtime and this route with an optional stored session. */
-async function harness(stored: OpenAiAccountService | undefined): Promise<Context> {
+async function harness(stored: OpenAiAccountService | undefined, config: Config = {}): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
   if (stored !== undefined) ctx.provide('openaiAccount', stored)
-  await ctx.plugin(OpenAiAccountRoute)
+  await ctx.plugin(OpenAiAccountRoute, config)
   return ctx
 }
 
 /** Drive one streamed request through the runtime and return its terminal reason. */
 async function finishOf(ctx: Context, options: Partial<GenerateOptions> = {}) {
   const assembler = new BlockAssembler()
-  const request = { provider: 'openai-account', model: 'gpt-5.5', messages: [], ...options }
+  const request = { provider: 'openai-account', model: 'gpt-6-sol', messages: [], ...options }
   for await (const chunk of ctx.llm.stream(request)) assembler.push(chunk)
   return assembler.finish
 }
@@ -80,120 +78,128 @@ async function readingOf(ctx: Context, signal = new AbortController().signal) {
   return ctx.get('llmOpenaiAccount')?.usage(signal)
 }
 
-function discoveryOrder(): readonly string[] {
-  const profiles = resolveProfiles({ [CATALOG_PROVIDER]: {} })
-  const models = profiles.get(CATALOG_PROVIDER)?.piProvider?.getModels()
-  if (models === undefined || models.length < 4) throw new Error('Expected at least four installed subscription models')
-  return cheapestFirst(models.map(model => ({ id: model.id, input: model.cost.input })))
+/** One entry of the backend's model list. */
+const listed = (slug: string, fields: Record<string, unknown> = {}) => ({
+  slug, display_name: `Listed ${slug}`, visibility: 'list', priority: 1, context_window: 300_000,
+  supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }, { effort: 'ultra' }], ...fields,
+})
+
+/** Serve one Codex release and one model list, recording the list requests. */
+function listing(models: () => unknown, release: () => Response = () => Response.json({ version: '0.181.2' })) {
+  const requests: Array<{ url: string; headers: Headers }> = []
+  const registry: Headers[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const headers = new Headers(init?.headers)
+    if (url === CODEX_RELEASE_URL) { registry.push(headers); return release() }
+    requests.push({ url, headers })
+    const body = models()
+    return body instanceof Response ? body : Response.json({ models: body })
+  })
+  return { requests, registry }
 }
 
-const noDiscovery = { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }
+const offered = async (ctx: Context) => (await ctx.llm.listModels('openai-account')).map(model => model.id)
 
-async function* chunks(...items: readonly StreamChunk[]): AsyncGenerator<StreamChunk> {
-  yield* items
-}
+it('offers the models the backend lists for the account, including ones this build never heard of', async () => {
+  const { requests } = listing(() => [
+    listed('gpt-6-sol', { priority: 2 }), listed('gpt-9-nova', { priority: 1 }), listed('internal-review', { visibility: 'hide' }),
+  ])
+  const ctx = await harness(session({ accountId: 'acct-7' }))
+  const updated = vi.fn()
+  ctx.on('llm/adapters-updated', updated)
+  await expect(ctx.llm.listModels('openai-account')).resolves.toEqual([
+    { provider: 'openai-account', id: 'gpt-9-nova', name: 'Listed gpt-9-nova', inputModalities: ['text', 'image'] },
+    { provider: 'openai-account', id: 'gpt-6-sol', name: 'Listed gpt-6-sol', inputModalities: ['text', 'image'] },
+  ])
+  expect(updated).toHaveBeenCalledOnce()
+  expect(requests.map(request => request.url)).toEqual(['https://chatgpt.com/backend-api/codex/models?client_version=0.181.2'])
+  expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${accessTokenFor('acct-7')}`)
+  expect(requests[0]?.headers.get('chatgpt-account-id')).toBe('acct-7')
+  await expect(ctx.llm.resolveModelInfo('openai-account', 'gpt-9-nova')).resolves.toMatchObject({
+    context: { contextWindow: 300_000 }, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] },
+  })
+})
+
+it('sends a request for a model only the backend describes', async () => {
+  listing(() => [listed('gpt-9-nova')])
+  const ctx = await harness(session())
+  await ctx.llm.resolveModelInfo('openai-account', 'gpt-9-nova')
+  const bodies: string[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    bodies.push(zstdDecompressSync(init?.body as Uint8Array).toString('utf8'))
+    return Response.json({ error: { message: 'boom' } }, { status: 500 })
+  })
+  await finishOf(ctx, { model: 'gpt-9-nova', reasoningEffort: ReasoningEffortId('high') })
+  expect(JSON.parse(bodies[0] ?? '')).toMatchObject({ model: 'gpt-9-nova', reasoning: { effort: 'high' } })
+  expect(bodies[0]).not.toContain('max_output_tokens')
+})
+
+it('tells the npm registry nothing about the account', async () => {
+  const { registry } = listing(() => [listed('gpt-9-nova')])
+  await offered(await harness(session()))
+  expect(registry.map(headers => [...headers.keys()])).toEqual([['accept']])
+})
+
+it.each([
+  ['cannot be reached', () => { throw new TypeError('fetch failed') }],
+  ['answers something else', () => Response.json({ version: 'next' })],
+  ['is behind the configured release', () => Response.json({ version: '0.99.0' })],
+])('requests the configured Codex release when the registry %s', async (_name, release) => {
+  const { requests } = listing(() => [listed('gpt-9-nova')], release)
+  const ctx = await harness(session(), { minimumCodexRelease: '0.200.0' })
+  await expect(offered(ctx)).resolves.toEqual(['gpt-9-nova'])
+  expect(requests[0]?.url).toContain('client_version=0.200.0')
+})
+
+it('reads the list again after a sign-in without running inference', async () => {
+  let models = [listed('gpt-9-nova')]
+  const { requests } = listing(() => models)
+  const ctx = await harness(session())
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toBe(true)
+  models = [listed('gpt-10-nova')]
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toBe(true)
+  await expect(offered(ctx)).resolves.toEqual(['gpt-10-nova'])
+  expect(requests.every(request => request.url.includes('/codex/models?'))).toBe(true)
+})
+
+it.each([
+  ['a refusal', () => Response.json({}, { status: 401 })],
+  ['another document', () => Response.json({ data: [] })],
+  ['no model to show', () => [listed('internal-review', { visibility: 'hide' })]],
+  ['no answer', () => { throw 'offline' }],
+])('keeps offering the installed models after %s', async (_name, models) => {
+  listing(models)
+  const ctx = await harness(session())
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toBe(false)
+  await expect(offered(ctx)).resolves.toContain('gpt-6-sol')
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('the ChatGPT model list could not be read'))
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(accessTokenFor('acct-1'))
+})
+
+it('reads no list for a session that yields no token', async () => {
+  const { requests } = listing(() => [listed('gpt-9-nova')])
+  const ctx = await harness({ ...session(), accessToken: async () => undefined })
+  vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toBe(false)
+  expect(requests).toEqual([])
+})
 
 it.each([
   undefined,
   session({ signedOut: true }),
   { ...session(), status: async () => { throw new Error('Unavailable account status') } },
-])('does not probe a provider without a verified account identity', async (stored) => {
+])('contacts no provider without a verified account identity', async (stored) => {
+  const { requests, registry } = listing(() => [listed('gpt-9-nova')])
   const ctx = await harness(stored)
-  const stream = vi.spyOn(ctx.llm, 'stream')
-  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual(noDiscovery)
-  expect(stream).not.toHaveBeenCalled()
-})
-
-it('handles a subscription route whose provider catalog is not installed', async () => {
-  vi.spyOn(piAi, 'resolveProfiles').mockReturnValueOnce(new Map())
-  const ctx = await harness(session())
-  const stream = vi.spyOn(ctx.llm, 'stream')
-  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual(noDiscovery)
-  expect(stream).not.toHaveBeenCalled()
-})
-
-it('probes models from cheapest to most expensive and records only conclusive outcomes', async () => {
-  const ctx = await harness(session())
-  const order = discoveryOrder()
-  const stream = vi.spyOn(ctx.llm, 'stream')
-    .mockImplementationOnce(() => chunks({ type: 'finish', reason: { kind: 'max-tokens' } }))
-    .mockImplementationOnce(() => chunks({ type: 'finish', reason: {
-      kind: 'error', failure: { code: 'UNSUPPORTED_MODEL', message: 'This model is not available' },
-    } }))
-    .mockImplementationOnce(async function* () { throw new Error('not supported when using Codex with a ChatGPT account') })
-    .mockImplementationOnce(() => chunks(
-      { type: 'text-delta', index: 0, text: 'Partial' },
-      { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'Canceled' } } },
-    ))
-    .mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'stop' } }))
-  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({
-    supported: [...order.slice(0, 1), ...order.slice(4)], unsupported: order.slice(1, 3), stoppedAtLimit: false, skipped: [],
-  })
-  expect(stream.mock.calls.map(([request]) => request.model)).toEqual(order)
-  for (const [request] of stream.mock.calls) {
-    expect(request).toMatchObject({ provider: 'openai-account', maxTokens: 1, messages: [{ role: 'user', content: [{ type: 'text', text: 'ok' }] }] })
-  }
-})
-
-it.each([
-  { code: 'ACCOUNT_QUOTA', message: 'No account credits' },
-  { code: 'QUOTA', message: 'Plan exhausted' },
-  { code: 'RATE_LIMIT', message: 'workspace_owner_usage_limit_reached' },
-])('stops probing when a model reveals %o', async (failure) => {
-  const ctx = await harness(session())
-  const order = discoveryOrder()
-  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'error', failure } }))
-  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({
-    ...noDiscovery, skipped: order, stoppedAtLimit: true,
-  })
-  expect(stream).toHaveBeenCalledOnce()
-})
-
-it.each([
-  'Disconnected',
-  null,
-  { code: 'TRANSPORT' },
-  { message: 'Unexpected transport result' },
-])('allows an inconclusive failure to leave the catalog unchanged', async (error) => {
-  const ctx = await harness(session())
-  const order = discoveryOrder()
-  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementationOnce(async function* () { throw error })
-    .mockImplementation(() => chunks({ type: 'finish', reason: { kind: 'stop' } }))
-  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toEqual({ ...noDiscovery, supported: order.slice(1) })
-  expect(stream).toHaveBeenCalledTimes(order.length)
-})
-
-it('does not let an old discovery clear a newer account’s in-flight probe', async () => {
-  let owner = 'account-a'
-  const ctx = await harness({ ...session(), status: async () => ({ signedIn: true, accountId: owner, planType: 'plus' }) })
-  const order = discoveryOrder()
-  const first = Promise.withResolvers<undefined>()
-  const second = Promise.withResolvers<undefined>()
-  const success: StreamChunk = { type: 'finish', reason: { kind: 'stop' } }
-  const stream = vi.spyOn(ctx.llm, 'stream')
-    .mockImplementationOnce(async function* () { await first.promise; yield success })
-    .mockImplementationOnce(async function* () { await second.promise; yield success })
-    .mockImplementation(() => chunks(success))
-  const older = ctx.llmOpenaiAccount.discoverModels()
-  await vi.waitFor(() => { expect(stream).toHaveBeenCalledTimes(1) })
-  owner = 'account-b'
-  const current = ctx.llmOpenaiAccount.discoverModels()
-  await vi.waitFor(() => { expect(stream).toHaveBeenCalledTimes(2) })
-  first.resolve(undefined)
-  await expect(older).resolves.toEqual({ ...noDiscovery, skipped: order })
-  const join = ctx.llmOpenaiAccount.discoverModels()
-  second.resolve(undefined)
-  await expect(current).resolves.toEqual({ ...noDiscovery, supported: order })
-  await expect(join).resolves.toEqual({ ...noDiscovery, supported: order })
-  expect(stream).toHaveBeenCalledTimes(1 + order.length)
+  await expect(ctx.llmOpenaiAccount.discoverModels()).resolves.toBe(false)
+  expect([...requests, ...registry]).toEqual([])
 })
 
 it('registers the openai-account route under a ChatGPT product name', async () => {
-  const profiles = resolveProfiles({ [CATALOG_PROVIDER]: { displayName: 'ChatGPT' } })
-  const adapter = new OpenAiAccountAdapter({ profiles: () => profiles, accessToken: async () => undefined })
-  expect(adapter.providerInfo('openai-account')).toEqual({ id: 'openai-account', name: 'ChatGPT' })
   const ctx = await harness(session())
-  expect(ctx.get('llmOpenaiAccount')).toBeDefined()
+  expect(ctx.llm.listProviders()).toContainEqual({ id: 'openai-account', name: 'ChatGPT' })
 })
 
 it('offers no model while no session is stored', async () => {
@@ -209,14 +215,6 @@ it('offers no model while the stored session reports no token', async () => {
 it('offers no model while the stored session cannot produce a token', async () => {
   const ctx = await harness(session({ throws: true }))
   expect(await ctx.llm.listModels('openai-account')).toEqual([])
-})
-
-it('offers the installed GPT models under this route while a session is stored', async () => {
-  const ctx = await harness(session())
-  const models = await ctx.llm.listModels('openai-account')
-  expect(models.length).toBeGreaterThan(0)
-  expect(models.map(model => model.provider)).toEqual(models.map(() => 'openai-account'))
-  expect(models.map(model => model.id)).toContain('gpt-5.5')
 })
 
 it('fails a request with a typed sign-in error when no token is available', async () => {
@@ -261,8 +259,9 @@ it('keeps a transient 429 retryable as RATE_LIMIT', async () => {
 })
 
 it('removes an account-refused model from the catalog after translating its failure', async () => {
+  listing(() => [listed('gpt-6-sol'), listed('gpt-6-astra')])
   const ctx = await harness(session({ accountId: 'fixture-account' }))
-  const model = 'gpt-5.5'
+  const model = 'gpt-6-sol'
   expect((await ctx.llm.listModels('openai-account')).map(entry => entry.id)).toContain(model)
   const item = { type: 'message', id: 'fixture-message', role: 'assistant',
     content: [{ type: 'output_text', text: 'Fixture response', annotations: [] }] }

@@ -2,11 +2,10 @@
 import { expect, it } from 'vitest'
 import { LlmError, QUOTA_EXCEEDED_CODE, ACCOUNT_QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
+import { LiveModelCatalog, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import { CATALOG_PROVIDER, PROVIDER, resolveConfig } from '../src/config.ts'
 import {
   CREDITS_MESSAGE,
-  DISPLAY_NAME,
   OpenAiAccountAdapter,
   SIGN_IN_MESSAGE,
   USAGE_LIMIT_MESSAGE,
@@ -16,16 +15,21 @@ import {
 import { accountIdFromToken } from '../src/usage.ts'
 import type { SubscriptionUsage } from '../src/types.ts'
 
-/** The route's resolved profile map, over the installed Codex catalog. */
-const profiles = () => resolveProfiles({ [CATALOG_PROVIDER]: { displayName: DISPLAY_NAME } })
+/** The account's catalog, before the provider's list was read. */
+function catalog(): LiveModelCatalog {
+  return new LiveModelCatalog({
+    profiles: resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: 'CHATGPT_ACCESS_TOKEN', displayName: 'ChatGPT' } }),
+    scope: async () => undefined, read: async () => [], timeoutMs: 1_000, refreshIntervalMs: 60_000, onFailure: () => {},
+  })
+}
 
 /** An adapter over the installed catalog with a fixed session. */
 function adapter(accessToken: () => Promise<string | undefined> = async () => 'fixture-token') {
-  return new OpenAiAccountAdapter({ profiles, accessToken })
+  return new OpenAiAccountAdapter({ catalog: catalog(), accessToken })
 }
 
 /** One request the route can serve, without touching a provider. */
-const request: GenerateOptions = { provider: PROVIDER, model: 'gpt-5.5', messages: [] }
+const request: GenerateOptions = { provider: PROVIDER, model: 'gpt-6-sol', messages: [] }
 
 /** A failure the transport produced, with the fields this route rewrites. */
 function failure(message: string, status?: number): LlmFailure {
@@ -48,19 +52,14 @@ it('keeps the harness default retry policy for the route', () => {
 })
 
 it('resolves a model under this route key', async () => {
-  const resolved = await adapter().resolveModel(PROVIDER, 'gpt-5.5')
-  expect(resolved).toMatchObject({ provider: PROVIDER, id: 'gpt-5.5' })
+  const resolved = await adapter().resolveModel(PROVIDER, 'gpt-6-sol')
+  expect(resolved).toMatchObject({ provider: PROVIDER, id: 'gpt-6-sol' })
   expect(resolved.context?.contextWindow).toBeGreaterThan(0)
 })
 
 it('resolves the request-image target through the shared transport', () => {
   const image = { id: 'image-1', variant: 'normalized', width: 2048, height: 1024, bytes: 1000 }
-  expect(adapter().imageRequestTarget(PROVIDER, 'gpt-5.5', image as never)).toMatchObject({ width: 2048 })
-})
-
-it('lists no model when the profile carries no installed provider', async () => {
-  const bare = new OpenAiAccountAdapter({ profiles: () => new Map(), accessToken: async () => 'fixture-token' })
-  expect(await bare.listModels(PROVIDER)).toEqual([])
+  expect(adapter().imageRequestTarget(PROVIDER, 'gpt-6-sol', image as never)).toMatchObject({ width: 2048 })
 })
 
 it('fails a call with a typed sign-in error when the session yields no token', async () => {
@@ -135,11 +134,15 @@ it('reads the account identifier from the token claim', () => {
     .toBeUndefined()
 })
 
-it('rejects a usage deadline outside the timer bound', () => {
-  expect(resolveConfig({})).toEqual({ usageTimeoutMs: 10_000 })
-  expect(resolveConfig({ usageTimeoutMs: 25 })).toEqual({ usageTimeoutMs: 25 })
-  expect(() => resolveConfig({ usageTimeoutMs: 0 })).toThrow(/usageTimeoutMs/)
-  expect(() => resolveConfig({ usageTimeoutMs: Number.NaN })).toThrow(/usageTimeoutMs/)
+it('refuses configuration outside its documented range', () => {
+  expect(resolveConfig()).toEqual({
+    usageTimeoutMs: 10_000, modelListTimeoutMs: 10_000, modelListRefreshIntervalMs: 3_600_000, minimumCodexRelease: '0.180.0',
+  })
+  expect(resolveConfig({ usageTimeoutMs: 25 })).toMatchObject({ usageTimeoutMs: 25 })
+  for (const field of ['usageTimeoutMs', 'modelListTimeoutMs', 'modelListRefreshIntervalMs']) {
+    for (const value of [0, Number.POSITIVE_INFINITY]) expect(() => resolveConfig({ [field]: value })).toThrow()
+  }
+  expect(() => resolveConfig({ minimumCodexRelease: '0.180.0-alpha.1' })).toThrow()
 })
 
 /** Keep the reading type referenced so the module's public surface stays checked. */

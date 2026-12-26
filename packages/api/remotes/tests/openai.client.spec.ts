@@ -14,7 +14,7 @@ describe('ChatGPT Client Remote assembly', () => {
         case 'openaiAccountLogin/beginLogin': return { ok: true, value: { url: 'https://auth.openai.com/oauth/authorize', handle: 'login-1' } }
         case 'openaiAccountLogin/awaitLogin':
         case 'openaiAccountLogin/status': return { ok: true, value: { signedIn: true } }
-        case 'llmOpenaiAccount/discoverModels': return { ok: true, value: { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false } }
+        case 'llmOpenaiAccount/discoverModels': return { ok: true, value: true }
         default: return { ok: true, value: undefined }
       }
     })
@@ -41,7 +41,7 @@ describe('ChatGPT Client Remote assembly', () => {
       await expect(ctx.remote.openaiAccountLogin.awaitLogin('login-1')).resolves.toEqual({ ok: true, value: { signedIn: true } })
       await expect(ctx.remote.llmOpenaiAccount.usage()).resolves.toEqual({ ok: true, value: undefined })
       await expect(ctx.remote.llmOpenaiAccount.discoverModels()).resolves.toEqual({
-        ok: true, value: { supported: [], unsupported: [], skipped: [], stoppedAtLimit: false },
+        ok: true, value: true,
       })
       await expect(ctx.remote.openaiAccountLogin.signOut()).resolves.toEqual({ ok: true, value: undefined })
       expect(call.mock.calls.map(([, endpoint]) => endpoint)).toEqual([
