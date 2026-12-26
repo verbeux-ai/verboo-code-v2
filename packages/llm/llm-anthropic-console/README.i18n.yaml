@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/llm-anthropic-console/README.md
+/:
+  en: c93c07d10e6ed147
+  zh: c56d7d76fec7495c
+/deepseek-ai-dsh-llm-anthropic-console:
+  en: 70c2702fd15b38bf
+  zh: 9822cb8a1c983f00
+/deepseek-ai-dsh-llm-anthropic-console/summary:
+  en: b0c577e65ccfeb87
+  zh: 2884ce9006c9c067
+/deepseek-ai-dsh-llm-anthropic-console/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-llm-anthropic-console/use-this-package:
+  en: 18e283d527c50658
+  zh: 4ec253512497aa4e
+/deepseek-ai-dsh-llm-anthropic-console/use-this-package/model-list:
+  en: 5007930dedad887a
+  zh: fdd49347d29a4a28
+/deepseek-ai-dsh-llm-anthropic-console/use-this-package/console-sign-in-not-a-claude-plan:
+  en: 50f8835e6c9bb395
+  zh: 74eb8e4bfe88aea7
+/deepseek-ai-dsh-llm-anthropic-console/understand-the-implementation:
+  en: f5a3daa128072f4c
+  zh: 6e5457aa687ef3ed
+/deepseek-ai-dsh-llm-anthropic-console/further-exploration:
+  en: f0c355c8ff05d518
+  zh: cc133f399957ce29
+/deepseek-ai-dsh-llm-anthropic-console/model-experience:
+  en: 143c84127565e6ac
+  zh: 8e2c122d300c2ec2
+/deepseek-ai-dsh-llm-anthropic-console/model-experience/kv-cache-effect:
+  en: 57e4e31071c93903
+  zh: 8bc5e74f9655dc00
+/deepseek-ai-dsh-llm-anthropic-console/known-limitations-and-deferred-work:
+  en: a379f699f068f31d
+  zh: 8beb06459b9c42a7
+/deepseek-ai-dsh-llm-anthropic-console/known-limitations-and-deferred-work/dev-note:
+  en: f6842446ffdac4e7
+  zh: 03a3ce51074a586c

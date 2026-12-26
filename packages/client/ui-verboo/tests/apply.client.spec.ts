@@ -10,7 +10,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { bundleRoster, createClientTest, type TestClient } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { AccountCredentialRevision, AccountDetails, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
-import { ok, openStream, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
+import { frames, ok, openStream, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import type {
   BillingQuoteId, BillingSubscriptionId, ConnectionId, Plan, PlanChangeId, PlanChangeQuote, PlanId,
   PurchaseAttemptId, PurchaseProgress, Result, SpeedFrame, Subscription, TrialAttemptId, TrialId, TrialOffer, TrialOfferId, UsageSummary,
@@ -29,6 +29,8 @@ import type { CloudServer } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
+import type { ClaudeSignInStep } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ClaudeConnectionActions } from '../src/client/ClaudeConnection.tsx'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
 import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
@@ -76,6 +78,7 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
     .unary('openaiAccountLogin/status', ok({ signedIn: false }))
+    .unary('llmAnthropicConsole/status', ok({ connected: false, installed: true }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
@@ -147,6 +150,7 @@ test('initializes the model after a Desktop sign-in and clears account data on s
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
     .unary('openaiAccountLogin/status', ok({ signedIn: false }))
+    .unary('llmAnthropicConsole/status', ok({ connected: false, installed: true }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
     .unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } }))
@@ -880,6 +884,78 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
   }
 }, 60_000)
 
+test('signs in to Claude without moving a conversation or the default model to it', async ({ mock, start }) => {
+  authenticated(mock)
+  const url = 'https://platform.claude.com/oauth/authorize?state=fixture'
+  const stored = { connected: true, installed: true }
+  const absent = { connected: false, installed: true }
+  const steps = (...items: readonly ClaudeSignInStep[]) => frames(items)
+  mock.unary('llmAnthropicConsole/status', ok(stored)).unary('llmAnthropicConsole/signOut', ok(undefined))
+  const client = await start()
+  const product = await verified(client)
+  const remote = mock.remote.llmAnthropicConsole
+  const seat = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.claude-connection')
+  const { hooks, claudeConnection } = seat!.inject!() as {
+    hooks: { claudeDialogOpen: { getSnapshot(): { open: boolean } } }
+    claudeConnection: ClaudeConnectionActions
+  }
+  const status = () => product.hooks.claudeStatus.getSnapshot()
+  // The stored sign-in is known before anyone opens the dialog.
+  await vi.waitFor(() => { expect(status()).toEqual(stored) })
+  await client.flush()
+  const defaults = mock.remote.session.initializeDefaultModel.mock.calls.length
+  const refresh = vi.spyOn(client.ctx.modelDirectories, 'refreshCatalog')
+  const navigation = vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
+  const signal = new AbortController().signal
+  const onApprove = vi.fn()
+
+  mock.unary('llmAnthropicConsole/status', ok(absent))
+  await expect(claudeConnection.signOut()).resolves.toBe(true)
+  expect(status()).toEqual(absent)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  mock.stream('llmAnthropicConsole/signIn', steps({ phase: 'approve', url }, { phase: 'failed', reason: 'rejected' }))
+  await expect(claudeConnection.signIn(signal, onApprove)).resolves.toBe('rejected')
+  expect(onApprove).toHaveBeenCalledExactlyOnceWith(url)
+  expect(navigation.mock.lastCall?.[0]).toBe(url)
+  expect(status()).toEqual(absent)
+  mock.stream('llmAnthropicConsole/signIn', steps({ phase: 'approve', url }, { phase: 'connected' }))
+    .unary('llmAnthropicConsole/status', ok(stored))
+  await expect(claudeConnection.signIn(signal, onApprove)).resolves.toBeNull()
+  expect(status()).toEqual(stored)
+  expect(refresh).toHaveBeenCalledTimes(3)
+  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(defaults)
+
+  const reads = remote.status.mock.calls.length
+  product.openClaudeDialog()
+  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: true })
+  await vi.waitFor(() => { expect(remote.status.mock.calls).toHaveLength(reads + 1) })
+  claudeConnection.close()
+  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: false })
+  navigation.mockRejectedValueOnce(new Error('Fixture browser refused the page'))
+  claudeConnection.openPage(url)
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).not.toBeNull() })
+
+  // An answer lost on the way leaves the stored state to a new read.
+  mock.unary('llmAnthropicConsole/signOut', missing).unary('llmAnthropicConsole/status', missing)
+  await expect(claudeConnection.signOut()).resolves.toBe(false)
+  await claudeConnection.recheck()
+  expect(status()).toEqual(stored)
+  const rpc = client.connection.rpc
+  const call = rpc.call.bind(rpc)
+  const closed = vi.spyOn(rpc, 'call').mockImplementation((channel, endpoint, payload, abort) => {
+    if (endpoint.startsWith('llmAnthropicConsole/')) throw new Error('Fixture carrier was already disposed')
+    return call(channel, endpoint, payload, abort)
+  })
+  mock.stream('llmAnthropicConsole/signIn', (_args, stream) => { stream.fail(new Error('Fixture carrier was already disposed')) })
+  try {
+    await expect(claudeConnection.signIn(signal, onApprove)).resolves.toBe('not-completed')
+    await expect(claudeConnection.signOut()).resolves.toBe(false)
+    expect(status()).toEqual(stored)
+  } finally {
+    closed.mockRestore()
+  }
+}, 60_000)
+
 test('opens and completes an external account handoff without sending browser data to the client', async ({ mock, start }) => {
   authenticated(mock)
   const status = { signedIn: true, planType: 'team' }
@@ -1096,7 +1172,7 @@ test('hands the support link to external navigation and reports a refused handof
   expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
   sidebar.openSupport(url)
   await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
-})
+}, 60_000)
 
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})

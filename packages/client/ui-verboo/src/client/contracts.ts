@@ -30,6 +30,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { Key } from './locales.ts'
 import type { Config, ConversationWidth } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-openai-account/remote'
+import type { ClaudeConnectionStatus } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SubscriptionUsage } from './subscription-usage-resource.ts'
 import type { StaminaModelState } from './stamina-selection.ts'
 import type { ConnectionStateSource } from '@deepseek-ai/dsh-client-connection/client'
@@ -67,6 +68,8 @@ export interface ProductInjected {
     navigation: HostObservable<readonly { id: MainPanelId; label: string }[]>
     /** Stored [OI] session facts, read after the Verboo sign-in and whenever the account dialog opens. */
     externalStatus: HostObservable<OpenAiStatus>
+    /** Stored Claude Console sign-in, read at the same moments as {@link OpenAiStatus}. */
+    claudeStatus: HostObservable<ClaudeConnectionStatus>
   }
   start(): void
   reopen(): void
@@ -106,6 +109,8 @@ export interface ProductInjected {
   openOpenAiDialog(): void
   /** Close the [OI] dialog. */
   closeOpenAiDialog(): void
+  /** Re-read the stored Claude Console sign-in and open the dialog that manages it. */
+  openClaudeDialog(): void
   refreshStamina(): void
   connect(slug: string, label: string): Promise<boolean>
   reopenConnection(id: ConnectionId): void

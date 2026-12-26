@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "使用通过浏览器登录的 Claude Console 账号调用 Claude 模型。"
+  }
+}

@@ -111,6 +111,8 @@ function fixture(locale = 'pt') {
     useNavigation: <T,>(select: (s: readonly { id: MainPanelId; label: string }[]) => T): T =>
       select([]),
     useExternalStatus: <T,>(select: (s: OpenAiStatus) => T): T => select({ signedIn: false }),
+    useClaudeStatus: <T,>(select: (s: { connected: boolean; installed: boolean }) => T): T =>
+      select({ connected: false, installed: true }),
     usePreferences: <T,>(select: (s: PreferenceSnapshot) => T): T =>
       select({
         theme: 'system', locale, languages: [], fontSizes: { text: 14, code: 13, terminal: 13 },
@@ -149,6 +151,7 @@ function fixture(locale = 'pt') {
     refreshSubscriptionUsage: vi.fn(),
     openOpenAiDialog: vi.fn(),
     closeOpenAiDialog: vi.fn(),
+    openClaudeDialog: vi.fn(),
     refreshStamina: vi.fn(),
     connect: vi.fn(async () => true),
     reopenConnection: vi.fn(),
