@@ -1,0 +1,49 @@
+name: Cloud files program
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cloud-files.yml'
+      - 'native/cloud-files/**'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/cloud-files.yml'
+      - 'native/cloud-files/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-files-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Cloud files / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: Linux
+          - runner: macos-15
+            label: macOS
+          - runner: windows-latest
+            label: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: native/cloud-files
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: native/cloud-files/go.mod
+          cache-dependency-path: native/cloud-files/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
