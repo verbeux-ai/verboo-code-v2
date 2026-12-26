@@ -845,6 +845,14 @@
   color: var(--verboo-ink);
 }
 
+.billingToolRow code {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .subscriptionEntry, .panelMotion, .subscriptionAction > svg, .disclosure {
     transition: none;

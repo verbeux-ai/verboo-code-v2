@@ -105,6 +105,32 @@ describe('customer servers', () => {
   })
 })
 
+describe('work on a server', () => {
+  const command = { command: 'true', directory: '/root', timeoutSeconds: 5 }
+  // Nothing listens on the discard port of this computer.
+  const connection = { address: '127.0.0.1:9', fingerprint: 'a'.repeat(64), ticket: 'fixture.ticket', expiresAt }
+
+  it('asks the account for a ticket of that server before connecting', async () => {
+    const f = fixture(connection)
+    expect(await f.product.runOnServer(id, command, f.signal)).toEqual({ ok: false, code: 'server_unreachable' })
+    expect(await f.product.uploadToServer(id, { root: import.meta.dirname, files: ['vps.spec.ts'], directory: '/root' }, f.signal)).toEqual({ ok: false, code: 'server_unreachable' })
+    expect(f.fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`https://code.verboo.ai/api/me/vps/${id}/connection`, 'POST'], [`https://code.verboo.ai/api/me/vps/${id}/connection`, 'POST'],
+    ])
+  })
+
+  it('never connects to an address or certificate it cannot check', async () => {
+    for (const wrong of [{ address: 'example.com:7443' }, { fingerprint: '' }, { ticket: 'a\r\nb: c' }]) {
+      const f = fixture({ ...connection, ...wrong })
+      expect(await f.product.runOnServer(id, command, f.signal)).toEqual({ ok: false, code: 'contract_error' })
+    }
+    const f = fixture(connection)
+    f.login(undefined)
+    expect(await f.product.runOnServer(id, command, f.signal)).toEqual({ ok: false, code: 'signed_out' })
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
+})
+
 describe('whether the account has servers', () => {
   it('answers at once and learns in the background, separately for each login', async () => {
     const f = fixture()

@@ -12,6 +12,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as VerbooConnections from '../src/index.ts'
@@ -40,11 +41,12 @@ const SEARCH_EMAIL = {
 /** Provide the two account-backed services this extension declares. */
 function provideProductStubs(ctx: Context): void {
   ctx.provide('verbooProduct', {
-    hasServers: async () => false,
+    hasServers: async () => true,
     listAgentConnections: async () => CATALOG,
     searchAgentConnections: async () => JSON.stringify([SEARCH_EMAIL]),
     executeAgentConnection: async () => '{}',
   } as never)
+  ctx.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
   ctx.provide('verbooMcp', {
     summaries: async () => [],
     saveFromClient: async () => ({ ok: true, data: null }),
@@ -63,6 +65,7 @@ async function harness() {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
+  await ctx.plugin(LocalSubprocessRuntime)
   provideProductStubs(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(VerbooConnections, {})
@@ -83,6 +86,7 @@ describe('product tool wiring for a real Agent', () => {
       'mcp_servers_list',
       'mcp_server_save',
       'mcp_server_remove',
+      'vps',
     ]))
     // Discovery replaced the generic execute tool: provider actions are callable
     // as their own tools once a search adds them.
@@ -99,6 +103,7 @@ describe('product tool wiring for a real Agent', () => {
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LocalSubprocessRuntime)
     provideProductStubs(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     const agent = await ctx.agentLoop.create(SessionId('tool-wiring-late'), {
@@ -112,6 +117,7 @@ describe('product tool wiring for a real Agent', () => {
       'mcp_servers_list',
       'mcp_server_save',
       'mcp_server_remove',
+      'vps',
     ]))
   })
 
@@ -125,6 +131,7 @@ describe('product tool wiring for a real Agent', () => {
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(AgentRegistry)
+    await ctx.plugin(LocalSubprocessRuntime)
     provideProductStubs(ctx)
     await ctx.plugin(AgentLoop, { agents: [] })
     const fiber = ctx.plugin(VerbooConnections, {})
