@@ -28,8 +28,9 @@ describe('credit amounts', () => {
   it('never rounds a balance up and shows whole top-ups without cents', () => {
     expect(spaces(usdText(12.509, 'pt-BR'))).toBe('US$ 12,50')
     expect(spaces(usdText(-0.001, 'en'))).toBe('-$0.01')
-    expect(spaces(topupText(25, 'pt-BR'))).toBe('$ 25')
-    expect(topupText(12.5, 'en')).toBe('$12.50')
+    expect(spaces(topupText(25, 'pt-BR', 'narrowSymbol'))).toBe('$ 25')
+    expect(spaces(topupText(25, 'pt-BR', 'symbol'))).toBe('US$ 25')
+    expect(topupText(12.5, 'en', 'symbol')).toBe('$12.50')
   })
 
   it.each<[Omit<CreditWallet, 'topup'>, ReturnType<typeof creditsReading>]>([
@@ -206,7 +207,7 @@ function show(View: typeof CreditsCard | typeof CreditsMeter | typeof CreditsDoc
 const press = async (name: string | RegExp) => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 }
-const add = (amount: string) => new RegExp(`^${pt.creditsAdd.replace('{amount}', () => `\\$\\s${amount}`)}$`)
+const add = (amount: string) => new RegExp(`^${pt.creditsAdd.replace('{amount}', () => `US\\$\\s${amount}`)}$`)
 
 describe('credits beside the account', () => {
   it('shows the amount inside the ball, the share left around it and the details on click', () => {

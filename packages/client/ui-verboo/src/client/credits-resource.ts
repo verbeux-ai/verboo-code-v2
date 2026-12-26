@@ -63,11 +63,12 @@ export function usdText(usd: number, locale: string): string {
  * Whole top-up amount without cents when it has none.
  * @param usd - offered amount.
  * @param locale - BCP-47 tag of the interface language.
- * @returns the localized amount with the short dollar sign.
+ * @param currencyDisplay - `narrowSymbol` for a row of amounts, `symbol` where the currency has to be unmistakable.
+ * @returns the localized amount.
  */
-export function topupText(usd: number, locale: string): string {
+export function topupText(usd: number, locale: string, currencyDisplay: 'symbol' | 'narrowSymbol'): string {
   return new Intl.NumberFormat(locale, {
-    style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol', trailingZeroDisplay: 'stripIfInteger',
+    style: 'currency', currency: 'USD', currencyDisplay, trailingZeroDisplay: 'stripIfInteger',
   }).format(usd)
 }
 

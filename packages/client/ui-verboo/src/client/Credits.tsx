@@ -118,11 +118,11 @@ function CreditAdder(props: Omit<CreditsProps, 'useResource'> & { amounts: Credi
     {result !== undefined && <p className={css.note} role="status">{t(result)}</p>}
     <div className={css.amounts} role="group" aria-label={t('creditsAmounts')}>
       {amounts.presetsUsd.map(preset => <button key={preset} type="button" aria-pressed={preset === amount}
-        disabled={phase === 'starting'} onClick={() => { setAmount(preset) }}>{topupText(preset, locale)}</button>)}
+        disabled={phase === 'starting'} onClick={() => { setAmount(preset) }}>{topupText(preset, locale, 'narrowSymbol')}</button>)}
     </div>
     <Button size="sm" variant="primary" className={css.add} disabled={phase === 'starting'}
       onClick={() => { props.startCreditTopup(amount) }}>
-      {t('creditsAdd', { amount: topupText(amount, locale) })}<Glyph name="arrow-up-right" size={13} />
+      {t('creditsAdd', { amount: topupText(amount, locale, 'symbol') })}<Glyph name="arrow-up-right" size={13} />
     </Button>
   </div>
 }
