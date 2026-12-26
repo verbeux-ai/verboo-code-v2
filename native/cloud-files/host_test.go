@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -258,7 +259,8 @@ func TestProjectStaysTheSameOnBothSides(t *testing.T) {
 	}
 	directory := f.keep()
 	f.flush()
-	if directory != filepath.Join(f.projects, "site") {
+	// The server names its directories with slashes, whatever runs this test.
+	if directory != path.Join(f.projects, "site") {
 		t.Fatal(directory)
 	}
 	f.want("here", directory, "src/a.txt")
@@ -410,7 +412,7 @@ func TestFolderOfAnotherProjectIsNeverUsed(t *testing.T) {
 	put(t, "somebody's", f.projects, "site/work.txt")
 	put(t, "99999999-2222-4333-8444-555555555555", f.projects, ".verboo/site-2.project")
 	put(t, "mine", f.local, "a.txt")
-	if directory := f.keep(); directory != filepath.Join(f.projects, "site-3") {
+	if directory := f.keep(); directory != path.Join(f.projects, "site-3") {
 		t.Fatal(directory)
 	}
 	f.flush()
@@ -435,7 +437,7 @@ func TestSynchronizationContinuesAfterARestart(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	f := setup(t)
 	home, _ := os.UserHomeDir()
-	for root, want := range map[string]string{home: errFolder, filepath.Dir(home): errFolder, "/": errFolder, "relative": errInvalid, filepath.Join(f.local, "missing"): errFolder} {
+	for root, want := range map[string]string{home: errFolder, filepath.Dir(home): errFolder, filepath.VolumeName(home) + string(filepath.Separator): errFolder, "relative": errInvalid, filepath.Join(f.local, "missing"): errFolder} {
 		if out := f.do(command{Do: "keep", Root: root, Server: "one", Name: "site"}); out.Error != want {
 			t.Fatal(root, out)
 		}
