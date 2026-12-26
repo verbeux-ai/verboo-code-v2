@@ -139,9 +139,6 @@
     },
     {
       "path": "../../llm/llm-openai-account"
-    },
-    {
-      "path": "../../llm/llm-anthropic-api-key"
     }
   ]
 }

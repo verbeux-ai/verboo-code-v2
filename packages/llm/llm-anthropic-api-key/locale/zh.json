@@ -1,5 +1,0 @@
-{
-  "meta": {
-    "description": "使用你自己的 Anthropic API 密钥调用 Claude 模型，密钥保存在系统凭据库中。"
-  }
-}
