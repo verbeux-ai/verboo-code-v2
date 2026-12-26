@@ -37,6 +37,10 @@ Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refus
 
 For ordinary requests on Desktop trial-only routes, the account transport forwards the Host's optional turn diagnostic ID only to the Verboo Router. A new request ID still identifies each send.
 
+The `verboo-credits` provider serves the same account with pay-as-you-go credits. It lists the models of `/api/me/token-wallet/token-models` with their list prices while the balance differs from zero, and nothing for an account without credits or a server without wallets. Its models stay separate from the plan's: neither route replaces the other during a conversation. The gateway accepts these requests only with a prepaid API key, so the first paid message creates one named "Verboo Code app". Listing models or reading the balance never creates a key. The key is encrypted like the login, expires after `creditsKeyLifetimeMs` (30 days by default, at most one year) and is replaced during the last tenth of that time. A key the gateway rejects with HTTP 401 is replaced once, and the message is sent again. Signing out deletes the key on the server before the login is revoked. When the server ends the login, the app discards the key's secret, and the next login on this installation removes the key.
+
+A refused paid message keeps its text and reports `VERBOO_CREDITS_BALANCE`, `VERBOO_CREDITS_TERMS`, `VERBOO_CREDITS_KEY_LIMIT`, `VERBOO_CREDITS_KEY_REJECTED` or `VERBOO_CREDITS_UNAVAILABLE`. A consumer that reads the balance emits `verboo-account/credits-availability` so the picker reloads when the credits start or stop being available.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -62,7 +66,7 @@ Account grants are encrypted before persistence and never returned over Remote. 
 
 #### What the model sees
 
-The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section. A paid Desktop continuation after file operations sends the original task and confirmed result excerpts in one user message.
+The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section. A `verboo-credits` model receives the same request. A paid Desktop continuation after file operations sends the original task and confirmed result excerpts in one user message.
 
 #### Token effect
 
@@ -77,6 +81,8 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 <a id="known-limitations-and-deferred-work"></a>
 
 - The operating system credential store must be available. Revocation failures are reported without restoring the local grant; the server session remains unconfirmed until the revocation succeeds.
+- Account servers that omit `vision`, `reasoning` and `maxOutputTokens` from the paid model list limit `verboo-credits` models to text input, their default effort and the fallback output limit.
+- A credits key that could not be deleted at sign-out remains on the server until the next login on this installation or its expiry.
 
 <a id="dev-note"></a>
 ### Dev Note

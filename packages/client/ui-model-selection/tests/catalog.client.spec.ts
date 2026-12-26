@@ -1,7 +1,8 @@
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { describe, expect, it, vi } from 'vitest'
-import { compactMenuModels, modelRouteHints, ModelCatalogDirectory } from '../src/client/catalog.ts'
+import { compactMenuModels, modelPrices, modelRouteHints, ModelCatalogDirectory } from '../src/client/catalog.ts'
 
 const catalog = (model: string): ModelCatalog => ({
   default: { provider: 'fixture', model },
@@ -14,6 +15,17 @@ function directory(models: () => Promise<unknown>): ModelCatalogDirectory {
   // The providing plugin's context, scripted down to the one method it calls.
   return new ModelCatalogDirectory({ remote: { session: { modelCatalog: models } } } as never)
 }
+
+describe('modelPrices', () => {
+  const t = ((key: string, values?: Record<string, string>) => `${key} ${values?.['input']} ${values?.['output']}`) as TranslateNS<'model'>
+
+  it('formats prices below one cent in the display language and leaves plan models without a price', () => {
+    const model = { tokenPrices: { inputUsdPerMillion: '0.14', cachedInputUsdPerMillion: '0.0028', outputUsdPerMillion: '2.0125' } }
+    expect(modelPrices(model, t, 'en')).toBe('option.prices $0.14 $2.0125')
+    expect(modelPrices(model, t, 'pt-BR')).toMatch(/^option\.prices US\$\s0,14 US\$\s2,0125$/)
+    expect(modelPrices({}, t, 'en')).toBeUndefined()
+  })
+})
 
 describe('ModelCatalogDirectory', () => {
   it('reuses a successful read for ten minutes and shares the first refresh after expiry', async () => {

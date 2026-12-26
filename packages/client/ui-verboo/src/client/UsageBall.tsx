@@ -10,7 +10,7 @@ import css from './UsageBall.module.css'
 /** What one provider supplies to its ball. */
 export interface UsageBallProps {
   /** Stable provider key. */
-  kind: 'codex' | 'stamina'
+  kind: 'codex' | 'credits' | 'stamina'
   /** Whether the sidebar is expanded around the ball. */
   wide: boolean
   /** Accessible name with the complete reading. */

@@ -4628,6 +4628,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the public allowance, usage percentage, and renewal time.',
       },
       {
+        signature: '@Remote getCredits(signal: AbortSignal): Promise<Result<CreditWallet>>',
+        description: 'Read the account\'s pay-as-you-go credits and publish whether its paid models are available.',
+        parameters: [{ name: 'signal', description: 'cancellation of the owning Client read.' }],
+        returns: 'the balance, its last credited value and the top-up choices.',
+      },
+      {
+        signature: '@Remote startCreditTopup(amountUsd: number): Promise<Result<CreditTopup>>',
+        description: 'Start a credit top-up, or return to the unpaid checkout of the same amount.',
+        parameters: [{ name: 'amountUsd', description: 'US dollar amount with at most two decimals.' }],
+        returns: 'the attempt and its payment page.',
+      },
+      {
+        signature: '@Remote getCreditTopup(id: CreditTopupId, signal: AbortSignal): Promise<Result<CreditTopup>>',
+        description: 'Read whether a credit top-up was paid.',
+        parameters: [{ name: 'id', description: 'attempt returned when the top-up started.' }, { name: 'signal', description: 'cancellation of the owning Client read.' }],
+        returns: 'the attempt\'s current status.',
+      },
+      {
         signature: '@Remote getTrialStatus(signal: AbortSignal): Promise<Result<TrialStatus>>',
         description: 'Read server-decided trial attention; an unavailable API never means expired.',
         parameters: [{ name: 'signal', description: 'cancellation for the owning visible-window read.' }],
@@ -5987,6 +6005,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'request', description: 'pending user-question request.' }],
   },
   {
+    name: 'verboo-account/credits-availability',
+    mode: 'emit',
+    signature: '\'verboo-account/credits-availability\'(sessionId: AccountSessionId, available: boolean): void',
+    summary: 'The account\'s credit balance was read.',
+    description: 'The account\'s credit balance was read.',
+    parameters: [{ name: 'sessionId', description: 'local login identity.' }, { name: 'available', description: 'whether the balance differs from zero, so its pay-as-you-go models are offered.' }],
+  },
+  {
     name: 'verboo-account/integration-used',
     mode: 'emit',
     signature: '\'verboo-account/integration-used\'(sessionId: NonNullable<GenerateOptions[\'sessionId\']>, callId: string, toolkit: string): void',
@@ -6009,6 +6035,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A new local OAuth attempt is starting.',
     description: 'A new local OAuth attempt is starting.',
     parameters: [{ name: 'attemptId', description: 'opaque local attempt identity.' }],
+  },
+  {
+    name: 'verboo-account/session-revoking',
+    mode: 'parallel',
+    signature: '\'verboo-account/session-revoking\'(session: { sessionId: AccountSessionId; token: string }): Promise<void>',
+    summary: 'A signed-out login is about to be revoked.',
+    description: 'A signed-out login is about to be revoked. Its token still authorizes removing what the login created.',
+    parameters: [{ name: 'session', description: 'login that ended and its last account token.' }],
   },
   {
     name: 'verboo-account/trial-blocks',
@@ -6931,6 +6965,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
   },
   {
+    name: 'CreditTopup',
+    declaration: 'export interface CreditTopup {\n    id: CreditTopupId;\n    status: \'pending\' | \'paid\' | \'failed\' | \'expired\' | \'refunded\' | \'chargeback\';\n    url?: string;\n}',
+  },
+  {
+    name: 'CreditTopupAmounts',
+    declaration: 'export interface CreditTopupAmounts {\n    presetsUsd: readonly number[];\n    suggestedUsd: number;\n}',
+  },
+  {
+    name: 'CreditTopupId',
+    declaration: 'export type CreditTopupId = Branded<\'VerbooCreditTopupId\'>;',
+  },
+  {
+    name: 'CreditWallet',
+    declaration: 'export interface CreditWallet {\n    balanceUsd: string;\n    fullUsd?: string;\n    topup: CreditTopupAmounts;\n}',
+  },
+  {
     name: 'CronInput',
     declaration: 'export interface CronInput {\n    readonly expression: string;\n    readonly time_zone: string;\n}',
   },
@@ -7780,7 +7830,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelInfo',
-    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n}',
+    declaration: 'export interface LlmModelInfo {\n    provider: string;\n    id: string;\n    name: string;\n    description?: string;\n    inputModalities?: readonly ModelModality[];\n    badge?: LlmModelBadge;\n    tokenPrices?: LlmTokenPrices;\n}',
   },
   {
     name: 'LlmModelReasoningInfo',
@@ -7813,6 +7863,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LlmRuntime',
     declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(conf /* …truncated — full shape in source */',
+  },
+  {
+    name: 'LlmTokenPrices',
+    declaration: 'export interface LlmTokenPrices {\n    inputUsdPerMillion: string;\n    cachedInputUsdPerMillion: string;\n    outputUsdPerMillion: string;\n}',
   },
   {
     name: 'LocalAtInput',
@@ -8136,7 +8190,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelCatalogModel',
-    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly supportsImageInput?: boolean;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
+    declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly supportsImageInput?: boolean;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n    readonly tokenPrices?: LlmTokenPrices;\n}',
   },
   {
     name: 'ModelMessageSource',

@@ -65,6 +65,10 @@ function failureMessage(
   if (code === 'VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED') return t('message.failure.trialImageLimitsExceeded')
   if (code === 'VERBOO_TRIAL_PLAN_UNAVAILABLE') return t('message.failure.trialPlanUnavailable')
   if (code === 'VERBOO_TRIAL_AUTHORIZATION_CONFLICT') return t('message.failure.trialAuthorizationConflict')
+  if (code === 'VERBOO_CREDITS_BALANCE') return t('message.failure.creditsBalance')
+  if (code === 'VERBOO_CREDITS_TERMS') return t('message.failure.creditsTerms')
+  if (code === 'VERBOO_CREDITS_KEY_LIMIT') return t('message.failure.creditsKeyLimit')
+  if (code === 'VERBOO_CREDITS_KEY_REJECTED' || code === 'VERBOO_CREDITS_UNAVAILABLE') return t('message.failure.creditsUnavailable')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
   if (code === 'AUTH_FORBIDDEN') return t('message.failure.permission')
   if (code === 'ACCOUNT_REFRESH_FAILED') return t('message.failure.accountRefresh')
@@ -196,7 +200,7 @@ function TurnErrorItem({ node, t, observeNotice, trialPaused, continueTrial }: {
     </div>
   }
   const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
-    && !node.code.startsWith('VERBOO_TRIAL_')
+    && !node.code.startsWith('VERBOO_TRIAL_') && !node.code.startsWith('VERBOO_CREDITS_')
   const title = trialPaused ? 'message.trialPaused.title'
     : code === 'ACCOUNT_SIGNED_OUT' || code === 'INTERRUPTED' ? 'message.taskStopped' : 'message.turnError'
   return (

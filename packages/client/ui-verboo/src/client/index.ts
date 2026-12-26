@@ -48,6 +48,9 @@ import { createUpdateAnalytics } from './update-analytics.ts'
 import { createConnectionAnalytics } from './connection-analytics.ts'
 import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
+import { CreditTopups } from './credit-topup.ts'
+import { CreditsDock, type CreditsInjected } from './Credits.tsx'
+import { createCreditsResource } from './credits-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { DesktopComposerNotice, type StaminaUpgradeInjected, type StaminaUpgradePresentation } from './StaminaUpgrade.tsx'
 import { advanceStaminaUpgradeHistory, selectStaminaUpgrade } from './stamina-upgrade.ts'
@@ -573,6 +576,50 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     signal => ctx.remote.verboo.getUsageWindows(signal), model.state, config.usageWindowsRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(allowance.provider), 'Verboo: account allowance')
+  const credits = createCreditsResource(signal => ctx.remote.verboo.getCredits(signal), model.state, config.creditsRefreshIntervalMs)
+  ctx.effect(() => ctx.resources.register(credits.provider), 'Verboo: account credits')
+  const creditTopups = new CreditTopups({
+    start: amount => trackFeatureOperation('checkout', () => billingResult(ctx.remote.verboo.startCreditTopup(amount)), result => result.ok),
+    status: (id, signal) => billingResult(ctx.remote.verboo.getCreditTopup(id, signal)),
+    terms: () => billingResult(ctx.remote.verboo.billingTermsURL()),
+    open: url => open(url).catch(() => { model.reportNavigationFailure(true) }),
+    paid: () => {
+      credits.refresh()
+      // An account without a plan gets its first available models from these credits.
+      void model.initializeModel()
+    },
+  }, model.state)
+  ctx.effect(() => {
+    const check = () => { if (document.visibilityState === 'visible') void creditTopups.check() }
+    const timer = setInterval(check, config.refreshIntervalMs)
+    const stop = model.state.subscribe(() => { creditTopups.adopt() })
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      stop()
+      window.removeEventListener('focus', check)
+      creditTopups.dismiss()
+    }
+  }, 'Verboo: credit top-up')
+  ctx.effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // The gateway settles a paid request shortly after its response ends.
+    const stop = ctx.remote.$on('api-session/turn-completed', (sessionId) => {
+      if (ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current?.provider !== 'verboo-credits') return
+      clearTimeout(timer)
+      timer = setTimeout(() => { credits.refresh() }, config.refreshIntervalMs)
+    })
+    return () => { clearTimeout(timer); stop() }
+  }, 'Verboo: credits after a paid turn')
+  const creditsFace = (): CreditsInjected => ({
+    hooks: { creditTopup: creditTopups.state },
+    refreshCredits: () => { credits.refresh() },
+    startCreditTopup: (amount) => { inBrowser(() => creditTopups.start(amount)) },
+    reopenCreditTopup: () => { inBrowser(() => creditTopups.reopen()) },
+    openCreditTerms: () => { inBrowser(() => creditTopups.openTerms()) },
+    dismissCreditTopup: () => { creditTopups.dismiss() },
+    acknowledgeCreditTopup: () => { creditTopups.acknowledge() },
+  })
   const subscriptionUsage = createSubscriptionUsageResource(
     signal => ctx.remote.llmOpenaiAccount.usage(signal),
     model.state,
@@ -1267,6 +1314,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
     return { ...product, hooks: { ...product.hooks, staminaModel } }
   }
+  ctx.slots.inject('conversation.composer.dock', () =>
+    ctx.slots.register({
+      name: 'conversation.composer.dock', id: 'verboo.credits-notice', order: -10, locale: 'verboo',
+      inject: (sessionId?: SessionId) => {
+        const product = staminaFace(sessionId)
+        const paid = creditsFace()
+        return { ...product, ...paid, hooks: { ...product.hooks, ...paid.hooks } }
+      },
+    }, CreditsDock),
+  )
   const upgradeSettings = ctx.configForms.get<Pick<Config, 'staminaUpgradeHistory'>>('ui-verboo')
   const upgradePresentation = createSnapshotStore<StaminaUpgradePresentation | null>(null)
   const upgradeWrites = new Set<string>()
@@ -1431,8 +1488,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         },
         inject: () => {
           const product = face()
+          const paid = creditsFace()
           return {
             ...product,
+            ...paid,
             openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
             usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
@@ -1444,7 +1503,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure,
+            hooks: { ...product.hooks, ...paid.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure,
               staminaModel: focusedStaminaModel, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
@@ -1743,7 +1802,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.plan', locale: 'verboo',
         inject: () => {
           const base = billingFace()
-          return { ...base, hooks: { ...base.hooks, trial: trial.state }, refreshUsageWindows: () => { allowance.refresh() } }
+          const paid = creditsFace()
+          return { ...base, ...paid, hooks: { ...base.hooks, ...paid.hooks, trial: trial.state },
+            refreshUsageWindows: () => { allowance.refresh() } }
         } },
       PlanPage,
     )

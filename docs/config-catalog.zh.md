@@ -374,7 +374,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-product`
 
 - `inject`: `deepseekAccount`
-- `source`: [`packages/api/verboo-product/src/index.ts:62`](../packages/api/verboo-product/src/index.ts)
+- `source`: [`packages/api/verboo-product/src/index.ts:66`](../packages/api/verboo-product/src/index.ts)
 
 ```ts config-catalog
 /** Public product deployment configuration; provider credentials remain server-side. */
@@ -395,6 +395,10 @@ export interface Config {
   connectionSearchTimeoutMs?: number
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
+  /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
+  creditTopupPresetsUsd?: number[]
+  /** Credit top-up choice selected before the first click, in US dollars. */
+  creditTopupSuggestedUsd?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-verboo-product -->
@@ -4902,6 +4906,8 @@ export interface Config {
   trialConflictGuidance?: boolean
   /** Hide trial-only model routes whenever the account has an active included plan. */
   hideTrialForSubscribers?: boolean
+  /** Lifetime in milliseconds of the key that pays with credits. A replacement is created during its last tenth. */
+  creditsKeyLifetimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->
