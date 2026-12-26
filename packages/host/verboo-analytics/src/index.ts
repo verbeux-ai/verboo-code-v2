@@ -509,8 +509,9 @@ export default class VerbooAnalytics extends TypertRemoteService {
         const attempt = this.modelAttempts.get(session)
         if (attempt?.id === frame.attemptId && frame.revision > attempt.startRevision) {
           this.modelAttempts.delete(session)
-          const outcome = frame.outcome.kind === 'abandoned' ? 'cancelled'
-            : frame.outcome.eventType === 'assistant/message' ? 'completed' : 'failed'
+          const committed = frame.outcome.kind === 'committed' ? frame.outcome : undefined
+          const outcome = committed?.cancelled === true ? 'cancelled'
+            : committed?.eventType === 'assistant/message' ? 'completed' : 'failed'
           this.background(this.technicalTiming(session, attempt.startRevision, 'desktop_model_attempt', outcome,
             attempt.startedAt, Date.now(), attempt.capture))
         }

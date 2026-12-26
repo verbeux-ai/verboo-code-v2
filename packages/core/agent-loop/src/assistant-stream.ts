@@ -74,10 +74,12 @@ export class AssistantStreamAttempt {
    * Publish terminal settlement after the matching durable event commits.
    * @param eventType - durable settlement type.
    * @param append - synchronous durable append returning its committed seq.
+   * @param cancellation - marks a stream stopped by the Agent before settlement.
    */
   settle(
     eventType: 'assistant/message' | 'assistant/attempt',
     append: () => SessionSeq,
+    cancellation?: { cancelled: true },
   ): void {
     let seq: SessionSeq
     try {
@@ -92,7 +94,7 @@ export class AssistantStreamAttempt {
       attemptId: this.attemptId,
       revision: this.nextRevision(),
       index: this.index,
-      outcome: { kind: 'committed', eventType, seq },
+      outcome: { kind: 'committed', eventType, seq, ...cancellation },
     })
   }
 
