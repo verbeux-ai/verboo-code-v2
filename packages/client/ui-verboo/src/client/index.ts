@@ -603,14 +603,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }, 'Verboo: credit top-up')
   ctx.effect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    // The gateway settles a paid request shortly after its response ends.
-    const stop = ctx.remote.$on('api-session/turn-completed', (sessionId) => {
-      if (ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current?.provider !== 'verboo-credits') return
+    // A refused or interrupted turn changes the balance too, so every stop reads it. The gateway settles
+    // a paid request shortly after its response ends, which the second read picks up.
+    const stop = ctx.remote.$on('api-session/status', (sessionId, running) => {
+      if (running || ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current?.provider !== 'verboo-credits') return
+      credits.refresh()
       clearTimeout(timer)
       timer = setTimeout(() => { credits.refresh() }, config.refreshIntervalMs)
     })
     return () => { clearTimeout(timer); stop() }
-  }, 'Verboo: credits after a paid turn')
+  }, 'Verboo: credits when a paid turn stops')
   const creditsFace = (): CreditsInjected => ({
     hooks: { creditTopup: creditTopups.state },
     refreshCredits: () => { credits.refresh() },

@@ -1,4 +1,4 @@
-/** The account's credit balance: one slow poller for every mounted view, with a refresh after a top-up or a paid turn. */
+/** The account's credit balance: one slow poller for every mounted view, with a refresh after a top-up and when a paid turn stops. */
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { CreditWallet } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'

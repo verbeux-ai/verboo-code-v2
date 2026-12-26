@@ -1459,7 +1459,7 @@ test('publishes allowance and usage refresh only to the current account resource
   }
 }, 60_000)
 
-test('adds credits from the product and refreshes the balance after the payment and after a paid turn', async ({ mock, start }) => {
+test('adds credits from the product and refreshes the balance after the payment and when a paid turn stops', async ({ mock, start }) => {
   authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
   const id = '00000000-0000-4000-8000-000000000801' as CreditTopupId
   const url = 'https://checkout.stripe.com/c/pay/fixture'
@@ -1522,18 +1522,21 @@ test('adds credits from the product and refreshes the balance after the payment 
   vi.spyOn(client.ctx.modelDirectories, 'directoryFor').mockReturnValue(directory)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   onTestFinished(() => { vi.useRealTimers() })
-  const complete = async () => {
-    mock.streams.push('$events', { type: 'emit', event: 'api-session/turn-completed', args: [id2] })
+  const status = async (running: boolean) => {
+    mock.streams.push('$events', { type: 'emit', event: 'api-session/status', args: [id2, running] })
     await mock.streams.drained('$events')
     await vi.advanceTimersByTimeAsync(30_000)
   }
-  const settled = reads()
-  await complete()
-  const included = reads()
+  const readsDuring = async (running: boolean) => {
+    const before = reads()
+    await status(running)
+    return reads() - before
+  }
+  // The wallet poller may also read in the same interval; a paid turn that stops adds two reads of its own.
+  const polled = await readsDuring(false)
   current.provider = 'verboo-credits'
-  await complete()
-  // The wallet poller may also have read in the same interval; the paid turn adds one read of its own.
-  expect(reads() - included).toBe(included - settled + 1)
+  expect(await readsDuring(true)).toBe(polled)
+  expect(await readsDuring(false)).toBe(polled + 2)
 }, 60_000)
 
 test('routes the first desktop draft, plugin command and model selection through their owning conversation', async ({ mock, start }) => {
