@@ -696,6 +696,24 @@ describe('CI workflow', () => {
     })
   })
 
+  it('spends GetMac minutes on the Apple Silicon addon job only for accounts with write access', () => {
+    const workflow = loadWorkflow('.github/workflows/node-addon-system-darwin-arm64.yml')
+    // The runner group trusts this file as committed on master; an input would let a caller influence it.
+    expect(workflow.on).toEqual({ workflow_call: null })
+    expect(workflow.permissions).toEqual({ contents: 'read' })
+    const job = workflowJob(workflow, 'native')
+    expect(job).not.toHaveProperty('strategy')
+    const repository = 'verbeux-ai/verboo-code-v2'
+    const runner = (event_name: string, head = repository, login = 'maintainer'): unknown => evaluateRunsOn(job['runs-on'], {
+      github: { event_name, repository, event: { pull_request: { head: { repo: { full_name: head } }, user: { login } } } },
+    })
+    expect(['push', 'workflow_dispatch', 'pull_request'].map(event => runner(event)))
+      .toEqual(['getmac-sequoia', 'getmac-sequoia', 'getmac-sequoia'])
+    expect(runner('pull_request', 'someone/verboo-code-v2')).toBe('xcode-27')
+    expect(runner('pull_request', repository, 'dependabot[bot]')).toBe('xcode-27')
+    for (const event of ['pull_request_target', 'pull_request_review', 'issue_comment', 'schedule']) expect(runner(event)).toBe('xcode-27')
+  })
+
   it('gates standalone keyless blacksmith jobs and benchmark tiers on the failover variables', () => {
     const expectedFilenames = workflowJob(loadWorkflow('.github/workflows/expected-filenames.yml'), 'expected-filenames')
     const sandbox = workflowJob(loadWorkflow('.github/workflows/sandbox.yml'), 'sandbox-e2e')
