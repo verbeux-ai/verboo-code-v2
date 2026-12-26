@@ -717,6 +717,20 @@ describe('LlmRuntime', () => {
     expect(second?.badge).toEqual(literal)
   })
 
+  it('detaches the token prices of routes billed per token', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const tokenPrices = { inputUsdPerMillion: '0.14', cachedInputUsdPerMillion: '0.0028', outputUsdPerMillion: '0.28' }
+    ctx.llm.registerAdapter(['catalog'], new CatalogAdapter({ id: 'catalog', name: 'Catalog' }, [
+      { provider: 'catalog', id: 'paid', name: 'Paid', tokenPrices },
+      { provider: 'catalog', id: 'included', name: 'Included' },
+    ]))
+    const [paid, included] = await ctx.llm.listModels('catalog')
+    expect(paid?.tokenPrices).toEqual(tokenPrices)
+    expect(paid?.tokenPrices).not.toBe(tokenPrices)
+    expect(included).not.toHaveProperty('tokenPrices')
+  })
+
   it('defaults adapters to their route name and an empty advisory model list', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

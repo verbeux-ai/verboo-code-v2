@@ -43,7 +43,7 @@ import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@d
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { effortDescription, effortName } from './effort-levels.ts'
-import { orderModelProviders } from './provider-order.ts'
+import { orderModelProviders, providerLabel } from './provider-order.ts'
 import { compactMenuModels, modelRouteHints } from './catalog.ts'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
@@ -67,7 +67,7 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  */
 export function ModelSelect(
   { locked, compactComposer = false, onImageSupportChange, available, useModelMenuPresentation,
-    directory, load, select, resolveText, t, renderSlot }:
+    directory, load, select, resolveText, prices, t, renderSlot }:
   InjectFace<ModelSelectInjected>
     & Pick<PropsRuntime<'conversation.input.model'>, 'locked' | 'compactComposer' | 'onImageSupportChange'> & PropsLocale<'model'>
     & Omit<PropsRenderSlots<'conversation.input.model.label' | 'conversation.input.model.options'>, 'SessionProvider'>,
@@ -110,14 +110,10 @@ export function ModelSelect(
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const id = useId()
 
-  const accountProviderName = t('provider.account')
   const groups = useMemo(() => orderModelProviders(state.groups).map(group => ({
     ...group,
-    provider: {
-      id: group.id,
-      name: group.id === 'deepseek-account' ? accountProviderName : group.name,
-    },
-  })), [state.groups, accountProviderName])
+    provider: { id: group.id, name: providerLabel(group, t) },
+  })), [state.groups, t])
   const choices = useMemo(() => groups.flatMap(group =>
     group.models.map(model => ({
       group,
@@ -708,7 +704,7 @@ export function ModelSelect(
               )}
               {state.failures.map(failure => (
                 <div className={css.warning} key={failure.id}>
-                  <span>{t('warning.groupLoad', { name: failure.id === 'deepseek-account' ? t('provider.account') : failure.name, message: failure.message })}</span>
+                  <span>{t('warning.groupLoad', { name: providerLabel(failure, t), message: failure.message })}</span>
                   <button type="button" className={css.retry} onClick={() => { reload(true) }}>{t('retry')}</button>
                 </div>
               ))}
@@ -724,14 +720,14 @@ export function ModelSelect(
                   const rows = group.models.map((model) => {
                     const index = modelIndex++
                     const selected = state.current?.provider === group.id && state.current.model === model.id
-                    const route = routeHints.get(group.id)?.get(model.id)
+                    const hint = [routeHints.get(group.id)?.get(model.id), prices(model)].filter(part => part !== undefined).join(' · ')
                     return (
                       <button
                         ref={itemRef()}
                         type="button"
                         role="menuitemradio"
                         aria-checked={selected}
-                        aria-label={route === undefined ? undefined : `${model.name} · ${route}`}
+                        aria-label={hint === '' ? undefined : `${model.name} · ${hint}`}
                         id={`${id}-model-${index}`}
                         tabIndex={showSearch ? -1 : 0}
                         onFocus={() => { setHighlightedIndex(index) }}
@@ -744,13 +740,13 @@ export function ModelSelect(
                           else itemRefs.current[index]?.focus()
                         }}
                         key={model.id}
-                        title={route === undefined ? model.name : `${model.name} · ${route}`}
+                        title={hint === '' ? model.name : `${model.name} · ${hint}`}
                         disabled={busy}
                         onClick={() => { choose({ provider: group.id, model: model.id }) }}
                       >
                         <span className={css.optionCopy}>
                           <span className={css.modelName}>{renderModelLabel(group.provider, model, 'option', selected)}</span>
-                          {route !== undefined && <span className={css.routeHint}>{route}</span>}
+                          {hint !== '' && <span className={css.routeHint}>{hint}</span>}
                         </span>
                         <span className={css.check}>
                           {changingModel && pending.provider === group.id && pending.model === model.id

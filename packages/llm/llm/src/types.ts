@@ -367,6 +367,14 @@ export interface LlmModelBadge {
   tone: LlmModelBadgeTone
 }
 
+/** List prices of a route billed per token, in US dollars per million tokens, as exact decimal text. */
+export interface LlmTokenPrices {
+  inputUsdPerMillion: string
+  /** Input read from the provider's prompt cache. */
+  cachedInputUsdPerMillion: string
+  outputUsdPerMillion: string
+}
+
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 export interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -384,6 +392,8 @@ export interface LlmModelInfo {
    * omits it, and no model request or Session event carries it.
    */
   badge?: LlmModelBadge
+  /** Prices a selector shows for a route billed per token; absent when the provider advertises none. */
+  tokenPrices?: LlmTokenPrices
 }
 
 /** Provider-owned context capacity for one exact provider/model route. */

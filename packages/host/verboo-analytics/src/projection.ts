@@ -45,7 +45,7 @@ export const productResponseProjection: ProjectionDefinition<'verbooProductRespo
         if (event.data.turn !== state.turn) return state
         return { ...state,
           response: event.data.interrupted !== true && event.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0),
-          modality: event.data.message.source.provider === 'deepseek-account' ? 'verboo_gateway' : 'external',
+          modality: ['deepseek-account', 'verboo-credits'].includes(event.data.message.source.provider) ? 'verboo_gateway' : 'external',
         }
       case 'turn/end': {
         if (event.data.turn !== state.turn) return state

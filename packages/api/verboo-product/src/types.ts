@@ -90,6 +90,29 @@ export interface StaminaStatus {
   accountingPending: boolean
   asOf: string
 }
+/** Opaque identity of one credit top-up. */
+export type CreditTopupId = Branded<'VerbooCreditTopupId'>
+/** Top-up amounts offered to the account, in US dollars. */
+export interface CreditTopupAmounts {
+  /** Choices in display order. */
+  presetsUsd: readonly number[]
+  /** Choice selected before the first click. */
+  suggestedUsd: number
+}
+/** Pay-as-you-go credits of the signed-in account, as exact US dollar text. */
+export interface CreditWallet {
+  /** Negative after a request that cost more than was left. */
+  balanceUsd: string
+  /** Balance right after credits were last added; absent when no such entry is known. */
+  fullUsd?: string
+  topup: CreditTopupAmounts
+}
+/** One top-up; `url` is the payment page while the payment is pending. */
+export interface CreditTopup {
+  id: CreditTopupId
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded' | 'chargeback'
+  url?: string
+}
 /** Server-defined historical usage periods available in the account dashboard. */
 export type UsagePeriod = '24h' | '7d' | '30d' | 'current_month' | 'previous_month'
 /** One server-grouped usage bucket. */

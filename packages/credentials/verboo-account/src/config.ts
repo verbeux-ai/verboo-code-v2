@@ -39,6 +39,8 @@ export interface Config {
   trialConflictGuidance?: boolean
   /** Hide trial-only model routes whenever the account has an active included plan. */
   hideTrialForSubscribers?: boolean
+  /** Lifetime in milliseconds of the key that pays with credits. A replacement is created during its last tenth. */
+  creditsKeyLifetimeMs?: number
 }
 
 /** Validated defaults for the production Verboo deployment. */
@@ -69,6 +71,7 @@ export const Config = Schema.object({
   trialAccountingResumeWindowMs: Schema.number().step(1).min(0).max(60_000).default(0),
   trialConflictGuidance: Schema.boolean().default(false),
   hideTrialForSubscribers: Schema.boolean().default(false),
+  creditsKeyLifetimeMs: Schema.number().step(1).min(3_600_000).max(31_536_000_000).default(2_592_000_000),
 })
 
 /** Resolved endpoints; no secret is configuration. */
@@ -87,6 +90,7 @@ export interface Deployment {
   trialAccountingResumeWindowMs: number
   trialConflictGuidance: boolean
   hideTrialForSubscribers: boolean
+  creditsKeyLifetimeMs: number
 }
 
 /**

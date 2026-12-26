@@ -11,10 +11,12 @@ import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/cli
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { BillingState, CardSetupLabels, LifecycleAction } from './billing-model.ts'
 import type { ProductSnapshot } from './model.ts'
+import type { CreditsInjected } from './Credits.tsx'
 import type { DesktopUpdateState } from './update-source.ts'
 import type {
   BillingSubscriptionId,
   ConnectionId,
+  CreditWallet,
   Plan,
   PurchaseAttemptId,
   Subscription,
@@ -150,7 +152,7 @@ export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
 export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
-  & InjectFace<ExecutionInjected & {
+  & InjectFace<ExecutionInjected & CreditsInjected & {
     hooks: {
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
@@ -195,6 +197,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'verboo-stamina': StaminaStatus[]
     /** Public allowance windows for the account encoded in this address. */
     'verboo-usage-windows': UsageWindowsStatus[]
+    /** Pay-as-you-go balance of the account encoded in this address. */
+    'verboo-credits': CreditWallet
     /** Usage reading of the external subscription serving the account's ChatGPT route. */
     'verboo-subscription-usage': SubscriptionUsage
   }

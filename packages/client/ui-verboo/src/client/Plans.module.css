@@ -914,6 +914,10 @@
   color: var(--verboo-error);
 }
 .usageRetry {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
   color: var(--verboo-accent);
   text-decoration: underline;
 }

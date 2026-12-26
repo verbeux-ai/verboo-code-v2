@@ -25,7 +25,7 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
-import type { CloudServer } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudServer, CreditTopupId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
@@ -39,6 +39,8 @@ import type { DesktopUpdateBridge, DesktopUpdateState } from '../src/client/upda
 import { ExternalNavigationError } from '../src/client/navigation.ts'
 import { staminaAddress } from '../src/client/stamina-resource.ts'
 import { subscriptionUsageAddress } from '../src/client/subscription-usage-resource.ts'
+import type { CreditsInjected } from '../src/client/Credits.tsx'
+import { creditsAddress } from '../src/client/credits-resource.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
 import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
@@ -1416,13 +1418,15 @@ test('commands servers, rereads them and opens the official page', async ({ mock
 test('publishes allowance and usage refresh only to the current account resource readers', async ({ mock, start }) => {
   authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
   mock.unary('verboo/getStamina', missing).unary('verboo/getUsageWindows', missing).unary('llmOpenaiAccount/usage', missing)
+    .unary('verboo/getCredits', missing)
   const client = await start()
   const product = await verified(client)
   const state = product.hooks.product.getSnapshot()
-  const plans = page(client, 'verboo.plan') as PlanUsageActions
+  const plans = page(client, 'verboo.plan') as PlanUsageActions & CreditsInjected
   const resources = [
     { address: staminaAddress(state), refresh: () => { product.refreshStamina() }, request: 'verboo/getStamina' },
     { address: usageWindowsAddress(state), refresh: () => { plans.refreshUsageWindows() }, request: 'verboo/getUsageWindows' },
+    { address: creditsAddress(state), refresh: () => { plans.refreshCredits() }, request: 'verboo/getCredits' },
     { address: subscriptionUsageAddress(state), refresh: () => { product.refreshSubscriptionUsage() }, request: 'llmOpenaiAccount/usage' },
   ]
   const lifetime = new AbortController()
@@ -1453,6 +1457,86 @@ test('publishes allowance and usage refresh only to the current account resource
   } finally {
     lifetime.abort()
   }
+}, 60_000)
+
+test('adds credits from the product and refreshes the balance after the payment and when a paid turn stops', async ({ mock, start }) => {
+  authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
+  const id = '00000000-0000-4000-8000-000000000801' as CreditTopupId
+  const url = 'https://checkout.stripe.com/c/pay/fixture'
+  const wallet = { balanceUsd: '0.000000000', topup: { presetsUsd: [10, 25], suggestedUsd: 25 } }
+  mock.unary('verboo/getCredits', ok({ ok: true, data: wallet }))
+    .unary('verboo/startCreditTopup', ok({ ok: false, code: 'terms_required' }))
+    .unary('verboo/getCreditTopup', ok({ ok: true, data: { id, status: 'pending' } }))
+    .unary('verboo/billingTermsURL', ok({ ok: true, data: 'https://code.verboo.ai/terms' }))
+    .unary('verboo/getStamina', missing).unary('verboo/getUsageWindows', missing).unary('llmOpenaiAccount/usage', missing)
+  const client = await start()
+  const product = await verified(client)
+  const links = client.ctx.get('externalLinks')!
+  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
+  const plans = page(client, 'verboo.plan') as CreditsInjected
+  const phase = () => plans.hooks.creditTopup.getSnapshot().phase
+  const reads = () => mock.log.calls('verboo/getCredits').length
+  const lifetime = new AbortController()
+  onTestFinished(() => { lifetime.abort() })
+  const address = creditsAddress(product.hooks.product.getSnapshot())
+  client.ctx.resources.pin(address, lifetime.signal)
+  await vi.waitFor(() => { expect(client.ctx.resources.source(address).getSnapshot()).toMatchObject({ value: wallet }) })
+
+  plans.startCreditTopup(25)
+  await vi.waitFor(() => { expect(phase()).toBe('terms') })
+  plans.openCreditTerms()
+  await vi.waitFor(() => { expect(open).toHaveBeenLastCalledWith('https://code.verboo.ai/terms', { notice: false }) })
+  plans.acknowledgeCreditTopup()
+  expect(phase()).toBe('terms')
+  plans.dismissCreditTopup()
+  expect(phase()).toBe('idle')
+
+  mock.unary('verboo/startCreditTopup', ok({ ok: true, data: { id, status: 'pending', url } }))
+  open.mockRejectedValueOnce(new Error('Fixture browser is unavailable'))
+  plans.startCreditTopup(25)
+  await vi.waitFor(() => { expect(phase()).toBe('waiting') })
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().navigationFailed).toBe(true) })
+  plans.reopenCreditTopup()
+  await vi.waitFor(() => { expect(open).toHaveBeenLastCalledWith(url, { notice: false }) })
+  expect(mock.remote.verboo.startCreditTopup).toHaveBeenLastCalledWith(25)
+
+  // Returning from the payment page reads the top-up without waiting for the next interval.
+  const before = reads()
+  const initialized = mock.log.calls('session/initializeDefaultModel').length
+  mock.unary('verboo/getCreditTopup', ok({ ok: true, data: { id, status: 'paid' } }))
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  window.dispatchEvent(new Event('focus'))
+  expect(mock.log.calls('verboo/getCreditTopup')).toHaveLength(0)
+  visibility.mockRestore()
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => { expect(phase()).toBe('paid') })
+  await vi.waitFor(() => { expect(reads()).toBeGreaterThan(before) })
+  expect(mock.log.calls('session/initializeDefaultModel').length).toBeGreaterThan(initialized)
+  const manual = reads()
+  plans.refreshCredits()
+  await vi.waitFor(() => { expect(reads()).toBeGreaterThan(manual) })
+
+  const id2 = 'fixture-paid-conversation' as SessionId
+  const current = { provider: 'deepseek-account', model: 'max/flash' }
+  const directory = { store: { getSnapshot: () => ({ current }) } } as ReturnType<typeof client.ctx.modelDirectories.directoryFor>
+  vi.spyOn(client.ctx.modelDirectories, 'directoryFor').mockReturnValue(directory)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const status = async (running: boolean) => {
+    mock.streams.push('$events', { type: 'emit', event: 'api-session/status', args: [id2, running] })
+    await mock.streams.drained('$events')
+    await vi.advanceTimersByTimeAsync(30_000)
+  }
+  const readsDuring = async (running: boolean) => {
+    const before = reads()
+    await status(running)
+    return reads() - before
+  }
+  // The wallet poller may also read in the same interval; a paid turn that stops adds two reads of its own.
+  const polled = await readsDuring(false)
+  current.provider = 'verboo-credits'
+  expect(await readsDuring(true)).toBe(polled)
+  expect(await readsDuring(false)).toBe(polled + 2)
 }, 60_000)
 
 test('routes the first desktop draft, plugin command and model selection through their owning conversation', async ({ mock, start }) => {
@@ -1539,6 +1623,7 @@ test('routes the first desktop draft, plugin command and model selection through
   }
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
+  const creditsDock = sessionHooks('conversation.composer.dock', 'verboo.credits-notice')
   const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
     entry.options.key === 'model-retry' && entry.options.priority === -100)
   if (silentRetry === undefined) throw new Error('Expected the Desktop retry renderer')
@@ -1560,10 +1645,22 @@ test('routes the first desktop draft, plugin command and model selection through
     ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
   ])
   expect(client.ctx.slots.entries('conversation.input.primary.background').filter(entry => entry.locale === 'verboo')).toEqual([])
-  for (const view of [trialDock, usageDock]) {
+  for (const view of [trialDock, usageDock, creditsDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
   }
+  const paid = creditsDock(id) as object as CreditsInjected
+  const topup = { id: '00000000-0000-4000-8000-000000000802' as CreditTopupId, status: 'pending' as const, url: 'https://checkout.stripe.com/c/pay/fixture' }
+  vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
+  for (const [response, phase, outcome] of [
+    [{ ok: false, code: 'unavailable' }, 'failed', 'failed'], [{ ok: true, data: topup }, 'waiting', 'completed'],
+  ] as const) {
+    mock.unary('verboo/startCreditTopup', ok(response))
+    paid.startCreditTopup(25)
+    await vi.waitFor(() => { expect(paid.hooks.creditTopup.getSnapshot().phase).toBe(phase) })
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', outcome, subject, 3, proof, undefined, undefined)
+  }
+  paid.dismissCreditTopup()
   expect(sessionHooks('conversation.composer.dock', 'verboo.execution')().hooks.executionConnection?.getSnapshot()).toBe('connected')
   const suppressed = client.ctx.slots.entriesOfSlot('conversation.composer.dock').find(row =>
     row.options.id === 'activity' && row.options.priority === -100)

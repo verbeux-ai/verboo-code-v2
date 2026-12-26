@@ -7,10 +7,12 @@ import { installAccountTaskCancellation } from '../src/account-tasks.ts'
 it('cancels running account tasks with their inboxes retained and detaches with its owner', async () => {
   const ctx = new Context()
   const cancelAccount = vi.fn()
+  const cancelCredits = vi.fn()
   const cancelOther = vi.fn()
   const cancelIdle = vi.fn()
   const tasks = [
     { status: 'running', session: { requestContext: () => ({ provider: 'deepseek-account' }) }, cancel: cancelAccount },
+    { status: 'running', session: { requestContext: () => ({ provider: 'verboo-credits' }) }, cancel: cancelCredits },
     { status: 'running', session: { requestContext: () => ({ provider: 'deepseek-official' }) }, cancel: cancelOther },
     { status: 'idle', session: { requestContext: () => ({ provider: 'deepseek-account' }) }, cancel: cancelIdle },
     { status: 'running', session: { requestContext: () => undefined }, cancel: cancelOther },
@@ -23,6 +25,7 @@ it('cancels running account tasks with their inboxes retained and detaches with 
     expect(cancelAccount).toHaveBeenCalledExactlyOnceWith(
       { kind: 'hook', reason: 'deepseek-account/signed-out' }, { keepInbox: true },
     )
+    expect(cancelCredits).toHaveBeenCalledTimes(1)
     expect(cancelOther).not.toHaveBeenCalled()
     expect(cancelIdle).not.toHaveBeenCalled()
     const notice = vi.fn()
