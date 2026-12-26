@@ -7883,7 +7883,7 @@ SHA-256: `c55827fba7018198772c50e37cb7d3f60a3d8bb6e94b07de72dee0d9f8968005`
 
 SHA-256: `f51717668ba682748c1badd62b6e9bf339ee4e534fd0e1da69daedc63ca0de56`
 
-来源：[`packages/credentials/verboo-account/src/output-recovery.ts:23`](../packages/credentials/verboo-account/src/output-recovery.ts)
+来源：[`packages/credentials/verboo-account/src/output-recovery.ts:24`](../packages/credentials/verboo-account/src/output-recovery.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
