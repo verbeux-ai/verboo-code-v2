@@ -127,9 +127,7 @@ func TestARecreatedRepositoryErasesNoCommit(t *testing.T) {
 	alone := f.commit(f.local, "alone")
 	f.run(f.local, "switch", "-q", "main")
 	f.moved("computer")
-	if err := os.RemoveAll(filepath.Join(there, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	erase(t, filepath.Join(there, ".git"))
 	f.run(there, "init", "-q")
 	f.commit(there, "again")
 	f.moved("server")
@@ -149,9 +147,7 @@ func TestFilesThatStayAreNotDeletions(t *testing.T) {
 	f.clean(f.local)
 	f.equal(f.run(f.local, "show", "HEAD:.env"), "KEY=1")
 	// A real deletion still is one.
-	if err := os.Remove(filepath.Join(f.local, "a.txt")); err != nil {
-		t.Fatal(err)
-	}
+	erase(t, filepath.Join(f.local, "a.txt"))
 	f.commit(f.local, "less")
 	put(t, "3", f.local, "c.txt")
 	f.moved("computer")
@@ -223,9 +219,7 @@ func TestRepositoriesWithoutCommitsOrParents(t *testing.T) {
 		if out, err := exec.Command("cp", "-R", dir, other).CombinedOutput(); err != nil {
 			t.Fatal(string(out))
 		}
-		if err := os.RemoveAll(filepath.Join(other, ".git")); err != nil {
-			t.Fatal(err)
-		}
+		erase(t, filepath.Join(other, ".git"))
 		from, err := inspect(t.Context(), dir)
 		if err != nil {
 			t.Fatal(err)

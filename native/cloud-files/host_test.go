@@ -274,9 +274,7 @@ func TestProjectStaysTheSameOnBothSides(t *testing.T) {
 	put(t, "there", directory, "b.txt")
 	put(t, "again", f.local, "src/a.txt")
 	eventually(t, func() bool { return read(f.local, "b.txt") == "there" && read(directory, "src/a.txt") == "again" })
-	if err := os.Remove(filepath.Join(f.local, "b.txt")); err != nil {
-		t.Fatal(err)
-	}
+	erase(t, filepath.Join(f.local, "b.txt"))
 	eventually(t, func() bool { return read(directory, "b.txt") == "-" })
 
 	// Permission to carry secrets, and then a new rule of Git, apply to what is already there.
@@ -379,8 +377,8 @@ func TestAnEmptyFolderErasesNothing(t *testing.T) {
 	put(t, "2", f.local, "b/c.txt")
 	directory := f.keep()
 	f.flush()
-	_ = os.RemoveAll(filepath.Join(directory, "a.txt"))
-	_ = os.RemoveAll(filepath.Join(directory, "b"))
+	erase(t, filepath.Join(directory, "a.txt"))
+	erase(t, filepath.Join(directory, "b"))
 	state := f.until("emptied", func(p project) bool { return p.State == "emptied" })
 	if state.Side != "server" {
 		t.Fatal(state)
@@ -394,12 +392,8 @@ func TestAnEmptyFolderErasesNothing(t *testing.T) {
 	f.want("2", directory, "b/c.txt")
 
 	// A server installed again has not even the folder.
-	if err := os.RemoveAll(directory); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(f.projects, ".verboo")); err != nil {
-		t.Fatal(err)
-	}
+	erase(t, directory)
+	erase(t, filepath.Join(f.projects, ".verboo"))
 	f.cut()
 	f.keep()
 	f.flush()
@@ -457,6 +451,12 @@ func TestRefusals(t *testing.T) {
 	if out := f.do(command{Do: "keep", Root: f.local, Server: "one", Name: "site"}); out.Error != errUnreachable {
 		t.Fatal(out)
 	}
+}
+
+// erase removes a path. Windows refuses it while the synchronization reads a file there.
+func erase(t *testing.T, path string) {
+	t.Helper()
+	eventually(t, func() bool { return os.RemoveAll(path) == nil })
 }
 
 func eventually(t *testing.T, done func() bool) {
