@@ -495,6 +495,7 @@
     { "path": "./packages/llm/llm-deepseek-api-key" },
     { "path": "./packages/llm/llm-deepseek-account" },
     { "path": "./packages/llm/llm-openai-account" },
+    { "path": "./packages/llm/llm-anthropic-console" },
     { "path": "./packages/llm/llm-pi-ai" },
     { "path": "./packages/shell/bash-local" },
     { "path": "./packages/shell/shell-env" },

@@ -17,6 +17,11 @@ export type {} from '@deepseek-ai/dsh-openai-account/remote'
 import llmOpenaiAccountRemote from '@deepseek-ai/dsh-llm-openai-account/remote'
 export type {} from '@deepseek-ai/dsh-llm-openai-account/remote'
 export type { SubscriptionUsage } from '@deepseek-ai/dsh-llm-openai-account/types'
+import llmAnthropicConsoleRemote from '@deepseek-ai/dsh-llm-anthropic-console/remote'
+export type {} from '@deepseek-ai/dsh-llm-anthropic-console/remote'
+export type {
+  ClaudeConnectionStatus, ClaudeSignInFailure, ClaudeSignInStep,
+} from '@deepseek-ai/dsh-llm-anthropic-console/types'
 import verbooAnalyticsRemote from '@deepseek-ai/dsh-host-verboo-analytics/remote'
 export type {} from '@deepseek-ai/dsh-host-verboo-analytics/remote'
 import accountRemote from '@deepseek-ai/dsh-api-account-controller/remote'
@@ -209,7 +214,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     for (const contribution of [
       productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote,
-      accountRemote, verbooProductRemote, verbooMcpRemote, openaiAccountRemote, llmOpenaiAccountRemote,
+      accountRemote, verbooProductRemote, verbooMcpRemote, openaiAccountRemote, llmOpenaiAccountRemote, llmAnthropicConsoleRemote,
       verbooAnalyticsRemote,
       goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
       pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,

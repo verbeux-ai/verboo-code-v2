@@ -2049,6 +2049,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'llmAnthropicConsole',
+    summary: 'The Claude route and the Console sign-in that authenticates it.',
+    description: 'The Claude route and the Console sign-in that authenticates it.',
+    methods: [
+      {
+        signature: '@Remote(\'status\') async status(): Promise<ClaudeConnectionStatus>',
+        description: 'Report the sign-in this computer holds.',
+        parameters: [],
+        returns: 'the connection state, without any part of a token.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *signIn(signal: AbortSignal): AsyncIterable<ClaudeSignInStep>',
+        description: 'Sign in through the browser, then read the models the sign-in can use. The read is free and runs no inference.',
+        parameters: [{ name: 'signal', description: 'caller cancellation, which ends an attempt the user has not approved yet.' }],
+        returns: 'the page the caller opens, then the outcome; a sign-in that offers no model is removed again.',
+      },
+      {
+        signature: '@Remote(\'signOut\') async signOut(): Promise<void>',
+        description: 'Revoke the sign-in at Anthropic and remove it from this computer.',
+        parameters: [],
+        throws: ['when it could not be removed.'],
+      },
+    ],
+  },
+  {
     key: 'llmOpenaiAccount',
     summary: 'The `openai-account` route and its usage reading.',
     description: 'The `openai-account` route and its usage reading.\n\nThe adapter registers with this plugin\'s fiber, so disposal withdraws the route; the usage method never throws, because a reading is display data and a failed read must not fail the caller\'s request.',
@@ -6532,6 +6557,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ClaimOutcome',
     declaration: 'export interface ClaimOutcome {\n    readonly claimed: number;\n    readonly skipped: number;\n}',
+  },
+  {
+    name: 'ClaudeConnectionStatus',
+    declaration: 'export interface ClaudeConnectionStatus {\n    readonly connected: boolean;\n    readonly installed: boolean;\n    readonly installCommand?: string;\n}',
+  },
+  {
+    name: 'ClaudeSignInFailure',
+    declaration: 'export type ClaudeSignInFailure = \'not-installed\' | \'not-completed\' | \'rejected\' | \'no-models\';',
+  },
+  {
+    name: 'ClaudeSignInStep',
+    declaration: 'export type ClaudeSignInStep = {\n    readonly phase: \'approve\';\n    readonly url: string;\n} | {\n    readonly phase: \'connected\';\n} | {\n    readonly phase: \'failed\';\n    readonly reason: ClaudeSignInFailure;\n};',
   },
   {
     name: 'ClientArtifactBaseline',

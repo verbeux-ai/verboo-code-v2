@@ -2032,6 +2032,37 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-console -->
+<a id="deepseek-aidsh-llm-anthropic-console"></a>
+
+## `@deepseek-ai/dsh-llm-anthropic-console`
+
+- `inject`: `llm` · `subprocess`
+- `source`: [`packages/llm/llm-anthropic-console/src/config.ts:10`](../packages/llm/llm-anthropic-console/src/config.ts)
+
+```ts config-catalog
+/** Configuration accepted by this plugin. The sign-in is never configuration. */
+export interface Config {
+  /** Origin of the Anthropic API, without the `/v1` segment. */
+  baseURL?: string
+  /** Allow a cleartext loopback origin for local integration fixtures. */
+  allowLoopbackHttp?: boolean
+  /** Anthropic's `ant` program: a name looked up on PATH and in its usual install directories, or an absolute path. */
+  executable?: string
+  /** Deadline in milliseconds of one `ant` command that needs no person, and of the page a sign-in starts with. */
+  commandTimeoutMs?: number
+  /** Time in milliseconds to approve a sign-in in the browser. */
+  signInTimeoutMs?: number
+  /** Deadline in milliseconds of one model-list read, which also verifies a new sign-in. */
+  modelListTimeoutMs?: number
+  /** Milliseconds between model-list reads while the application is open. */
+  modelListRefreshIntervalMs?: number
+  /** Newest generations offered of each Claude model line. */
+  generationsPerLine?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-console -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-deepseek-account -->
 <a id="deepseek-aidsh-llm-deepseek-account"></a>
 

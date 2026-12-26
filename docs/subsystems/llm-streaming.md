@@ -1191,6 +1191,36 @@ Types: [FileAttachmentRef](attachment.md) · [ImageAttachmentRef](attachment.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 
+<a id="ctxllmanthropicconsole--anthropicconsoleroute"></a>
+
+### `ctx.llmAnthropicConsole` — `AnthropicConsoleRoute`
+
+The Claude route and the Console sign-in that authenticates it.
+
+```ts cordis-catalog
+/**
+ * Report the sign-in this computer holds.
+ * @returns the connection state, without any part of a token.
+ */
+@Remote('status') async status(): Promise<ClaudeConnectionStatus>
+
+/**
+ * Sign in through the browser, then read the models the sign-in can use.
+ * The read is free and runs no inference.
+ * @param signal - caller cancellation, which ends an attempt the user has not approved yet.
+ * @returns the page the caller opens, then the outcome; a sign-in that offers no model is removed again.
+ */
+@Remote({ mode: 'stream' }) async *signIn(signal: AbortSignal): AsyncIterable<ClaudeSignInStep>
+
+/**
+ * Revoke the sign-in at Anthropic and remove it from this computer.
+ * @throws when it could not be removed.
+ */
+@Remote('signOut') async signOut(): Promise<void>
+```
+
+Source: [`packages/llm/llm-anthropic-console/src/index.ts`](../../packages/llm/llm-anthropic-console/src/index.ts)
+
 <a id="ctxllmopenaiaccount--openaiaccountroute"></a>
 
 ### `ctx.llmOpenaiAccount` — `OpenAiAccountRoute`
