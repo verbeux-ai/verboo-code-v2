@@ -1,6 +1,7 @@
 /** Run the shared profile under Node and expose readiness and bounded shutdown to the Tauri parent. */
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { delimiter, dirname, resolve } from 'node:path'
@@ -9,6 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { prepareWindowsStartupFiles, readInstallationResolution } from './installation-resolution.mjs'
 
 const [cliManifest] = process.argv.slice(2)
+// The packaged runtime keeps the program that copies project files beside this module.
+const cloudFiles = resolve(import.meta.dirname, process.platform === 'win32' ? 'verboo-files.exe' : 'verboo-files')
+if (process.env.VERBOO_TAURI_CLOUD_FILES === undefined && existsSync(cloudFiles)) process.env.VERBOO_TAURI_CLOUD_FILES = cloudFiles
 const protocol = 'VERBOO_HOST_V1\t'
 let outputOpen = true
 const send = (message) => { if (outputOpen) process.stdout.write(`${protocol}${JSON.stringify(message)}\n`) }

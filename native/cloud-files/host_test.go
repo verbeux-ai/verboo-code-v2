@@ -21,6 +21,9 @@ import (
 	"time"
 
 	"github.com/mutagen-io/mutagen/pkg/logging"
+	"github.com/mutagen-io/mutagen/pkg/synchronization"
+	"github.com/mutagen-io/mutagen/pkg/synchronization/rsync"
+	"github.com/mutagen-io/mutagen/pkg/url"
 )
 
 const identity = "11111111-2222-4333-8444-555555555555"
@@ -506,5 +509,64 @@ func TestIgnoresFollowGit(t *testing.T) {
 	}
 	if got, err = ignores(root, true); err != nil || slices.Contains(got, ".env") || !slices.Contains(got, "!.env") {
 		t.Fatal(got, err)
+	}
+}
+
+func TestWhatStopsAProject(t *testing.T) {
+	full := []problem{{Path: "a", Side: "server", Reason: errFull}}
+	for _, c := range []struct {
+		project  project
+		finished bool
+		want     error
+	}{
+		{project{State: "same"}, true, nil},
+		{project{State: "missing"}, false, failure("missing")},
+		{project{State: "emptied"}, true, failure("emptied")},
+		{project{State: "same", Problems: full}, true, failure(errFull)},
+		// The problem is from a cycle before the connection was lost.
+		{project{State: "connecting", Problems: full}, false, nil},
+	} {
+		if got := c.project.stopped(c.finished); got != c.want {
+			t.Errorf("%+v: %v", c.project, got)
+		}
+	}
+}
+
+func TestProgressCountsTheWholeProject(t *testing.T) {
+	big := &synchronization.EndpointState{Files: 1_000, TotalFileSize: 9_000}
+	at := func(status synchronization.Status, received, expected uint64) project {
+		progress := &rsync.ReceiverState{
+			Path: "a/b", ReceivedSize: 7, ExpectedSize: 5, ReceivedFiles: received, ExpectedFiles: expected, TotalReceivedSize: 40,
+		}
+		state := &synchronization.State{Session: &synchronization.Session{Beta: &url.URL{}}, Status: status, AlphaState: big, BetaState: &synchronization.EndpointState{}}
+		state.BetaState.StagingProgress = progress
+		if status == synchronization.Status_StagingAlpha {
+			state.AlphaState, state.BetaState = &synchronization.EndpointState{StagingProgress: progress}, big
+		}
+		return describe(state)
+	}
+	for _, c := range []struct {
+		status             synchronization.Status
+		received, expected uint64
+		step               string
+		files, all         uint64
+	}{
+		{synchronization.Status_StagingBeta, 0, 1_000, "sending", 0, 1_000},
+		{synchronization.Status_StagingBeta, 400, 1_000, "sending", 400, 1_000},
+		// The copy continues after it was interrupted, with what is still missing.
+		{synchronization.Status_StagingBeta, 0, 600, "sending", 400, 1_000},
+		{synchronization.Status_StagingAlpha, 1, 2, "receiving", 999, 1_000},
+		// New files since the last look.
+		{synchronization.Status_StagingBeta, 0, 1_200, "sending", 0, 1_200},
+		{synchronization.Status_Scanning, 0, 0, "checking", 0, 0},
+		{synchronization.Status_Transitioning, 0, 0, "saving", 0, 0},
+	} {
+		got := at(c.status, c.received, c.expected)
+		if got.State != "working" || got.Step != c.step || got.Files != c.files || got.AllFiles != c.all {
+			t.Errorf("%v %d/%d: %+v", c.status, c.received, c.expected, got)
+		}
+		if c.all > 0 && (got.Size != 9_000 || got.Copied != 40 || got.Path != "a/b" || got.Received != 5 || got.Expected != 5) {
+			t.Errorf("%v: %+v", c.status, got)
+		}
 	}
 }

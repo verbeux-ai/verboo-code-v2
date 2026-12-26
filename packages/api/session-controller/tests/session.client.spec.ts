@@ -1024,6 +1024,23 @@ describe('resync', () => {
 
   })
 
+  it('shows what an earlier copy of the log says when the Session continues elsewhere', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const kept = plainTurn(SessionSeq(0), 0, '旧', '窗')
+    const answer = (events: typeof kept, title: string) => ok({
+      ...historyValue(events), projections: { asOfSeq: SessionSeq(events.length - 1), values: { title } },
+    })
+    mock.stream(FOLLOW, followScript(answer([...kept, ...plainTurn(SessionSeq(6), 1, '新', '轮')], '新名')))
+    await session.open()
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('新名')
+
+    mock.stream(FOLLOW, followScript(answer(kept, '旧名')))
+    mock.streams.fail(FOLLOW, new RemoteStreamCarrierError('the server went away'))
+    await vi.waitFor(() => { expect(eventSeqs(session)).toEqual(kept.map(event => event.seq)) })
+    expect(session.projections.faceOf('title').getSnapshot()).toBe('旧名')
+    expect(session.getSnapshot().openState).toBe('open')
+  })
+
   it('does not resync a cold Session', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     await session.resync()

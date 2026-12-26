@@ -81,6 +81,7 @@ class FixtureJournal extends RemoteJournalStream<Page, Entry, number, PageReques
     changes: RemoteJournalChange<Page, Entry, string>[],
     failed: (error: unknown) => void,
     factory: RemoteStreamFactory = STREAM_FACTORY,
+    rewinds?: boolean,
   ) {
     super(factory, {
       name: 'fixture journal',
@@ -92,6 +93,7 @@ class FixtureJournal extends RemoteJournalStream<Page, Entry, number, PageReques
       compare: (left, right) => left - right,
       follows: (left, right) => right === left + 1,
       publish: (change) => { changes.push(change) },
+      ...(rewinds === undefined ? {} : { rewinds }),
       failed,
     })
   }
@@ -142,6 +144,7 @@ function journalFixture(
   generations: Generation[],
   pages: PageSource[],
   factory: RemoteStreamFactory = STREAM_FACTORY,
+  rewinds?: boolean,
 ): {
   readonly journal: RemoteJournalStream<Page, Entry, number, PageRequest, string>
   readonly changes: RemoteJournalChange<Page, Entry, string>[]
@@ -167,6 +170,7 @@ function journalFixture(
     changes,
     failed,
     factory,
+    rewinds,
   )
   return { journal, changes, failed, calls, pageRequests, pageCursors, followRequests }
 }
@@ -1086,6 +1090,32 @@ describe('RemoteJournalStream', () => {
     expect(regressedFailure).toBeInstanceOf(Error)
     if (!(regressedFailure instanceof Error)) throw new Error('expected regressed-cursor failure')
     expect(regressedFailure.message).toContain('behind the last applied entry')
+  })
+
+  it('replaces its window with an earlier copy of the journal when the owner accepts one', async () => {
+    const lost = new RemoteStreamCarrierError('lost')
+    const fixture = journalFixture(
+      [
+        { frames: [opened(2, page('initial', [0, 1, 2]))], terminal: lost },
+        { frames: [opened(2, page('same', [0, 1, 2]))], terminal: lost },
+        { frames: [opened(0, page('earlier', [0])), { type: 'entry', entry: { seq: 1 } }], hold: true },
+      ],
+      [],
+      STREAM_FACTORY,
+      true,
+    )
+
+    await fixture.journal.open({})
+    await vi.waitFor(() => { expect(fixture.changes).toHaveLength(4) })
+
+    expect(fixture.changes).toEqual([
+      { type: 'replace', page: page('initial', [0, 1, 2]), entries: entries(0, 1, 2), hasMore: false },
+      { type: 'replace', page: page('same', [0, 1, 2]), entries: entries(0, 1, 2), hasMore: false },
+      { type: 'replace', page: page('earlier', [0]), entries: entries(0), hasMore: false, rewound: true },
+      { type: 'append', entry: { seq: 1 } },
+    ])
+    expect(fixture.failed).not.toHaveBeenCalled()
+    await fixture.journal.dispose()
   })
 
   it('rejects a discontinuous older page after publishing the fail-soft pagination state', async () => {

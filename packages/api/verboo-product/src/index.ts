@@ -21,6 +21,12 @@ import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
 import { CreditWallets } from './credits.ts'
 import { CloudServerAccess } from './vps.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { CloudLink } from './cloud-link.ts'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { CloudProjects } from './cloud-projects.ts'
+import { CloudSessions } from './cloud-sessions.ts'
+import { aborted } from './cloud-streams.ts'
 import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
 import type { AgentBilling } from './agent-billing.ts'
 export type { AgentBilling, PreparedAgentPlanChange } from './agent-billing.ts'
@@ -48,7 +54,8 @@ import type {
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
-  CloudServerAction, CloudServerId, CloudServers, ServerCommand, ServerRunResult, ServerUpload,
+  CloudConflictChoice, CloudPlaces, CloudServerAction, CloudServerId, CloudServers, CloudSwitch, CloudSwitchOptions,
+  ServerCommand, ServerRunResult, ServerUpload,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -59,6 +66,7 @@ export const Config = Schema.object({
   connectionListTimeoutMs: Schema.number().min(1000).max(120_000).default(40_000),
   connectionSearchTimeoutMs: Schema.number().min(1000).max(120_000).default(120_000),
   connectionExecutionTimeoutMs: Schema.number().min(1000).max(120_000).default(75_000),
+  cloudFilesProgram: Schema.string(),
   creditTopupPresetsUsd: Schema.array(Schema.number().min(1)).default([10, 25, 50, 100]),
   creditTopupSuggestedUsd: Schema.number().min(1).default(25),
 })
@@ -80,6 +88,8 @@ export interface Config {
   connectionSearchTimeoutMs?: number
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
+  /** Program of this computer that copies project files. Without it, projects do not move to owned servers. */
+  cloudFilesProgram?: string | undefined
   /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
   creditTopupPresetsUsd?: number[]
   /** Credit top-up choice selected before the first click, in US dollars. */
@@ -400,6 +410,8 @@ export class VerbooProduct extends TypertRemoteService {
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
   private readonly cloudServers: CloudServerAccess
+  private cloudSessions?: CloudSessions
+  private readonly cloudReady = Promise.withResolvers<void>()
   private readonly credits: CreditWallets
   private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
@@ -425,6 +437,7 @@ export class VerbooProduct extends TypertRemoteService {
         return session.sessionId
       },
     )
+    const accountSession = async () => (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
     this.credits = new CreditWallets(
       (path, session, method, body, correlationId, signal) => this.request(path, method, body, signal, undefined, undefined, session,
         correlationId === undefined ? undefined
@@ -435,8 +448,32 @@ export class VerbooProduct extends TypertRemoteService {
     )
     this.cloudServers = new CloudServerAccess(
       (path, session, method, body, signal) => this.request(path, method, body, signal, undefined, undefined, session),
-      async () => (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId,
+      accountSession,
     )
+    const { cloudFilesProgram } = config
+    if (cloudFilesProgram !== undefined) {
+      ctx.inject([
+        'connection', 'sessionController', 'sessionQuery', 'sessionTransfer', 'sessions', 'storageDomain', 'typertGateway', 'workspaceRegistry',
+      ], async (scope) => {
+        const projects = await CloudProjects.open(scope)
+        const cloud = new CloudSessions(scope, projects, {
+          connect: id => new CloudLink(signal => this.cloudServers.connection(id as CloudServerId, signal)),
+          nameOf: id => this.cloudServers.nameOf(id as CloudServerId),
+          filesProgram: cloudFilesProgram,
+          filesData: dshHomePath('cloud-files'),
+        })
+        this.cloudSessions = cloud
+        this.cloudReady.resolve()
+        scope.effect(() => {
+          const watching = new AbortController()
+          this.followLogin(accountSession, watching.signal, () => { cloud.reset() }).catch((error: unknown) => { cloud.warn(error) })
+          return () => {
+            watching.abort()
+            delete this.cloudSessions
+          }
+        }, 'Verboo cloud login')
+      })
+    }
     ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
       this.plugins = new VerbooSkillPlugins(scope)
       scope.effect(() => () => { delete this.plugins }, 'Verboo skill plugin storage')
@@ -2007,6 +2044,83 @@ export class VerbooProduct extends TypertRemoteService {
       await this.cloudServers.control(id, action, confirmName ?? undefined, signal)
       return null
     })
+  }
+
+  /**
+   * Make the project of a conversation work on an owned server, or on this computer again.
+   * @param sessionId - open conversation of the project.
+   * @param server - owned server, or null for this computer.
+   * @param how - what the user already decided.
+   * @param signal - gives up while files are still being copied.
+   * @returns what happened. Anything but `done` leaves the project where it was.
+   */
+  @Remote
+  async switchCloud(
+    sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+  ): Promise<CloudSwitch> {
+    return await this.cloudSessions?.switch(sessionId, server, how, signal) ?? { outcome: 'failed' }
+  }
+
+  /**
+   * Decide one conflict between the files of this computer and of a server.
+   * @param path - project path on this computer.
+   * @param file - file in conflict.
+   * @param keep - version that stays.
+   * @returns the names given to the versions of the server when both stay, or null when nothing was decided.
+   */
+  @Remote
+  async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null> {
+    return await this.cloudSessions?.resolve(path, file, keep) ?? null
+  }
+
+  /**
+   * Fill again the side of a project that lost its files.
+   * @param path - project path on this computer.
+   * @returns whether the copy started.
+   */
+  @Remote
+  async restoreCloudFiles(path: string): Promise<boolean> {
+    return await this.cloudSessions?.restore(path) ?? false
+  }
+
+  /**
+   * Decide whether files with keys and passwords of a project go to its server.
+   * @param path - project path on this computer.
+   * @param secrets - the decision, which applies from now on.
+   * @returns whether it applies.
+   */
+  @Remote
+  async allowCloudSecrets(path: string, secrets: boolean): Promise<boolean> {
+    return await this.cloudSessions?.allowSecrets(path, secrets) ?? false
+  }
+
+  /**
+   * Follow where the projects of this computer work.
+   * @param signal - stream cancellation.
+   * @returns the current places, then every change.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces> {
+    if (this.cloudSessions === undefined) {
+      yield { available: false, projects: [], servers: [] }
+      await Promise.race([this.cloudReady.promise, aborted(signal)])
+    }
+    if (this.cloudSessions !== undefined) yield* this.cloudSessions.watch(signal)
+  }
+
+  private async followLogin(login: () => Promise<unknown>, signal: AbortSignal, changed: () => void): Promise<void> {
+    let last: unknown
+    const read = () => login().catch((error: unknown) => {
+      this.ctx.logger.warn(`Verboo cloud: the login could not be read: ${String(error)}`)
+      return last
+    })
+    last = await read()
+    for await (const _state of this.ctx.deepseekAccount.watch(signal, true)) {
+      const now = await read()
+      if (signal.aborted) return
+      if (now !== last) changed()
+      last = now
+    }
   }
 
   /**

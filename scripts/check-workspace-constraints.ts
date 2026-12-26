@@ -88,6 +88,7 @@ const productPackageDirectories: ReadonlySet<string> = new Set([
   'packages/api/verboo-product',
   'packages/browser-use/browser-use-verboo-extension',
   'packages/bundle/verboo-app',
+  'packages/bundle/verboo-cloud',
   'packages/client/ui-verboo',
   'packages/credentials/openai-account',
   'packages/credentials/verboo-account',

@@ -499,6 +499,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['an AttachmentError when the durable reference is invalid.'],
       },
       {
+        signature: 'importImage(ref: ImageAttachmentRef, data: Uint8Array): Promise<void>',
+        description: 'Durably commit one normalized image that another store of this kind produced. Backends without content-addressed images keep this default rejection.',
+        parameters: [{ name: 'ref', description: 'reference returned by the other store.' }, { name: 'data', description: 'exact stored bytes, refused when they do not match the reference.' }],
+      },
+      {
         signature: 'saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef>',
         description: 'Durably commit one file byte-for-byte before its owning session event is appended. Files carry no admission limits: any byte content and length is accepted, and the stored object is the exact submitted bytes. Backends without verbatim file storage keep this default rejection.',
         parameters: [{ name: 'input', description: 'exact bytes and optional display name.' }],
@@ -2773,6 +2778,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the live Agent or the stable Session-domain failure.',
       },
       {
+        signature: 'async releaseAgent(sessionId: SessionId): Promise<void>',
+        description: 'Stop the live Agent of a Session and give up its log. The stored Session stays.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+        returns: 'once nothing here writes the Session.',
+      },
+      {
         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
         description: 'Read all visible Session rows without resuming an Agent.',
         parameters: [{ name: '_request', description: 'reserved empty list request.' }, { name: 'signal', description: 'cancellation for persistence reads and summary generation.' }],
@@ -3394,6 +3405,137 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'sessionTransfer',
+    summary: 'Host owner of Sessions that run elsewhere, and of the `sessionTransfer` Remote namespace.',
+    description: 'Host owner of Sessions that run elsewhere, and of the `sessionTransfer` Remote namespace.',
+    methods: [
+      {
+        signature: 'away(): readonly (readonly [SessionId, SessionAway])[]',
+        description: 'Read every Session that runs elsewhere.',
+        parameters: [],
+        returns: 'the Session identities with where they run.',
+      },
+      {
+        signature: 'placeOf(id: SessionId): SessionAway | undefined',
+        description: 'Read where one Session runs.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'its record, or undefined while it belongs to this Host.',
+      },
+      {
+        signature: 'leaderOf(id: SessionId): SessionId | undefined',
+        description: 'Find the Session given away that started a subagent Session, which goes where that one goes.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'the Session with a record of its own, or undefined for any other Session.',
+      },
+      {
+        signature: 'async starterOf(id: SessionId): Promise<SessionId>',
+        description: 'Find the Session that a person started, from which a stored subagent Session descends.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'that Session, which is the given one unless a subagent works in it.',
+      },
+      {
+        signature: 'async mark(id: SessionId, away: SessionAway): Promise<void>',
+        description: 'Record progress of a move.',
+        parameters: [{ name: 'id', description: 'Session held here.' }, { name: 'away', description: 'replacement record.' }],
+      },
+      {
+        signature: 'async hold(id: SessionId, away: SessionAway): Promise<void>',
+        description: 'Stop running an idle Session here and keep everything else from resuming it.',
+        parameters: [{ name: 'id', description: 'Session identity.' }, { name: 'away', description: 'where it goes.' }],
+      },
+      {
+        signature: 'async count(id: SessionId): Promise<number | undefined>',
+        description: 'Count the events stored here.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'the count, or undefined for a Session that is not stored.',
+      },
+      {
+        signature: 'async limit(id: SessionId, from: SessionId): Promise<void>',
+        description: 'Keep what a Session may do here, before another Host writes its log. Releasing it restores that.',
+        parameters: [{ name: 'id', description: 'Session identity. What was kept for it before stays.' }, { name: 'from', description: 'Session that decides: itself, or the one it is copied from.' }],
+      },
+      {
+        signature: 'returned(id: SessionId): boolean',
+        description: 'Tell whether part of the log was written by another Host. A copy of that part would do what was allowed there.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'true once such a Session was released.',
+      },
+      {
+        signature: '@Remote async release(sessionId: SessionId): Promise<void>',
+        description: 'Let this Host run a Session again, with what `limit()` kept for it and nothing that was chosen elsewhere.',
+        parameters: [{ name: 'sessionId', description: 'Session held here.' }],
+      },
+      {
+        signature: 'async children(id: SessionId): Promise<SessionId[]>',
+        description: 'Find the Sessions that a Session created for its subagents, at any depth.',
+        parameters: [{ name: 'id', description: 'Session identity.' }],
+        returns: 'their identities, parents first.',
+      },
+      {
+        signature: '@Remote async working(sessionIds: readonly SessionId[]): Promise<SessionId[]>',
+        description: 'Find the Sessions that work here now, themselves or through their subagents.',
+        parameters: [{ name: 'sessionIds', description: 'Session identities to ask about.' }],
+        returns: 'those with a running turn, background job or terminal command.',
+      },
+      {
+        signature: '@Remote async interrupt(sessionId: SessionId): Promise<void>',
+        description: 'Stop what a Session and its subagents are doing here.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+      },
+      {
+        signature: '@Remote async describe(sessionId: SessionId, count: number): Promise<SessionTransferLog | null>',
+        description: 'Compare stored logs without sending them.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'count', description: 'events the caller has.' }],
+        returns: 'how many events are stored here, and the digest of those both have; null when none is.',
+      },
+      {
+        signature: '@Remote async read(sessionId: SessionId, offset: number): Promise<SessionTransferPage>',
+        description: 'Read one page of a stored log.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'offset', description: 'first event wanted.' }],
+        returns: 'the header and the events that fit in one page.',
+      },
+      {
+        signature: '@Remote async write(sessionId: SessionId, batch: SessionTransferBatch): Promise<void>',
+        description: 'Continue a log that another Host wrote.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'batch', description: 'header and events that follow what is stored here.' }],
+      },
+      {
+        signature: '@Remote async missing(refs: readonly SessionTransferAttachment[]): Promise<SessionTransferAttachment[]>',
+        description: 'Tell which attachments are not stored here.',
+        parameters: [{ name: 'refs', description: 'references that events name.' }],
+        returns: 'those whose bytes this Host needs.',
+      },
+      {
+        signature: '@Remote async bytes(ref: SessionTransferAttachment, offset: number): Promise<SessionTransferBytes>',
+        description: 'Read part of a stored attachment.',
+        parameters: [{ name: 'ref', description: 'reference named by an event.' }, { name: 'offset', description: 'first byte wanted.' }],
+        returns: 'the bytes that fit in one page.',
+      },
+      {
+        signature: '@Remote async store(ref: SessionTransferAttachment, part: SessionTransferBytes): Promise<void>',
+        description: 'Store part of an attachment. The last part commits it once its bytes match the reference.',
+        parameters: [{ name: 'ref', description: 'reference named by an event.' }, { name: 'part', description: 'bytes that follow the previous part.' }],
+      },
+      {
+        signature: '@Remote async open(sessionId: SessionId, directory: string): Promise<void>',
+        description: 'Run here a Session whose log is complete. A Session that already runs here is left alone.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'directory', description: 'project directory it works in on this Host.' }],
+      },
+      {
+        signature: '@Remote async take(sessionId: SessionId, place: string): Promise<SessionId[]>',
+        description: 'Stop running a Session here so that the caller can.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'place', description: 'who runs it next.' }],
+        returns: 'the Sessions whose logs the caller needs, starting with this one.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *changes(signal: AbortSignal): AsyncIterable<SessionTransferChanges>',
+        description: 'Announce which logs grew.',
+        parameters: [{ name: 'signal', description: 'stream cancellation.' }],
+        returns: 'changed Sessions, grouped over a short time.',
+      },
+    ],
+  },
+  {
     key: 'settings',
     summary: 'Project Config schemas into forms and own optional instance-level UI policy.',
     description: 'Project Config schemas into forms and own optional instance-level UI policy.',
@@ -3993,6 +4135,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'agent', description: 'Session owner supplied by the Gateway.' }, { name: 'id', description: 'terminal identity.' }],
         returns: 'after provider cleanup succeeds. A failure retains the terminal for retry.',
       },
+      {
+        signature: 'async busy(sessionId: SessionId): Promise<boolean>',
+        description: 'Tell whether a command is running in a terminal of a Session.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+        returns: 'false when every shell waits for input or none is open.',
+      },
+      {
+        signature: 'async release(sessionId: SessionId): Promise<void>',
+        description: 'End every terminal of a Session, which can open new ones afterwards.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }],
+        returns: 'after provider cleanup succeeds. A failure retains the terminals for retry.',
+      },
     ],
   },
   {
@@ -4324,6 +4478,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Register the sole application-selected forwarded-event source.',
         parameters: [{ name: 'source', description: 'stream factory installed by the Remote assembly.' }, { name: 'host', description: 'stable Host facts included in each Client generation\'s opening frame.' }],
         returns: 'disposer removing this source and cancelling its active streams.',
+      },
+      {
+        signature: 'relay(relay: RemoteRelay): () => void',
+        description: 'Let one relay answer calls of owner Peers before this Host resolves them.',
+        parameters: [{ name: 'relay', description: 'the relay that sees every owner call.' }],
+        returns: 'disposer after which this Host answers every call again.',
       },
       {
         signature: 'async invoke(request: InvokeRemoteRequest): Promise<unknown>',
@@ -4823,6 +4983,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Send one command to an owned server.',
         parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'action', description: 'requested command.' }, { name: 'confirmName', description: 'exact server name, required to reinstall.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'whether the backend queued the command.',
+      },
+      {
+        signature: '@Remote async switchCloud( sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>',
+        description: 'Make the project of a conversation work on an owned server, or on this computer again.',
+        parameters: [{ name: 'sessionId', description: 'open conversation of the project.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'gives up while files are still being copied.' }],
+        returns: 'what happened. Anything but `done` leaves the project where it was.',
+      },
+      {
+        signature: '@Remote async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>',
+        description: 'Decide one conflict between the files of this computer and of a server.',
+        parameters: [{ name: 'path', description: 'project path on this computer.' }, { name: 'file', description: 'file in conflict.' }, { name: 'keep', description: 'version that stays.' }],
+        returns: 'the names given to the versions of the server when both stay, or null when nothing was decided.',
+      },
+      {
+        signature: '@Remote async restoreCloudFiles(path: string): Promise<boolean>',
+        description: 'Fill again the side of a project that lost its files.',
+        parameters: [{ name: 'path', description: 'project path on this computer.' }],
+        returns: 'whether the copy started.',
+      },
+      {
+        signature: '@Remote async allowCloudSecrets(path: string, secrets: boolean): Promise<boolean>',
+        description: 'Decide whether files with keys and passwords of a project go to its server.',
+        parameters: [{ name: 'path', description: 'project path on this computer.' }, { name: 'secrets', description: 'the decision, which applies from now on.' }],
+        returns: 'whether it applies.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces>',
+        description: 'Follow where the projects of this computer work.',
+        parameters: [{ name: 'signal', description: 'stream cancellation.' }],
+        returns: 'the current places, then every change.',
       },
       {
         signature: 'runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult>',
@@ -6584,6 +6774,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
   },
   {
+    name: 'CloudConflictChoice',
+    declaration: 'export type CloudConflictChoice = \'computer\' | \'server\' | \'both\';',
+  },
+  {
+    name: 'CloudEngineState',
+    declaration: 'export type CloudEngineState = \'ready\' | \'starting\' | \'preparing\' | \'reinstalling\' | \'server_stopped\' | \'server_suspended\' | \'server_unreachable\' | \'server_unverified\' | \'unavailable\';',
+  },
+  {
+    name: 'CloudFilesState',
+    declaration: 'export interface CloudFilesState {\n    readonly state: \'connecting\' | \'working\' | \'same\' | \'emptied\' | \'missing\';\n    readonly side?: \'computer\' | \'server\' | undefined;\n    readonly step?: \'checking\' | \'sending\' | \'receiving\' | \'saving\' | undefined;\n    readonly files: number;\n    readonly allFiles: number;\n    readonly size: number;\n    readonly copied: number;\n    readonly path?: string | undefined;\n    readonly received: number;\n    readonly expected: number;\n    readonly conflicts: readonly {\n        readonly path: string;\n        readonly computer: \'changed\' | \'deleted\';\n        readonly server: \'changed\' | \'deleted\';\n    }[];\n    readonly problems: readonly {\n        readonly path: string;\n        readonly side: \'computer\' | \'server\';\n        readonly reason: \'full\' | \'permission\' | \'link\' | \'unsupported\' | \'failed\';\n    }[];\n    readonly more: number;\n}',
+  },
+  {
+    name: 'CloudPlace',
+    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n}',
+  },
+  {
+    name: 'CloudPlaces',
+    declaration: 'export interface CloudPlaces {\n    readonly available: boolean;\n    readonly projects: readonly CloudPlace[];\n    readonly servers: readonly {\n        readonly id: CloudServerId;\n        readonly state: CloudEngineState | \'connecting\';\n    }[];\n}',
+  },
+  {
     name: 'CloudServer',
     declaration: 'export interface CloudServer {\n    id: CloudServerId;\n    name: string;\n    plan: {\n        name: string;\n        vcpu: number;\n        memoryGb: number;\n        diskGb: number;\n    } | null;\n    status: \'creating\' | \'running\' | \'stopped\' | \'reinstalling\' | \'suspended\' | \'terminating\' | \'terminated\' | \'unknown\';\n    address: string | null;\n    expiresAt: string;\n    renewable: boolean;\n}',
   },
@@ -6598,6 +6808,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CloudServers',
     declaration: 'export interface CloudServers {\n    enabled: boolean;\n    canBuy: boolean;\n    waiting: number;\n    servers: CloudServer[];\n}',
+  },
+  {
+    name: 'CloudSwitch',
+    declaration: 'export type CloudSwitch = {\n    readonly outcome: \'done\';\n} | {\n    readonly outcome: \'working\';\n} | {\n    readonly outcome: \'secrets\';\n    readonly files: readonly string[];\n} | {\n    readonly outcome: \'files\';\n    readonly reason: \'folder\' | \'full\' | \'emptied\' | \'missing\' | \'failed\';\n} | {\n    readonly outcome: \'unreachable\';\n    readonly server: CloudServerId;\n    readonly state: CloudEngineState;\n} | {\n    readonly outcome: \'failed\';\n};',
+  },
+  {
+    name: 'CloudSwitchOptions',
+    declaration: 'export interface CloudSwitchOptions {\n    readonly take?: boolean;\n    readonly copied?: boolean;\n    readonly secrets?: boolean;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -6710,6 +6928,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ConnectionFetchMethod',
     declaration: 'export type ConnectionFetchMethod = \'GET\' | \'HEAD\' | \'POST\';',
+  },
+  {
+    name: 'ConnectionFetchRelay',
+    declaration: 'export type ConnectionFetchRelay = (request: Request, next: (request?: Request) => Promise<Response>) => Promise<Response>;',
   },
   {
     name: 'ConnectionFetchRoute',
@@ -7489,7 +7711,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HostConnectionFetch',
-    declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n}',
+    declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n    relay(relay: ConnectionFetchRelay): () => Promise<void>;\n}',
   },
   {
     name: 'HostConnectionRpc',
@@ -8932,6 +9154,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RemoteEventHostInfo {\n    readonly home: string;\n}',
   },
   {
+    name: 'RemoteRelay',
+    declaration: 'export interface RemoteRelay {\n    readonly invoke: (call: RemoteRelayCall, next: (payload?: unknown) => Promise<ConnectionRpcHandlerResult>) => Promise<ConnectionRpcHandlerResult>;\n    readonly open: (call: RemoteRelayCall, uplink: AsyncIterable<unknown>, next: (own?: {\n        readonly payload?: unknown;\n        readonly signal?: AbortSignal;\n    }) => Promise<AsyncIterable<unknown>>) => Promise<AsyncIterable<unknown>>;\n}',
+  },
+  {
+    name: 'RemoteRelayCall',
+    declaration: 'export interface RemoteRelayCall {\n    readonly endpoint: string;\n    readonly payload: unknown;\n    readonly signal: AbortSignal;\n    readonly resources: readonly RemoteAccessResource[];\n}',
+  },
+  {
     name: 'RemoteStream',
     declaration: 'export type RemoteStream<Out, In = never> = AsyncIterable<Out> & {\n    readonly [STREAM_UPLINK]?: In;\n};',
   },
@@ -9306,6 +9536,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionAvailability',
     declaration: 'export type SessionAvailability = \'live\' | \'persisted\';',
+  },
+  {
+    name: 'SessionAway',
+    declaration: 'export type SessionAway = z.infer<typeof awayRecord>;',
   },
   {
     name: 'SessionCancelRequest',
@@ -9866,6 +10100,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionTitleUserMessage',
     declaration: 'export interface SessionTitleUserMessage {\n    readonly seq: SessionSeq;\n    readonly text: string;\n}',
+  },
+  {
+    name: 'SessionTransferAttachment',
+    declaration: 'export type SessionTransferAttachment = ImageAttachmentRef | FileAttachmentRef;',
+  },
+  {
+    name: 'SessionTransferBatch',
+    declaration: 'export interface SessionTransferBatch {\n    readonly header: SessionWireHeader;\n    readonly inheritedEventCount: number;\n    readonly offset: number;\n    readonly events: readonly SessionWireEvent[];\n    readonly place: string;\n}',
+  },
+  {
+    name: 'SessionTransferBytes',
+    declaration: 'export interface SessionTransferBytes {\n    readonly offset: number;\n    readonly data: string;\n    readonly more: boolean;\n}',
+  },
+  {
+    name: 'SessionTransferChanges',
+    declaration: 'export interface SessionTransferChanges {\n    readonly sessionIds: readonly SessionId[];\n}',
+  },
+  {
+    name: 'SessionTransferLog',
+    declaration: 'export interface SessionTransferLog {\n    readonly count: number;\n    readonly digest: string;\n}',
+  },
+  {
+    name: 'SessionTransferPage',
+    declaration: 'export interface SessionTransferPage {\n    readonly header: SessionWireHeader;\n    readonly inheritedEventCount: number;\n    readonly events: readonly SessionWireEvent[];\n    readonly more: boolean;\n}',
   },
   {
     name: 'SessionUpdateQueueRequest',

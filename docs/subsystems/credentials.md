@@ -836,6 +836,47 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
 
 /**
+ * Make the project of a conversation work on an owned server, or on this computer again.
+ * @param sessionId - open conversation of the project.
+ * @param server - owned server, or null for this computer.
+ * @param how - what the user already decided.
+ * @param signal - gives up while files are still being copied.
+ * @returns what happened. Anything but `done` leaves the project where it was.
+ */
+@Remote async switchCloud( sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>
+
+/**
+ * Decide one conflict between the files of this computer and of a server.
+ * @param path - project path on this computer.
+ * @param file - file in conflict.
+ * @param keep - version that stays.
+ * @returns the names given to the versions of the server when both stay, or null when nothing was decided.
+ */
+@Remote async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>
+
+/**
+ * Fill again the side of a project that lost its files.
+ * @param path - project path on this computer.
+ * @returns whether the copy started.
+ */
+@Remote async restoreCloudFiles(path: string): Promise<boolean>
+
+/**
+ * Decide whether files with keys and passwords of a project go to its server.
+ * @param path - project path on this computer.
+ * @param secrets - the decision, which applies from now on.
+ * @returns whether it applies.
+ */
+@Remote async allowCloudSecrets(path: string, secrets: boolean): Promise<boolean>
+
+/**
+ * Follow where the projects of this computer work.
+ * @param signal - stream cancellation.
+ * @returns the current places, then every change.
+ */
+@Remote({ mode: 'stream' }) async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces>
+
+/**
  * Run one command inside an owned server. Host-only: the caller asks the user first.
  * @param id - server from the latest read.
  * @param command - script, folder and time limit.
@@ -865,6 +906,8 @@ uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Pr
  */
 hasServers(): Promise<boolean>
 ```
+
+Types: [SessionId](core.md)
 
 Source: [`packages/api/verboo-product/src/index.ts`](../../packages/api/verboo-product/src/index.ts)
 

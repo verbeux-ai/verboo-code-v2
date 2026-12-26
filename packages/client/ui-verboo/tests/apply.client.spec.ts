@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
-import { render } from '@testing-library/react'
+import { fireEvent, render, within } from '@testing-library/react'
 import type { RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, onTestFinished, vi } from 'vitest'
@@ -25,7 +25,8 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
-import type { CloudServer, CreditTopupId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudPlaces, CloudServer, CreditTopupId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudDialogInjected } from '../src/client/CloudDialog.tsx'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
@@ -43,6 +44,7 @@ import { creditsAddress } from '../src/client/credits-resource.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
 import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
+import { filesOf, placeOf, server, shop } from './cloud-fixture.client.ts'
 
 const account: AccountView = {
   status: 'signed-out',
@@ -56,8 +58,14 @@ const assembly = {
     { get: (name: string) => name === 'profileContext' ? { name: 'verboo' } : undefined },
   ),
 }
-const test = createClientTest(assembly, { mount: true })
-const testBindings = createClientTest(assembly)
+const withCloud = (base: ReturnType<typeof createClientTest>) => base.extend<{ cloudPlaces: undefined }>({
+  cloudPlaces: [async ({ mock }, use) => {
+    mock.stream('verboo/watchCloud', openStream([{ available: false, projects: [], servers: [] }]))
+    await use(undefined)
+  }, { auto: true }],
+})
+const test = withCloud(createClientTest(assembly, { mount: true }))
+const testBindings = withCloud(createClientTest(assembly))
 
 const accountId = 'verified-fixture-account' as AccountUserId
 const profile = { id: accountId, name: 'Fixture owner', contact: null }
@@ -1098,7 +1106,7 @@ test('hands the support link to external navigation and reports a refused handof
   expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
   sidebar.openSupport(url)
   await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
-})
+}, 60_000)
 
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
@@ -1336,6 +1344,203 @@ test('commands servers, rereads them and opens the official page', async ({ mock
   expect(product.hooks.product.getSnapshot()).toMatchObject({ servers: { enabled: true }, serversFailed: true })
   servers.openServersSite()
   await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).toBe('global') })
+}, 60_000)
+
+const talk = 'fixture-talk' as SessionId
+const helper = 'fixture-helper' as SessionId
+const loose = 'fixture-loose' as SessionId
+const works = (change: Partial<CloudPlaces> = {}): CloudPlaces =>
+  ({ available: true, projects: [], servers: [{ id: shop, state: 'ready' }], ...change })
+
+/** A desktop window with one project conversation, its subagent, a conversation outside every project and one running server. */
+async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Promise<TestClient> }) {
+  if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+    Reflect.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+    onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  }
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  const date = new Date().toISOString()
+  const project: WorkspaceView = { workspaceId: 'fixture-site' as WorkspaceId, title: 'Site', path: placeOf().path, sessionIds: [talk],
+    createdAt: date, updatedAt: date }
+  const row = { updatedAt: 1, running: false, blank: true, agentAvailable: true }
+  mock.load(sessionWorld)
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: true, canBuy: false, waiting: 0, servers: [server(shop, 'Shop')] } }))
+    .unary('session/list', ok({ items: [
+      { ...row, sessionId: talk }, { ...row, sessionId: helper, origin: 'subagent', parentSessionId: talk }, { ...row, sessionId: loose },
+    ] }))
+    .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
+      projections: { asOfSeq: -1, values: { modelSelection: { next: null } } } })))
+    .stream('workspace/follow', openStream([{ type: 'baseline', value: { items: [project],
+      archivedSessionIds: [], pinnedSessionIds: [] } }]))
+    .stream('verboo/watchCloud', openStream([works()]))
+    .unary('commands/list', ok([])).unary('skills/list', ok([])).stream('job/list', openStream([]))
+    .unary('session/create', ok({ sessionId: talk, reused: true })).unary('verboo/switchCloud', ok({ outcome: 'done' }))
+  const client = await start()
+  const product = await verified(client)
+  const panes = page(client, 'conversation') as PanesInjected
+  const show = (id: SessionId) => { panes.selectConversation(panes.hooks.panes.getSnapshot().layout.focused, id) }
+  const overlay = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.cloud')
+  if (overlay?.inject === undefined) throw new Error('The cloud dialog is missing')
+  const injected: object = overlay.inject()
+  const t = client.ctx.locale.bind('verboo')
+  const inside = (selector: string) => {
+    const found = document.querySelector<HTMLElement>(selector)
+    if (found === null) throw new Error(`Missing ${selector}`)
+    return within(found)
+  }
+  const button = (name: string) => vi.waitFor(() => inside('[data-verboo-cloud]').getByRole('button', { name }), 5_000)
+  show(talk)
+  await button(t('cloudMode'))
+  return { client, product, show, t, button, answers: () => inside('[role="dialog"]'), dialog: injected as CloudDialogInjected }
+}
+
+test('takes the project of the focused conversation to the cloud and follows it there', async ({ mock, start }) => {
+  const { client, show, t, button } = await cloudWindow({ mock, start })
+  const destinations = () => mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 3))
+  fireEvent.click(await button(t('cloudMode')))
+  await vi.waitFor(() => { expect(destinations()).toEqual([[talk, shop, {}]]) })
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })], servers: [{ id: shop, state: 'server_stopped' }] }))
+  expect((await button(t('cloudStopped'))).getAttribute('aria-pressed')).toBe('true')
+
+  show(helper)
+  fireEvent.click(await button(t('cloudStopped')))
+  await vi.waitFor(() => { expect(destinations()).toEqual([[talk, shop, {}], [talk, null, {}]]) })
+  show(loose)
+  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+
+  mock.streams.push('verboo/watchCloud', works())
+  show(talk)
+  await button(t('cloudMode'))
+  mock.unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [server(shop, 'Shop')] } }))
+  ;(page(client, 'verboo.servers') as ServersActions).loadServers()
+  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+}, 60_000)
+
+testBindings('stops following the cloud when the product is unloaded', async ({ mock, start }) => {
+  const client = await start()
+  const dialogs = () => client.ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'verboo.cloud')
+  await mock.streams.opened('verboo/watchCloud', 1)
+  expect(dialogs()).toHaveLength(1)
+  await client.unload('@deepseek-ai/dsh-client-ui-verboo')
+  await vi.waitFor(() => { expect(mock.log.streams('verboo/watchCloud').map(stream => stream.state)).toEqual(['cancelled']) })
+  expect(dialogs()).toEqual([])
+}, 60_000)
+
+test('keeps the window working when the cloud state can no longer be followed', async ({ mock, start }) => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => { report.mockRestore() })
+  const { product, t, button } = await cloudWindow({ mock, start })
+  mock.streams.end('verboo/watchCloud')
+  await vi.waitFor(() => {
+    expect(report).toHaveBeenCalledWith('Verboo: the cloud state could not be followed',
+      expect.objectContaining({ message: 'cloud_stream_ended' }))
+  })
+  fireEvent.click(await button(t('cloudMode')))
+  await vi.waitFor(() => { expect(mock.remote.verboo.switchCloud).toHaveBeenCalledOnce() })
+  await expect(product.signOut()).resolves.toBe(true)
+  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+}, 60_000)
+
+test('carries every cloud decision to the Host and reports the ones it could not carry out', async ({ mock, start }) => {
+  const { dialog, t, button, answers } = await cloudWindow({ mock, start })
+  const cloud = dialog.hooks.cloud
+  const question = () => cloud.getSnapshot().asked?.question
+  const failed = { kind: 'failed', server: shop }
+  const lost = new Error('Fixture transport closed')
+
+  mock.unary('verboo/switchCloud', missing)
+  fireEvent.click(await button(t('cloudMode')))
+  await vi.waitFor(() => { expect(question()).toEqual(failed) })
+  mock.remote.verboo.switchCloud.mockRejectedValueOnce(lost)
+  dialog.decideCloud(shop, { take: true })
+  await vi.waitFor(() => { expect(question()).toEqual(failed) })
+  expect(mock.remote.verboo.switchCloud).toHaveBeenLastCalledWith(talk, shop, { take: true })
+
+  mock.unary('verboo/switchCloud', ok({ outcome: 'unreachable', server: shop, state: 'server_stopped' }))
+    .unary('verboo/controlServer', ok({ ok: false, code: 'request_failed' }))
+  for (const refuse of [
+    () => {},
+    () => { mock.unary('verboo/controlServer', missing) },
+    () => { mock.remote.verboo.controlServer.mockRejectedValueOnce(lost) },
+  ]) {
+    refuse()
+    mock.remote.verboo.controlServer.mockClear()
+    dialog.decideCloud(shop)
+    await vi.waitFor(() => { expect(question()).toEqual(failed) })
+    expect(mock.remote.verboo.controlServer).toHaveBeenCalledExactlyOnceWith(shop, 'start', null)
+  }
+  mock.unary('verboo/controlServer', ok({ ok: true, data: null }))
+  dialog.decideCloud(shop)
+  await vi.waitFor(() => { expect(mock.remote.verboo.controlServer).toHaveBeenCalledTimes(2) })
+  mock.unary('verboo/switchCloud', ok({ outcome: 'working' }))
+  fireEvent.click(await button(t('cloudWaiting')))
+  fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudCancel') })))
+  await button(t('cloudMode'))
+  expect(cloud.getSnapshot()).toMatchObject({ change: null, asked: null })
+
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ files: filesOf({ state: 'emptied',
+    conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
+  fireEvent.click(await button(t('cloudAttention', { count: 2 })))
+  mock.unary('verboo/restoreCloudFiles', ok(true)).unary('verboo/allowCloudSecrets', ok(true)).unary('verboo/resolveCloudConflict', missing)
+  fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudRestore') })))
+  await vi.waitFor(() => { expect(mock.remote.verboo.restoreCloudFiles).toHaveBeenCalledExactlyOnceWith(placeOf().path) })
+  fireEvent.click(answers().getByRole('checkbox', { name: t('cloudSecrets') }))
+  await vi.waitFor(() => { expect(mock.remote.verboo.allowCloudSecrets).toHaveBeenCalledExactlyOnceWith(placeOf().path, true) })
+  expect(question()).toEqual({ kind: 'details' })
+  mock.unary('verboo/restoreCloudFiles', missing).unary('verboo/allowCloudSecrets', missing)
+  for (const command of [
+    () => dialog.resolveCloudConflict('a.ts', 'both'), () => dialog.restoreCloudFiles(), () => dialog.allowCloudSecrets(false),
+  ]) {
+    dialog.dismissCloud()
+    fireEvent.click(await button(t('cloudAttention', { count: 2 })))
+    await command()
+    expect(question()).toEqual({ kind: 'details', failed: true })
+  }
+  expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed'))
+}, 60_000)
+
+test('writes the request to join a conflict in the project conversation, also from its subagent', async ({ mock, start }) => {
+  const { client, show, t, button, answers, dialog } = await cloudWindow({ mock, start })
+  const { sessions, uiWorkspace } = client.ctx
+  mock.unary('verboo/resolveCloudConflict', ok(['a (1).ts', 'a (2).ts']))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({
+    files: filesOf({ conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
+  show(helper)
+  await vi.waitFor(() => { expect(sessions.binding(talk)).toBeUndefined() })
+  const join = async () => {
+    fireEvent.click(await button(t('cloudAttention', { count: 1 })))
+    fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudJoin') })))
+  }
+  const refused = () => vi.waitFor(() => { expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed')) })
+  const closed = vi.spyOn(uiWorkspace, 'openSession').mockImplementationOnce(() => {})
+  await join()
+  await refused()
+  expect(closed).toHaveBeenCalledExactlyOnceWith(talk)
+  dialog.dismissCloud()
+
+  await join()
+  await vi.waitFor(() => { expect(document.querySelector('[role="dialog"]')).toBeNull() })
+  const scope = sessions.scope(talk)
+  if (scope === undefined) throw new Error('The project conversation was not opened')
+  const conversations = client.ctx.get('conversation')!
+  const input = conversations.input.for(scope)
+  const request = t('cloudJoinPrompt', { file: 'a.ts', copy: 'a (1).ts, a (2).ts' })
+  expect(input.state.getSnapshot().draft).toBe(request)
+  expect(mock.remote.verboo.resolveCloudConflict).toHaveBeenLastCalledWith(placeOf().path, 'a.ts', 'both')
+
+  const focus = vi.spyOn(input, 'focus').mockImplementation(() => {})
+  vi.spyOn(conversations.input, 'requestDraftInitialization').mockReturnValueOnce('blocked')
+  await join()
+  await refused()
+  expect(focus).not.toHaveBeenCalled()
+  dialog.dismissCloud()
+  await join()
+  await vi.waitFor(() => { expect(focus).toHaveBeenCalledOnce() })
+  expect(input.state.getSnapshot().draft).toContain(`${request}\n`)
+  expect(mock.remote.session.prompt).not.toHaveBeenCalled()
+  await client.unload('@deepseek-ai/dsh-client-ui-conversation')
 }, 60_000)
 
 test('publishes allowance and usage refresh only to the current account resource readers', async ({ mock, start }) => {

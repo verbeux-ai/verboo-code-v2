@@ -344,6 +344,20 @@ Typed Remote control of transient Session-owned terminal processes.
  * @returns after provider cleanup succeeds. A failure retains the terminal for retry.
  */
 @Remote async close(agent: Agent, id: WebTerminalId): Promise<void>
+
+/**
+ * Tell whether a command is running in a terminal of a Session.
+ * @param sessionId - Session identity.
+ * @returns false when every shell waits for input or none is open.
+ */
+async busy(sessionId: SessionId): Promise<boolean>
+
+/**
+ * End every terminal of a Session, which can open new ones afterwards.
+ * @param sessionId - Session identity.
+ * @returns after provider cleanup succeeds. A failure retains the terminals for retry.
+ */
+async release(sessionId: SessionId): Promise<void>
 ```
 
 Types: [Agent](core.md) · [RemoteStream](typert.md) · [SessionId](core.md)

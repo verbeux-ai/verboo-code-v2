@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
+import { prepareCloudFiles } from './prepare-cloud-files.mjs'
 import { prepareCuaDriver } from './prepare-cua-driver.mjs'
 import { writeInstallationResolution } from './installation-resolution.mjs'
 import { signWindowsRuntime } from './windows-runtime-signing.mjs'
@@ -116,6 +117,44 @@ export async function discardRuntimeBuildInputs(application) {
 }
 
 /**
+ * Stage the official Node binary of this process's version for the build target, with its license.
+ * @param repository - Workspace root supplying the archive extractor.
+ * @param staging - Directory that receives the binary.
+ * @returns Name of the staged binary.
+ */
+export async function stageNode(repository, staging) {
+  const { platform } = process
+  if (!['darwin', 'linux', 'win32'].includes(platform)) throw new Error('unsupported Node runtime platform')
+  const target = platform === 'win32' ? 'win' : platform
+  const stem = `node-${process.version}-${target}-${process.arch}`
+  const archiveName = `${stem}.${platform === 'win32' ? 'zip' : 'tar.gz'}`
+  const base = `https://nodejs.org/dist/${process.version}`
+  const checksums = (await download(`${base}/SHASUMS256.txt`)).toString('utf8')
+  const expected = checksums.split('\n').map(line => line.trim().split(/\s+/))
+    .find(([, name]) => name === archiveName)?.[0]
+  if (!expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error('official Node checksum is missing')
+  const bytes = await download(`${base}/${archiveName}`)
+  if (createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('Node archive integrity check failed')
+  const archive = join(staging, archiveName)
+  await writeFile(archive, bytes)
+  const extracted = join(staging, 'node-source')
+  await mkdir(extracted)
+  if (platform === 'win32') {
+    const require = createRequire(join(repository, 'package.json'))
+    await require('extract-zip')(archive, { dir: extracted })
+  } else {
+    await run('tar', ['-xzf', archive, '-C', extracted], repository)
+  }
+  const node = platform === 'win32' ? 'node.exe' : 'node'
+  await rename(join(extracted, stem, ...(platform === 'win32' ? [] : ['bin']), node), join(staging, node))
+  await chmod(join(staging, node), 0o755)
+  await copyFile(join(extracted, stem, 'LICENSE'), join(staging, 'NODE-LICENSE'))
+  await rm(extracted, { recursive: true, force: true })
+  await rm(archive)
+  return node
+}
+
+/**
  * Publish a checked runtime without modifying the development home or an earlier valid runtime.
  * @param options - Build paths and optional Windows signing command owned by the launcher.
  * @returns The published runtime directory.
@@ -130,42 +169,17 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     const application = await packRuntime({ repository, staging, packageManager })
     await discardRuntimeBuildInputs(application)
     await selectRuntimeTarget(application)
-    const platform = process.platform
-    if (!['darwin', 'linux', 'win32'].includes(platform)) throw new Error('unsupported Node runtime platform')
+    const { platform } = process
     if (await prepareCuaDriver(repository, output, staging) !== undefined) {
       await copyFile(join(desktop, 'tauri/CUA-DRIVER-LICENSE'), join(staging, 'CUA-DRIVER-LICENSE'))
     }
-    const target = platform === 'win32' ? 'win' : platform
-    const stem = `node-${process.version}-${target}-${process.arch}`
-    const archiveName = `${stem}.${platform === 'win32' ? 'zip' : 'tar.gz'}`
-    const base = `https://nodejs.org/dist/${process.version}`
-    const checksums = (await download(`${base}/SHASUMS256.txt`)).toString('utf8')
-    const expected = checksums.split('\n').map(line => line.trim().split(/\s+/))
-      .find(([, name]) => name === archiveName)?.[0]
-    if (!expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error('official Node checksum is missing')
-    const bytes = await download(`${base}/${archiveName}`)
-    if (createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('Node archive integrity check failed')
-    const archive = join(staging, archiveName)
-    await writeFile(archive, bytes)
-    const extracted = join(staging, 'node-source')
-    await mkdir(extracted)
-    if (platform === 'win32') {
-      const require = createRequire(join(repository, 'package.json'))
-      await require('extract-zip')(archive, { dir: extracted })
-    } else {
-      await run('tar', ['-xzf', archive, '-C', extracted], repository)
-    }
-    const node = platform === 'win32' ? 'node.exe' : 'node'
-    await rename(join(extracted, stem, ...(platform === 'win32' ? [] : ['bin']), node), join(staging, node))
-    await chmod(join(staging, node), 0o755)
+    await prepareCloudFiles(repository, staging)
+    const node = await stageNode(repository, staging)
     const cliManifest = 'application/node_modules/@deepseek-ai/dsh/package.json'
     if (platform === 'win32') {
       await stageWindowsCrt(dirname(resolveWindowsKeyring(join(staging, cliManifest))))
     }
     await writeInstallationResolution(staging, join(staging, cliManifest))
-    await copyFile(join(extracted, stem, 'LICENSE'), join(staging, 'NODE-LICENSE'))
-    await rm(extracted, { recursive: true, force: true })
-    await rm(archive)
     await copyFile(join(desktop, 'tauri/host.mjs'), join(staging, 'host.mjs'))
     await copyFile(join(desktop, 'tauri/installation-resolution.mjs'), join(staging, 'installation-resolution.mjs'))
     await copyFile(join(desktop, 'tauri/desktop.patch.yml'), join(staging, 'desktop.patch.yml'))

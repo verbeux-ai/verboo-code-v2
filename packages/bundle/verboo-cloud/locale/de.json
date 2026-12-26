@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "Führt die Verboo Code Engine auf dem eigenen Server des Kunden aus; alle Werkzeuge arbeiten in der Kundenumgebung."
+  }
+}

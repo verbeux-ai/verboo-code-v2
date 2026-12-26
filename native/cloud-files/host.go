@@ -178,17 +178,15 @@ func (h *host) run(ctx context.Context, c command) {
 func (h *host) flush(ctx context.Context, project string) error {
 	for end := time.Now().Add(flushLimit); ; {
 		err := h.manager.Flush(ctx, chosen(project), "", false)
-		if err == nil {
-			return nil
-		}
 		state, listed := h.state(ctx, project)
 		if state == nil {
 			return errors.Join(err, listed)
 		}
-		switch described := describe(state); described.State {
-		case "emptied", "missing":
-			return failure(described.State)
-		case "connecting":
+		described := describe(state)
+		if stopped := described.stopped(err == nil); err == nil || stopped != nil {
+			return stopped
+		}
+		if described.State == "connecting" {
 			if err := h.manager.Resume(ctx, chosen(project), ""); err != nil {
 				return errors.Join(failure(errUnreachable), err)
 			}
@@ -213,6 +211,7 @@ func (f failure) Error() string { return string(f) }
 const (
 	errUnreachable = "unreachable"
 	errFolder      = "folder"
+	errFull        = "full"
 )
 
 func sessionName(project string) string { return "p" + strings.ReplaceAll(project, "-", "") }

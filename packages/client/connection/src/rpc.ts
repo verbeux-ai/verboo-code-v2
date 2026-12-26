@@ -149,6 +149,9 @@ export type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST'
 /** How the node:http bridge presents one request body to its Fetch route. */
 export type ConnectionRequestBodyMode = 'buffered' | 'streaming'
 
+/** Answers one request of an exact route, or leaves it to the route, which reads the request it is given or the original one. */
+export type ConnectionFetchRelay = (request: Request, next: (request?: Request) => Promise<Response>) => Promise<Response>
+
 /** One exact, transport-independent Fetch route owned by a Host feature. */
 export interface ConnectionFetchRoute {
   /** Absolute path below `/api`; query parameters remain available on the request URL. */
@@ -173,6 +176,12 @@ export interface HostConnectionFetch {
    * @returns asynchronous disposer removing this exact contribution.
    */
   register(route: ConnectionFetchRoute): () => Promise<void>
+  /**
+   * Let one feature answer requests of exact routes in place of their owners.
+   * @param relay - receives every admitted request and what its route would answer.
+   * @returns asynchronous disposer removing the relay.
+   */
+  relay(relay: ConnectionFetchRelay): () => Promise<void>
 }
 
 /** Host registry for logical RPC channels carried by the current transport. */

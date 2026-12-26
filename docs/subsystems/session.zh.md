@@ -872,6 +872,13 @@ Host service backing the generated `ctx.remote.session` namespace.
 resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 
 /**
+ * Stop the live Agent of a Session and give up its log. The stored Session stays.
+ * @param sessionId - Session identity.
+ * @returns once nothing here writes the Session.
+ */
+async releaseAgent(sessionId: SessionId): Promise<void>
+
+/**
  * Read all visible Session rows without resuming an Agent.
  * @param _request - reserved empty list request.
  * @param signal - cancellation for persistence reads and summary generation.
@@ -1235,6 +1242,173 @@ fork(source: SessionForkSource, boundary?: SessionSeq, childSessionId?: SessionI
 Types: [CreateSessionOptions](persistence.zh.md) · [PrepareSessionOptions](persistence.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="ctxsessiontransfer--sessiontransfer"></a>
+
+### `ctx.sessionTransfer` — `SessionTransfer`
+
+Host owner of Sessions that run elsewhere, and of the `sessionTransfer` Remote namespace.
+
+```ts cordis-catalog
+/**
+ * Read every Session that runs elsewhere.
+ * @returns the Session identities with where they run.
+ */
+away(): readonly (readonly [SessionId, SessionAway])[]
+
+/**
+ * Read where one Session runs.
+ * @param id - Session identity.
+ * @returns its record, or undefined while it belongs to this Host.
+ */
+placeOf(id: SessionId): SessionAway | undefined
+
+/**
+ * Find the Session given away that started a subagent Session, which goes where that one goes.
+ * @param id - Session identity.
+ * @returns the Session with a record of its own, or undefined for any other Session.
+ */
+leaderOf(id: SessionId): SessionId | undefined
+
+/**
+ * Find the Session that a person started, from which a stored subagent Session descends.
+ * @param id - Session identity.
+ * @returns that Session, which is the given one unless a subagent works in it.
+ */
+async starterOf(id: SessionId): Promise<SessionId>
+
+/**
+ * Record progress of a move.
+ * @param id - Session held here.
+ * @param away - replacement record.
+ */
+async mark(id: SessionId, away: SessionAway): Promise<void>
+
+/**
+ * Stop running an idle Session here and keep everything else from resuming it.
+ * @param id - Session identity.
+ * @param away - where it goes.
+ */
+async hold(id: SessionId, away: SessionAway): Promise<void>
+
+/**
+ * Count the events stored here.
+ * @param id - Session identity.
+ * @returns the count, or undefined for a Session that is not stored.
+ */
+async count(id: SessionId): Promise<number | undefined>
+
+/**
+ * Keep what a Session may do here, before another Host writes its log. Releasing it restores that.
+ * @param id - Session identity. What was kept for it before stays.
+ * @param from - Session that decides: itself, or the one it is copied from.
+ */
+async limit(id: SessionId, from: SessionId): Promise<void>
+
+/**
+ * Tell whether part of the log was written by another Host. A copy of that part would do what was allowed there.
+ * @param id - Session identity.
+ * @returns true once such a Session was released.
+ */
+returned(id: SessionId): boolean
+
+/**
+ * Let this Host run a Session again, with what `limit()` kept for it and nothing that was chosen elsewhere.
+ * @param sessionId - Session held here.
+ */
+@Remote async release(sessionId: SessionId): Promise<void>
+
+/**
+ * Find the Sessions that a Session created for its subagents, at any depth.
+ * @param id - Session identity.
+ * @returns their identities, parents first.
+ */
+async children(id: SessionId): Promise<SessionId[]>
+
+/**
+ * Find the Sessions that work here now, themselves or through their subagents.
+ * @param sessionIds - Session identities to ask about.
+ * @returns those with a running turn, background job or terminal command.
+ */
+@Remote async working(sessionIds: readonly SessionId[]): Promise<SessionId[]>
+
+/**
+ * Stop what a Session and its subagents are doing here.
+ * @param sessionId - Session identity.
+ */
+@Remote async interrupt(sessionId: SessionId): Promise<void>
+
+/**
+ * Compare stored logs without sending them.
+ * @param sessionId - Session identity.
+ * @param count - events the caller has.
+ * @returns how many events are stored here, and the digest of those both have; null when none is.
+ */
+@Remote async describe(sessionId: SessionId, count: number): Promise<SessionTransferLog | null>
+
+/**
+ * Read one page of a stored log.
+ * @param sessionId - Session identity.
+ * @param offset - first event wanted.
+ * @returns the header and the events that fit in one page.
+ */
+@Remote async read(sessionId: SessionId, offset: number): Promise<SessionTransferPage>
+
+/**
+ * Continue a log that another Host wrote.
+ * @param sessionId - Session identity.
+ * @param batch - header and events that follow what is stored here.
+ */
+@Remote async write(sessionId: SessionId, batch: SessionTransferBatch): Promise<void>
+
+/**
+ * Tell which attachments are not stored here.
+ * @param refs - references that events name.
+ * @returns those whose bytes this Host needs.
+ */
+@Remote async missing(refs: readonly SessionTransferAttachment[]): Promise<SessionTransferAttachment[]>
+
+/**
+ * Read part of a stored attachment.
+ * @param ref - reference named by an event.
+ * @param offset - first byte wanted.
+ * @returns the bytes that fit in one page.
+ */
+@Remote async bytes(ref: SessionTransferAttachment, offset: number): Promise<SessionTransferBytes>
+
+/**
+ * Store part of an attachment. The last part commits it once its bytes match the reference.
+ * @param ref - reference named by an event.
+ * @param part - bytes that follow the previous part.
+ */
+@Remote async store(ref: SessionTransferAttachment, part: SessionTransferBytes): Promise<void>
+
+/**
+ * Run here a Session whose log is complete. A Session that already runs here is left alone.
+ * @param sessionId - Session identity.
+ * @param directory - project directory it works in on this Host.
+ */
+@Remote async open(sessionId: SessionId, directory: string): Promise<void>
+
+/**
+ * Stop running a Session here so that the caller can.
+ * @param sessionId - Session identity.
+ * @param place - who runs it next.
+ * @returns the Sessions whose logs the caller needs, starting with this one.
+ */
+@Remote async take(sessionId: SessionId, place: string): Promise<SessionId[]>
+
+/**
+ * Announce which logs grew.
+ * @param signal - stream cancellation.
+ * @returns changed Sessions, grouped over a short time.
+ */
+@Remote({ mode: 'stream' }) async *changes(signal: AbortSignal): AsyncIterable<SessionTransferChanges>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/api/session-controller/src/transfer.ts`](../../packages/api/session-controller/src/transfer.ts)
 
 <a id="api-session-events"></a>
 

@@ -51,6 +51,8 @@ Desktop can enable automatic follow-ups after a confirmed output cut with an act
 
 Account grants are encrypted before persistence and never returned over Remote. The public credential revision identifies the login and remains stable through token refresh, retaining the verified profile and Client state. A replacement login or rejected grant invalidates that identity; late profile responses never cross logins. Refresh and logout capture the owning installation session. Model discovery preserves exact server IDs and delegates inference to the existing pi-ai adapter. New native login observations use Revenue Journey v1; queued observations retain their original version and bytes until an exact persistence receipt arrives.
 
+On a customer server, `machine: true` replaces the login with the access of that server. The engine sends its requests to a loopback proxy that adds the credential, so none is stored or visible to this package. The account is always signed in, sign-in and sign-out are refused, and models come from the same catalog.
+
 </details>
 
 <a id="further-exploration"></a>

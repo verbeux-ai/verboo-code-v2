@@ -53,6 +53,8 @@ export type SessionJournalChange =
     readonly page: SessionJournalPage
     readonly entries: readonly SessionEventLikeEntry[]
     readonly hasMore: boolean
+    /** The log ends before the window it replaces: it is an earlier copy of the same Session. */
+    readonly rewound?: true
   }
   | { readonly type: 'append'; readonly entry: SessionLiveEventEntry }
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }
@@ -160,6 +162,7 @@ export class SessionEventStream extends RemoteJournalStream<
       last: historyRecordLastSeq,
       compare: (left, right) => left - right,
       follows: (left, right) => right === left + 1,
+      rewinds: true,
       publish: (change) => { options.publish(toSessionJournalChange(change)) },
       ...(options.carrierFailed === undefined
         ? {}

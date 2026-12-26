@@ -35,8 +35,16 @@ export const serverConnection = z.object({
 /** The server's answer to a connection request, once validated. */
 export type ServerConnection = z.infer<typeof serverConnection>
 
-/** Hand over a connection only after the peer proved to be the expected server. */
-function open(server: ServerConnection, signal: AbortSignal): Promise<TLSSocket | ServerRunError> {
+/** Address of a server and the hash of its own certificate. */
+export type ServerIdentity = Pick<ServerConnection, 'address' | 'fingerprint'>
+
+/**
+ * Hand over a connection only after the peer proved to be the expected server.
+ * @param server - address and expected certificate.
+ * @param signal - caller cancellation until the connection is ready.
+ * @returns the verified connection, or why there is none.
+ */
+export function openConnection(server: ServerIdentity, signal: AbortSignal): Promise<TLSSocket | ServerRunError> {
   const [host, port] = server.address.split(':') as [string, string]
   const limit = AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)])
   return new Promise((resolve) => {
@@ -86,23 +94,43 @@ function exchange(
   })
 }
 
+/**
+ * Send one request over a connection of its own.
+ * @param server - verified identity.
+ * @param request - method, path, credential, body and time to answer.
+ * @param signal - caller cancellation.
+ * @returns the complete answer, or a fixed reason.
+ */
+export async function askServer(
+  server: ServerIdentity,
+  request: { method: 'GET' | 'POST' | 'PUT'; path: string; bearer: string; body?: Readable; limitMs: number },
+  signal: AbortSignal,
+): Promise<{ status: number | undefined; text: string } | ServerRunError> {
+  const socket = await openConnection(server, signal)
+  if (typeof socket === 'string') return socket
+  try {
+    return await exchange(socket, {
+      method: request.method, path: request.path, signal: AbortSignal.any([signal, AbortSignal.timeout(request.limitMs)]),
+      headers: { authorization: `Bearer ${request.bearer}`, host: server.address },
+    }, request.body ?? Readable.from([]))
+  } catch {
+    return signal.aborted ? 'cancelled' : 'connection_lost'
+  } finally {
+    socket.destroy()
+  }
+}
+
 async function send(
   server: ServerConnection, target: { method: 'POST' | 'PUT'; path: string }, body: Readable, limitMs: number, signal: AbortSignal,
 ): Promise<ServerRunResult> {
-  const socket = await open(server, signal)
-  if (typeof socket === 'string') return { ok: false, code: socket }
+  const answer = await askServer(server, { ...target, bearer: server.ticket, body, limitMs }, signal)
+  if (typeof answer === 'string') return { ok: false, code: answer }
   try {
-    const answer = await exchange(socket, {
-      ...target, signal: AbortSignal.any([signal, AbortSignal.timeout(limitMs)]),
-      headers: { authorization: `Bearer ${server.ticket}`, host: server.address },
-    }, body)
     const value: unknown = JSON.parse(answer.text)
     return answer.status === 200 ? { ok: true, data: run.parse(value) } : { ok: false, code: refusal.parse(value) }
   } catch {
     // Once a request left, anything but a recognized answer leaves its outcome unknown.
-    return { ok: false, code: signal.aborted ? 'cancelled' : 'connection_lost' }
-  } finally {
-    socket.destroy()
+    return { ok: false, code: 'connection_lost' }
   }
 }
 

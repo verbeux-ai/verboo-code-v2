@@ -106,6 +106,11 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verboo/getServers': 'owner-only',
   'verboo/controlServer': 'owner-only',
   'verboo/serversURL': 'owner-only',
+  'verboo/switchCloud': 'owner-only',
+  'verboo/watchCloud': 'owner-only',
+  'verboo/resolveCloudConflict': 'owner-only',
+  'verboo/restoreCloudFiles': 'owner-only',
+  'verboo/allowCloudSecrets': 'owner-only',
   'verboo/getCredits': 'owner-only',
   'verboo/getCreditTopup': 'owner-only',
   'verboo/startCreditTopup': 'owner-only',
@@ -170,6 +175,18 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'session/selectModel': 'owner-only', // owner selects a Session model
   'session/updateQueue': 'owner-only', // owner edits queued input
   'session/workspacePathApplications': 'owner-only', // owner applies a Workspace path
+  'sessionTransfer/bytes': 'owner-only', // the owner's other Host reads the bytes of an attachment that moves
+  'sessionTransfer/changes': 'owner-only', // the owner's other Host follows the logs that grew
+  'sessionTransfer/describe': 'owner-only', // the owner's other Host reads the state of a log that moves
+  'sessionTransfer/interrupt': 'owner-only', // the owner's other Host stops the work of a Session that moves
+  'sessionTransfer/missing': 'owner-only', // the owner's other Host asks which attachments are absent
+  'sessionTransfer/open': 'owner-only', // the owner's other Host binds a moved Session to its project
+  'sessionTransfer/read': 'owner-only', // the owner's other Host reads a log that moves
+  'sessionTransfer/release': 'owner-only', // the owner's other Host takes a Session back
+  'sessionTransfer/store': 'owner-only', // the owner's other Host stores an attachment that moved
+  'sessionTransfer/take': 'owner-only', // the owner's other Host gives a Session to another Host
+  'sessionTransfer/working': 'owner-only', // the owner's other Host asks which Sessions still work
+  'sessionTransfer/write': 'owner-only', // the owner's other Host appends to a log that moved
   'credentials/describe': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/set': 'owner-only', // owner credentials; secrets never reach a reader
   'credentials/unset': 'owner-only', // owner credentials; secrets never reach a reader

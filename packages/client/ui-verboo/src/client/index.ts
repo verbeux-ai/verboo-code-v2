@@ -77,10 +77,13 @@ import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './Conne
 import { observeConnectionSuggestions } from './connection-suggestions.ts'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { BillingInjected } from './contracts.ts'
-import type { BillingSubscriptionId, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingSubscriptionId, CloudPlaces, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
 import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type PluginsInjected } from './Plugins.tsx'
 import { installPanes } from './panes/install.ts'
+import { leaves } from './panes/layout.ts'
+import { CloudMode } from './cloud.ts'
+import { CloudDialog, type CloudDialogInjected } from './CloudDialog.tsx'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
 /** Product replacement for optional diagnostic readouts. */
@@ -137,10 +140,72 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     connectionsNavigation.set(target)
     ctx.layout.selectPanel('verboo.connections' as MainPanelId)
   }
+  const cloud = new CloudMode({
+    switch: async (session, server, how, signal) => {
+      const result = await ctx.remote.verboo.switchCloud(session, server, how, signal)
+      return result.ok ? result.value : { outcome: 'failed' }
+    },
+    start: async (server) => {
+      const result = await ctx.remote.verboo.controlServer(server, 'start', null)
+      return result.ok && result.value.ok
+    },
+    resolve: async (path, file, keep) => {
+      const result = await ctx.remote.verboo.resolveCloudConflict(path, file, keep)
+      return result.ok ? result.value : null
+    },
+    restore: async (path) => {
+      const result = await ctx.remote.verboo.restoreCloudFiles(path)
+      return result.ok && result.value
+    },
+    allowSecrets: async (path, secrets) => {
+      const result = await ctx.remote.verboo.allowCloudSecrets(path, secrets)
+      return result.ok && result.value
+    },
+    join: (sessionId, file, copies) => {
+      // The project may be known through a subagent, whose parent conversation is not open.
+      ctx.layout.beginNavigation()
+      ctx.uiWorkspace.openSession(sessionId)
+      const binding = ctx.sessions.binding(sessionId)
+      const scope = ctx.sessions.scope(sessionId)
+      if (!binding || !scope) return false
+      const written = ctx.conversation.input.requestDraftInitialization(binding, {
+        prompt: ctx.locale.bind('verboo')('cloudJoinPrompt', { file, copy: copies.join(', ') }), whenDraftExists: 'append',
+      }) === 'applied'
+      if (written) ctx.conversation.input.for(scope).focus()
+      return written
+    },
+  }, config.cloudRetryMs, config.cloudAskMs)
+  ctx.effect(() => () => { cloud.dispose() }, 'Verboo: cloud mode')
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
-  }, () => { navigationSearch.set(true) })
+  }, () => { navigationSearch.set(true) }, { hooks: { cloud: cloud.state }, toggleCloud: cloud.toggle, openCloud: cloud.details })
+  ctx.effect(() => {
+    const follow = () => {
+      const { layout } = panes.getSnapshot()
+      let sessionId = leaves(layout.root).find(pane => pane.id === layout.focused)?.sessionId ?? null
+      // A subagent works where the conversation that started it does.
+      for (let from = sessionId; from !== null; from = ctx.sessions.subagentAddress(from)?.parentSessionId ?? null) sessionId = from
+      const workspace = sessionId === null ? undefined
+        : ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+      cloud.focus(sessionId === null || workspace === undefined ? null : { path: workspace.path, title: workspace.title, sessionId })
+    }
+    const stops = [panes.subscribe(follow), ctx.sessions.list.subscribe(follow), ctx.workspaces.list.subscribe(follow)]
+    follow()
+    return () => { for (const stop of stops) stop() }
+  }, 'Verboo: project of the focused conversation')
+  ctx.remoteAccess.whenAccess('verboo/watchCloud', () => {
+    const stream = ctx.remote.$stream<CloudPlaces>({
+      name: 'verboo-cloud', open: signal => ctx.remote.verboo.watchCloud(signal), ended: () => new Error('cloud_stream_ended'),
+    })
+    void (async () => {
+      for await (const frame of stream) {
+        cloud.place(frame.value)
+        frame.accept()
+      }
+    })().catch((error: unknown) => { console.error('Verboo: the cloud state could not be followed', error) })
+    return () => { void stream.dispose() }
+  })
   const navigationEntries = createSnapshotStore<
     readonly { id: MainPanelId; label: string }[]
   >([])
@@ -1481,6 +1546,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       Leading,
     ),
   )
+  const cloudFace: CloudDialogInjected = {
+    hooks: { cloud: cloud.state, preferences }, dismissCloud: cloud.dismiss, decideCloud: cloud.decide, abandonCloud: cloud.abandon,
+    resolveCloudConflict: cloud.resolve, restoreCloudFiles: cloud.restore, allowCloudSecrets: cloud.allowSecrets,
+  }
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+    { name: 'shell.overlay', id: 'verboo.cloud', locale: 'verboo', inject: () => cloudFace }, CloudDialog))
+  ctx.effect(() => {
+    const own = () => {
+      const { view, servers } = model.state.getSnapshot()
+      const left = view?.status === 'signed-out'
+      if (left) cloud.leave()
+      cloud.own(left || servers?.enabled === false ? [] : servers?.servers ?? null)
+    }
+    own()
+    return model.state.subscribe(own)
+  }, 'Verboo: servers for the cloud mode')
   ctx.slots.inject('shell.overlay', function* () {
     yield ctx.slots.register(
       {

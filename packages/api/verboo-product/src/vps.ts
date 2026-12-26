@@ -67,6 +67,7 @@ export function cloudServers(value: unknown): CloudServers {
 export class CloudServerAccess {
   private seen: { session: AccountSessionId; available: boolean; at: number } | undefined
   private refresh: Promise<unknown> | undefined
+  private readonly names = new Map<CloudServerId, string>()
   constructor(
     private readonly request: (
       path: string, session: AccountSessionId, method: 'GET' | 'POST', body?: unknown, signal?: AbortSignal,
@@ -84,7 +85,17 @@ export class CloudServerAccess {
     if (session === undefined) throw new AccountRequestError('authentication_invalid')
     const value = cloudServers(await this.request('/api/me/vps', session, 'GET', undefined, signal))
     this.seen = { session, available: value.enabled && value.servers.length > 0, at: Date.now() }
+    for (const { id, name } of value.servers) this.names.set(id, name)
     return value
+  }
+
+  /**
+   * Name a server without asking the network.
+   * @param id - server identity.
+   * @returns its latest known name, or undefined before the first list.
+   */
+  nameOf(id: CloudServerId): string | undefined {
+    return this.names.get(id)
   }
 
   /**

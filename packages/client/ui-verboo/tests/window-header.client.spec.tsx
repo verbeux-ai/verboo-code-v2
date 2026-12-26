@@ -4,6 +4,7 @@ import type { MainPanelId, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/c
 import { afterEach, expect, it, vi } from 'vitest'
 import { WindowHeader } from '../src/client/WindowHeader.tsx'
 import { en } from '../src/client/locales.ts'
+import { snapshotOf } from './cloud-fixture.client.ts'
 
 afterEach(cleanup)
 
@@ -17,7 +18,10 @@ it('owns chat controls in the native header and omits the sidebar toggle on glob
   const setConversationHeader = vi.fn()
   const panel: PanelInfo = { activePanelId: null }
   const usePanelInfo = <T,>(select: (state: PanelInfo) => T): T => select(panel)
-  const props = { t, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot: vi.fn(() => null) }
+  const cloud = snapshotOf()
+  const toggleCloud = vi.fn()
+  const props = { t, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot: vi.fn(() => null),
+    useCloud: <T,>(select: (state: typeof cloud) => T): T => select(cloud), toggleCloud, openCloud: vi.fn() }
   const view = render(<WindowHeader {...props} titlebar="overlay" sidebarCollapsed={false} />)
   expect(setConversationHeader).toHaveBeenCalledWith(view.container.querySelector('[data-verboo-window-header-outlet]'))
   expect(props.renderSlot).toHaveBeenCalledWith('shell.header.rightbar', {})
@@ -27,6 +31,8 @@ it('owns chat controls in the native header and omits the sidebar toggle on glob
   expect(screen.queryByRole('button', { name: en.searchShort })).toBeNull()
   fireEvent.click(collapse)
   expect(toggleSidebar).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: en.cloudMode }))
+  expect(toggleCloud).toHaveBeenCalledOnce()
 
   view.rerender(<WindowHeader {...props} titlebar="overlay" sidebarCollapsed />)
   expect(screen.getByRole('button', { name: en.expand })).toBe(collapse)
@@ -40,6 +46,7 @@ it('owns chat controls in the native header and omits the sidebar toggle on glob
     usePanelInfo={select => select(preferences)} />)
   expect(setConversationHeader).toHaveBeenLastCalledWith(null)
   expect(screen.queryByRole('button', { name: en.expand })).toBeNull()
+  expect(screen.queryByRole('button', { name: en.cloudMode })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: en.newTask }))
   expect(toggleSidebar).toHaveBeenCalledOnce()
   expect(startSession).toHaveBeenCalledTimes(2)

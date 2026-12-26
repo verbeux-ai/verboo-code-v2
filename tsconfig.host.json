@@ -286,6 +286,7 @@
   "references": [
     { "path": "./packages/host/verboo-analytics" },
     { "path": "./packages/bundle/verboo-app" },
+    { "path": "./packages/bundle/verboo-cloud" },
     { "path": "./packages/extensions/verboo-connections" },
     { "path": "./packages/api/verboo-mcp" },
     { "path": "./packages/api/verboo-product" },

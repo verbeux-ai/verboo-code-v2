@@ -620,6 +620,7 @@
       "@deepseek-ai/dsh-user-questions": ["./packages/interaction/user-questions/src"],
       "@deepseek-ai/dsh-verboo-account": ["./packages/credentials/verboo-account/src"],
       "@deepseek-ai/dsh-verboo-app": ["./packages/bundle/verboo-app/src"],
+      "@deepseek-ai/dsh-verboo-cloud": ["./packages/bundle/verboo-cloud/src"],
       "@deepseek-ai/dsh-verboo-connections": ["./packages/extensions/verboo-connections/src"],
       "@deepseek-ai/dsh-web": ["./packages/web/web/src"],
       "@deepseek-ai/dsh-web-app": ["./packages/bundle/web-app/src"],
