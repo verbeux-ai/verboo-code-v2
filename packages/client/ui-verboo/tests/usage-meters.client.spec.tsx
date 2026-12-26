@@ -2,10 +2,11 @@
 /** Account usage beside the sidebar account: each ball states only its own confirmed reading. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { PlanId, SpeedFrame, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CreditWallet, PlanId, SpeedFrame, StaminaStatus } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { OpenAiStatus } from '../src/client/contracts.ts'
+import type { CreditTopupState } from '../src/client/credit-topup.ts'
 import type { StaminaModelState } from '../src/client/stamina-selection.ts'
 import type { SubscriptionUsage } from '../src/client/subscription-usage-resource.ts'
 import { UsageMeters, type UsageMetersProps } from '../src/client/UsageMeters.tsx'
@@ -25,6 +26,8 @@ const codex: SubscriptionUsage = { usedPercent: 42, unlimited: false, planType: 
 function show(options: {
   rows?: StaminaStatus[]
   usage?: SubscriptionUsage
+  credits?: CreditWallet
+  topup?: CreditTopupState['phase']
   model?: StaminaModelState['current']
   /** Model of the latest listed conversation. */
   listed?: string
@@ -49,11 +52,16 @@ function show(options: {
   const read = vi.fn((address: string) => ({
     status: options.failed ? 'failed' : 'live', failure: undefined,
     value: address.startsWith('dsh-resource://verboo-stamina/') ? options.rows
-      : address.startsWith('dsh-resource://verboo-subscription-usage/') ? options.usage : undefined,
+      : address.startsWith('dsh-resource://verboo-subscription-usage/') ? options.usage
+        : address.startsWith('dsh-resource://verboo-credits/') ? options.credits : undefined,
   }))
   const refresh = vi.fn()
   const refreshStamina = vi.fn()
+  const credits = { refreshCredits: vi.fn(), startCreditTopup: vi.fn(), reopenCreditTopup: vi.fn(), openCreditTerms: vi.fn(),
+    dismissCreditTopup: vi.fn(), acknowledgeCreditTopup: vi.fn() }
   const props: UsageMetersProps = {
+    ...credits,
+    useCreditTopup: select => select({ phase: options.topup ?? 'idle' }),
     refreshSubscriptionUsage: refresh,
     refreshStamina,
     usageSpeed: options.speed ?? (async function* () { /* A closed stream reports nothing. */ }),
@@ -73,10 +81,10 @@ function show(options: {
     useResource: read as UsageMetersProps['useResource'],
   }
   const view = render(<UsageMeters {...props} />)
-  const ball = (kind: 'codex' | 'stamina') => view.container.querySelector<HTMLElement>(`[data-usage-meter="${kind}"]`)
-  return { ...view, read, refresh, refreshStamina, ball,
-    arc: (kind: 'codex' | 'stamina') => ball(kind)?.querySelector<SVGElement>('[data-usage-arc]')?.dataset.usageArc,
-    number: (kind: 'codex' | 'stamina') => ball(kind)?.querySelector('[data-usage-value]')?.textContent }
+  const ball = (kind: 'codex' | 'credits' | 'stamina') => view.container.querySelector<HTMLElement>(`[data-usage-meter="${kind}"]`)
+  return { ...view, read, refresh, refreshStamina, credits, ball,
+    arc: (kind: 'codex' | 'credits' | 'stamina') => ball(kind)?.querySelector<SVGElement>('[data-usage-arc]')?.dataset.usageArc,
+    number: (kind: 'codex' | 'credits' | 'stamina') => ball(kind)?.querySelector('[data-usage-value]')?.textContent }
 }
 
 describe('usage readings beside the account', () => {
@@ -93,6 +101,12 @@ describe('usage readings beside the account', () => {
     expect([number('codex'), number('stamina')]).toEqual(['58%', '50%'])
     expect(container.querySelector('[title]')).toBeNull()
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('keeps credits between the external subscription and the plan stamina', () => {
+    const { container, ball } = show({ rows: [stamina], usage: codex,
+      credits: { balanceUsd: '12.5', topup: { presetsUsd: [10], suggestedUsd: 10 } } })
+    expect([...container.querySelectorAll('[data-usage-meter]')]).toEqual([ball('codex'), ball('credits'), ball('stamina')])
   })
 
   it.each([

@@ -2025,6 +2025,13 @@ it('classifies fixed failure codes and retains unknown code-free failures', () =
 })
 
 it.each([
+  ['VERBOO_CREDITS_BALANCE', 'quota'], ['VERBOO_CREDITS_KEY_LIMIT', 'quota'], ['VERBOO_CREDITS_TERMS', 'request'],
+  ['VERBOO_CREDITS_KEY_REJECTED', 'authentication'], ['VERBOO_CREDITS_UNAVAILABLE', 'service'],
+])('classifies the credits refusal %s as %s', (code, reason) => {
+  expect(productIssueReason(code, 'fixture detail')).toBe(reason)
+})
+
+it.each([
   ['UNKNOWN', 'Stored attachment metadata does not match its reference.', 'attachment_metadata_mismatch', 'unknown'],
   ['VERBOO_CONNECT_UNAVAILABLE', 'Private network diagnostic', 'connection', 'connection'],
   ['VERBOO_CONNECTION_INTERRUPTED', 'Private socket diagnostic', 'connection', 'connection'],

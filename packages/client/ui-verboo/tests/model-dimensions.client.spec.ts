@@ -8,6 +8,8 @@ it('omits model dimensions when no model was selected', () => {
 it('records first-party model and effort without custom provider labels', () => {
   expect(modelDimensions({ provider: 'deepseek-account', name: 'max/qwen3.6-27b', effort: 'high' }))
     .toEqual({ provider: 'verboo', model: 'max/qwen3.6-27b', effort: 'high' })
+  expect(modelDimensions({ provider: 'verboo-credits', name: 'qwen3.6-27b' }))
+    .toEqual({ provider: 'verboo', model: 'qwen3.6-27b', effort: 'default' })
   expect(modelDimensions({ provider: 'openai-account', name: 'gpt-6.2' }))
     .toEqual({ provider: 'openai', model: 'gpt-6.2', effort: 'default' })
   expect(modelDimensions({ provider: 'deepseek-official', name: 'deepseek-v4-pro', effort: 'max' }))

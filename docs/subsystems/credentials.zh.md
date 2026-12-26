@@ -572,6 +572,28 @@ async executeAgentConnection( input: { connectionId: string slug: string version
 @Remote getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>>
 
 /**
+ * Read the account's pay-as-you-go credits and publish whether its paid models are available.
+ * @param signal - cancellation of the owning Client read.
+ * @returns the balance, its last credited value and the top-up choices.
+ */
+@Remote getCredits(signal: AbortSignal): Promise<Result<CreditWallet>>
+
+/**
+ * Start a credit top-up, or return to the unpaid checkout of the same amount.
+ * @param amountUsd - US dollar amount with at most two decimals.
+ * @returns the attempt and its payment page.
+ */
+@Remote startCreditTopup(amountUsd: number): Promise<Result<CreditTopup>>
+
+/**
+ * Read whether a credit top-up was paid.
+ * @param id - attempt returned when the top-up started.
+ * @param signal - cancellation of the owning Client read.
+ * @returns the attempt's current status.
+ */
+@Remote getCreditTopup(id: CreditTopupId, signal: AbortSignal): Promise<Result<CreditTopup>>
+
+/**
  * Read server-decided trial attention; an unavailable API never means expired.
  * @param signal - cancellation for the owning visible-window read.
  * @returns persisted attention, remaining tokens and paid group access.
@@ -1006,6 +1028,24 @@ Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/cred
 
 ### `verboo-account/*` events
 
+<a id="verboo-accountcredits-availability--emit"></a>
+
+#### `verboo-account/credits-availability` — emit
+
+The account's credit balance was read.
+
+```ts cordis-catalog
+/**
+ * The account's credit balance was read.
+ * @param sessionId - local login identity.
+ * @param available - whether the balance differs from zero, so its pay-as-you-go models are offered.
+ * @mode emit
+ */
+'verboo-account/credits-availability'(sessionId: AccountSessionId, available: boolean): void
+```
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
 <a id="verboo-accountintegration-used--emit"></a>
 
 #### `verboo-account/integration-used` — emit
@@ -1060,6 +1100,23 @@ A new local OAuth attempt is starting.
  * @mode emit
  */
 'verboo-account/login-started'(attemptId: SignInAttemptId): void
+```
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accountsession-revoking--parallel"></a>
+
+#### `verboo-account/session-revoking` — parallel
+
+A signed-out login is about to be revoked. Its token still authorizes removing what the login created.
+
+```ts cordis-catalog
+/**
+ * A signed-out login is about to be revoked. Its token still authorizes removing what the login created.
+ * @param session - login that ended and its last account token.
+ * @mode parallel
+ */
+'verboo-account/session-revoking'(session: { sessionId: AccountSessionId; token: string }): Promise<void>
 ```
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)

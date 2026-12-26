@@ -40,6 +40,12 @@ describe('eligible human response measurement', () => {
     expect(JSON.stringify(state)).not.toMatch(/Private|private\/model/)
   })
 
+  it.each([['verboo-credits', 'verboo_gateway'], ['openai-account', 'external']])('counts a %s response as %s', async (provider, modality) => {
+    const { session, handle } = await fixture()
+    response(session, { provider })
+    expect(handle.stateOf(session).modality).toBe(modality)
+  })
+
   it.each([
     ['automatic', { human: false }], ['empty turn', { step: false }], ['empty answer', { text: '   ' }],
     ['partial', { interrupted: true as const }], ['blocked', { reason: { kind: 'blocked' as const } }],

@@ -5,8 +5,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto'
-import { homedir, release } from 'node:os'
-import { join } from 'node:path'
+import { release } from 'node:os'
 import type { ServerResponse } from 'node:http'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import { z } from 'zod'
@@ -14,7 +13,6 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import type { AuthorizationSession } from '@deepseek-ai/dsh-authorization'
-import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
   DeepSeekAccount,
   installAccountTaskCancellation,
@@ -40,7 +38,7 @@ import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
-import { GrantVault } from './vault.ts'
+import { accountVault, type GrantVault } from './vault.ts'
 import { LoginJourney } from './journey.ts'
 
 const KEY = credentialKey('verboo-account', 'default')
@@ -108,10 +106,7 @@ export class VerbooAccount extends DeepSeekAccount {
     this.deployment = deploymentOf(config)
     this.http = new VerbooHttp(this.deployment)
     this.journey = new LoginJourney(ctx, this.deployment)
-    const home =
-      launchEnvironmentOf(ctx).get('DSH_HOME')?.value ??
-      join(homedir(), '.verboo-code')
-    this.vault = vault ?? new GrantVault(this.deployment.apiOrigin, home)
+    this.vault = vault ?? accountVault(ctx, this.deployment.apiOrigin)
     installAccountTaskCancellation(ctx)
     ctx.authorization.registerFlow({
       key: KEY,
@@ -603,8 +598,12 @@ export class VerbooAccount extends DeepSeekAccount {
       this.ctx.emit('deepseek-account/signed-out')
       if (outcome.revoke !== null) {
         const revoked: Grant = outcome.revoke
-        const task = this.http
-          .request(
+        const ending = { sessionId: brandString<AccountSessionId>(revoked.sessionId), token: revoked.accessToken }
+        const task = this.ctx.parallel('verboo-account/session-revoking', ending)
+          .catch((_error: unknown) => {
+            console.error('[verboo-account] session_cleanup_unconfirmed')
+          })
+          .then(() => this.http.request(
             `${this.deployment.apiOrigin}/oauth/revoke`,
             {
               method: 'POST',
@@ -617,7 +616,7 @@ export class VerbooAccount extends DeepSeekAccount {
             },
             operation(),
             true,
-          )
+          ))
           .then(() => undefined)
           .catch((_error: unknown) => {
             console.error('[verboo-account] revocation_unconfirmed')

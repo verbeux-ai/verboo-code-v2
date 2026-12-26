@@ -361,15 +361,17 @@ export class SessionController extends TypertRemoteService {
     const configured = owner.configuredSelection()
     const read = ++this.catalogRead
     const catalog = await buildModelCatalog(this.ctx, configured)
-    const group = catalog.groups.find(item => item.id === 'deepseek-account')
-    const models = group?.models ?? []
+    const modelsOf = (provider: string) => catalog.groups.find(item => item.id === provider)?.models ?? []
+    const plan = modelsOf('deepseek-account')
     let fallback
-    if (configured.provider === 'deepseek-account' && !models.some(model => model.id === configured.model)) {
+    if (configured.provider === 'deepseek-account' && !plan.some(model => model.id === configured.model)) {
+      // Credits pay only for an account confirmed to have no plan model; a failed plan listing never moves work onto them.
+      const planFailed = catalog.failures.some(failure => failure.id === 'deepseek-account')
+      const provider = plan.length === 0 && !planFailed ? 'verboo-credits' : 'deepseek-account'
+      const models = modelsOf(provider)
       const fast = (id: string) => models.find(model => model.id.split('/').at(-1) === id)
       const model = fast('deepseek-v4.1-flash') ?? fast('deepseek-v4-flash') ?? models[0]
-      if (model) {
-        fallback = { provider: 'deepseek-account', model: model.id }
-      }
+      if (model) fallback = { provider, model: model.id }
     }
     if (read === this.catalogRead) owner.setRuntimeFallback(configured, fallback)
     return { ...catalog, default: fallback ?? configured }

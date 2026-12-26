@@ -2782,7 +2782,12 @@ describe('ChatView', () => {
     ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'Este modelo ou conteúdo da conversa não está disponível no trial.'],
     ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'O acesso atual do trial não permitiu enviar esta mensagem.'],
     ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'No seletor, escolha o mesmo modelo no seu plano ativo'],
-  ])('shows Portuguese trial guidance for %s without the raw failure', (code, guidance) => {
+    ['VERBOO_CREDITS_BALANCE', 'Seus créditos acabaram. Adicione créditos para continuar.'],
+    ['VERBOO_CREDITS_TERMS', 'Aceite os termos vigentes do Verboo Code'],
+    ['VERBOO_CREDITS_KEY_LIMIT', 'Remova uma no painel e tente novamente.'],
+    ['VERBOO_CREDITS_KEY_REJECTED', 'Não foi possível usar seus créditos agora.'],
+    ['VERBOO_CREDITS_UNAVAILABLE', 'Não foi possível usar seus créditos agora.'],
+  ])('shows Portuguese account guidance for %s without the raw failure', (code, guidance) => {
     const rawFailure = '409: internal route details'
     const h = makeHarness({ nodes: [user(1, 'try'), {
       ...turnError(2, code),

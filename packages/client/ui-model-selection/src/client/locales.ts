@@ -11,9 +11,11 @@
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'provider.account': 'Verboo 账号',
+  'provider.credits': '余额',
   'command.label': '模型',
   'command.description': '选择本会话使用的模型',
   'option.loadError': '目录加载失败：{message}',
+  'option.prices': '输入 {input} · 输出 {output} / 百万',
   'trigger.fallback': '请选择模型',
   'trigger.loading': '正在加载模型…',
   'trigger.selectAria': '请选择模型',
@@ -57,9 +59,11 @@ export type ModelKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'provider.account': 'Verboo Code',
+  'provider.credits': 'Credits',
   'command.label': 'Model',
   'command.description': 'Select the model for this conversation',
   'option.loadError': 'Catalog failed to load: {message}',
+  'option.prices': '{input} in · {output} out / 1M',
   'trigger.fallback': 'Select model',
   'trigger.loading': 'Loading models…',
   'trigger.selectAria': 'Select model',
@@ -100,9 +104,11 @@ export const en = {
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'provider.account': 'Verboo アカウント',
+  'provider.credits': 'クレジット',
   'command.label': 'モデル',
   'command.description': 'この会話で使用するモデルを選択',
   'option.loadError': 'カタログの読み込みに失敗しました: {message}',
+  'option.prices': '入力 {input} · 出力 {output} / 100万',
   'trigger.fallback': 'モデルを選択',
   'trigger.loading': 'モデルを読み込み中…',
   'trigger.selectAria': 'モデルを選択',
@@ -143,9 +149,11 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'provider.account': 'Cuenta Verboo',
+  'provider.credits': 'Créditos',
   'command.label': 'modelo',
   'command.description': 'Selecciona el modelo para esta conversación',
   'option.loadError': 'No se pudo cargar el catálogo: {message}',
+  'option.prices': '{input} entrada · {output} salida / 1M',
   'trigger.fallback': 'Seleccionar modelo',
   'trigger.loading': 'Cargando modelos…',
   'trigger.selectAria': 'Seleccionar modelo',
@@ -186,9 +194,11 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'provider.account': 'Compte Verboo',
+  'provider.credits': 'Crédits',
   'command.label': 'Modèle',
   'command.description': 'Sélectionnez le modèle pour cette conversation',
   'option.loadError': 'Échec du chargement du catalogue : {message}',
+  'option.prices': '{input} entrée · {output} sortie / 1M',
   'trigger.fallback': 'Sélectionnez le modèle',
   'trigger.loading': 'Chargement des modèles…',
   'trigger.selectAria': 'Sélectionnez le modèle',
@@ -229,9 +239,11 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'provider.account': 'Verboo-Konto',
+  'provider.credits': 'Guthaben',
   'command.label': 'Modell',
   'command.description': 'Wählen Sie das Modell für dieses Gespräch aus',
   'option.loadError': 'Katalog konnte nicht geladen werden: {message}',
+  'option.prices': '{input} Eingabe · {output} Ausgabe / 1 Mio.',
   'trigger.fallback': 'Modell auswählen',
   'trigger.loading': 'Modelle werden geladen…',
   'trigger.selectAria': 'Modell auswählen',
@@ -272,9 +284,11 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'provider.account': 'Аккаунт Verboo',
+  'provider.credits': 'Кредиты',
   'command.label': 'Модель',
   'command.description': 'Выберите модель для этого разговора',
   'option.loadError': 'Не удалось загрузить каталог: {message}.',
+  'option.prices': '{input} ввод · {output} вывод / 1 млн',
   'trigger.fallback': 'Выберите модель',
   'trigger.loading': 'Загрузка моделей…',
   'trigger.selectAria': 'Выберите модель',
@@ -315,9 +329,11 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'provider.account': 'Conta Verboo',
+  'provider.credits': 'Créditos',
   'command.label': 'Modelo',
   'command.description': 'Selecione o modelo para esta conversa',
   'option.loadError': 'Falha ao carregar o catálogo: {message}',
+  'option.prices': '{input} entrada · {output} saída / 1M',
   'trigger.fallback': 'Selecione o modelo',
   'trigger.loading': 'Carregando modelos…',
   'trigger.selectAria': 'Selecione o modelo',

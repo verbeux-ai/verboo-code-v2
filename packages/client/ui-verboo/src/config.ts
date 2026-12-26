@@ -37,6 +37,8 @@ export interface Config {
   staminaUpgradeHistory: Record<string, StaminaUpgradeHistory>
   /** Interval in milliseconds between visible Plans allowance reads. */
   usageWindowsRefreshIntervalMs: number
+  /** Interval in milliseconds between visible credit balance reads; each one locks the account's wallet on the server. */
+  creditsRefreshIntervalMs: number
   /** Opt-in raw stamina percentage and server timestamp; never generation rates. */
   staminaDebug?: boolean
   /** Maximum duration in milliseconds of a browser authorization or billing handoff. */
@@ -60,6 +62,7 @@ export const ConfigFields = {
     recovered: Schema.boolean().required(),
   })).default({}),
   usageWindowsRefreshIntervalMs: Schema.number().min(1000).max(60000).default(15000),
+  creditsRefreshIntervalMs: Schema.number().min(5000).max(600000).default(60000),
   staminaDebug: Schema.boolean().default(false),
   handoffTimeoutMs: Schema.number().min(10000).max(600000).default(180000),
 }

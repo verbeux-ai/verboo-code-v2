@@ -19,6 +19,7 @@ import { pluginCatalog } from './plugin-sources.ts'
 import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
+import { CreditWallets } from './credits.ts'
 import { CloudServerAccess } from './vps.ts'
 import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
 import type { AgentBilling } from './agent-billing.ts'
@@ -42,6 +43,7 @@ import type {
   Plans,
   UsageWindowsStatus,
   Connections,
+  CreditTopup, CreditTopupId, CreditWallet,
   Result,
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
@@ -57,6 +59,8 @@ export const Config = Schema.object({
   connectionListTimeoutMs: Schema.number().min(1000).max(120_000).default(40_000),
   connectionSearchTimeoutMs: Schema.number().min(1000).max(120_000).default(120_000),
   connectionExecutionTimeoutMs: Schema.number().min(1000).max(120_000).default(75_000),
+  creditTopupPresetsUsd: Schema.array(Schema.number().min(1)).default([10, 25, 50, 100]),
+  creditTopupSuggestedUsd: Schema.number().min(1).default(25),
 })
 /** Public product deployment configuration; provider credentials remain server-side. */
 export interface Config {
@@ -76,6 +80,10 @@ export interface Config {
   connectionSearchTimeoutMs?: number
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
+  /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
+  creditTopupPresetsUsd?: number[]
+  /** Credit top-up choice selected before the first click, in US dollars. */
+  creditTopupSuggestedUsd?: number
 }
 const SUPPORT_IDENTITY_PATH = '/api/quackback/identity'
 const supportIdentity = z.object({ ssoToken: z.string().min(1).max(4096) })
@@ -392,6 +400,7 @@ export class VerbooProduct extends TypertRemoteService {
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
   private readonly cloudServers: CloudServerAccess
+  private readonly credits: CreditWallets
   private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooProduct', { namespace: 'verboo' })
@@ -415,6 +424,14 @@ export class VerbooProduct extends TypertRemoteService {
         if (session?.sessionId === undefined) throw new AccountRequestError('authentication_invalid')
         return session.sessionId
       },
+    )
+    this.credits = new CreditWallets(
+      (path, session, method, body, correlationId, signal) => this.request(path, method, body, signal, undefined, undefined, session,
+        correlationId === undefined ? undefined
+          : { journeyId: correlationId, operationId: correlationId, requestId: correlationId }),
+      () => this.billingOwner(),
+      { presetsUsd: config.creditTopupPresetsUsd ?? [10, 25, 50, 100], suggestedUsd: config.creditTopupSuggestedUsd ?? 25 },
+      (session, available) => { this.ctx.emit('verboo-account/credits-availability', session, available) },
     )
     this.cloudServers = new CloudServerAccess(
       (path, session, method, body, signal) => this.request(path, method, body, signal, undefined, undefined, session),
@@ -908,6 +925,38 @@ export class VerbooProduct extends TypertRemoteService {
   getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>> {
     return this.result(async () =>
       usageWindows.parse(await this.request('/api/me/usage-windows', 'GET', undefined, signal)).data)
+  }
+  /**
+   * Read the account's pay-as-you-go credits and publish whether its paid models are available.
+   * @param signal - cancellation of the owning Client read.
+   * @returns the balance, its last credited value and the top-up choices.
+   */
+  @Remote
+  getCredits(signal: AbortSignal): Promise<Result<CreditWallet>> {
+    return this.result(async () => {
+      const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+      if (login === undefined) throw new AccountRequestError('authentication_invalid')
+      return this.credits.wallet(login, signal)
+    })
+  }
+  /**
+   * Start a credit top-up, or return to the unpaid checkout of the same amount.
+   * @param amountUsd - US dollar amount with at most two decimals.
+   * @returns the attempt and its payment page.
+   */
+  @Remote
+  startCreditTopup(amountUsd: number): Promise<Result<CreditTopup>> {
+    return this.result(() => this.credits.start(amountUsd))
+  }
+  /**
+   * Read whether a credit top-up was paid.
+   * @param id - attempt returned when the top-up started.
+   * @param signal - cancellation of the owning Client read.
+   * @returns the attempt's current status.
+   */
+  @Remote
+  getCreditTopup(id: CreditTopupId, signal: AbortSignal): Promise<Result<CreditTopup>> {
+    return this.result(() => this.credits.status(id, signal))
   }
   /**
    * Read server-decided trial attention; an unavailable API never means expired.
@@ -2027,6 +2076,7 @@ function productRequestStage(path: string, method: string): Parameters<typeof ob
   if (method === 'POST' && /\/subscriptions\/[^/]+\/cancel$/.test(path)) return 'cancellation'
   if (method === 'POST' && path.endsWith('/reactivate')) return 'reactivation'
   if (method === 'GET' && path.endsWith('/cancellation')) return 'catalog'
+  if (path.startsWith('/api/me/token-wallet/topups')) return method === 'POST' ? 'checkout_request' : 'payment_return'
   if (path.includes('/purchase-attempts/')) return 'payment_return'
   if (method === 'POST' && (path.endsWith('/checkout') || path.endsWith('/checkout/quotes'))) return 'checkout_request'
   return null

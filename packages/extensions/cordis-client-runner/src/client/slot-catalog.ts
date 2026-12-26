@@ -999,6 +999,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-chat ActivityPill id \'activity\'',
       'client-ui-chat UsagePill id \'usage\'',
       'client-ui-verboo TrialDock id \'verboo.trial-notice\'',
+      'client-ui-verboo CreditsDock id \'verboo.credits-notice\'',
       'client-ui-verboo OmittedDiagnostic',
       'client-ui-verboo ExecutionStatus id \'verboo.execution\'',
       'client-ui-verboo SubscriptionUsage id \'verboo.subscription-usage\'',

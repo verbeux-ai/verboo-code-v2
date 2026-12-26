@@ -77,6 +77,12 @@ export interface ModelSelectInjected {
    */
   resolveText: (text: NonNullable<ModelCatalogModel['badge']>['text']) => string
   /**
+   * Describe the price of a route billed per token in the active locale.
+   * @param model - catalog entry.
+   * @returns the prices to display, or undefined for a route without list prices.
+   */
+  prices: (model: ModelCatalogModel) => string | undefined
+  /**
    * Select a complete provider/model/reasoning selection.
    * @param selection - model selection and optional adapter-owned effort.
    * @param intent - the control used to make the selection.
