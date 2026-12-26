@@ -169,6 +169,7 @@ Config 更新严格验证发生变化的 provider。初始加载将已存储的�
 | [`src/stream.ts`](src/stream.ts) | 把 pi-ai 事件转换为 harness `StreamChunk` 值 |
 | [`src/replay.ts`](src/replay.ts) | 带版本的 `ReplayEnvelope` 存储与校验 |
 | [`src/discovery.ts`](src/discovery.ts) | 面向配置界面的端点询问 |
+| [`src/live-catalog.ts`](src/live-catalog.ts) | 单个路由在挂载期间读取的提供方自有模型列表；由 ChatGPT 和 Claude 路由使用 |
 
 ### 注册与目录
 

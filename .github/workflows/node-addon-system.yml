@@ -49,9 +49,24 @@ jobs:
       ci: ${{ steps.matrix.outputs.ci }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
 
+      # Apple Silicon runners are scarce, and most runs start from a root
+      # manifest or lockfile edit. The darwin-arm64 job joins only when
+      # native/system changed against the first parent, or on manual dispatch.
+      # An unreadable diff keeps the job.
       - id: matrix
-        run: echo "ci=$(node ./scripts/github-matrix.mjs ci)" >> "$GITHUB_OUTPUT"
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync, spawnSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          const matrix = JSON.parse(execFileSync('node', ['./scripts/github-matrix.mjs', 'ci'], { encoding: 'utf8' }))
+          const nativeUnchanged = process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch'
+            && spawnSync('git', ['diff', '--quiet', 'HEAD^1', 'HEAD', '--', '.']).status === 0
+          const include = matrix.include.filter(({ platform }) => !nativeUnchanged || platform !== 'darwin-arm64')
+          appendFileSync(process.env.GITHUB_OUTPUT, `ci=${JSON.stringify({ include })}\n`)
+          JS
 
   native:
     name: ${{ matrix.platform }}

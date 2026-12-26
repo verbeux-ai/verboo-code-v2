@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Register the `openai-account` route on `ctx.llm`, serving the GPT models a ChatGPT plan includes. The plugin composes over the [pi-ai adapter](../llm-pi-ai/README.md): the installed `openai-codex` catalog supplies the endpoint, the `openai-codex-responses` wire protocol, and the model list, so this package owns only the route label, the per-request account token, the classification of a subscription refusal, and the usage reading. A stored [OI] account session comes from the optional `ctx.openaiAccount` service; without it the route serves no model instead of failing to boot.
+Register the `openai-account` route on `ctx.llm`, serving the GPT models a ChatGPT plan includes. The plugin composes over the [pi-ai adapter](../llm-pi-ai/README.md): the installed `openai-codex` catalog supplies the endpoint and the `openai-codex-responses` wire protocol, so this package owns only the route label, the account's model list, the per-request account token, the classification of a subscription refusal, and the usage reading. A stored [OI] account session comes from the optional `ctx.openaiAccount` service; without it the route serves no model instead of failing to boot.
 
 ## Table of Contents
 
@@ -31,14 +31,25 @@ Mount this plugin beside the account plugin that owns the login, and keep `opena
 - id: llm-openai-account
   name: '@deepseek-ai/dsh-llm-openai-account'
   config:
-    usageTimeoutMs: 10000
+    modelListRefreshIntervalMs: 3600000
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `usageTimeoutMs` | `10,000` | Deadline of one usage read; a read that exceeds it yields no reading |
+| `modelListTimeoutMs` | `10,000` | Deadline of one model-list read; the Codex release lookup may use at most half of it |
+| `modelListRefreshIntervalMs` | `3,600,000` | Time between model-list reads while the application is open; at least one minute |
+| `minimumCodexRelease` | `0.180.0` | Codex release to request the list for when the npm registry gives no newer one |
 
 The route sends `POST https://chatgpt.com/backend-api/codex/responses` with `Authorization: Bearer <access token>` and `chatgpt-account-id`, which the transport derives from the token's `https://api.openai.com/auth` claim. Every request also carries the harness attribution headers. No token, account identifier, or request text reaches a log, an error message, or a Session event.
+
+### Model list
+
+The route offers the models that `GET https://chatgpt.com/backend-api/codex/models` lists for the signed-in account, in the provider's order and under the provider's names. The list is read when a selector first asks for it, after a sign-in, and at the configured interval, so a model [OI] releases or withdraws appears or disappears without an application update. `discoverModels()`, the Remote method behind the sign-in read, returns whether the list was read. A read runs no inference and spends none of the plan's usage.
+
+The provider leaves out models that need a newer Codex release than the `client_version` a request names. The route therefore names the newest published release, read from the `latest` tag of `@openai/codex` on `registry.npmjs.org`. That request carries no account data.
+
+While no list was read for the account, the route offers the installed catalog. After a failed read the previous list stays in use, and the log records the failure without the token or the account identifier. An installed model the provider stops listing leaves the selector and stays callable, so a conversation that uses it continues.
 
 ### Subscription limits
 
@@ -60,7 +71,7 @@ A refusal reaches the harness under one of three codes, and the code decides wha
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The adapter builds one pi-ai adapter instance over a profile keyed `openai-codex`, which is the installed catalog provider for the Codex responses protocol, and registers itself — not that instance — as the owner of `openai-account`. Every call translates the route key, resolves the account access token once per request, and forwards the stream unchanged. Terminal failures are rewritten on the way out: an `error` finish reason and a thrown `LlmError` both pass through the same classifier, so a refusal is classified identically whichever way the transport delivered it.
+The adapter builds one pi-ai adapter instance over a profile keyed `openai-codex`, which is the installed catalog provider for the Codex responses protocol, and registers itself — not that instance — as the owner of `openai-account`. Every call translates the route key, resolves the account access token once per request, and forwards the stream unchanged. The [list reader](src/models.ts) describes a model the installed catalog lacks only by what the provider states: its name, context window, input types, and reasoning efforts. A model without a stated context window is not offered. The listed price is always zero, because a plan is not billed by token. Terminal failures are rewritten on the way out: an `error` finish reason and a thrown `LlmError` both pass through the same classifier, so a refusal is classified identically whichever way the transport delivered it.
 
 The pi-ai collection requires a credential store and an ambient auth context; both are supplied as empty, because this route always passes the account token as the request's own key and the account plugin is the single owner of the session. The profile names a credential reference so pi-ai honours that request-level token instead of its own OAuth store, and nothing is ever read from the environment for it.
 
@@ -85,10 +96,10 @@ Nothing here changes the request prefix: the plugin adds no prompt section, tool
 <a id="known-limitations-and-deferred-work"></a>
 
 - The Codex transport collapses every 429 into its own sentence and drops the response headers, so the credits-versus-window distinction is only visible on the model path when the provider text preserves it. The authoritative reading is the usage endpoint, which carries both the headers and the structure.
-- The route lists the whole installed Codex catalog; a plan that excludes a model learns so from the provider's refusal, not from the catalog.
+- The provider can refuse a model it lists. The first refusal reaches the user, and the model then stays out of the selector for six hours.
+- The provider marks some models as made for request features of its own Codex client. The route offers them without that mark, because the list does not say whether they refuse other requests.
 - The usage reading is not cached. Each call performs one request, so a client that polls pays one request per poll.
 - The reading has no streaming form; a client observes a new reading only by asking again.
-- The package ships an English README only; the Chinese counterpart follows the routine translation pass.
 
 <a id="dev-note"></a>
 ### Dev Note

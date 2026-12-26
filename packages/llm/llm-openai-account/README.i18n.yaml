@@ -9,14 +9,17 @@
   en: 2a7ea6e4bfc35196
   zh: 5f13c0e902729d75
 /deepseek-ai-dsh-llm-openai-account/summary:
-  en: cfe6866225d3e6b8
-  zh: bf1d10d23999ff3b
+  en: 3dff7ffed23e2e1e
+  zh: 018bdac5a962003e
 /deepseek-ai-dsh-llm-openai-account/table-of-contents:
   en: d152484eb41ac6b4
   zh: 1db86285abf6c499
 /deepseek-ai-dsh-llm-openai-account/use-this-package:
-  en: a61ff02ea0fac631
-  zh: 8fd749d971588094
+  en: 029cedc557ed81a0
+  zh: 03ada62440b6e649
+/deepseek-ai-dsh-llm-openai-account/use-this-package/model-list:
+  en: 6d5161d813b0f97a
+  zh: f97322329e3f4cf8
 /deepseek-ai-dsh-llm-openai-account/use-this-package/subscription-limits:
   en: 3c7ae01bb3db8eb3
   zh: c01ae9c768a1d5c5
@@ -24,8 +27,8 @@
   en: b5c7ee071297b177
   zh: 82c515394fafc2e5
 /deepseek-ai-dsh-llm-openai-account/understand-the-implementation:
-  en: 5bb0756ae4ee0f77
-  zh: b57e017633ea52da
+  en: 2f5ebb3537e11d01
+  zh: 9abc2db2c2bd2616
 /deepseek-ai-dsh-llm-openai-account/further-exploration:
   en: 88bde011ae43150e
   zh: 14803f1d9c676b90
@@ -36,8 +39,8 @@
   en: f464fcdcf511cfb2
   zh: 9754709510ab7c2a
 /deepseek-ai-dsh-llm-openai-account/known-limitations-and-deferred-work:
-  en: 773ded517468dbbe
-  zh: a278375625f858ef
+  en: ec0281d1212b6677
+  zh: c9549db116f097fb
 /deepseek-ai-dsh-llm-openai-account/known-limitations-and-deferred-work/dev-note:
   en: b9a653ecaf7b4860
   zh: f747bfbd6334767a

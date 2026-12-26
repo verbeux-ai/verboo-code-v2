@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "Nutzt Claude-Modelle mit deinem eigenen Anthropic-API-Schlüssel, der im Anmeldeinformationsspeicher des Systems liegt."
+  }
+}

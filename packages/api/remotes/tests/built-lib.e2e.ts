@@ -205,6 +205,7 @@ describe.skipIf(!requiredArtifacts)('Application Remote built LIB chain', () => 
           invalidResult,
           chatgptLogin: typeof client.remote.openaiAccountLogin?.beginLogin === 'function',
           chatgptUsage: typeof client.remote.llmOpenaiAccount?.usage === 'function',
+          claudeConnect: typeof client.remote.llmAnthropicApiKey?.connect === 'function',
           rootResult: rootResult.value,
           rootEdit: rootEdit.value,
           scopedResult: scopedResult.value,
@@ -233,6 +234,7 @@ describe.skipIf(!requiredArtifacts)('Application Remote built LIB chain', () => 
     const output = JSON.parse(result.stdout.trim().split('\n').at(-1) ?? '{}') as {
       chatgptLogin: boolean
       chatgptUsage: boolean
+      claudeConnect: boolean
       invalidResult: { ok: boolean; error?: { code: string } }
       rootResult: { ref: { id: string; revision: number } }
       rootEdit: { objective: string; revision: number }
@@ -245,6 +247,7 @@ describe.skipIf(!requiredArtifacts)('Application Remote built LIB chain', () => 
     expect(output).toMatchObject({
       chatgptLogin: true,
       chatgptUsage: true,
+      claudeConnect: true,
       invalidResult: { ok: false, error: { code: 'gateway/input-invalid' } },
       rootResult: { ref: { revision: 1 } },
       rootEdit: { objective: 'edited root goal', revision: 2 },

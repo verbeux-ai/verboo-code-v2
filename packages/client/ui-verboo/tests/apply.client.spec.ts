@@ -29,6 +29,7 @@ import type { CloudServer } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
+import type { ClaudeConnectionActions } from '../src/client/ClaudeConnection.tsx'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
 import type { TrialInjected, TrialPromptInjected } from '../src/client/Trial.tsx'
 import type { AnalyticsActions } from '../src/client/Analytics.tsx'
@@ -75,6 +76,8 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
     .unary('account/getProfile', ok({ status: 'ready', value: profile }))
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('openaiAccountLogin/status', ok({ signedIn: false }))
+    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
@@ -145,6 +148,8 @@ test('initializes the model after a Desktop sign-in and clears account data on s
     .unary('account/getProfile', ok(profile))
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('openaiAccountLogin/status', ok({ signedIn: false }))
+    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
     .unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } }))
@@ -238,7 +243,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as {
     hooks: { navigationSearch: { getSnapshot(): boolean } }
     setNavigationSearch(open: boolean): void
-    showConnectionTab(tab: 'accounts' | 'plugins'): void
   }
   const header = client.ctx.slots.entries('shell.header').find(seat => seat.locale === 'verboo')?.inject?.() as {
     openNavigationSearch(): void
@@ -247,8 +251,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(true)
   sidebar.setNavigationSearch(false)
   expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(false)
-  sidebar.showConnectionTab('plugins')
-  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'plugins' })
   const select = vi.spyOn(client.ctx.layout, 'selectPanel').mockImplementation(() => {})
   const directory = vi.spyOn(client.ctx.uiWorkspace, 'pickDirectory').mockResolvedValue(workspace.path)
   const openWorkspace = vi.spyOn(client.ctx.uiWorkspace, 'openWorkspace').mockResolvedValue(undefined)
@@ -291,8 +293,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   connections.showConnections({ tab: 'plugins', projectId: workspace.workspaceId, importDraft: { kind: 'npm', value: '@fixture/help' } })
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toMatchObject({ tab: 'plugins', projectId: workspace.workspaceId })
   expect(select).toHaveBeenLastCalledWith('verboo.connections')
-  sidebar.showConnectionTab('accounts')
-  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'accounts', projectId: workspace.workspaceId })
   const source = { kind: 'folder', path: workspace.path } as const
   const signal = new AbortController().signal
   await expect(connections.readPluginCatalog()).resolves.toEqual([])
@@ -837,8 +837,8 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
   const catalog = (groups: typeof verboo[]) => ok({
     default: selected, groups, failures: [], routableProviders: groups.map(group => group.id),
   })
-  const verdict = ok({ supported: [supported.id], unsupported: [unavailable.id], skipped: [], stoppedAtLimit: false })
-  const discovery = Promise.withResolvers<typeof verdict>()
+  const read = ok(true)
+  const discovery = Promise.withResolvers<typeof read>()
   mock.load(sessionWorld)
     .unary('commands/list', ok([])).unary('skills/list', ok([]))
     .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
@@ -867,7 +867,7 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
 
     const discovered = { ...chatgpt, models: [supported] }
     mock.unary('session/modelCatalog', catalog([verboo, discovered]))
-    discovery.resolve(verdict)
+    discovery.resolve(read)
     await vi.waitFor(() => {
       expect(directory.store.getSnapshot().groups).toEqual([verboo, discovered])
     })
@@ -879,7 +879,81 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
       expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
     })
   } finally {
-    discovery.resolve(verdict)
+    discovery.resolve(read)
+  }
+}, 60_000)
+
+test('connects Claude without moving a conversation or the default model to it', async ({ mock, start }) => {
+  authenticated(mock)
+  const key = 'sk-ant-api03-fixture'
+  mock.unary('llmAnthropicApiKey/status', ok({ connected: true }))
+    .unary('llmAnthropicApiKey/connect', ok({ connected: false, reason: 'rejected' }))
+    .unary('llmAnthropicApiKey/disconnect', ok(undefined))
+  const client = await start()
+  const product = await verified(client)
+  const remote = mock.remote.llmAnthropicApiKey
+  const seat = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.claude-connection')
+  const { hooks, claudeConnection } = seat!.inject!() as {
+    hooks: { claudeDialogOpen: { getSnapshot(): { open: boolean } } }
+    claudeConnection: ClaudeConnectionActions
+  }
+  const status = () => product.hooks.claudeStatus.getSnapshot()
+  // The stored key is known before anyone opens the dialog.
+  await vi.waitFor(() => { expect(status()).toEqual({ connected: true }) })
+  await client.flush()
+  const defaults = mock.remote.session.initializeDefaultModel.mock.calls.length
+  const refresh = vi.spyOn(client.ctx.modelDirectories, 'refreshCatalog')
+  const signal = new AbortController().signal
+
+  await expect(claudeConnection.disconnect()).resolves.toBe(true)
+  expect(status()).toEqual({ connected: false })
+  expect(refresh).toHaveBeenCalledTimes(1)
+  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'rejected' })
+  expect(refresh).toHaveBeenCalledTimes(1)
+  mock.unary('llmAnthropicApiKey/connect', ok({ connected: true }))
+  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: true })
+  expect(remote.connect.mock.lastCall?.[0]).toBe(key)
+  expect(status()).toEqual({ connected: true })
+  expect(refresh).toHaveBeenCalledTimes(2)
+  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(defaults)
+
+  const reads = remote.status.mock.calls.length
+  product.openClaudeDialog()
+  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: true })
+  await vi.waitFor(() => { expect(remote.status.mock.calls).toHaveLength(reads + 1) })
+  claudeConnection.close()
+  expect(hooks.claudeDialogOpen.getSnapshot()).toEqual({ open: false })
+  const navigation = vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
+  claudeConnection.openConsole()
+  await vi.waitFor(() => { expect(navigation.mock.lastCall?.[0]).toBe('https://platform.claude.com/keys/api-keys') })
+  navigation.mockRejectedValueOnce(new Error('Fixture browser refused the page'))
+  claudeConnection.openConsole()
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).not.toBeNull() })
+
+  // An answer lost on the way leaves the stored state to a new read.
+  mock.unary('llmAnthropicApiKey/connect', missing).unary('llmAnthropicApiKey/disconnect', missing)
+    .unary('llmAnthropicApiKey/status', ok({ connected: false }))
+  await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'unverified' })
+  await vi.waitFor(() => { expect(status()).toEqual({ connected: false }) })
+  mock.unary('llmAnthropicApiKey/status', missing)
+  await expect(claudeConnection.disconnect()).resolves.toBe(false)
+  const answered = remote.status.mock.calls.length
+  product.openClaudeDialog()
+  await vi.waitFor(() => { expect(remote.status.mock.calls).toHaveLength(answered + 1) })
+  await client.flush()
+  expect(status()).toEqual({ connected: false })
+  const rpc = client.connection.rpc
+  const call = rpc.call.bind(rpc)
+  const closed = vi.spyOn(rpc, 'call').mockImplementation((channel, endpoint, payload, abort) => {
+    if (endpoint.startsWith('llmAnthropicApiKey/')) throw new Error('Fixture carrier was already disposed')
+    return call(channel, endpoint, payload, abort)
+  })
+  try {
+    await expect(claudeConnection.connect(key, signal)).resolves.toEqual({ connected: false, reason: 'unverified' })
+    await expect(claudeConnection.disconnect()).resolves.toBe(false)
+    expect(status()).toEqual({ connected: false })
+  } finally {
+    closed.mockRestore()
   }
 }, 60_000)
 
@@ -889,12 +963,15 @@ test('opens and completes an external account handoff without sending browser da
   const login = { handle: 'fixture-exchange', url: 'https://accounts.example.invalid/authorize' }
   mock.unary('openaiAccountLogin/beginLogin', ok(login)).unary('openaiAccountLogin/awaitLogin', ok(status))
     .unary('openaiAccountLogin/status', ok(status)).unary('openaiAccountLogin/signOut', ok(undefined))
-    .unary('llmOpenaiAccount/discoverModels', ok({ supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }))
+    .unary('llmOpenaiAccount/discoverModels', ok(true))
   const client = await start()
   const product = await verified(client)
   const navigation = vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
-  product.openOpenAiDialog()
+  // The stored session is known before anyone opens the account dialog.
   await vi.waitFor(() => { expect(product.hooks.externalStatus.getSnapshot()).toEqual(status) })
+  const statusReads = mock.remote.openaiAccountLogin.status.mock.calls.length
+  product.openOpenAiDialog()
+  await vi.waitFor(() => { expect(mock.remote.openaiAccountLogin.status.mock.calls).toHaveLength(statusReads + 1) })
   product.closeOpenAiDialog()
   await expect(product.beginOpenAiSignIn()).resolves.toEqual(login)
   expect(mock.remote.openaiAccountLogin.beginLogin).toHaveBeenCalledWith(location.origin + '/auth/callback')
@@ -904,10 +981,12 @@ test('opens and completes an external account handoff without sending browser da
   await vi.waitFor(() => { expect(mock.remote.llmOpenaiAccount.discoverModels).toHaveBeenCalledOnce() })
   await client.flush()
   const reads = mock.remote.session.initializeDefaultModel.mock.calls.length
-  mock.unary('llmOpenaiAccount/discoverModels', missing)
-  await expect(product.completeOpenAiSignIn(login.handle)).resolves.toBe(true)
-  await client.flush()
-  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(reads)
+  for (const unread of [ok(false), missing]) {
+    mock.unary('llmOpenaiAccount/discoverModels', unread)
+    await expect(product.completeOpenAiSignIn(login.handle)).resolves.toBe(true)
+    await client.flush()
+    expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(reads)
+  }
   await expect(product.openAiStatus()).resolves.toEqual(status)
   await product.signOutOpenAi()
   product.refreshSubscriptionUsage()
@@ -1064,6 +1143,21 @@ test('saves and clears the collapsed preference for only the selected project', 
     [[{ op: 'unset', path }]],
   ])
 })
+
+test('streams the account activity to the sidebar panel until its reader closes', async ({ mock, start }) => {
+  authenticated(mock)
+  const at = new Date().toISOString()
+  const frame: SpeedFrame = { at, stale: false, measurement: null, requests: 2 }
+  mock.stream('verboo/watchUsageSpeed', openStream([frame]))
+  const client = await start()
+  const seat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (seat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const controller = new AbortController()
+  const iterator = (seat.inject() as SidebarProps).usageSpeed(controller.signal)[Symbol.asyncIterator]()
+  await expect(iterator.next()).resolves.toEqual({ done: false, value: frame })
+  controller.abort()
+  await expect(iterator.next()).resolves.toMatchObject({ done: true })
+}, 60_000)
 
 test('hands the support link to external navigation and reports a refused handoff', async ({ mock, start }) => {
   authenticated(mock)
@@ -1263,7 +1357,7 @@ test('keeps analytics requests attached to the selected subscription, period and
   const at = new Date().toISOString()
   const summary: UsageSummary = { timezone: 'UTC', bucket: 'day', reqTotal: 12, tokensInTotal: 34,
     tokensOutTotal: 56, cachedTokens: 7, buckets: [] }
-  const speed: SpeedFrame = { at, stale: false, measurement: { at, value: 42, quality: 'measured', partial: false, previous: false } }
+  const speed: SpeedFrame = { at, stale: false, measurement: { at, value: 42, quality: 'measured', partial: false, previous: false }, requests: 2 }
   const activity = [{ date: at.slice(0, 10), count: 12 }]
   mock.unary('verboo/getUsageSubscriptions', ok({ ok: true, data: [subscription] }))
     .unary('verboo/getUsageSummary', ok({ ok: true, data: summary }))
@@ -1444,7 +1538,6 @@ test('routes the first desktop draft, plugin command and model selection through
     }
   }
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
-  const staminaFill = sessionHooks('conversation.input.primary.background')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
   const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
     entry.options.key === 'model-retry' && entry.options.priority === -100)
@@ -1466,7 +1559,8 @@ test('routes the first desktop draft, plugin command and model selection through
     ['desktop_trial_composer_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
     ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
   ])
-  for (const view of [trialDock, staminaFill, usageDock]) {
+  expect(client.ctx.slots.entries('conversation.input.primary.background').filter(entry => entry.locale === 'verboo')).toEqual([])
+  for (const view of [trialDock, usageDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
   }
@@ -1488,6 +1582,21 @@ test('routes the first desktop draft, plugin command and model selection through
     { provider: 'verboo', model: chosen.model, effort: 'default' }, undefined,
   )
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('model_switch', 'completed', subject, 3, proof, undefined, undefined)
+  // The sidebar meter follows the focused pane and keeps its last group beside an external model or a route without one.
+  const sidebarSeat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (sidebarSeat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const { staminaModel } = (sidebarSeat.inject() as { hooks: { staminaModel: typeof directory.store } }).hooks
+  panes.focusPane(focused)
+  expect(staminaModel.getSnapshot()).toEqual({ current: chosen })
+  const accepted = directory.store.getSnapshot()
+  const modelRead = vi.spyOn(directory.store, 'getSnapshot')
+  for (const current of [{ provider: 'openai-codex', model: 'fixture' }, { provider, model: 'retired/model' }]) {
+    modelRead.mockReturnValue({ ...accepted, current })
+    product.dismiss()
+    expect(staminaModel.getSnapshot()).toEqual({ current: chosen })
+  }
+  modelRead.mockRestore()
+  product.dismiss()
   client.ctx.commandUi.beginFeatureObservation('goal', id)('failed')
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined, undefined)
   const trigger = client.ctx.inputTriggers.sessionOf(scope)
@@ -1610,6 +1719,15 @@ test('routes the first desktop draft, plugin command and model selection through
   client.ctx.uiConversation.beginProductAction('attachment_folder')('failed')
   expect(choices()).toHaveLength(previousChoices)
   expect(mock.remote.verbooAnalytics.feature.mock.calls.some(([feature]) => feature === 'attachment_folder')).toBe(false)
+  // Another account never inherits the previous owner's group.
+  expect(staminaModel.getSnapshot().current).not.toBeNull()
+  const signedOut = product.hooks.product.getSnapshot()
+  const nextOwner = vi.spyOn(product.hooks.product, 'getSnapshot')
+    .mockReturnValue({ ...signedOut, profile: { ...profile, id: 'another-fixture-account' as AccountUserId },
+      plans: { subscriptions: [{ ...subscription, planId: plan.id, slug: 'fixture' }], catalog: [] } })
+  product.dismiss()
+  expect(staminaModel.getSnapshot()).toEqual({ current: null })
+  nextOwner.mockRestore()
   await client.unload('@deepseek-ai/dsh-client-ui-conversation')
   suggestionAction.fillFirstMessage('A retired composer cannot accept a suggested draft')
   expect(input.state.getSnapshot().draft).toBe(text)

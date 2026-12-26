@@ -2034,6 +2034,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-api-key -->
+<a id="deepseek-aidsh-llm-anthropic-api-key"></a>
+
+## `@deepseek-ai/dsh-llm-anthropic-api-key`
+
+- `inject`: `llm`
+- `source`: [`packages/llm/llm-anthropic-api-key/src/config.ts:10`](../packages/llm/llm-anthropic-api-key/src/config.ts)
+
+```ts config-catalog
+/** Configuration accepted by this plugin. The API key is never configuration. */
+export interface Config {
+  /** Origin of the Anthropic API, without the `/v1` segment. */
+  baseURL?: string
+  /** Allow a cleartext loopback origin for local integration fixtures. */
+  allowLoopbackHttp?: boolean
+  /** Deadline in milliseconds of one model-list read, which also verifies a key while connecting. */
+  modelListTimeoutMs?: number
+  /** Milliseconds between model-list reads while the application is open. */
+  modelListRefreshIntervalMs?: number
+  /** Newest generations offered of each Claude model line. */
+  generationsPerLine?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-anthropic-api-key -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-deepseek-account -->
 <a id="deepseek-aidsh-llm-deepseek-account"></a>
 
@@ -2083,6 +2108,12 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 export interface Config {
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */
   usageTimeoutMs?: number
+  /** Deadline in milliseconds of one model-list read, including the release lookup before it. */
+  modelListTimeoutMs?: number
+  /** Milliseconds between model-list reads while the application is open. */
+  modelListRefreshIntervalMs?: number
+  /** Codex release (`major.minor.patch`) to request the list for until a newer one is found. */
+  minimumCodexRelease?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-openai-account -->

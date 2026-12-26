@@ -67,7 +67,10 @@
      soft elevation tier. Fill: the input surface token (elevated in dark). */
   border: 0;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+  /* A circular arc keeps an even gap around the circular Add and Send buttons;
+     the smoothed theme corner widens it on engines that support corner-shape. */
   border-radius: var(--dsw-radius-panel);
+  corner-shape: round;
   background: var(--dsw-specific-input-major);
   box-shadow: var(--dsw-elevation-soft), var(--dsh-composer-focus-ring, 0 0 0 0 transparent);
   /* The focus ring fades in with the interaction timing instead of snapping
@@ -119,6 +122,7 @@
   box-sizing: border-box;
   border: 1px dashed currentColor;
   border-radius: var(--dsw-radius-panel);
+  corner-shape: round;
   color: var(--dsw-alias-border-l4);
   transition: color 100ms ease;
   pointer-events: none;
@@ -288,10 +292,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  /* A product can give Send the same clearance below and at the inline end.
-     The leading control stays aligned with the draft text. */
+  /* A product can give Send the same clearance below and at the inline end,
+     and move Add to the clearance that follows the card's other corner. By
+     default Add stays aligned with the draft text. */
   padding-block: var(--dsh-composer-toolbar-action-inset, 4px);
-  padding-inline: 14px var(--dsh-composer-toolbar-action-inset, 14px);
+  padding-inline: var(--dsh-composer-toolbar-leading-inset, 14px) var(--dsh-composer-toolbar-action-inset, 14px);
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -543,9 +548,8 @@
 }
 
 .compact .card {
-  gap: 5px;
+  gap: 8px;
   padding-top: 6px;
-  border-radius: var(--dsw-radius-xl);
 }
 
 .compact .input {
@@ -554,7 +558,7 @@
 
 .compact .row {
   gap: 5px 8px;
-  padding: 0 10px 7px;
+  padding-top: 0;
   --dsh-composer-permission-text: block;
 }
 
