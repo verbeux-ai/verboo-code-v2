@@ -166,7 +166,8 @@ export class ApiSessionList {
     const transfer = this.ctx.get('sessionTransfer')
     for (const record of cold) {
       signal?.throwIfAborted()
-      const current = transfer?.outdated(record.header) !== true || await transfer.refresh(record.header.id)
+      let current = true
+      if (transfer?.outdated(record.header) === true) current = await transfer.refresh(record.header.id)
       items.push(this.summarizeCold(record, current))
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
