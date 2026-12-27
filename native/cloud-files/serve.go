@@ -69,46 +69,71 @@ func serve(stream io.ReadWriteCloser, root string, logger *logging.Logger) error
 		}
 		return writeLine(stream, response{Copies: copies})
 	case "git-state", "git-give", "git-take":
-		err := serveGit(stream, in)
-		if err != nil && in.Do != "git-give" {
-			err = errors.Join(err, writeLine(stream, response{Error: errFailed}))
-		}
-		return err
+		return serveGit(stream, in)
 	default:
 		return writeLine(stream, response{Error: errInvalid})
 	}
 }
 
-// serveGit answers once before the objects, and once more after it received them.
+// serveGit accepts a request before it looks at the repositories, which may take
+// longer than the computer waits for the first answer.
 func serveGit(stream io.ReadWriter, in request) error {
 	ctx := context.Background()
-	switch {
-	case in.Do == "git-state":
-		own, err := inspect(ctx, in.Directory)
-		if err != nil {
-			return err
-		}
-		return writeLine(stream, response{Git: &own})
-	case in.Do == "git-give":
+	if in.Do == "git-state" {
 		if err := writeLine(stream, response{}); err != nil {
 			return err
 		}
-		out := parts{stream}
-		if err := give(ctx, in.Directory, in.Has, out); err != nil {
-			return err
+		folders := in.Paths
+		if len(folders) == 0 {
+			folders = repositories(in.Directory)
 		}
-		return out.end()
-	case in.Git == nil:
-		return errors.New("nothing to take")
-	default:
-		if err := writeLine(stream, response{}); err != nil {
-			return err
-		}
-		if err := take(ctx, in.Directory, *in.Git, in.Common, &joined{r: stream}, "computer"); err != nil {
-			return err
-		}
-		return writeLine(stream, response{})
+		return writeLine(stream, response{Repositories: summarize(ctx, in.Directory, folders)})
 	}
+	directory, err := locate(in.Directory, in.Folder)
+	if err == nil {
+		err = writeLine(stream, response{})
+	}
+	if err == nil && in.Do == "git-give" {
+		return serveGive(ctx, stream, directory, in.Has)
+	}
+	if err == nil {
+		err = serveTake(ctx, stream, directory, in)
+	}
+	if err != nil {
+		return errors.Join(err, writeLine(stream, response{Error: errFailed}))
+	}
+	return writeLine(stream, response{})
+}
+
+// serveGive offers what the server has and sends its objects.
+func serveGive(ctx context.Context, stream io.Writer, directory string, has []string) error {
+	own, err := offer(ctx, directory)
+	if err == nil {
+		err = writeLine(stream, response{Git: &own})
+	}
+	if err != nil {
+		return errors.Join(err, writeLine(stream, response{Error: errFailed}))
+	}
+	out := parts{stream}
+	if err := give(ctx, directory, own, has, out); err != nil {
+		return err
+	}
+	return out.end()
+}
+
+// serveTake tells what the server has and receives what it does not.
+func serveTake(ctx context.Context, stream io.ReadWriter, directory string, in request) error {
+	if in.Git == nil {
+		return errors.New("nothing to take")
+	}
+	own, err := inspect(ctx, directory)
+	if err == nil {
+		err = writeLine(stream, response{Git: &own})
+	}
+	if err != nil {
+		return err
+	}
+	return take(ctx, directory, *in.Git, in.Common, &joined{r: stream}, "computer")
 }
 
 var (

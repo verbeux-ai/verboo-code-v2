@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 
@@ -40,7 +41,10 @@ func main() {
 // standard is the program's own input and output as one stream.
 type standard struct{}
 
-func (standard) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
+// input makes reading a line byte by byte cheap.
+var input = bufio.NewReader(os.Stdin)
+
+func (standard) Read(p []byte) (int, error)  { return input.Read(p) }
 func (standard) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (standard) Close() error {
 	_ = os.Stdin.Close()

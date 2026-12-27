@@ -1,11 +1,22 @@
 package main
 
 import (
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/mutagen-io/mutagen/pkg/logging"
 )
 
 // gitFixture is a project with one commit, whose configuration is not the one of
@@ -58,6 +69,27 @@ func (f *fixture) equal(got, want string) {
 	if got != want {
 		f.Fatalf("got %q, want %q", got, want)
 	}
+}
+
+// nested makes a repository with one commit in a folder of the project.
+func (f *fixture) nested(directory string) string {
+	f.Helper()
+	put(f.T, "1", directory, "n.txt")
+	f.run(directory, "init", "-q")
+	return f.commit(directory, "nested")
+}
+
+// requests counts the streams that one command opens.
+func (f *fixture) requests(c command) int {
+	f.Helper()
+	count := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.streams)
+	}
+	before := count()
+	f.ok(c)
+	return count() - before
 }
 
 // clean tells that Git sees nothing to commit.
@@ -220,12 +252,12 @@ func TestRepositoriesWithoutCommitsOrParents(t *testing.T) {
 			t.Fatal(string(out))
 		}
 		erase(t, filepath.Join(other, ".git"))
-		from, err := inspect(t.Context(), dir)
+		from, err := offer(t.Context(), dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var pack strings.Builder
-		if err := give(t.Context(), dir, nil, &pack); err != nil {
+		if err := give(t.Context(), dir, from, nil, &pack); err != nil {
 			t.Fatal(err)
 		}
 		if err := take(t.Context(), other, from, nil, strings.NewReader(pack.String()), "computer"); err != nil {
@@ -249,5 +281,314 @@ func TestNamesFromTheOtherSideAreChecked(t *testing.T) {
 		if err := take(t.Context(), t.TempDir(), one, nil, strings.NewReader(""), "server"); err == nil {
 			t.Fatal(one)
 		}
+	}
+}
+
+func TestEveryRepositoryFollowsTheSide(t *testing.T) {
+	// The inner one first, because the outer one records which commit it uses.
+	folders := []string{"api/plugin", "api", "libs/deep/er"}
+	for name, root := range map[string]bool{"in a repository": true, "in a folder": false} {
+		t.Run(name, func(t *testing.T) {
+			f, there := gitFixture(t, func(f *fixture) {
+				for _, folder := range folders {
+					f.nested(filepath.Join(f.local, folder))
+				}
+				if !root {
+					erase(t, filepath.Join(f.local, ".git"))
+				}
+			})
+			f.moved("computer")
+			if _, err := os.Lstat(filepath.Join(there, ".git")); (err == nil) != root {
+				t.Fatal(err)
+			}
+			for _, folder := range folders {
+				at := filepath.Join(there, folder)
+				f.equal(f.run(at, "rev-parse", "HEAD"), f.run(filepath.Join(f.local, folder), "rev-parse", "HEAD"))
+				f.run(at, "fsck", "--strict", "--no-dangling")
+				f.run(at, "switch", "-q", "-c", "work")
+				put(t, "2", at, "n.txt")
+				f.commit(at, "in "+folder)
+				// Only what both had tells that this is a deletion.
+				f.run(at, "branch", "-D", "main")
+			}
+			made := f.nested(filepath.Join(there, "new"))
+			alone := f.nested(filepath.Join(f.local, "alone"))
+			f.moved("server")
+			for _, folder := range folders {
+				at := filepath.Join(f.local, folder)
+				f.equal(f.run(at, "log", "-1", "--format=%s %D"), "in "+folder+" HEAD -> work")
+				f.equal(f.run(at, "status", "--porcelain", "-uno"), "")
+			}
+			f.clean(filepath.Join(f.local, "new"))
+			f.equal(f.run(filepath.Join(f.local, "new"), "rev-parse", "HEAD"), made)
+			f.equal(f.run(filepath.Join(f.local, "alone"), "rev-parse", "HEAD"), alone)
+			f.want("-", there, "alone/.git/HEAD")
+			for _, from := range []string{"server", "computer", "computer"} {
+				f.moved(from)
+			}
+			for _, from := range []string{"server", "computer"} {
+				if got := f.requests(command{Do: "git", From: from}); got != 1 {
+					t.Fatal(from, got)
+				}
+			}
+		})
+	}
+}
+
+func TestARepositoryThatFailsStopsNoOther(t *testing.T) {
+	f, there := gitFixture(t, func(f *fixture) {
+		for _, folder := range []string{"a-broken", "b-waiting", "c-good"} {
+			f.nested(filepath.Join(f.local, folder))
+		}
+	})
+	f.moved("computer")
+	for from, sides := range map[string][2]string{"computer": {f.local, there}, "server": {there, f.local}} {
+		left, entered := sides[0], sides[1]
+		put(t, "not a history", left, "a-broken/.git/HEAD")
+		waiting := filepath.Join(entered, "b-waiting")
+		put(t, f.run(waiting, "rev-parse", "HEAD"), waiting, ".git/MERGE_HEAD")
+		late := f.commit(filepath.Join(left, "b-waiting"), "refused for now")
+		made := f.commit(filepath.Join(left, "c-good"), "goes on")
+		root := f.commit(left, "root")
+		f.flush()
+		fails := func() {
+			if out := f.do(command{Do: "git", From: from}); out.Error != errFailed {
+				t.Fatal(from, out)
+			}
+		}
+		fails()
+		f.equal(f.run(filepath.Join(entered, "c-good"), "rev-parse", "HEAD"), made)
+		f.equal(f.run(entered, "rev-parse", "HEAD"), root)
+		erase(t, filepath.Join(waiting, ".git/MERGE_HEAD"))
+		fails()
+		f.equal(f.run(waiting, "rev-parse", "HEAD"), late)
+		put(t, "ref: refs/heads/main\n", left, "a-broken/.git/HEAD")
+		f.moved(from)
+	}
+	f.offline.Store(true)
+	if out := f.do(command{Do: "git", From: "computer"}); out.Error != errUnreachable {
+		t.Fatal(out)
+	}
+}
+
+func TestOnlyFoldersWithTheirOwnHistoryTravel(t *testing.T) {
+	var linked string
+	f, there := gitFixture(t, func(f *fixture) {
+		linked = filepath.Join(f.local, "linked")
+		f.run(f.local, "worktree", "add", "-q", linked, "-b", "side")
+		put(t, "/dist\n", f.local, ".gitignore")
+		f.nested(filepath.Join(f.local, "dist/lib"))
+		f.nested(filepath.Join(f.local, "node_modules/lib"))
+	})
+	// The same folder on both sides, although no file of it travels.
+	ignored := f.nested(filepath.Join(there, "dist/lib"))
+	f.moved("computer")
+	f.want("-", there, "linked/.git")
+	f.want("-", there, "node_modules/lib/n.txt")
+	f.equal(f.run(filepath.Join(there, "dist/lib"), "rev-parse", "HEAD"), ignored)
+
+	// A history made there has no place in a folder that uses the one of another.
+	was := f.run(f.local, "for-each-ref")
+	f.nested(filepath.Join(there, "linked"))
+	f.commit(filepath.Join(there, "dist/lib"), "there")
+	f.moved("server")
+	f.equal(f.run(f.local, "for-each-ref"), was)
+	f.equal(f.run(linked, "symbolic-ref", "--short", "HEAD"), "side")
+	f.equal(f.run(filepath.Join(f.local, "dist/lib"), "log", "--format=%s"), "nested")
+}
+
+// TestFoldersNamedByTheServerAreChecked replaces the server by one that lies.
+func TestFoldersNamedByTheServerAreChecked(t *testing.T) {
+	f, there := gitFixture(t, func(f *fixture) {
+		put(t, "1", f.local, "honest/a.txt")
+		put(t, "1", f.local, "lost/a.txt")
+		put(t, "1", f.local, "node_modules/lib/a.txt")
+		put(t, "1", filepath.Dir(f.local), "outside/a.txt")
+	})
+	f.flush()
+	if err := os.Symlink(filepath.Join(filepath.Dir(f.local), "outside"), filepath.Join(f.local, "link")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, "1", f.local, ".git/modules/x/a.txt")
+	names := map[string]summary{}
+	for _, name := range []string{
+		"honest", "lost", "", "/", "..", "../outside", "honest/../../outside", "honest/", "./honest", "HONEST", "missing", "link", "link/x", "honest/a.txt",
+		".git", ".git/modules/x", ".GIT/modules/x", "node_modules/lib", "Node_Modules/lib", filepath.Join(filepath.Dir(f.local), "outside"), `..\outside`,
+	} {
+		names[name] = summary{Sum: "x"}
+	}
+	var mu sync.Mutex
+	var asked []string
+	liar := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, in, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: verboo-files\r\n\r\n")
+		var got request
+		if readLine(in, &got) != nil || writeLine(conn, response{}) != nil {
+			return
+		}
+		if got.Do == "git-state" {
+			_ = writeLine(conn, response{Repositories: names})
+			return
+		}
+		mu.Lock()
+		asked = append(asked, got.Folder)
+		mu.Unlock()
+		if got.Folder != "lost" {
+			_ = writeLine(conn, response{Error: errFailed})
+		}
+	}))
+	liar.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	liar.StartTLS()
+	defer liar.Close()
+	f.access.Address = liar.Listener.Addr().String()
+	// A connection that ended explains more than what the server refused.
+	if out := f.do(command{Do: "git", From: "server"}); out.Error != errUnreachable {
+		t.Fatal(out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Sort(asked); !slices.Equal(asked, []string{"honest", "lost"}) {
+		t.Fatalf("%q", asked)
+	}
+	f.want("-", there, "honest/.git/HEAD")
+}
+
+func TestTheServerChecksFoldersToo(t *testing.T) {
+	f := setup(t)
+	put(t, "1", f.local, "a/b.txt")
+	directory := f.keep()
+	f.flush()
+	if err := os.Symlink(filepath.Dir(f.local), filepath.Join(directory, "link")); err != nil {
+		t.Fatal(err)
+	}
+	accepts := func(do, folder string) bool {
+		near, far := net.Pipe()
+		defer func() { _ = near.Close() }()
+		go func() { _ = serve(far, f.projects, logging.NewLogger(logging.LevelDisabled, io.Discard)) }()
+		var out response
+		ask := request{Protocol: protocol, Do: do, Directory: directory, Identity: identity, Folder: folder}
+		if err := errors.Join(writeLine(near, ask), readLine(near, &out)); err != nil {
+			t.Fatal(err)
+		}
+		return out.Error == ""
+	}
+	for _, do := range []string{"git-give", "git-take"} {
+		for _, folder := range []string{"", "..", "../other", "/", "link", "link/local", "a/b.txt", "missing"} {
+			if accepts(do, folder) {
+				t.Fatalf("%s %q", do, folder)
+			}
+		}
+		if !accepts(do, "a") || !accepts(do, ".") {
+			t.Fatal(do)
+		}
+	}
+}
+
+func TestNothingThatGitTrustsArrives(t *testing.T) {
+	f := setup(t)
+	put(t, "1", f.local, "a.txt")
+	there := f.keep()
+	put(t, "!.git\n!.GIT\n!*\n", there, ".gitignore")
+	hostile := []string{
+		".GIT/config", "a/.Git/config", "b/.git", "c/.git /config", "d/.git./config", "e/GIT~1/config",
+		"f/.g\u200cit/config", "g/\ufeff.git/config", "h/.git\u200d\u200d/config",
+	}
+	for _, path := range hostile {
+		put(t, "x", there, path)
+	}
+	kept := []string{".github/x.yml", ".gitattributes", "\u200fa.png", "digit~1.txt"}
+	for _, path := range kept {
+		put(t, "1", there, path)
+	}
+	f.flush()
+	// The rules that came from there apply from now on.
+	f.keep()
+	f.flush()
+	for _, path := range kept {
+		f.want("1", f.local, path)
+	}
+	for _, path := range hostile {
+		f.want("-", f.local, path)
+	}
+}
+
+func TestAnInvalidHistoryIsNotReplacedByAnother(t *testing.T) {
+	f, _ := gitFixture(t)
+	parent := "a:b" // It splits the list of folders where Git stops looking.
+	if runtime.GOOS == "windows" {
+		parent = "a"
+	}
+	at := filepath.Join(f.local, parent, "hostile")
+	f.run(f.local, "init", "-q", "--bare", at)
+	ran := filepath.Join(t.TempDir(), "ran")
+	f.run(at, "config", "core.fsmonitor", "touch "+ran)
+	if err := os.Mkdir(filepath.Join(at, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := inspect(t.Context(), at); err == nil {
+		t.Fatal(out)
+	}
+	erase(t, filepath.Join(at, "HEAD"))
+	if out, err := inspect(t.Context(), at); err == nil {
+		t.Fatal(out)
+	}
+	if _, err := os.Lstat(ran); err == nil {
+		t.Fatal("a program of the repository ran")
+	}
+}
+
+func TestSettingsOfARepositoryRunNothing(t *testing.T) {
+	f, there := gitFixture(t, func(f *fixture) { f.nested(filepath.Join(f.local, "own")) })
+	f.moved("computer")
+	own, ran := filepath.Join(f.local, "own"), filepath.ToSlash(filepath.Join(t.TempDir(), "ran"))
+	put(t, "#!/bin/sh\ntouch '"+ran+"'\n", own, ".git/hooks/reference-transaction")
+	if err := os.Chmod(filepath.Join(own, ".git/hooks/reference-transaction"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Only this version has hooks in the settings and no way to turn them all off.
+	if !strings.HasPrefix(f.run(own, "version"), "git version 2.54.") {
+		for _, event := range []string{"reference-transaction", "post-index-change"} {
+			f.run(own, "config", "--add", "hook.x.event", event)
+		}
+		f.run(own, "config", "hook.x.command", "touch '"+ran+"'")
+	}
+	f.run(own, "config", "core.fsmonitor", "touch '"+ran+"'")
+	put(t, "2", there, "own/n.txt")
+	made := f.commit(filepath.Join(there, "own"), "there")
+	f.moved("server")
+	if _, err := os.Lstat(ran); err == nil {
+		t.Fatal("a program of the repository ran")
+	}
+	erase(t, filepath.Join(own, ".git/config"))
+	f.equal(f.run(own, "rev-parse", "HEAD"), made)
+}
+
+func TestAnInterruptedFirstCopyChangesNothing(t *testing.T) {
+	f, there := gitFixture(t, func(f *fixture) {
+		f.run(f.local, "tag", "v1")
+		f.run(f.local, "branch", "merged")
+	})
+	f.moved("computer")
+	was := f.run(f.local, "for-each-ref")
+	erase(t, filepath.Join(there, ".git"))
+	f.run(there, "init", "-q", "-b", "other")
+	for range 2 {
+		f.moved("server")
+		f.equal(f.run(f.local, "for-each-ref"), was)
+		f.equal(f.run(f.local, "symbolic-ref", "--short", "HEAD"), "main")
+	}
+	f.moved("computer")
+	f.equal(f.run(there, "for-each-ref"), was)
+	f.clean(there)
+}
+
+func TestALineThatIsTooLongIsNotSent(t *testing.T) {
+	var out strings.Builder
+	if err := writeLine(&out, strings.Repeat("a", maxLine)); !errors.Is(err, errLong) || out.Len() > 0 {
+		t.Fatal(err, out.Len())
 	}
 }

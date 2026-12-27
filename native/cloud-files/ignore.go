@@ -19,6 +19,18 @@ var never = []string{
 	".git", ".DS_Store", "Thumbs.db", "desktop.ini", "*.swp", "*~",
 }
 
+// history is every name under which a disk may find the folder that Git trusts:
+// some ignore case, Windows also dots and spaces at the end, and has short names,
+// and the older format of macOS also hidden characters. What is there can run
+// programs, so it never comes from the other side. These rules go last, because
+// the ones of a project can also be written there.
+var history = []string{
+	".[gG][iI][tT]", ".[gG][iI][tT][. :]*", "[gG][iI][tT]~[0-9]*",
+	".*" + hidden + "*", hidden + "*.*[gG]*[iI]*[tT]*",
+}
+
+const hidden = "[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]"
+
 // secrets hold keys and passwords. They stay on their machine until the person
 // allows them for a project.
 var secrets = []string{".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template", ".dev.vars", "*.pem", "id_rsa", "id_ed25519"}

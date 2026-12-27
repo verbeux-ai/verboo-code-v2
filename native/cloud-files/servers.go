@@ -141,9 +141,14 @@ func (s *servers) open(ctx context.Context, server string, in request) (io.ReadW
 		s.streams[stream] = server
 		s.mu.Unlock()
 		stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
-		err = errors.Join(writeLine(stream, in), readLine(stream, &out))
+		if err = writeLine(stream, in); err == nil {
+			err = readLine(stream, &out)
+		}
 		if !stop() || err != nil {
 			_ = stream.Close()
+			if errors.Is(err, errLong) {
+				return nil, out, err
+			}
 			return nil, out, errors.Join(failure(errUnreachable), err)
 		}
 		return stream, out, nil

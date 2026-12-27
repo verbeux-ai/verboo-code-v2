@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +19,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
-// repository is what one side has of a project in Git. The files themselves are
+// repository is what one side has of a folder in Git. The files themselves are
 // already the same on both sides when it is used.
 type repository struct {
-	// Present tells that the project is a repository there.
+	// Present tells that the folder is a repository there.
 	Present bool `json:"present"`
 	// Busy tells that a merge or a rebase waits for its end.
 	Busy bool `json:"busy,omitempty"`
@@ -31,7 +34,8 @@ type repository struct {
 	Detached string `json:"detached,omitempty"`
 	// Refs maps branches and tags to their objects.
 	Refs map[string]string `json:"refs,omitempty"`
-	// Shallow lists the commits whose parents were never downloaded.
+	// Shallow lists the commits whose parents were never downloaded. This and what
+	// follows is only known in an offer.
 	Shallow []string `json:"shallow,omitempty"`
 	// Settings are what a new repository starts with, in order. They hold no credential.
 	Settings [][2]string `json:"settings,omitempty"`
@@ -49,18 +53,23 @@ var (
 // this computer differ from the ones of a commit.
 const settings = `^(user\.(name|email)|remote\..+\.(url|fetch)|branch\..+\.(remote|merge)|core\.(autocrlf|eol|filemode|symlinks))$`
 
-// git runs one command in a project. The hooks of the project and questions to
-// the person have no place in a copy.
+// quiet turns off what a repository can make Git run. Since Git 2.54 its settings
+// can hold hooks too, and since 2.55 the name of an event turns those off.
+var quiet = []string{
+	"-c", "core.hooksPath=" + os.DevNull, "-c", "hook.reference-transaction.enabled=false", "-c", "hook.post-index-change.enabled=false",
+	"-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+}
+
+// git runs one command in a repository. Its hooks, other machines and questions
+// to the person have no place in a copy.
 func git(ctx context.Context, directory string, in io.Reader, out io.Writer, args ...string) error {
 	program, err := gitProgram(ctx)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, program, append([]string{ // #nosec G204 -- fixed program; every argument is chosen by this file.
-		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-	}, args...)...)
+	cmd := exec.CommandContext(ctx, program, slices.Concat(quiet, args)...) // #nosec G204 -- fixed program; every argument is chosen by this file.
 	cmd.Dir = directory
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C", "GIT_CEILING_DIRECTORIES="+filepath.Dir(directory))
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none", "LC_ALL=C", "GIT_CEILING_DIRECTORIES="+filepath.Dir(directory))
 	var problem bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &problem
 	if err := cmd.Run(); err != nil {
@@ -81,27 +90,50 @@ func gitList(ctx context.Context, directory string, args ...string) ([]string, e
 	return strings.FieldsFunc(out.String(), func(r rune) bool { return r == 0 }), err
 }
 
-var errNoGit = errors.New("Git is not installed")
+var (
+	errNoGit = errors.New("Git is not installed")
+	// tools is the Git of the developer tools of macOS, once they were there.
+	tools atomic.Pointer[string]
+)
 
 func gitProgram(ctx context.Context) (string, error) {
 	program, err := exec.LookPath("git")
 	if err != nil {
 		return "", errNoGit
 	}
-	if runtime.GOOS == "darwin" && program == "/usr/bin/git" && exec.CommandContext(ctx, "xcode-select", "-p").Run() != nil {
-		// Without the developer tools this program only opens a window that offers them.
+	if runtime.GOOS != "darwin" || program != "/usr/bin/git" {
+		return program, nil
+	}
+	if known := tools.Load(); known != nil {
+		if _, err := os.Stat(*known); err == nil {
+			return *known, nil
+		}
+	}
+	// This program looks for the real one each time, which takes longer than most
+	// commands. Without the developer tools it only opens a window that offers them.
+	folder, err := exec.CommandContext(ctx, "xcode-select", "-p").Output()
+	if err != nil {
 		return "", errNoGit
 	}
-	return program, nil
+	found := filepath.Join(strings.TrimSpace(string(folder)), "usr", "bin", "git")
+	if _, err := os.Stat(found); err != nil {
+		return program, nil
+	}
+	tools.Store(&found)
+	return found, nil
 }
 
-// inspect reads what a project has in Git.
+// inspect reads which commits and branches a folder has.
 func inspect(ctx context.Context, directory string) (repository, error) {
 	var out repository
-	if _, err := os.Lstat(filepath.Join(directory, ".git")); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(filepath.Join(directory, ".git"))
+	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
 	}
-	folder, err := gitText(ctx, directory, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return out, err
+	}
+	folder, err := historyOf(ctx, directory, info)
 	if err != nil {
 		return out, err
 	}
@@ -126,6 +158,32 @@ func inspect(ctx context.Context, directory string) (repository, error) {
 		if object, name, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
 			out.Refs[name] = object
 		}
+	}
+	return out, nil
+}
+
+// historyOf finds where Git keeps the history of a folder. When the one of the
+// folder is not valid, Git takes another: the one around it, or the folder itself
+// when its files, which the other side can write, look like a history.
+func historyOf(ctx context.Context, directory string, own os.FileInfo) (string, error) {
+	if !named(directory, ".git") {
+		return "", errors.New("the history has another name")
+	}
+	folder, err := gitText(ctx, directory, "rev-parse", "--absolute-git-dir")
+	if err != nil || !own.IsDir() {
+		return folder, err
+	}
+	if used, err := os.Stat(folder); err != nil || !os.SameFile(own, used) {
+		return "", errors.New("the history is not valid")
+	}
+	return folder, nil
+}
+
+// offer adds to a repository what the other side needs to follow it.
+func offer(ctx context.Context, directory string) (repository, error) {
+	out, err := inspect(ctx, directory)
+	if err != nil || !out.Present {
+		return out, err
 	}
 	shallow, err := gitText(ctx, directory, "rev-parse", "--path-format=absolute", "--git-path", "shallow")
 	if err != nil {
@@ -155,8 +213,17 @@ func withoutCredential(value string) string {
 	return value
 }
 
-func (r repository) same(other repository) bool {
-	return r.Head == other.Head && r.Detached == other.Detached && maps.Equal(r.Refs, other.Refs)
+// sum is the same on both sides when nothing has to travel.
+func (r repository) sum() string {
+	if !r.Present {
+		return ""
+	}
+	hash := sha256.New()
+	_, _ = fmt.Fprintln(hash, r.Head, r.Detached)
+	for _, name := range slices.Sorted(maps.Keys(r.Refs)) {
+		_, _ = fmt.Fprintln(hash, r.Refs[name], name)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // objects lists where the history of a side starts.
@@ -199,12 +266,8 @@ func (r repository) check() error {
 	return nil
 }
 
-// give writes the objects that the other side does not have, or nothing.
-func give(ctx context.Context, directory string, has []string, out io.Writer) error {
-	own, err := inspect(ctx, directory)
-	if err != nil {
-		return err
-	}
+// give writes the objects of an offer that the other side does not have, or nothing.
+func give(ctx context.Context, directory string, own repository, has []string, out io.Writer) error {
 	revisions := own.objects()
 	if len(revisions) == 0 {
 		return nil
@@ -223,7 +286,7 @@ func give(ctx context.Context, directory string, has []string, out io.Writer) er
 	return git(ctx, directory, strings.NewReader(in), out, "pack-objects", "--revs", "--thin", "--stdout", "--delta-base-offset", "-q")
 }
 
-// take brings a project to what the other side has in Git. The common state is
+// take brings a folder to what the other side has in Git. The common state is
 // what both had the last time: whatever did not change here since then follows
 // the other side. When both changed, each version keeps a branch.
 func take(ctx context.Context, directory string, from repository, common map[string]string, objects io.Reader, side string) error {
@@ -236,6 +299,10 @@ func take(ctx context.Context, directory string, from repository, common map[str
 	}
 	if before.Busy {
 		return errors.New("a merge is waiting on this side")
+	}
+	if len(from.objects()) == 0 && len(before.objects()) > 0 {
+		// A first copy that was interrupted leaves this, and it says nothing about branches.
+		return nil
 	}
 	if !before.Present {
 		if err := begin(ctx, directory, from); err != nil {
@@ -368,7 +435,11 @@ func follow(ctx context.Context, directory string, before repository, deleted []
 		return err
 	}
 	// Files that exist there and are not copied, such as keys, are not deletions to commit.
-	missing = slices.DeleteFunc(missing, func(path string) bool { return slices.Contains(deleted, path) })
+	gone := make(map[string]bool, len(deleted))
+	for _, path := range deleted {
+		gone[path] = true
+	}
+	missing = slices.DeleteFunc(missing, func(path string) bool { return gone[path] })
 	if len(missing) == 0 {
 		return nil
 	}
@@ -381,6 +452,16 @@ type common struct {
 	Server    string            `json:"server"`
 	Directory string            `json:"directory"`
 	Refs      map[string]string `json:"refs"`
+}
+
+// commonPath gives each repository of a project a file. A folder can have a name
+// that no file can.
+func commonPath(data, project, folder string) string {
+	if folder == "." {
+		return filepath.Join(data, "git", project+".json")
+	}
+	hash := sha256.Sum256([]byte(folder))
+	return filepath.Join(data, "git", project, hex.EncodeToString(hash[:])+".json")
 }
 
 func readCommon(path, server, directory string) map[string]string {

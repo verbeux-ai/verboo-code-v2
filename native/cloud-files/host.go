@@ -236,6 +236,7 @@ func (h *host) keep(ctx context.Context, c command) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	skip = append(skip, history...)
 	configuration := configure(skip)
 	current, err := h.session(ctx, c.Project)
 	if err != nil {
@@ -383,94 +384,6 @@ func (h *host) resolve(ctx context.Context, c command) ([]string, error) {
 		return nil, err
 	}
 	return out.Copies, h.flush(ctx, c.Project)
-}
-
-// git gives the commits of one side to the other. The files are the same already.
-func (h *host) git(ctx context.Context, c command) error {
-	state, err := h.state(ctx, c.Project)
-	if err != nil {
-		return err
-	}
-	if state == nil || c.From != "computer" && c.From != "server" {
-		return failure(errInvalid)
-	}
-	root, server, directory := state.Session.Alpha.Path, state.Session.Beta.Host, state.Session.Beta.Path
-	own, err := inspect(ctx, root)
-	if errors.Is(err, errNoGit) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	ask := request{Do: "git-state", Directory: directory, Identity: c.Project}
-	answer, err := h.servers.ask(ctx, server, ask)
-	if err != nil {
-		return err
-	}
-	if answer.Error != "" || answer.Git == nil {
-		return failure(errFailed)
-	}
-	from, to := own, *answer.Git
-	if c.From == "server" {
-		from, to = to, from
-	}
-	// Half a merge has files that belong to no commit, so it waits for its end.
-	if !from.Present || from.Busy {
-		return nil
-	}
-	path := filepath.Join(h.data, "git", c.Project+".json")
-	if !from.same(to) {
-		ask.Common = readCommon(path, server, directory)
-		if c.From == "server" {
-			err = h.fetch(ctx, server, root, ask, from, to)
-		} else {
-			err = h.push(ctx, server, root, ask, from, to)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return writeCommon(path, common{Server: server, Directory: directory, Refs: from.Refs})
-}
-
-func (h *host) fetch(ctx context.Context, server, root string, ask request, from, to repository) error {
-	common := ask.Common
-	ask.Do, ask.Has, ask.Common = "git-give", to.objects(), nil
-	stream, answer, err := h.servers.open(ctx, server, ask)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stream.Close() }()
-	defer context.AfterFunc(ctx, func() { _ = stream.Close() })()
-	if answer.Error != "" {
-		return failure(errFailed)
-	}
-	err = take(ctx, root, from, common, &joined{r: stream}, "server")
-	if errors.Is(err, errNoGit) {
-		return nil
-	}
-	return err
-}
-
-func (h *host) push(ctx context.Context, server, root string, ask request, from, to repository) error {
-	ask.Do, ask.Git = "git-take", &from
-	stream, answer, err := h.servers.open(ctx, server, ask)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stream.Close() }()
-	defer context.AfterFunc(ctx, func() { _ = stream.Close() })()
-	if answer.Error != "" {
-		return failure(errFailed)
-	}
-	out := parts{stream}
-	if err := errors.Join(give(ctx, root, to.objects(), out), out.end(), readLine(stream, &answer)); err != nil {
-		return err
-	}
-	if answer.Error != "" {
-		return failure(errFailed)
-	}
-	return nil
 }
 
 func changed(changes []*core.Change) (paths []string) {
