@@ -494,8 +494,12 @@ func TestNothingThatGitTrustsArrives(t *testing.T) {
 	there := f.keep()
 	put(t, "!.git\n!.GIT\n!*\n", there, ".gitignore")
 	hostile := []string{
-		".GIT/config", "a/.Git/config", "b/.git", "c/.git /config", "d/.git./config", "e/GIT~1/config",
-		"f/.g\u200cit/config", "g/\ufeff.git/config", "h/.git\u200d\u200d/config",
+		".GIT/config", "a/.Git/config", "b/.git", "c/GIT~1/config",
+		"d/.g\u200cit/config", "e/\ufeff.git/config", "f/.git\u200d\u200d/config",
+	}
+	if runtime.GOOS != "windows" {
+		// Windows finds .git under these names too, and cannot create them.
+		hostile = append(hostile, "g/.git /config", "h/.git./config")
 	}
 	for _, path := range hostile {
 		put(t, "x", there, path)
