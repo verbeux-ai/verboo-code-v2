@@ -625,22 +625,57 @@ describe('a project without an open conversation', () => {
     expect(asked).toEqual([main, second])
   })
 
-  it('keeps at the server what goes back there before the others returned', async () => {
+  it('leaves everything at the server when the project goes back there at once', async () => {
     const f = await away()
     await f.call('session/prompt', { request: { sessionId: second } }, second)
-    const slow = Promise.withResolvers<undefined>()
-    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
-      await slow.promise
-      return f.there.take(sessionId as SessionId, 'computer')
-    }
-    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
-    const again = f.cloud.switch(shop, second, one, {}, signal)
-    slow.resolve(undefined)
-    expect(await again).toEqual(done)
+    const returned = f.cloud.switch(shop, null, null, {}, signal)
+    expect(await Promise.all([returned, f.cloud.switch(shop, second, one, {}, signal)])).toEqual([done, done])
     await settled()
-    expect(f.transfer.away().map(([id]) => id)).toEqual([second])
-    expect(f.engines.one.calls.filter(([endpoint]) => endpoint === 'sessionTransfer/take').map(([, args]) => args))
-      .toEqual([expect.objectContaining({ sessionId: main })])
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main, second])
+    expect(f.engines.one.calls.map(([endpoint]) => endpoint)).not.toContain('sessionTransfer/take')
+  })
+
+  it('follows its project to another server when the last one does not answer', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    await leaves(f)
+    f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
+    expect(await f.cloud.switch(shop, main, two, { copied: true }, signal)).toEqual(done)
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(f.transfer.away().map(([id, { place }]) => [id, place]).sort()).toEqual([[main, two], [second, two]].sort())
+  })
+
+  it('answers here when the server goes away before a conversation came back', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main, second])
+    expect(await f.call('session/prompt', { request: { sessionId: second } }, second)).toEqual({ ok: true, value: 'here' })
+    expect([f.transfer.away().map(([id]) => id), f.projects.left().map(({ id }) => id)]).toEqual([[main], [second]])
+  })
+
+  it('stays where a message took it while the others were on their way', async () => {
+    const f = await fixture()
+    f.project(shop, main, second, third)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
+    for (const id of [second, third]) await f.call('session/prompt', { request: { sessionId: id } }, id)
+    const slow = { [second]: Promise.withResolvers<undefined>(), [third]: Promise.withResolvers<undefined>() }
+    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
+      await slow[sessionId as SessionId]?.promise
+      return f.engines.one.transfer.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
+    const asked = f.call('session/prompt', { request: { sessionId: third } }, third)
+    slow[second]?.resolve(undefined)
+    await vi.waitFor(() => { expect(f.transfer.placeOf(second)).toBeUndefined() })
+    await settled()
+    slow[third]?.resolve(undefined)
+    await asked
+    await settled()
+    expect(f.transfer.placeOf(third)?.place).toBe(two)
+    expect(f.engines.two.calls.filter(([endpoint]) => endpoint === 'session/prompt')).toHaveLength(1)
   })
 
   it('leaves nothing at a server that the project left for another one', async () => {
@@ -678,7 +713,7 @@ describe('a project without an open conversation', () => {
       expect(f.projects.left().map(({ id }) => id).sort()).toEqual([main, second].sort())
       await returns(f)
       expect(await f.cloud.switch(shop, open, one, {}, signal)).toEqual(done)
-      expect(f.projects.get(shop)?.copied).toBeUndefined()
+      expect(f.projects.get(shop)?.away).toBe(true)
     }
   })
 })
@@ -700,7 +735,7 @@ describe('a project continued here without its server', () => {
   it('keeps nothing when the server only wrote that it let go of the conversation', async () => {
     const f = await continued(({ there, engines }) => {
       engines.one.answers['sessionTransfer/take'] = ({ sessionId, place }) => {
-        there.append(sessionId as SessionId, { target: 'next-step', removedCount: 1 }, 'agent/inbox/spliced')
+        there.append(sessionId as SessionId, { target: 'next-step', start: 0, removedCount: 1, inserted: [] }, 'agent/inbox/spliced')
         return there.take(sessionId as SessionId, place as string)
       }
     })
@@ -710,6 +745,18 @@ describe('a project continued here without its server', () => {
     await vi.waitFor(() => { expect(f.projects.left()).toEqual([]) })
     expect(f.workspaces[0]?.sessionIds).toHaveLength(before as number)
     expect(f.transfer.texts(main)?.at(-1)).toBe('four, here')
+  })
+
+  it('keeps an answer that ended just before the server let go of the conversation', async () => {
+    const f = await continued(({ there, engines }) => {
+      engines.one.answers['sessionTransfer/take'] = ({ sessionId, place }) => {
+        if (sessionId === main) there.append(main, { text: 'late, there' })
+        return there.take(sessionId as SessionId, place as string)
+      }
+    })
+    await returns(f)
+    await vi.waitFor(() => { expect(f.projects.left()).toEqual([]) })
+    expect(f.workspaces[0]?.sessionIds.map(id => f.transfer.texts(id)?.at(-1))).toContain('late, there')
   })
 
   it('keeps what the server did meanwhile as a conversation of its own', async () => {
@@ -1848,13 +1895,13 @@ describe('a computer that starts again', () => {
     expect(f.workspaces[0]?.sessionIds.slice(2).map(id => f.transfer.texts(id)?.at(-1))).toEqual(['four, there'])
   })
 
-  it('finishes a move that was interrupted before the next message', async () => {
+  it('answers here when a move was interrupted and its server does not answer', async () => {
     const f = await fixture(async ({ transfer, engines }) => {
       await transfer.mark(main, { ...at, moving: 'opening' })
       engines.one.down = 'starting'
     })
-    expect(await f.call('session/prompt', {}, main)).toEqual(unreachable)
-    expect(f.transfer.placeOf(main)).toEqual({ ...at, moving: 'opening' })
+    expect(await f.call('session/prompt', {}, main)).toEqual({ ok: true, value: 'here' })
+    expect([f.transfer.away(), f.projects.left()]).toEqual([[], [{ id: main, server: one }]])
   })
 
   it('follows again what its servers have, and keeps the files of projects there the same', async () => {
