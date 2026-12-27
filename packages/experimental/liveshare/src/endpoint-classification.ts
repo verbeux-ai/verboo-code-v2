@@ -313,14 +313,17 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'agentPresets/read': 'owner-only', // owner agent presets
   'agentPresets/select': 'owner-only', // owner agent presets
   'agentTeams/setEnabled': 'owner-only', // owner Team mode
+  'schedule/adopt': 'owner-only', // the owner's other Host gives a schedule to this one
   'schedule/catalog': 'owner-only', // owner schedules
   'schedule/create': 'owner-only', // owner schedules
   'schedule/deliveryLimits': 'owner-only', // owner schedules
   'schedule/deleteInactive': 'owner-only', // owner schedules
+  'schedule/drop': 'owner-only', // the owner's other Host takes a schedule over
   'schedule/edit': 'owner-only', // owner schedules
   'schedule/history': 'owner-only', // owner schedules
   'schedule/list': 'owner-only', // owner schedules
   'schedule/run': 'owner-only', // owner schedules
+  'schedule/stored': 'owner-only', // the owner's other Host reads the schedules stored here
   'schedule/view': 'owner-only', // owner schedules
   'subagents/interruptByUser': 'owner-only', // owner subagents
   'subagents/prompt': 'owner-only', // owner subagents
