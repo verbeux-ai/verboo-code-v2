@@ -163,9 +163,12 @@ export class ApiSessionList {
         yieldDeadline = performance.now() + this.workSliceMs
       }
     }
+    const transfer = this.ctx.get('sessionTransfer')
     for (const record of cold) {
       signal?.throwIfAborted()
-      items.push(this.summarizeCold(record))
+      let current = true
+      if (transfer?.outdated(record.header) === true) current = await transfer.refresh(record.header.id)
+      items.push(this.summarizeCold(record, current))
       if (performance.now() >= yieldDeadline) {
         await scheduler.yield()
         signal?.throwIfAborted()
@@ -177,7 +180,7 @@ export class ApiSessionList {
     return items
   }
 
-  private summarizeCold({ header, formatStatus }: SessionRecord): SessionSummary {
+  private summarizeCold({ header, formatStatus }: SessionRecord, current: boolean): SessionSummary {
     const projections = this.projectionsFor(header, undefined)
     const metadata = projections?.values.sessionListMetadata
     return {
@@ -186,8 +189,8 @@ export class ApiSessionList {
       agentAvailable: false,
       ...(formatStatus === undefined ? {} : { formatStatus }),
       running: false,
-      // A large, metadata-less, or inaccessible cache miss remains unknown and visible.
-      blank: metadata?.blank ?? false,
+      // A large, metadata-less, or inaccessible cache miss remains unknown and visible, and so does a log that grew since.
+      blank: current && (metadata?.blank ?? false),
       ...listFields(header),
       ...(projections === undefined ? {} : { projections }),
     }

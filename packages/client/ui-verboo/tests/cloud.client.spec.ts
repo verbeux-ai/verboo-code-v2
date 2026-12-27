@@ -23,6 +23,8 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
     restore: vi.fn<CloudApi['restore']>().mockResolvedValue(true),
     allowSecrets: vi.fn<CloudApi['allowSecrets']>().mockResolvedValue(true),
     join: vi.fn<CloudApi['join']>().mockReturnValue(true),
+    abandon: vi.fn<CloudApi['abandon']>().mockResolvedValue(undefined),
+    titleOf: vi.fn<CloudApi['titleOf']>(path => `Project of ${path}`),
   }
   const mode = new CloudMode(api, retryMs, askMs)
   onTestFinished(() => { mode.dispose() })
@@ -353,6 +355,7 @@ it('shows a change on a second click and gives it up only when asked, whatever i
   answering.mode.toggle()
   expect([answering.question(), answering.api.switch.mock.calls[0]?.[3].aborted]).toEqual([{ kind: 'change', server: shop }, false])
   answering.mode.abandon()
+  expect(answering.api.abandon).toHaveBeenCalledExactlyOnceWith(site.path)
   expect(answering.shown().change).toBeNull()
   expect(answering.api.switch.mock.calls[0]?.[3].aborted).toBe(true)
   await answer({ outcome: 'failed' })
@@ -636,4 +639,81 @@ it('stops every wait when the page goes away and leaves none behind while it ret
   expect(getEventListeners(signal, 'abort')).toHaveLength(0)
   await f.retry()
   expect(f.api.switch).toHaveBeenCalledTimes(calls)
+})
+
+const goingTo = (change: Partial<CloudPlace> = {}) => placeOf({ going: site.sessionId, ...change })
+
+it('continues once what an earlier page began, after its server is known', async () => {
+  const f = open({ servers: [server(lab, 'Lab')], projects: [goingTo(), placeOf({ path: blog.path })] })
+  f.api.switch.mockResolvedValue({ outcome: 'working' })
+  await f.settle()
+  expect(f.api.switch).not.toHaveBeenCalled()
+  f.mode.own([server(lab, 'Lab'), server(shop, 'Shop')])
+  f.report([goingTo()])
+  await f.settle()
+  expect(f.api.switch).toHaveBeenCalledExactlyOnceWith(site.sessionId, shop, {}, expect.any(AbortSignal))
+  expect(f.shown()).toMatchObject({ project: site, change: { server: shop, waiting: true }, asked: null })
+  await vi.advanceTimersByTimeAsync(askMs + retryMs)
+  expect(f.shown().asked?.project).toEqual({ ...site, title: `Project of ${site.path}` })
+
+  // The account may come back to the same page.
+  f.mode.leave()
+  f.mode.own([])
+  f.api.switch.mockClear()
+  f.report([goingTo()])
+  expect(f.api.switch).not.toHaveBeenCalled()
+  f.mode.own([server(shop, 'Shop')])
+  expect(f.api.switch).toHaveBeenCalledOnce()
+})
+
+it('does not begin again a change that ended here, whatever the Host still tells', async () => {
+  const f = open()
+  f.api.switch.mockResolvedValue({ outcome: 'files', reason: 'full' })
+  f.mode.toggle()
+  await f.settle()
+  f.report([goingTo()])
+  await f.retry()
+  expect(f.api.switch).toHaveBeenCalledOnce()
+  expect(f.question()).toEqual({ kind: 'files', server: shop, reason: 'full' })
+})
+
+it('waits without asking for a server that already received files', async () => {
+  const f = open({ states: { [shop]: 'ready' } })
+  f.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state: 'server_unreachable' })
+  f.report([goingTo()])
+  for (const wait of [f.settle, f.retry, f.retry]) {
+    await wait()
+    expect(f.shown()).toMatchObject({ change: { server: shop, waiting: false }, asked: null })
+  }
+  f.api.switch.mockResolvedValue({ outcome: 'done' })
+  await f.retry()
+  expect(f.shown()).toMatchObject({ change: null, asked: null })
+  expect(f.api.start).not.toHaveBeenCalled()
+})
+
+it('begins again only after the Host ended the change that was given up', async () => {
+  const f = open()
+  f.api.switch.mockResolvedValue({ outcome: 'working' })
+  const giveUp = () => {
+    f.mode.toggle()
+    f.mode.abandon()
+  }
+  const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()]
+  f.api.abandon.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  f.mode.toggle()
+  giveUp()
+  f.mode.toggle()
+  giveUp()
+  f.mode.toggle()
+  expect(f.shown().change).toMatchObject({ server: shop })
+  first.resolve(undefined)
+  await f.settle()
+  expect(f.api.switch).toHaveBeenCalledOnce()
+  second.resolve(undefined)
+  await f.settle()
+  expect(f.api.switch).toHaveBeenCalledTimes(2)
+  giveUp()
+  await f.settle()
+  f.mode.toggle()
+  expect(f.api.switch).toHaveBeenCalledTimes(3)
 })

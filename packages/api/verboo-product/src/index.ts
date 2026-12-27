@@ -2051,7 +2051,7 @@ export class VerbooProduct extends TypertRemoteService {
    * @param sessionId - open conversation of the project.
    * @param server - owned server, or null for this computer.
    * @param how - what the user already decided.
-   * @param signal - gives up while files are still being copied.
+   * @param signal - leaves while files are still being copied, which goes on until `abandonCloud`.
    * @returns what happened. Anything but `done` leaves the project where it was.
    */
   @Remote
@@ -2059,6 +2059,15 @@ export class VerbooProduct extends TypertRemoteService {
     sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
   ): Promise<CloudSwitch> {
     return await this.cloudSessions?.switch(sessionId, server, how, signal) ?? { outcome: 'failed' }
+  }
+
+  /**
+   * Give up taking a project to its server. What was already copied stays there, and the next request continues from it.
+   * @param path - project path on this computer.
+   */
+  @Remote
+  async abandonCloud(path: string): Promise<void> {
+    await this.cloudSessions?.abandon(path)
   }
 
   /**

@@ -32,9 +32,13 @@ const (
 	maxListed = 50
 	// Pause between two states, so a large transfer does not flood the application.
 	stateEvery = 200 * time.Millisecond
-	// A connection that keeps failing in the middle is not tried for longer.
-	flushLimit = 30 * time.Second
+	// Pause between two attempts to reach a server that does not answer.
+	reachEvery = 2 * time.Second
 )
+
+// flushLimit is how long a connection that keeps failing in the middle is tried
+// again, unless the command is patient.
+var flushLimit = 30 * time.Second
 
 // command is one line from the application.
 type command struct {
@@ -55,6 +59,10 @@ type command struct {
 	// Path and Keep decide one conflict.
 	Path string `json:"path"`
 	Keep string `json:"keep"`
+	// Patient waits for the server for as long as it takes, until a pause.
+	Patient bool `json:"patient"`
+	// All also ends the streams that are copying.
+	All bool `json:"all"`
 	// Access answers a need.
 	Need   int     `json:"need"`
 	Access *access `json:"access"`
@@ -106,6 +114,9 @@ func runHost(in io.Reader, out io.Writer, projects string, logger *logging.Logge
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, maxLine)
 	var open sync.WaitGroup
+	// What a pause ends at once. It is kept here because commands run in turns,
+	// and a pause must not wait for what it ends.
+	copies := map[string]patience{}
 	for lines.Scan() {
 		var c command
 		if err := json.Unmarshal(lines.Bytes(), &c); err != nil {
@@ -116,10 +127,24 @@ func runHost(in io.Reader, out io.Writer, projects string, logger *logging.Logge
 			h.servers.answer(c.Need, c.Access)
 			continue
 		case "cut":
-			h.servers.cut(c.Server)
+			h.servers.cut(c.Server, c.All)
 			continue
 		}
-		open.Go(func() { h.run(ctx, c) })
+		run := ctx
+		switch {
+		case c.Do == "pause":
+			if one, ok := copies[c.Project]; ok {
+				one.end()
+				delete(copies, c.Project)
+			}
+		case c.Do == "keep" || c.Patient:
+			if _, ok := copies[c.Project]; !ok {
+				one, end := context.WithCancel(ctx)
+				copies[c.Project] = patience{one, end}
+			}
+			run = copies[c.Project]
+		}
+		open.Go(func() { h.run(run, c) })
 	}
 	cancel()
 	h.servers.close()
@@ -127,6 +152,12 @@ func runHost(in io.Reader, out io.Writer, projects string, logger *logging.Logge
 	open.Wait()
 	<-watching
 	return lines.Err()
+}
+
+// patience lasts until the project is paused.
+type patience struct {
+	context.Context
+	end context.CancelFunc
 }
 
 func (h *host) tell(value any) {
@@ -150,7 +181,9 @@ func (h *host) run(ctx context.Context, c command) {
 		case "keep":
 			out.Directory, err = h.keep(ctx, c)
 		case "flush":
-			err = h.flush(ctx, c.Project)
+			err = h.flush(ctx, c.Project, c.Patient)
+		case "pause":
+			err = h.pause(ctx, c.Project)
 		case "git":
 			err = h.git(ctx, c)
 		case "forget":
@@ -174,10 +207,14 @@ func (h *host) run(ctx context.Context, c command) {
 	h.tell(out)
 }
 
-// flush makes both sides equal now, or tells what is in the way.
-func (h *host) flush(ctx context.Context, project string) error {
+// flush makes both sides equal now, or tells what is in the way. A patient one
+// goes on after the connection was lost, with what the server did not have yet.
+func (h *host) flush(ctx context.Context, project string, patient bool) error {
 	for end := time.Now().Add(flushLimit); ; {
 		err := h.manager.Flush(ctx, chosen(project), "", false)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		state, listed := h.state(ctx, project)
 		if state == nil {
 			return errors.Join(err, listed)
@@ -186,21 +223,35 @@ func (h *host) flush(ctx context.Context, project string) error {
 		if stopped := described.stopped(err == nil); err == nil || stopped != nil {
 			return stopped
 		}
+		wait := 50 * time.Millisecond
 		if described.State == "connecting" {
 			if err := h.manager.Resume(ctx, chosen(project), ""); err != nil {
-				return errors.Join(failure(errUnreachable), err)
+				var known failure
+				if !patient || !errors.As(err, &known) || known != errUnreachable {
+					return errors.Join(failure(errUnreachable), err)
+				}
+				wait = reachEvery
 			}
 		}
 		// Connected, but its first look at the files did not start yet.
-		if time.Now().After(end) {
+		if !patient && time.Now().After(end) {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(wait):
 		}
 	}
+}
+
+// pause stops copying a project. What the server already has stays there, and
+// the next keep continues with the rest.
+func (h *host) pause(ctx context.Context, project string) error {
+	if session, err := h.session(ctx, project); session == nil {
+		return err
+	}
+	return h.manager.Pause(ctx, chosen(project), "")
 }
 
 // failure is a reason the application can explain.
@@ -252,7 +303,7 @@ func (h *host) keep(ctx context.Context, c command) (string, error) {
 		}
 		if same {
 			// What was already changed goes first, while both sides still know what they had in common.
-			if err := h.flush(ctx, c.Project); err != nil {
+			if err := h.flush(ctx, c.Project, false); err != nil {
 				return "", err
 			}
 		}
@@ -382,7 +433,7 @@ func (h *host) resolve(ctx context.Context, c command) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return out.Copies, h.flush(ctx, c.Project)
+	return out.Copies, h.flush(ctx, c.Project, false)
 }
 
 func changed(changes []*core.Change) (paths []string) {

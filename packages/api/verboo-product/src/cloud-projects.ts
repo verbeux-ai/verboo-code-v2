@@ -17,6 +17,12 @@ const projectRecord = z.object({
   secrets: z.boolean().optional(),
   /** Whether it works there now, instead of on this computer. */
   away: z.boolean(),
+  /** Conversation that goes there with the project once its files were copied. */
+  going: z.string().transform(id => brandString<SessionId>(id)).optional(),
+  /** Whether both sides already had the same files once. */
+  whole: z.boolean().optional(),
+  /** The user gave up the first copy, which waits for another request. */
+  stopped: z.boolean().optional(),
 })
 /** What this computer knows about a project that was used in the cloud. */
 export type CloudProject = z.infer<typeof projectRecord>
@@ -93,7 +99,7 @@ export class CloudProjects {
   async claim(path: string, server: string): Promise<CloudProject> {
     const known = this.get(path)
     if (known?.server === server) return known
-    // Another server knows nothing about the directory of the last one.
+    // Another server knows nothing about the directory of the last one, nor has any of its files.
     const record = { identity: known?.identity ?? randomUUID(), secrets: known?.secrets, server, away: false }
     await this.domain.table('projects').put(path, record)
     return record
@@ -104,7 +110,7 @@ export class CloudProjects {
    * @param path - local path of a claimed project.
    * @param change - new values.
    */
-  async update(path: string, change: Partial<Pick<CloudProject, 'away' | 'directory' | 'secrets'>>): Promise<void> {
+  async update(path: string, change: Partial<Omit<CloudProject, 'identity' | 'server'>>): Promise<void> {
     await this.domain.table('projects').put(path, { ...this.get(path) as CloudProject, ...change })
   }
 

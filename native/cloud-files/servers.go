@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mutagen-io/mutagen/pkg/logging"
@@ -24,7 +25,15 @@ const (
 	connectLimit = 15 * time.Second
 	streamPath   = "/v1/cloud/files"
 	streamName   = "verboo-files"
+	// Bytes written at once, each time with the whole stallLimit to be accepted.
+	writeChunk = 32 << 10
+	// A stream that moved something this recently is copying.
+	movingFor = 5 * time.Second
 )
+
+// stallLimit is how long a connection may accept nothing before it counts as
+// gone. The system alone waits many minutes for data that nobody confirms.
+var stallLimit = time.Minute
 
 // access is what the application knows about reaching a server. It is asked for
 // each connection and kept nowhere.
@@ -75,13 +84,15 @@ func (s *servers) close() {
 	}
 }
 
-// cut ends every stream of a server that stopped answering. The application
-// notices that sooner than the streams do.
-func (s *servers) cut(server string) {
+// cut ends the quiet streams of a server that stopped answering, which the
+// application notices sooner than they do. One that is copying goes on: it may be
+// the reason why the server is slow to answer, and its own writes tell when it is
+// gone. With all, nothing of the last login stays open.
+func (s *servers) cut(server string, all bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for one, of := range s.streams {
-		if of == server {
+		if of == server && (all || !one.copying(time.Now())) {
 			_ = one.Conn.Close()
 		}
 	}
@@ -186,9 +197,47 @@ type stream struct {
 	net.Conn
 	in     *bufio.Reader
 	closed func()
+	// writing tells that the other end did not accept everything yet, and moved
+	// when it last accepted or sent something, in nanoseconds.
+	writing atomic.Bool
+	moved   atomic.Int64
 }
 
-func (s *stream) Read(p []byte) (int, error) { return s.in.Read(p) }
+func (s *stream) copying(now time.Time) bool {
+	return s.writing.Load() || now.Sub(time.Unix(0, s.moved.Load())) < movingFor
+}
+
+func (s *stream) Read(p []byte) (int, error) {
+	n, err := s.in.Read(p)
+	if n > 0 {
+		s.moved.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+// Write fails once the other end accepts nothing for stallLimit, however long
+// the whole takes.
+func (s *stream) Write(p []byte) (int, error) {
+	s.writing.Store(true)
+	defer s.writing.Store(false)
+	for done := 0; ; {
+		if err := s.SetWriteDeadline(time.Now().Add(stallLimit)); err != nil {
+			return done, err
+		}
+		n, err := s.Conn.Write(p[done:min(done+writeChunk, len(p))])
+		done += n
+		if n > 0 {
+			s.moved.Store(time.Now().UnixNano())
+		}
+		if err != nil {
+			// A reader of this stream has to notice too.
+			return done, errors.Join(err, s.Close())
+		}
+		if done == len(p) {
+			return done, nil
+		}
+	}
+}
 
 func (s *stream) Close() error {
 	s.closed()

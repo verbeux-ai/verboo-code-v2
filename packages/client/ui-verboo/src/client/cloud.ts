@@ -37,6 +37,8 @@ export interface CloudChange {
   readonly waiting: boolean
   /** Highest percentage of the project copied so far. Files saved during the copy do not lower it. */
   readonly copied: number
+  /** The server was off and was told to turn on. */
+  readonly started: boolean
 }
 
 /** What the window shows about the project of the focused conversation. */
@@ -59,6 +61,10 @@ export interface CloudApi {
   resolve(this: void, path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>
   restore(this: void, path: string): Promise<boolean>
   allowSecrets(this: void, path: string, secrets: boolean): Promise<boolean>
+  /** Stop taking a project to a server. */
+  abandon(this: void, path: string): Promise<void>
+  /** Name a project whose conversation may not be open. */
+  titleOf(this: void, path: string): string
   /** Open the conversation with a request for the assistant to join the two versions of a file. False when it was not written. */
   join(this: void, session: SessionId, file: string, copies: readonly string[]): boolean
 }
@@ -83,6 +89,7 @@ interface Running {
   /** The user already saw what it is doing. */
   told: boolean
   copied: number
+  started: boolean
   readonly control: AbortController
 }
 
@@ -110,6 +117,10 @@ export class CloudMode {
   /** Open questions, at most one for each project. The first is shown. */
   private questions: readonly Asked[] = []
   private readonly changes = new Map<string, Running>()
+  /** Projects whose change of side this page began or continued. */
+  private readonly continued = new Set<string>()
+  /** Changes that the Host is still ending, before which another one of the same project would be ended too. */
+  private readonly ending = new Map<string, Promise<void>>()
   private disposed = false
 
   /**
@@ -129,6 +140,7 @@ export class CloudMode {
       const running = this.changes.get(place.path)
       if (running !== undefined) running.copied = Math.max(running.copied, copiedPercent(place) ?? 0)
     }
+    this.resume()
     this.publish()
   }
 
@@ -138,6 +150,7 @@ export class CloudMode {
    */
   readonly own = (servers: readonly CloudServer[] | null): void => {
     this.servers = (servers ?? []).filter(one => usable.has(one.status)).map(({ id, name, status }) => ({ id, name, status }))
+    this.resume()
     this.publish()
   }
 
@@ -187,10 +200,14 @@ export class CloudMode {
     if (asked !== undefined) this.go(asked.project, server, how)
   }
 
-  /** Give up the change that is shown. */
+  /** Give up the change that is shown, with its copy. */
   readonly abandon = (): void => {
     const asked = this.close()
-    if (asked !== undefined) this.cancel(asked.project.path)
+    if (asked === undefined) return
+    const { path } = asked.project
+    this.cancel(path)
+    const end = this.api.abandon(path).finally(() => { if (this.ending.get(path) === end) this.ending.delete(path) })
+    this.ending.set(path, end)
   }
 
   /**
@@ -250,7 +267,16 @@ export class CloudMode {
   private stop(): void {
     for (const { control } of this.changes.values()) control.abort()
     this.changes.clear()
+    this.continued.clear()
     this.questions = []
+  }
+
+  /** Continue what an earlier page or run of the application began, once its server is known to be of this account. */
+  private resume(): void {
+    for (const { path, server, going } of this.places.projects) {
+      if (going === null || this.continued.has(path) || !this.servers.some(one => one.id === server)) continue
+      this.go({ path, title: this.api.titleOf(path), sessionId: going }, server)
+    }
   }
 
   /**
@@ -272,8 +298,9 @@ export class CloudMode {
 
   private go(project: CloudProject, server: CloudServerId | null, how: CloudSwitchOptions = {}): void {
     this.cancel(project.path)
-    const running: Running = { server, waiting: false, since: 0, told: false, copied: 0, control: new AbortController() }
+    const running: Running = { server, waiting: false, since: 0, told: false, copied: 0, started: false, control: new AbortController() }
     this.changes.set(project.path, running)
+    this.continued.add(project.path)
     this.publish()
     void this.run(project, running, how)
   }
@@ -294,9 +321,12 @@ export class CloudMode {
   private async run(project: CloudProject, running: Running, how: CloudSwitchOptions): Promise<void> {
     const { server, control: { signal } } = running
     let question: CloudQuestion | undefined
-    let started = false
+    const ending = this.ending.get(project.path)
+    if (ending !== undefined) await ending
     for (;;) {
+      if (signal.aborted) return
       const result = await this.api.switch(project.sessionId, server, how, signal)
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the Host was asked.
       if (signal.aborted) return
       if (result.outcome === 'unreachable') {
         if (result.server !== server && asleep.has(result.state) && how.copied !== true) {
@@ -304,19 +334,19 @@ export class CloudMode {
           how = { ...how, copied: true }
           continue
         }
-        if (result.server === server && result.state === 'server_stopped' && !started) {
+        if (result.server === server && result.state === 'server_stopped' && !running.started) {
           this.wait(project, running, false)
-          started = await this.api.start(server)
+          running.started = await this.api.start(server)
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the server was asked.
           if (signal.aborted) return
-          if (!started) {
+          if (!running.started) {
             question = { kind: 'failed', server }
             break
           }
         }
       }
       this.wait(project, running, result.outcome === 'working')
-      question = this.questionOf(server, result, started)
+      question = this.questionOf(server, result, running.started || this.placeOf(project.path)?.going != null)
       if (question !== undefined || result.outcome === 'done') break
       await new Promise<void>((resolve) => {
         const end = () => {
@@ -327,8 +357,6 @@ export class CloudMode {
         const timer = setTimeout(end, this.retryMs)
         signal.addEventListener('abort', end)
       })
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while waiting.
-      if (signal.aborted) return
     }
     this.changes.delete(project.path)
     this.questions = this.questions.filter(one => one.project.path !== project.path || one.question.kind !== 'change')
@@ -336,8 +364,11 @@ export class CloudMode {
     else this.ask(project, question)
   }
 
-  /** What stops a change, or undefined when it is done or only needs time. */
-  private questionOf(server: CloudServerId | null, result: CloudSwitch, started: boolean): CloudQuestion | undefined {
+  /**
+   * What stops a change, or undefined when it is done or only needs time. A server that is `expected` was told to turn on, or already
+   * received files, so its silence ends by itself.
+   */
+  private questionOf(server: CloudServerId | null, result: CloudSwitch, expected: boolean): CloudQuestion | undefined {
     switch (result.outcome) {
       case 'done':
       case 'working': return undefined
@@ -346,10 +377,14 @@ export class CloudMode {
       case 'failed': return { kind: 'failed', server }
       case 'unreachable': {
         const { server: silent, state } = result
-        if (server !== null && (passing.has(state) || started && silent === server && off.has(state))) return undefined
+        if (server !== null && (passing.has(state) || expected && silent === server && off.has(state))) return undefined
         return { kind: 'unreachable', server: silent, state, to: server }
       }
     }
+  }
+
+  private placeOf(path: string | undefined): CloudPlace | undefined {
+    return this.places.projects.find(one => one.path === path)
   }
 
   private stateOf(server: CloudServerId | null | undefined): ServerState {
@@ -377,14 +412,15 @@ export class CloudMode {
   }
 
   private publish(): void {
-    const { project, servers, places } = this
+    const { project, servers } = this
     const asked = this.questions[0] ?? null
     const shown = asked?.project ?? project
-    const place = places.projects.find(one => one.path === shown?.path) ?? null
+    const place = this.placeOf(shown?.path) ?? null
     const running = shown === null ? undefined : this.changes.get(shown.path)
-    const change = running === undefined ? null : { server: running.server, waiting: running.waiting, copied: running.copied }
+    const change = running === undefined ? null
+      : { server: running.server, waiting: running.waiting, copied: running.copied, started: running.started }
     this.state.set({
-      available: places.available, servers, project: shown, place, change, asked,
+      available: this.places.available, servers, project: shown, place, change, asked,
       state: this.stateOf(change?.server ?? place?.server),
     })
   }

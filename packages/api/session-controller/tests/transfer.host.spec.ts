@@ -11,6 +11,7 @@ import type { JobEvents, JobStatus, JobView } from '@deepseek-ai/dsh-jobs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SessionProjectionCache from '@deepseek-ai/dsh-session-projection-cache'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
@@ -94,6 +95,7 @@ async function boot(home: string, script: ConstructorParameters<typeof MockAdapt
   await ctx.plugin(Storage)
   await ctx.plugin(StorageJson, { root: join(home, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
+  await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 64, writeIntervalMs: 1000 })
   await ctx.plugin(WorkspaceRegistry)
   await mountAgentLoopTestHarness(ctx)
   const adapter = new MockAdapter(script)
@@ -190,6 +192,79 @@ describe('Session transfer between two Hosts', () => {
     const heard = JSON.stringify(laptop.adapter.requests.at(-1)?.messages)
     for (const text of ['first', 'one', 'second', 'two', 'third']) expect(heard).toContain(text)
     expect(removed).not.toHaveBeenCalled()
+  })
+
+  it('lists and opens what another Host does in a Session that said nothing here, also after a restart without that Host', async () => {
+    const home = await folder('laptop')
+    const laptop = await boot(home)
+    const server = await boot(await folder('server'), [textResponse('done there')])
+    const { id } = await laptop.create('silent')
+    const { id: blank } = await laptop.create('blank')
+    for (const one of [id, blank]) await laptop.transfer.hold(one, { place: 'server', directory: server.project })
+    await send(laptop.transfer, server.transfer, id, 'laptop')
+    await server.transfer.open(id, server.project)
+    await server.prompt(id, 'work')
+    await server.settle(id)
+    const { header, inheritedEventCount, events } = await server.transfer.read(id, 0)
+    const own = await laptop.transfer.count(id) as number
+    const end = events.findIndex(({ type }) => type === 'turn/end')
+    const bring = (to: typeof laptop, from: number, until?: number) => to.transfer.write(id, {
+      header, inheritedEventCount, offset: from, events: events.slice(from, until), place: 'server',
+    })
+    const listed = async ({ controller }: typeof laptop) => Object.fromEntries(
+      (await controller.list({}, new AbortController().signal)).items.map(one => [one.sessionId, one.blank]))
+    const opened = async ({ ctx, controller }: typeof laptop) => {
+      const interrupted = vi.fn()
+      const stop = ctx.on('session/interruption-observed', interrupted)
+      try {
+        for await (const item of controller.follow({ address: { kind: 'session', sessionId: id } }, new AbortController().signal)) {
+          expect(interrupted).not.toHaveBeenCalled()
+          return item.type === 'snapshot' ? item.cursor : undefined
+        }
+        return undefined
+      } finally {
+        stop()
+      }
+    }
+    await expect(listed(laptop)).resolves.toEqual({ [id]: true, [blank]: true })
+    await laptop.transfer.limit(id, id)
+    await bring(laptop, own, end)
+    await expect(listed(laptop)).resolves.toEqual({ [id]: false, [blank]: true })
+    await expect(opened(laptop)).resolves.toBe(end - 1)
+    await laptop.stop()
+
+    const again = await boot(home)
+    await expect(listed(again)).resolves.toEqual({ [id]: false, [blank]: true })
+    await expect(opened(again)).resolves.toBe(end - 1)
+    await bring(again, end)
+    await expect(opened(again)).resolves.toBe(events.length - 1)
+    expect((await again.stored(id)).events.map(({ seq }) => seq)).toEqual(events.map(({ seq }) => seq))
+  })
+
+  it('shows a Session whose listed values it could not compare with the log, and compares them again later', async () => {
+    const home = await folder('laptop')
+    const laptop = await boot(home)
+    const { id } = await laptop.create('unread')
+    await laptop.transfer.hold(id, { place: 'server' })
+    const { header, inheritedEventCount } = await laptop.transfer.read(id, 0)
+    const own = await laptop.transfer.count(id) as number
+    await laptop.transfer.limit(id, id)
+    const write = (type: string, data: SessionWireEvent['data'], offset: number) => laptop.transfer.write(id, {
+      header, inheritedEventCount, offset, events: [{ type, seq: offset, time: 1, data }] as never, place: 'server',
+    })
+    await write('todo/write', { todos: [] }, own)
+    const { sessionProjectionCache: cache } = laptop.ctx
+    const refresh = vi.spyOn(cache, 'refresh').mockRejectedValue(new Error('the disk is full'))
+    const blank = async () => (await laptop.controller.list({}, new AbortController().signal)).items[0]?.blank
+    await expect(blank()).resolves.toBe(false)
+    await laptop.transfer.release(id)
+    expect(laptop.warn).toHaveBeenCalledWith(`session-transfer: what lists show of "${id}" is out of date: Error: the disk is full`)
+    refresh.mockRestore()
+    const refreshed = vi.spyOn(cache, 'refresh')
+    // Nothing was said in it, there or here.
+    await expect(blank()).resolves.toBe(true)
+    await expect(blank()).resolves.toBe(true)
+    expect(refreshed).toHaveBeenCalledOnce()
   })
 
   it('sends a long log in pages and keeps the boundary a fork inherited', async () => {

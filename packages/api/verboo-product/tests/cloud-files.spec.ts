@@ -84,6 +84,9 @@ describe('files of projects used in the cloud', () => {
     f.files.cut('one')
     await f.files.commits('shop', 'server')
     await f.files.flush('shop')
+    f.files.cut('one', true)
+    await f.files.flush('shop', true)
+    await f.files.pause('shop')
 
     const [started, ...asked] = await f.received()
     expect(started).toEqual({ arguments: ['host'], environment: expect.not.arrayContaining(['DSH_FIXTURE_SECRET']) as string[] })
@@ -95,6 +98,9 @@ describe('files of projects used in the cloud', () => {
       { do: 'cut', server: 'one' },
       { do: 'git', project: 'shop', from: 'server' },
       { do: 'flush', project: 'shop' },
+      { do: 'cut', server: 'one', all: true },
+      { do: 'flush', project: 'shop', patient: true },
+      { do: 'pause', project: 'shop' },
     ])
     expect(f.warn).not.toHaveBeenCalled()
   })

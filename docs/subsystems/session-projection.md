@@ -323,6 +323,16 @@ async write(session: Session): Promise<void>
  * @returns the projection cut at the log end.
  */
 coldSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[], ): ProjectionSnapshot
+
+/**
+ * Bring the stored rows of one session up to its complete log, for a log that grows without a live session. NOT
+ * fail-soft — the caller decides what a stale row means.
+ * @param meta - the stored session header (identity witness).
+ * @param inheritedEventCount - exact inherited prefix length for projection initialization and identity.
+ * @param events - the session's complete stored log, in seq order, without events synthesized for viewing.
+ * @returns resolution once {@link cachedSnapshot} serves the refreshed rows.
+ */
+async refresh(meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]): Promise<void>
 ```
 
 Types: [Session](session.md) · [SessionEvent](session.md) · [SessionHeader](persistence.md) · [SessionLogOffset](session.md)

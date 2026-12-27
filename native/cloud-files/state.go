@@ -73,7 +73,10 @@ func (h *host) watch(ctx context.Context) {
 		index = next
 		projects := make([]project, 0, len(states))
 		for _, state := range states {
-			projects = append(projects, describe(state))
+			// Nothing happens to a paused one until it is kept again.
+			if !state.Session.Paused {
+				projects = append(projects, describe(state))
+			}
 		}
 		h.tell(struct {
 			Projects []project `json:"projects"`

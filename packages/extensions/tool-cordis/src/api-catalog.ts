@@ -3063,6 +3063,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'meta', description: 'the stored session header (identity witness).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length for projection initialization and identity.' }, { name: 'events', description: 'the session\'s complete log, in seq order.' }],
         returns: 'the projection cut at the log end.',
       },
+      {
+        signature: 'async refresh(meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]): Promise<void>',
+        description: 'Bring the stored rows of one session up to its complete log, for a log that grows without a live session. NOT fail-soft — the caller decides what a stale row means.',
+        parameters: [{ name: 'meta', description: 'the stored session header (identity witness).' }, { name: 'inheritedEventCount', description: 'exact inherited prefix length for projection initialization and identity.' }, { name: 'events', description: 'the session\'s complete stored log, in seq order, without events synthesized for viewing.' }],
+        returns: 'resolution once {@link cachedSnapshot} serves the refreshed rows.',
+      },
     ],
   },
   {
@@ -3143,6 +3149,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Unified live-preferred session query service.',
     description: 'Unified live-preferred session query service.\n\nExact reads, filters, and traces are backend-independent concrete behavior. A backend implements full-text observation, reconciliation, ranking, cursor generations, and query execution on the same `ctx.sessionQuery` service.',
     methods: [
+      {
+        signature: 'registerRunningElsewhere(check: (sessionId: SessionId) => boolean): () => void',
+        description: 'Recognize stored Sessions that another Host runs. An open final turn of such a Session is still going there, so exact reads return its log as it stands instead of closing that turn as interrupted.',
+        parameters: [{ name: 'check', description: 'tells whether another Host runs a Session now.' }],
+        returns: 'disposer that forgets the check.',
+      },
       {
         signature: 'observeSession( sessionId: SessionId, options: SessionObservationOptions = {}, ): Promise<SessionObservation>',
         description: 'Observe one exact live or prepared Session without a persistence listing preflight.',
@@ -3426,6 +3438,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Find the Session given away that started a subagent Session, which goes where that one goes.',
         parameters: [{ name: 'id', description: 'Session identity.' }],
         returns: 'the Session with a record of its own, or undefined for any other Session.',
+      },
+      {
+        signature: 'outdated(header: SessionHeader): boolean',
+        description: 'Tell whether lists may show less of a Session than its log has, because the log grew without running here.',
+        parameters: [{ name: 'header', description: 'stored header.' }],
+        returns: 'true until `refresh()` brings what lists show up to date.',
+      },
+      {
+        signature: 'async refresh(id: SessionId): Promise<boolean>',
+        description: 'Bring what lists show of a Session up to its log.',
+        parameters: [{ name: 'id', description: 'Session that `outdated()` named, which only happens where values for lists are stored.' }],
+        returns: 'whether it is up to date.',
       },
       {
         signature: 'async starterOf(id: SessionId): Promise<SessionId>',
@@ -4987,8 +5011,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async switchCloud( sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>',
         description: 'Make the project of a conversation work on an owned server, or on this computer again.',
-        parameters: [{ name: 'sessionId', description: 'open conversation of the project.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'gives up while files are still being copied.' }],
+        parameters: [{ name: 'sessionId', description: 'open conversation of the project.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'leaves while files are still being copied, which goes on until `abandonCloud`.' }],
         returns: 'what happened. Anything but `done` leaves the project where it was.',
+      },
+      {
+        signature: '@Remote async abandonCloud(path: string): Promise<void>',
+        description: 'Give up taking a project to its server. What was already copied stays there, and the next request continues from it.',
+        parameters: [{ name: 'path', description: 'project path on this computer.' }],
       },
       {
         signature: '@Remote async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>',
@@ -6787,7 +6816,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CloudPlace',
-    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n}',
+    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n    readonly going: SessionId | null;\n}',
   },
   {
     name: 'CloudPlaces',

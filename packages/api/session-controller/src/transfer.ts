@@ -15,10 +15,12 @@ import { Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
+import type { SessionProjectionCache } from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-query'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -127,13 +129,17 @@ interface Held {
 
 /** Host owner of Sessions that run elsewhere, and of the `sessionTransfer` Remote namespace. */
 export class SessionTransfer extends TypertRemoteService {
-  static inject = ['agents', 'attachments', 'sessionController', 'sessionPersistence', 'sessions', 'storageDomain', 'typert', 'workspaceRegistry']
+  static inject = [
+    'agents', 'attachments', 'sessionController', 'sessionPersistence', 'sessionQuery', 'sessions', 'storageDomain', 'typert', 'workspaceRegistry',
+  ]
 
   private domain!: Domain<typeof awaySpec>
   /** Write ownership of every Session in the `away` table. */
   private readonly held = new Map<SessionId, Held>()
   /** The Session given away that started each stored subagent Session. */
   private readonly leaders = new Map<SessionId, SessionId>()
+  /** Returned Sessions whose listed values were compared with their logs since this Host started. */
+  private readonly compared = new Set<SessionId>()
   /** Where attachments wait for their last bytes. */
   private staging: Promise<string> | undefined
 
@@ -149,6 +155,7 @@ export class SessionTransfer extends TypertRemoteService {
       await this.domain.close()
       if (this.staging !== undefined) await rm(await this.staging, { recursive: true, force: true })
     }, 'session-transfer: held Sessions')
+    this.ctx.effect(() => this.ctx.sessionQuery.registerRunningElsewhere(id => this.elsewhere(id)), 'session-transfer: open turns')
     const away = this.away()
     const stored = away.length === 0 ? [] : await this.ctx.sessionPersistence.list()
     for (const [id] of away) {
@@ -183,6 +190,42 @@ export class SessionTransfer extends TypertRemoteService {
    */
   leaderOf(id: SessionId): SessionId | undefined {
     return this.leaders.get(id)
+  }
+
+  /**
+   * Tell whether lists may show less of a Session than its log has, because the log grew without running here.
+   * @param header - stored header.
+   * @returns true until `refresh()` brings what lists show up to date.
+   */
+  outdated(header: SessionHeader): boolean {
+    const { id } = header
+    const elsewhere = this.elsewhere(id)
+    if (!elsewhere && (this.compared.has(id) || !this.returned(id))) return false
+    const shown = this.ctx.get('sessionProjectionCache')?.cachedSnapshot(header)
+    // Without stored values nothing hides the Session.
+    if (shown === undefined) return false
+    if (!elsewhere) return shown.values.sessionListMetadata?.blank === true
+    const count = this.held.get(id)?.count
+    return count === undefined || shown.asOfSeq < count - 1
+  }
+
+  /**
+   * Bring what lists show of a Session up to its log.
+   * @param id - Session that `outdated()` named, which only happens where values for lists are stored.
+   * @returns whether it is up to date.
+   */
+  async refresh(id: SessionId): Promise<boolean> {
+    const cache = this.ctx.get('sessionProjectionCache') as SessionProjectionCache
+    try {
+      await this.reading(id, async (handle) => {
+        await cache.refresh(handle.header, handle.inheritedEventCount, (await handle.read()).events)
+      })
+      this.compared.add(id)
+      return true
+    } catch (error) {
+      this.ctx.logger.warn(`session-transfer: what lists show of "${id}" is out of date: ${String(error)}`)
+      return false
+    }
   }
 
   /**
@@ -272,6 +315,8 @@ export class SessionTransfer extends TypertRemoteService {
   async release(sessionId: SessionId): Promise<void> {
     const away = this.placeOf(sessionId)
     if (away !== undefined) await this.restrict(sessionId, away)
+    const last = this.held.get(sessionId)
+    if (last !== undefined && this.outdated(last.handle.header)) await this.refresh(sessionId)
     await this.domain.table('limits').delete(sessionId)
     await this.domain.table('away').delete(sessionId)
     const held = this.held.get(sessionId)
@@ -502,6 +547,10 @@ export class SessionTransfer extends TypertRemoteService {
       signal.removeEventListener('abort', abort)
       stop()
     }
+  }
+
+  private elsewhere(id: SessionId): boolean {
+    return this.placeOf(id) !== undefined || this.leaders.has(id)
   }
 
   private pathOf(ref: SessionTransferAttachment): string {

@@ -60,7 +60,9 @@ interface PreparedEntry {
   readonly revision: SessionPersistenceRevision
   /** Unpublished Session restored from the balanced log; never entered into the store. */
   readonly session: Session
-  /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
+  /** Whether another Host ran the Session, which leaves its final turn open in {@link events}. */
+  readonly elsewhere: boolean
+  /** Immutable log: stored events, plus in-memory interrupted-turn closers unless another Host ran the Session. */
   readonly events: readonly SessionEvent[]
   /** Active observation leases; a pinned entry (`refs > 0`) is never evicted. */
   refs: number
@@ -82,10 +84,12 @@ export class SessionObservationReader {
   /**
    * @param ctx - context carrying Session and optional persistence/projection services.
    * @param cacheCapacity - maximum unpinned cold observations retained for reuse.
+   * @param runsElsewhere - tells whether another Host runs a Session.
    */
   constructor(
     private readonly ctx: Context,
     private readonly cacheCapacity: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+    private readonly runsElsewhere: (sessionId: SessionId) => boolean = () => false,
   ) {}
 
   /**
@@ -110,9 +114,10 @@ export class SessionObservationReader {
       const snapshot = await this.statSource(persistence, sessionId, signal)
       const attachedDuringStat = this.ctx.sessions.get(sessionId)
       if (attachedDuringStat !== undefined) return this.live(attachedDuringStat, projectionMode)
-      let entry = this.cachedEntry(persistence.identity, sessionId, snapshot.revision)
+      const elsewhere = this.runsElsewhere(sessionId)
+      let entry = this.cachedEntry(persistence.identity, sessionId, snapshot.revision, elsewhere)
       if (entry === undefined) {
-        const loaded = await this.loadSource(persistence, sessionId, signal)
+        const loaded = await this.loadSource(persistence, sessionId, signal, elsewhere)
         throwIfObservationAborted(signal)
         const attached = this.ctx.sessions.get(sessionId)
         if (attached !== undefined) return this.live(attached, projectionMode)
@@ -141,6 +146,7 @@ export class SessionObservationReader {
         entry = {
           persistenceIdentity: persistence.identity,
           revision: snapshot.revision,
+          elsewhere,
           session,
           events: Object.freeze(seed),
           refs: 0,
@@ -186,14 +192,15 @@ export class SessionObservationReader {
     return snapshot
   }
 
-  /** Read the complete balanced cold log, mapping backend failures to the query taxonomy. */
+  /** Read the complete cold log, mapping backend failures to the query taxonomy. */
   private async loadSource(
     persistence: SessionPersistence,
     sessionId: SessionId,
     signal: AbortSignal | undefined,
+    elsewhere: boolean,
   ): Promise<ColdSessionLog> {
     try {
-      return await readColdSessionLog(persistence, sessionId, signal)
+      return await readColdSessionLog(persistence, sessionId, signal, elsewhere)
     } catch (error: unknown) {
       throwIfObservationAborted(signal)
       throw mapPersistenceFailure(sessionId, error)
@@ -205,9 +212,11 @@ export class SessionObservationReader {
     persistenceIdentity: symbol,
     sessionId: SessionId,
     revision: SessionPersistenceRevision,
+    elsewhere: boolean,
   ): PreparedEntry | undefined {
     const cached = this.cache.get(sessionId)
-    if (cached === undefined || cached.persistenceIdentity !== persistenceIdentity || cached.revision !== revision) {
+    if (cached === undefined || cached.persistenceIdentity !== persistenceIdentity || cached.revision !== revision
+      || cached.elsewhere !== elsewhere) {
       return undefined
     }
     this.cache.delete(sessionId)

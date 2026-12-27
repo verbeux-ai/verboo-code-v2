@@ -71,6 +71,7 @@ import { FirstMessageSuggestion, Hero, RunningIndicator } from './Hero.tsx'
 import { FirstUseTour } from './FirstUseTour.tsx'
 import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
+import { BackgroundReads } from './background-reads.ts'
 import { BillingModel, type BillingApi } from './billing-model.ts'
 import { BillingToolRow, billingToolNames } from './BillingToolRow.tsx'
 import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './ConnectionSuggestion.tsx'
@@ -140,6 +141,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     connectionsNavigation.set(target)
     ctx.layout.selectPanel('verboo.connections' as MainPanelId)
   }
+  const background = new BackgroundReads(config.backgroundReads)
   const cloud = new CloudMode({
     switch: async (session, server, how, signal) => {
       const result = await ctx.remote.verboo.switchCloud(session, server, how, signal)
@@ -161,6 +163,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       const result = await ctx.remote.verboo.allowCloudSecrets(path, secrets)
       return result.ok && result.value
     },
+    abandon: async (path) => { await ctx.remote.verboo.abandonCloud(path) },
+    titleOf: path => ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)?.title ?? path,
     join: (sessionId, file, copies) => {
       // The project may be known through a subagent, whose parent conversation is not open.
       ctx.layout.beginNavigation()
@@ -347,15 +351,15 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         return r.value
       },
       plans: async () => {
-        const r = await ctx.remote.verboo.getPlans()
+        const r = await background.run(() => ctx.remote.verboo.getPlans())
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       connections: async () => {
-        const r = await ctx.remote.verboo.getConnections()
+        const r = await background.run(() => ctx.remote.verboo.getConnections())
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       servers: async () => {
-        const r = await ctx.remote.verboo.getServers()
+        const r = await background.run(() => ctx.remote.verboo.getServers())
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       connect: async (slug, label) => {
@@ -433,7 +437,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   let trialStorage: Storage | undefined
   try { trialStorage = globalThis.localStorage } catch { /* Reading remains available when storage is blocked. */ }
   const trial = new TrialModel({
-    status: async (signal) => { const r = await ctx.remote.verboo.getTrialStatus(signal); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
+    status: async (signal) => { const r = await background.run(() => ctx.remote.verboo.getTrialStatus(signal), signal); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     offer: async (id, plan, method) => { const r = await ctx.remote.verboo.trialOffer(id, plan, method); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     confirm: async (id, method, request) => { const r = await ctx.remote.verboo.confirmTrialOffer(id, method, request); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     resume: async (id, trialId) => { const r = await ctx.remote.verboo.resumeTrialPayment(id, trialId); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
@@ -571,7 +575,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       ? ctx.remote.verboo.quoteCampaignPurchase(id, interval, campaign)
       : ctx.remote.verboo.quotePurchase(id, interval)),
     confirm: id => billingResult(ctx.remote.verboo.confirmPurchase(id)),
-    current: signal => billingResult(ctx.remote.verboo.currentPurchase(signal)),
+    current: signal => billingResult(background.run(() => ctx.remote.verboo.currentPurchase(signal), signal)),
     reopen: id => billingResult(ctx.remote.verboo.resumePurchase(id)),
     retry: id => billingResult(ctx.remote.verboo.retryPurchase(id)),
     abandon: id => billingResult(ctx.remote.verboo.abandonPurchase(id)),
@@ -579,14 +583,15 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     dismiss: id => billingResult(ctx.remote.verboo.dismissPurchase(id)),
     quoteChange: (id, plan, interval, removeTier) => billingResult(ctx.remote.verboo.quotePlanChange(id, plan, interval, removeTier)),
     confirmChange: id => billingResult(ctx.remote.verboo.confirmPlanChange(id)),
-    currentChange: (id, signal) => billingResult(ctx.remote.verboo.currentBillingChange(id, signal)),
+    currentChange: (id, signal) => billingResult(background.run(() => ctx.remote.verboo.currentBillingChange(id, signal), signal)),
     changeStatus: (id, signal) => billingResult(ctx.remote.verboo.billingChangeStatus(id, signal)),
     update: (id, action) => billingResult(ctx.remote.verboo.updateSubscription(id, action, ctx.locale.getLocale().active)),
-    currentLifecycle: (id, signal, check) => billingResult(ctx.remote.verboo.currentSubscriptionLifecycle(id, check, signal)),
+    currentLifecycle: (id, signal, check) => billingResult(
+      background.run(() => ctx.remote.verboo.currentSubscriptionLifecycle(id, check, signal), signal)),
     invoices: id => billingResult(ctx.remote.verboo.billingInvoices(id)),
     portal: id => billingResult(ctx.remote.verboo.billingPortal(id)),
     startCardUpdate: (id, request, embedded) => billingResult(ctx.remote.verboo.startBillingCardUpdate(id, request, embedded)),
-    currentCardUpdate: (id, signal) => billingResult(ctx.remote.verboo.currentBillingCardUpdate(id, signal)),
+    currentCardUpdate: (id, signal) => billingResult(background.run(() => ctx.remote.verboo.currentBillingCardUpdate(id, signal), signal)),
     ...(openCardSetup && { openCardSetup }),
     open, refreshPlans: async () => { await model.loadPlans() },
   }, model.state)
@@ -626,16 +631,18 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }
   const desktopUpdate = createUpdateSource()
   const stamina = createStaminaResource(
-    signal => ctx.remote.verboo.getStamina(signal),
+    signal => background.run(() => ctx.remote.verboo.getStamina(signal), signal),
     model.state,
     config.staminaRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(stamina.provider), 'Verboo: account stamina')
   const allowance = createUsageWindowsResource(
-    signal => ctx.remote.verboo.getUsageWindows(signal), model.state, config.usageWindowsRefreshIntervalMs,
+    signal => background.run(() => ctx.remote.verboo.getUsageWindows(signal), signal), model.state, config.usageWindowsRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(allowance.provider), 'Verboo: account allowance')
-  const credits = createCreditsResource(signal => ctx.remote.verboo.getCredits(signal), model.state, config.creditsRefreshIntervalMs)
+  const credits = createCreditsResource(
+    signal => background.run(() => ctx.remote.verboo.getCredits(signal), signal), model.state, config.creditsRefreshIntervalMs,
+  )
   ctx.effect(() => ctx.resources.register(credits.provider), 'Verboo: account credits')
   const creditTopups = new CreditTopups({
     start: amount => trackFeatureOperation('checkout', () => billingResult(ctx.remote.verboo.startCreditTopup(amount)), result => result.ok),
@@ -830,7 +837,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     analyticsReading = true
     let status: ProductAnalyticsStatus | null = null
     try {
-      const result = await ctx.remote.verbooAnalytics.status()
+      const result = await background.run(() => ctx.remote.verbooAnalytics.status())
       if (result.ok) status = result.value
     } catch (_error) { /* A failed read leaves analytics unavailable. */ }
     finally {
@@ -1904,7 +1911,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         if (state.profile) {
           void model.loadPlans()
           void model.loadConnections()
-          void model.loadServers()
+          void model.loadServers(true)
         }
       }
     }

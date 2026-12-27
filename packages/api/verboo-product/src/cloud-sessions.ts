@@ -111,6 +111,12 @@ function givenUp(signal: AbortSignal): Promise<CloudSwitch> {
   })
 }
 
+/** Whether a change of side ended by itself, instead of waiting for work, for the user or for a server that may answer again. */
+function stopping(result: CloudSwitch): boolean {
+  if (result.outcome === 'unreachable') return ['server_suspended', 'server_unverified', 'unavailable'].includes(result.state)
+  return result.outcome === 'files' || result.outcome === 'failed'
+}
+
 /** What the cloud mode needs from the account and from this computer. */
 export interface CloudSessionsOptions {
   /** Makes the way to one server. */
@@ -133,6 +139,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   private readonly watchers = new Set<Outlet<CloudPlaces>>()
   /** Requests to change the side of each project, with the first copy of its files. */
   private readonly switches = new Turns<string>()
+  /** Ends the requests of each project that the user gives up. Their pages may only have been reloaded. */
+  private readonly given = new Map<string, AbortController>()
   /** Changes of side of each project, short enough for a new message to wait for them. */
   private readonly projectTurns = new Turns<string>()
   /** Moves of each conversation, short enough for reads to wait for them. */
@@ -186,14 +194,41 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
    * @param id - open conversation of the project, which moves now.
    * @param server - owned server, or null for this computer.
    * @param how - what the user already decided.
-   * @param signal - gives up while files are still being copied.
+   * @param signal - leaves while files are still being copied. The copy goes on, and `watch` tells which conversation it is for.
    * @returns what happened. Anything but `done` leaves the project where it was, or on this computer once it left another server.
    */
   async switch(id: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal): Promise<CloudSwitch> {
     const root = this.rootOf(id)
     const path = this.ctx.workspaceRegistry.projectPathOf(root)
     if (path === undefined) return { outcome: 'failed' }
-    return this.switches.take(path, () => this.change(root, path, server, how, signal))
+    let given = this.given.get(path)
+    if (given === undefined) this.given.set(path, given = new AbortController())
+    const either = AbortSignal.any([signal, given.signal])
+    return this.switches.take(path, async () => {
+      const result = await this.change(root, path, server, how, either)
+      if (!either.aborted && stopping(result) && this.projects.get(path)?.going !== undefined) {
+        await this.projects.update(path, { going: undefined })
+        this.changed()
+      }
+      return result
+    })
+  }
+
+  /**
+   * Give up taking a project to a server. A first copy stops where it is, and goes on from there with the next request.
+   * @param path - local path of the project.
+   */
+  async abandon(path: string): Promise<void> {
+    this.given.get(path)?.abort()
+    this.given.delete(path)
+    await this.switches.take(path, async () => {
+      const project = this.projects.get(path)
+      if (project === undefined) return
+      const stopped = !project.away && project.whole !== true
+      await this.projects.update(path, { going: undefined, stopped })
+      this.changed()
+      if (stopped) await this.files.pause(project.identity).catch((error: unknown) => { this.excuse(error) })
+    })
   }
 
   private async change(
@@ -209,7 +244,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       }
       // The first copy can take long, and the project keeps working here meanwhile.
       if (server !== null && this.projectPlace(path) !== server) {
-        const asked = await Promise.race([givenUp(signal), this.prepare(path, server, how.secrets, signal)])
+        const asked = await Promise.race([givenUp(signal), this.prepare(root, path, server, how.secrets, signal)])
         if (asked !== undefined) return asked
       }
       return await this.projectTurns.take(path, () => this.turn(root, path, server, how))
@@ -257,11 +292,12 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
    * @returns whether it applies.
    */
   async allowSecrets(path: string, secrets: boolean): Promise<boolean> {
-    if (this.projects.get(path) === undefined) return false
+    const project = this.projects.get(path)
+    if (project === undefined) return false
     await this.projects.update(path, { secrets })
     this.changed()
-    // A server that does not answer now receives the decision when it does.
-    this.attempt(this.keep(path))
+    // A server that does not answer now receives the decision when it does, and a stopped copy with the next request.
+    if (project.stopped !== true) this.attempt(this.keep(path))
     return true
   }
 
@@ -283,7 +319,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
 
   /** The login changed: every server is entered again with the new one. */
   reset(): void {
-    for (const host of this.hosts.values()) host.reset()
+    for (const host of this.hosts.values()) {
+      this.files.cut(host.place, true)
+      host.reset()
+    }
   }
 
   // ── What servers announce ────────────────────────────────────────────────
@@ -298,8 +337,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     }
     for (const { id, server } of this.projects.left()) if (server === host.place) this.reclaim(host, id)
     // The first copy starts with the switch that asked for it.
-    for (const [path, { server, directory }] of this.projects.all()) {
-      if (server === host.place && directory !== undefined) this.attempt(this.keep(path))
+    for (const [path, { server, directory, stopped }] of this.projects.all()) {
+      if (server === host.place && directory !== undefined && stopped !== true) this.attempt(this.keep(path))
     }
   }
 
@@ -603,22 +642,25 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       await Promise.all(working.map(([member, host]) => host === undefined
         ? this.transfer.interrupt(member) : host.ask('sessionTransfer/interrupt', { sessionId: member })))
       try {
-        await this.level((project as CloudProject).identity, from === null ? 'computer' : 'server')
+        await this.level(path, from === null ? 'computer' : 'server')
       } catch (error) {
         if (server !== null || how.copied !== true || !(error instanceof CloudFilesError && error.reason === 'unreachable')) throw error
       }
     }
     await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true)
-    if (project !== undefined) await this.projects.update(path, { away: server !== null })
+    if (project !== undefined) await this.projects.update(path, { away: server !== null, going: undefined })
     this.changed()
     return { outcome: 'done' }
   }
 
   /** Copy the files of a project to a server that it is about to use. */
   private async prepare(
-    path: string, server: string, secrets: boolean | undefined, signal: AbortSignal,
+    root: SessionId, path: string, server: string, secrets: boolean | undefined, signal: AbortSignal,
   ): Promise<CloudSwitch | undefined> {
+    const last = this.projects.get(path)?.server
     const { identity, secrets: decided } = await this.projects.claim(path, server)
+    // A copy that waits for the last server would hold this one.
+    if (last !== undefined && last !== server) await this.files.pause(identity)
     this.host(server)
     if (secrets === undefined && decided === undefined) {
       const files = await this.files.secrets(identity, path)
@@ -626,9 +668,16 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     }
     // The next request may already prepare another server.
     if (signal.aborted) return { outcome: 'failed' }
-    if (secrets !== undefined) await this.projects.update(path, { secrets })
+    await this.projects.update(path, { stopped: undefined, secrets: secrets ?? decided })
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the choices were stored.
+    if (signal.aborted) return { outcome: 'failed' }
+    const given = this.given.get(path)
     await this.keep(path)
-    await this.level(identity, 'computer', signal)
+    if (this.given.get(path) !== given || this.projects.get(path)?.server !== server) return { outcome: 'failed' }
+    // The server answered, so from here on only the user ends this, whatever happens to the page, the connection or this Host.
+    await this.projects.update(path, { going: root })
+    this.changed()
+    await this.level(path, 'computer', signal)
     return undefined
   }
 
@@ -642,10 +691,13 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   /** Make both sides equal now, or tell why they are not. */
-  private async level(identity: string, from: 'computer' | 'server', signal?: AbortSignal): Promise<void> {
-    await this.files.flush(identity)
+  private async level(path: string, from: 'computer' | 'server', signal?: AbortSignal): Promise<void> {
+    const { identity } = this.projects.get(path) as CloudProject
+    // A change of side holds new messages, so only what comes before it waits for the server.
+    await this.files.flush(identity, signal !== undefined)
     // By now the project may already work on the server, whose commits must stay.
     if (signal?.aborted === true) return
+    await this.projects.update(path, { whole: true })
     try {
       await this.files.commits(identity, from)
     } catch (error) {
@@ -669,8 +721,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   private places(): CloudPlaces {
     return {
       available: true,
-      projects: this.projects.all().map(([path, { identity, server, away, secrets = false }]) => ({
+      projects: this.projects.all().map(([path, { identity, server, away, secrets = false, going }]) => ({
         path, server: server as CloudServerId, away, secrets, files: this.files.stateOf(identity) ?? null,
+        // It may have been deleted or moved to another project meanwhile.
+        going: going !== undefined && this.ctx.workspaceRegistry.projectPathOf(going) === path ? going : null,
       })),
       servers: [...this.hosts.values()].map(({ place, state }) => ({ id: place as CloudServerId, state })),
     }

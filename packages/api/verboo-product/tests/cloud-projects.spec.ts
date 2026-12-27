@@ -23,6 +23,20 @@ describe('projects used in the cloud', () => {
     await again.close()
   })
 
+  it('keep what a first copy waits for until another server is used', async () => {
+    const ctx = await storage()
+    const projects = await CloudProjects.open(ctx)
+    const { identity } = await projects.claim('/work/shop', 'one')
+    const copying = { going: 'session-1' as SessionId, whole: true, stopped: false }
+    await projects.update('/work/shop', copying)
+    await projects.close()
+
+    const again = await CloudProjects.open(ctx)
+    expect(again.get('/work/shop')).toEqual({ identity, server: 'one', away: false, ...copying })
+    expect(await again.claim('/work/shop', 'two')).toEqual({ identity, server: 'two', away: false })
+    await again.close()
+  })
+
   it.each([
     ['/work/shop', '/work/shop/src/a.ts', '/root/shop/src/a.ts'],
     ['/work/shop', '/work/shop', '/root/shop'],
