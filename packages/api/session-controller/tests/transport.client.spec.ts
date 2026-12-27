@@ -356,6 +356,37 @@ describe('Session Client stream adapters', () => {
     await stream.dispose()
   })
 
+  it.each([
+    ['joins what the copy shows before a window that begins later', [2, 4], [3, 6], [2, 6], false],
+    ['joins a window that begins right after the copy', [2, 4], [5, 6], [2, 6], false],
+    ['takes a window that begins with the copy or before it', [2, 4], [1, 6], [1, 6], true],
+    ['takes a window that leaves a gap after the copy', [2, 4], [6, 8], [6, 8], true],
+    ['takes a log that ends before the copy', [2, 4], [2, 3], [2, 3], true],
+    ['takes an empty log', [0, 1], [0, -1], [], true],
+  ])('%s', async (_name, copied, current, shown, hasMore) => {
+    const range = (first = 0, last = -1) => Array.from({ length: last - first + 1 }, (_, index) => first + index)
+    const window = ([first, last]: number[], more: boolean): SessionFollowFrame => ({
+      ...snapshot(last ?? -1, range(first, last).map(seq => entry(seq))), hasMore: more,
+    } as SessionFollowFrame)
+    const remote = new ScriptedSessionRemote([
+      { frames: [{ ...window(copied, false), copy: true } as SessionFollowFrame] },
+      { frames: [window(current, true)], hold: true },
+    ], [])
+    const changes: SessionJournalChange[] = []
+    const failed = vi.fn()
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: true,
+      publish: (change) => { changes.push(change) },
+      failed,
+    })
+    await stream.open({})
+    await vi.waitFor(() => { expect(changes).toHaveLength(2) })
+    const change = changes[1] as SessionJournalChange & { type: 'replace' }
+    expect(change.entries.map(({ event }) => event.seq)).toEqual(range(...shown))
+    expect(change.hasMore).toBe(hasMore)
+    expect(failed).not.toHaveBeenCalled()
+    await stream.dispose()
+  })
+
   it('rejects an opted-in opening that omits its Assistant baseline', async () => {
     const remote = new ScriptedSessionRemote([{
       frames: [{

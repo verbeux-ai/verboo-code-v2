@@ -15,6 +15,7 @@ import type {
   SessionAssistantStreamBaseline,
   SessionAssistantStreamFrame,
   SessionControlFrame,
+  SessionFollowFrame,
   SessionHistoryRecord,
   SessionPage,
   SessionPageRequest,
@@ -39,6 +40,8 @@ export type ClientSessionPageRequest = Omit<SessionPageRequest, 'address' | 'thr
 
 /** Complete generated `ctx.remote.session` namespace. */
 export type SessionRemote = ClientRemote['session']
+
+type SessionFollowSnapshot = Extract<SessionFollowFrame, { type: 'snapshot' }>
 
 /** Opening metadata carried only by a follow snapshot, never by loadOlder pages. */
 interface SessionJournalPage extends SessionPage {
@@ -148,6 +151,8 @@ export class SessionEventStream extends RemoteJournalStream<
   SessionAssistantStreamFrame
 > {
   private copy: boolean
+  /** Opening of the stored copy, until the current log takes its place. */
+  private shown: SessionFollowSnapshot | undefined
 
   /**
    * @param remote - generated Session namespace and Gateway stream factory.
@@ -205,12 +210,14 @@ export class SessionEventStream extends RemoteJournalStream<
         assistantRevision = frame.assistantStream.revision
         // A copy is older than anything received after it.
         this.copy = false
+        const window = this.joinCopy(frame)
+        this.shown = frame.copy === undefined ? undefined : frame
         yield {
           type: 'opened',
           cursor: frame.cursor,
           page: {
-            records: frame.records,
-            hasMore: frame.hasMore,
+            records: window.records,
+            hasMore: window.hasMore,
             projections: frame.projections,
             assistantStream: frame.assistantStream,
             ...(frame.copy === undefined ? {} : { copy: frame.copy }),
@@ -232,6 +239,16 @@ export class SessionEventStream extends RemoteJournalStream<
       assertSessionWireEvent(frame.event)
       yield { type: 'entry', entry: frame }
     }
+  }
+
+  /** Keep what the copy shows before a current window that begins later, so nothing above the reader goes away. */
+  private joinCopy(current: SessionFollowSnapshot): Pick<SessionFollowSnapshot, 'records' | 'hasMore'> {
+    const [first] = current.records
+    if (this.shown === undefined || first === undefined || current.cursor < this.shown.cursor) return current
+    const start = historyRecordFirstSeq(first)
+    if (this.shown.cursor + 1 < start) return current
+    const older = this.shown.records.filter(record => historyRecordLastSeq(record) < start)
+    return older.length === 0 ? current : { records: [...older, ...current.records], hasMore: this.shown.hasMore }
   }
 
   /** @inheritdoc */
