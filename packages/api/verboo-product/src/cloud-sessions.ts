@@ -557,7 +557,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         const copy = AbortSignal.any([signal, back.signal])
         void host.ready(copy).then(() => { back.abort() })
         yield* giving(until(await next({ payload: passive(call.payload), signal: copy }), copy))
-        return !progress.given
+        return !progress.given && copy.aborted
       }
     }
     await host.ready(signal)

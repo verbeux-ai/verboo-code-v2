@@ -1350,6 +1350,9 @@ describe('streams of the page', () => {
     await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
     f.engines.one.socket.finish('session/follow')
     expect(await there).toEqual({ done: true, value: undefined })
+    await leaves(f)
+    const copied = await f.open('session/follow', follow, main, async function* () { /* nothing */ })
+    expect(await copied.next()).toEqual({ done: true, value: undefined })
   })
 
   it('wait for the first attempt to reach the server before the copy stands for the conversation', async () => {
