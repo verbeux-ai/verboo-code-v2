@@ -1590,7 +1590,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
-            hooks: { ...product.hooks, externalDialogOpen },
+            hooks: { ...product.hooks, externalDialogOpen, cloud: cloud.state },
             openAiSignIn: {
               begin: product.beginOpenAiSignIn.bind(product),
               complete: product.completeOpenAiSignIn.bind(product),

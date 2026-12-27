@@ -31,6 +31,13 @@ it('sends every account request to the model proxy', () => {
   expect(rows.get('verboo-account')).toContain('machine: true')
 })
 
+it('uses the ChatGPT account that the proxy signs for, without a way to sign in', () => {
+  expect(rows.get('openai-account')).toContain("machineAccountUrl: !!js new URL('/chatgpt/account', process.env.VERBOO_ROUTER_BASE_URL).href")
+  expect(rows.get('llm-openai-account')).toContain("baseURL: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href")
+  for (const id of ['openai-account', 'llm-openai-account']) expect(rows.get(id)).toContain('allowLoopbackHttp: true')
+  expect(rows.get('typert-gateway')).not.toMatch(/openaiAccount/i)
+})
+
 it('turns off what could change the engine or run something inside it', () => {
   // A row that matches nothing only warns when the profile starts, so a renamed one would come back unnoticed.
   const below = ['../base/cordis.patch.yml', '../web-app/cordis.patch.yml', '../web-app/presets/cordis.patch.yml', '../verboo-app/cordis.patch.yml']

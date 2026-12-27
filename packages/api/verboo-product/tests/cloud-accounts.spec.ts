@@ -87,11 +87,13 @@ it('is there before a conversation goes on, and is taken back once the last one 
 it('stays while a conversation is still there, although its project returned', async () => {
   const f = await away()
   await f.transfer.mark(second, { place: one, directory: '/root/shop' })
-  f.engine.answers['sessionTransfer/release'] = () => { throw new Error('not yet') }
   f.transfer.busy.add(second)
   f.engine.leave()
   await f.change(null, { copied: true })
-  expect(tokens(f)).toEqual(['first'])
+  expect(f.cloud.needs(one)).toBe(true)
+  // Nothing brings it back once it belongs to no project.
+  f.workspaces[0]!.sessionIds = [main]
+  expect(f.cloud.needs(one)).toBe(false)
   expect(f.projects.loan(one)).toBeDefined()
 })
 

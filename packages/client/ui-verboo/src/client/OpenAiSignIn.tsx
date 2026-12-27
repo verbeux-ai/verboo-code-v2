@@ -7,6 +7,7 @@
 import { useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { Button, IconLoadingOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { CloudQuestioned } from './cloud.ts'
 import type { OpenAiStatus } from './contracts.ts'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { Key } from './locales.ts'
@@ -26,6 +27,8 @@ export interface OpenAiSignInActions {
 
 interface SignInViewProps {
   status: OpenAiStatus
+  /** The account has a server, where projects use the subscription too. */
+  cloud: boolean
   actions: OpenAiSignInActions
   t: (key: Key) => string
 }
@@ -38,7 +41,7 @@ export function OpenAiSignIn({ open, ...props }: SignInViewProps & { open: boole
   return open ? <SignInView {...props} /> : null
 }
 
-function SignInView({ status, actions, t }: SignInViewProps) {
+function SignInView({ status, cloud, actions, t }: SignInViewProps) {
   const [handle, setHandle] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -63,6 +66,7 @@ function SignInView({ status, actions, t }: SignInViewProps) {
         {status.activeUntil !== undefined && <p className={css.meta}>
           {t('openAiActiveUntil').replace('{date}', new Date(status.activeUntil).toLocaleDateString())}
         </p>}
+        {cloud && <p className={css.description}>{t('openAiCloud')}</p>}
         <div className={css.actions}>
           <Button variant="outline" onClick={actions.close}>{t('close')}</Button>
           <Button variant="ghost" disabled={busy} onClick={() => { void run(async () => {
@@ -112,11 +116,13 @@ function SignInView({ status, actions, t }: SignInViewProps) {
 export function OpenAiSignInOverlay(
   props: PropsLocale<'verboo'> & {
     readonly useExternalStatus: SnapshotSelectorHook<OpenAiStatus>
+    readonly useCloud: SnapshotSelectorHook<CloudQuestioned>
     readonly useExternalDialogOpen: SnapshotSelectorHook<{ readonly open: boolean }>
     readonly openAiSignIn: OpenAiSignInActions
   },
 ) {
   const status = props.useExternalStatus(state => state)
+  const cloud = props.useCloud(state => state.servers.length > 0)
   const open = props.useExternalDialogOpen(state => state.open)
-  return <OpenAiSignIn status={status} actions={props.openAiSignIn} open={open} t={props.t} />
+  return <OpenAiSignIn status={status} cloud={cloud} actions={props.openAiSignIn} open={open} t={props.t} />
 }

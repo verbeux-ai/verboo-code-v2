@@ -689,7 +689,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
 
   needs(place: string): boolean {
     return this.projects.all().some(([, { server, away, going }]) => server === place && (away || going !== undefined))
-      || this.transfer.away().some(([, away]) => away.place === place)
+      // One of a project that returned is on its way. Outside every project, nothing brings a conversation back.
+      || this.ctx.workspaceRegistry.list().some(({ sessionIds }) => sessionIds.some(id => this.transfer.placeOf(id)?.place === place))
   }
 
   private hostOf(id: SessionId): CloudHost | undefined {
