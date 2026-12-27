@@ -24,7 +24,16 @@ const details = (files: CloudFilesState | null, change: Partial<CloudSnapshot> =
   show({ kind: 'details' }, { place: placeOf({ files }), ...change })
 const press = (name: string) => { fireEvent.click(screen.getByRole('button', { name })) }
 const answers = () => screen.getAllByRole('button').map(one => one.textContent).filter(Boolean)
-const lines = (name: string) => [...screen.getByRole('dialog', { name }).querySelectorAll('p')].map(one => one.textContent)
+const named = (key: Key, name = '') => t(key, { project: site.title, name })
+/** Each paragraph outside the lists. The line between the sides is empty while there is nothing to say about it. */
+const lines = (name: string) => [...screen.getByRole('dialog', { name }).querySelectorAll('p')].filter(one => one.closest('li') === null)
+  .map(one => one.textContent).filter(Boolean)
+/** Name of each side, with the one where the project works marked, and what goes between them. */
+const sides = () => {
+  const drawing = document.querySelector<HTMLElement>('[data-flow]')!
+  return [...[...drawing.querySelectorAll('small')].map(one => `${one.textContent}${one.parentElement!.dataset.here === undefined ? '' : ' *'}`),
+    `${drawing.dataset.flow}${drawing.dataset.back === undefined ? '' : ' back'}`]
+}
 
 it('stays closed without a question and leaves an open one with Escape, the close button or the page behind', () => {
   show(null).unmount()
@@ -37,14 +46,15 @@ it('stays closed without a question and leaves an open one with Escape, the clos
 })
 
 it('tells on which side the work in progress is and asks what to do with it', () => {
-  for (const [server, place, hint] of [
-    [shop, null, en.cloudWorkingHere],
-    [shop, placeOf(), en.cloudWorkingHere],
-    [null, placeOf({ away: true }), en.cloudWorkingThere],
-    [lab, placeOf({ away: true }), en.cloudWorkingMove],
+  for (const [server, place, drawn] of [
+    [shop, null, ['This computer *', 'Shop', 'still']],
+    [shop, placeOf(), ['This computer *', 'Shop', 'still']],
+    [null, placeOf({ away: true }), ['This computer', 'Shop *', 'still back']],
+    [lab, placeOf({ away: true }), ['Shop *', 'Lab', 'still']],
   ] as const) {
-    const view = show({ kind: 'change', server }, { place, change: { server, waiting: true, copied: 0, started: false } })
-    expect(lines(en.cloudWorkingTitle)).toEqual([hint, site.title])
+    const view = show({ kind: 'change', server }, { servers: both, place, change: { server, waiting: true, copied: 0, started: false } })
+    expect(lines(named('cloudWorkingTitle'))).toEqual([en.cloudWorkingHint, en.cloudWaiting])
+    expect(sides()).toEqual(drawn)
     expect(answers()).toEqual([en.cloudCancel, en.cloudTake])
     press(en.cloudCancel)
     expect(view.abandonCloud).toHaveBeenCalledOnce()
@@ -58,25 +68,25 @@ it('tells on which side the work in progress is and asks what to do with it', ()
 it('shows what a change is doing with the whole project, and gives it up only when asked', () => {
   const working = (change: Partial<CloudFilesState>) => placeOf({ files: filesOf({ state: 'working', ...change }) })
   const copying = { files: 36_214, allFiles: 101_284, size: 1_804_000_000, copied: 640_400_000 }
-  const facts = [
-    [en.cloudFactFiles, '36,214 of 101,284'], [en.cloudFactSize, '1.8 GB'], [en.cloudFactCopied, '640 MB'],
+  const facts = '36,214 of 101,284 files (1.8 GB)640 MB copied now'
+  const here = ['This computer *', 'Shop']
+  const cases: [CloudServerId | null, Partial<CloudSnapshot>, string, string[], string[]][] = [
+    [shop, { state: 'starting' }, named('cloudGoing'), [en.cloudKeepWorking, en.cloudStarting], [...here, 'moving']],
+    [shop, { state: 'server_stopped', place: placeOf({ going: true }) }, named('cloudGoing'), [en.cloudKeepWorking, en.cloudStopped], [...here, 'broken']],
+    [shop, { place: working({ step: 'checking' }) }, named('cloudGoing'), [en.cloudKeepWorking, en.cloudChecking], [...here, 'moving']],
+    [shop, { place: working({ step: 'sending', ...copying, path: 'media/video.mp4', received: 12_000_000, expected: 511_000_000, more: 2 }) },
+      named('cloudGoing'), [en.cloudKeepWorking, t('cloudSending', { percent: 35 }), facts, 'media/video.mp412 MB of 511 MB', t('cloudAttention', { count: 2 })],
+      [...here, 'moving']],
+    [null, { place: { ...working({ step: 'receiving', ...copying }), away: true } }, named('cloudComing'),
+      [t('cloudReceiving', { percent: 35 }), facts], ['This computer', 'Shop *', 'moving back']],
+    [lab, { place: placeOf({ away: true, files: filesOf() }) }, named('cloudMoving', 'Lab'), [en.cloudChanging], ['Shop *', 'Lab', 'moving']],
+    [lab, { servers: [], place: placeOf({ away: true }) }, named('cloudMoving', en.cloudMode), [en.cloudChanging], ['Cloud *', 'Cloud', 'moving']],
   ]
-  const cases: [CloudServerId | null, Partial<CloudSnapshot>, string, (string | null)[], (string | null)[][]][] = [
-    [shop, { state: 'starting' }, en.cloudGoing, [en.cloudStarting, en.cloudKeepWorking], []],
-    [shop, { place: working({ step: 'checking' }) }, en.cloudGoing, [en.cloudChecking, en.cloudKeepWorking], []],
-    [shop, { place: working({ step: 'saving' }) }, en.cloudGoing, [en.cloudSaving, en.cloudKeepWorking], []],
-    [shop, { place: working({ step: 'sending' }) }, en.cloudGoing, [en.cloudChanging, en.cloudKeepWorking], []],
-    [shop, { place: working({ step: 'sending', ...copying, path: 'video.mp4', received: 12_000_000, expected: 511_000_000, more: 2 }) },
-      en.cloudGoing, [t('cloudSending', { percent: 35 }), t('cloudAttention', { count: 2 }), en.cloudKeepWorking],
-      [...facts, [en.cloudFactFile, 'video.mp412 MB of 511 MB']]],
-    [null, { place: { ...working({ step: 'receiving', ...copying }), away: true } }, en.cloudComing, [t('cloudReceiving', { percent: 35 })], facts],
-    [lab, { place: placeOf({ away: true, files: filesOf() }) }, en.cloudMoving, [en.cloudChanging], []],
-  ]
-  for (const [server, change, title, told, rows] of cases) {
-    const view = show({ kind: 'change', server }, { change: { server, waiting: false, copied: 0, started: false }, ...change })
-    expect(lines(title)).toEqual([site.title, ...told])
-    expect([...view.baseElement.querySelectorAll('dl > div')].map(row => [...row.children].map(one => one.textContent))).toEqual(rows)
-    expect(screen.queryByRole('progressbar')?.getAttribute('value')).toBe(rows.length > 0 ? '35' : undefined)
+  for (const [server, change, title, told, drawn] of cases) {
+    const view = show({ kind: 'change', server }, { servers: both, change: { server, waiting: false, copied: 0, started: false }, ...change })
+    expect(lines(title)).toEqual(told)
+    expect(sides()).toEqual(drawn)
+    expect(screen.queryByRole('progressbar', { name: en.cloudCopied })?.getAttribute('aria-valuenow')).toBe(told.includes(facts) ? '35' : undefined)
     expect(answers()).toEqual([en.cloudCancel])
     press(en.close)
     expect([view.dismissCloud.mock.calls.length, view.abandonCloud.mock.calls.length]).toEqual([1, 0])
@@ -91,7 +101,7 @@ it('writes the size of a folder in the unit that fits', () => {
     const view = show({ kind: 'change', server: shop }, {
       change: { server: shop, waiting: false, copied: 0, started: false }, place: placeOf({ files: filesOf({ state: 'working', allFiles: 1, size }) }),
     })
-    expect(view.baseElement.querySelectorAll('dd')[1]?.textContent).toBe(text)
+    expect(lines(named('cloudGoing'))[2]).toBe(`0 of 1 files (${text})0 kB copied now`)
     view.unmount()
   }
 })
@@ -118,6 +128,7 @@ it('explains a server that does not answer and offers what helps', () => {
   for (const [state, to, title, hint] of cases) {
     const view = show({ kind: 'unreachable', server: shop, state, to })
     expect(lines(en[title])).toEqual([...(hint === null ? [] : [en[hint]]), site.title])
+    expect(sides()).toEqual(['This computer *', 'Shop', 'broken'])
     const answer = to === null ? en.cloudContinueHere : en.retry
     expect(answers()).toEqual([answer])
     press(answer)
@@ -146,24 +157,39 @@ it('explains why the change stopped and offers what helps', () => {
   }
 })
 
-it('says where the project works and lets another server be chosen', () => {
-  for (const [change, text] of [
-    [{ place: placeOf() }, en.cloudHere],
-    [{ place: placeOf({ away: true }) }, t('cloudThere', { name: 'Shop' })],
-    [{ place: placeOf({ away: true }), servers: [] }, en.cloudMode],
+it('says where the project works and offers the other side', () => {
+  for (const [change, title, hint, drawn, answer, destination] of [
+    [{ next: shop }, 'cloudHere', en.cloudHereHint, ['This computer *', 'Shop', 'still'], en.cloudTurnOn, shop],
+    [{ place: placeOf(), next: shop }, 'cloudHere', en.cloudHereHint, ['This computer *', 'Shop', 'still'], en.cloudTurnOn, shop],
+    [{ place: placeOf({ away: true }), next: shop }, 'cloudThere', en.cloudThereHint, ['This computer', 'Shop *', 'still'], en.cloudTurnOff, null],
+    [{ place: placeOf({ away: true }), servers: [] }, 'cloudThere', en.cloudThereHint, ['This computer', 'Cloud *', 'still'], en.cloudTurnOff, null],
   ] as const) {
     const view = show({ kind: 'details' }, change)
-    expect(lines(en.cloudMode)).toEqual(['Site', text])
+    expect(lines(named(title))).toEqual([hint])
+    expect(sides()).toEqual(drawn)
     expect(screen.queryByRole('combobox')).toBeNull()
+    expect(answers()).toEqual([answer])
+    press(answer)
+    expect(view.decideCloud).toHaveBeenCalledExactlyOnceWith(destination)
     view.unmount()
   }
-  const erased = 'erased' as CloudServerId
-  for (const [place, value] of [[null, ''], [placeOf({ server: erased }), ''], [placeOf(), shop]] as const) {
-    const view = show({ kind: 'details' }, { servers: both, place })
+  show({ kind: 'details' }, { servers: both })
+  expect([answers(), screen.queryByRole('combobox')]).toEqual([[], null])
+})
+
+it('moves the project to another server only when asked', () => {
+  for (const [place, next, before, after] of [
+    [null, shop, [en.cloudTurnOn], [en.cloudTurnOn]],
+    [placeOf({ away: true }), shop, [en.cloudTurnOff], [en.cloudTurnOff, en.cloudMove]],
+    [placeOf({ server: 'erased' as CloudServerId }), shop, [en.cloudTurnOn], [en.cloudTurnOn]],
+  ] as const) {
+    const view = show({ kind: 'details' }, { servers: both, place, next })
     const choice = screen.getByRole<HTMLSelectElement>('combobox', { name: en.cloudServer })
-    expect(choice.value).toBe(value)
-    expect([...choice.options].map(one => one.text)).toEqual([...(value === '' ? [en.cloudChooseServer] : []), 'Shop', 'Lab'])
+    expect([choice.value, [...choice.options].map(one => one.text), answers().slice(-before.length)]).toEqual([shop, ['Shop', 'Lab'], before])
     fireEvent.change(choice, { target: { value: lab } })
+    expect(view.decideCloud).not.toHaveBeenCalled()
+    expect(answers().slice(-after.length)).toEqual(after)
+    press(after.at(-1)!)
     expect(view.decideCloud).toHaveBeenCalledExactlyOnceWith(lab)
     view.unmount()
   }
@@ -171,8 +197,8 @@ it('says where the project works and lets another server be chosen', () => {
 
 it('keeps the decision about passwords and keys within reach', () => {
   const view = details(null)
-  const secrets = screen.getByRole<HTMLInputElement>('checkbox', { name: en.cloudSecrets })
-  expect(secrets.checked).toBe(false)
+  const secrets = screen.getByRole('switch', { name: en.cloudSecrets })
+  expect(secrets.getAttribute('aria-checked')).toBe('false')
   fireEvent.click(secrets)
   expect(view.allowCloudSecrets).toHaveBeenCalledExactlyOnceWith(true)
 })
@@ -185,22 +211,35 @@ it('announces in the details a command that could not be carried out', () => {
 })
 
 it('reports the copies and refills a side that lost its files', () => {
+  const sending = { state: 'working', files: 1, allFiles: 4 } as const
   const cases = [
-    [filesOf(), en.cloudFilesSame, false],
-    [filesOf({ more: 1 }), en.cloudFilesRest, false],
-    [filesOf({ state: 'connecting' }), en.cloudFilesOffline, false],
-    [filesOf({ state: 'working' }), en.cloudFilesCopying, false],
-    [filesOf({ state: 'working', files: 1, allFiles: 4 }), t('cloudSending', { percent: 25 }), false],
-    [filesOf({ state: 'working', step: 'receiving', files: 1, allFiles: 4 }), t('cloudReceiving', { percent: 25 }), false],
-    [filesOf({ state: 'emptied' }), en.cloudFilesEmptied, true],
-    [filesOf({ state: 'missing' }), en.cloudFilesMissing, true],
+    [filesOf(), en.cloudFilesSame, 'still', en.cloudHereHint],
+    [filesOf({ more: 1 }), en.cloudFilesRest, 'still', en.cloudHereHint],
+    [filesOf({ state: 'connecting' }), en.cloudReconnecting, 'broken', en.cloudHereHint],
+    [filesOf({ state: 'working' }), en.cloudFilesCopying, 'moving', en.cloudHereHint],
+    [filesOf(sending), t('cloudSending', { percent: 25 }), 'moving', en.cloudHereHint],
+    [filesOf({ ...sending, step: 'receiving' }), t('cloudReceiving', { percent: 25 }), 'moving back', en.cloudHereHint],
+    [filesOf({ state: 'emptied' }), en.cloudFilesPaused, 'broken', en.cloudFilesEmptied],
+    [filesOf({ state: 'missing' }), en.cloudFilesPaused, 'broken', en.cloudFilesMissing],
   ] as const
-  for (const [files, line, lost] of cases) {
-    const view = details(files)
-    expect(screen.getByRole('status').textContent).toBe(line)
-    expect(answers()).toEqual(lost ? [en.cloudRestore] : [])
+  for (const [files, line, flow, hint] of cases) {
+    const lost = hint !== en.cloudHereHint
+    const view = details(files, { next: shop })
+    expect([screen.getByRole('status').textContent, sides()[2], lines(named('cloudHere'))[0]]).toEqual([line, flow, hint])
+    expect(answers()).toEqual([lost ? en.cloudRestore : en.cloudTurnOn])
     if (lost) press(en.cloudRestore)
     expect(view.restoreCloudFiles).toHaveBeenCalledTimes(lost ? 1 : 0)
+    view.unmount()
+  }
+  details(filesOf({ state: 'missing' }), { place: placeOf({ away: true, files: filesOf({ state: 'missing' }) }) })
+  expect(answers()).toEqual([en.cloudTurnOff, en.cloudRestore])
+})
+
+it('tells when the server of a project in the cloud does not answer', () => {
+  for (const [state, line] of [['server_unreachable', en.cloudReconnecting], ['server_stopped', en.cloudStopped]] as const) {
+    const view = details(filesOf(), { state, place: placeOf({ away: true, files: filesOf() }) })
+    expect(lines(named('cloudThere'))).toEqual([en.cloudFilesOffline, line])
+    expect(sides()).toEqual(['This computer', 'Shop *', 'broken'])
     view.unmount()
   }
 })
@@ -214,7 +253,7 @@ it('decides each conflict and joins only files that both sides still have', () =
   expect(screen.getByRole('heading', { name: en.cloudConflicts })).toBeTruthy()
   const rows = screen.getAllByRole('listitem')
   const keep = [en.cloudKeepComputer, en.cloudKeepServer]
-  expect(rows.map(row => [row.querySelector('code')?.textContent, row.querySelector('span')?.textContent,
+  expect(rows.map(row => [row.querySelector('code')?.textContent, row.querySelector('p')?.textContent,
     within(row).getAllByRole('button').map(one => one.textContent)])).toEqual([
     ['both.ts', undefined, [...keep, en.cloudJoin]],
     ['here.ts', en.cloudDeletedHere, keep],
@@ -233,7 +272,7 @@ it('names the files that were not copied, why, and how many are left out', () =>
     .map(reason => ({ path: `${reason}.bin`, side: 'server' as const, reason }))
   details(filesOf({ problems, more: 7 }))
   expect(screen.getByRole('heading', { name: en.cloudProblems })).toBeTruthy()
-  expect(screen.getAllByRole('listitem').map(row => [row.querySelector('code')?.textContent, row.querySelector('span')?.textContent]))
+  expect(screen.getAllByRole('listitem').map(row => [row.querySelector('code')?.textContent, row.querySelector('p')?.textContent]))
     .toEqual(problems.map(({ path, reason }) => [path, en[reasons[reason]]]))
   expect(screen.getByText(t('cloudMore', { count: 7 }))).toBeTruthy()
 })

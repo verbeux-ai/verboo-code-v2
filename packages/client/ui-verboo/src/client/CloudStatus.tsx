@@ -1,5 +1,6 @@
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { CloudFilesState } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { copiedPercent, type CloudSnapshot } from './cloud.ts'
 import type { SidebarProps } from './contracts.ts'
 import type { Key } from './locales.ts'
@@ -24,6 +25,11 @@ const stills = {
   server_unverified: 'cloudUnavailable',
   unavailable: 'cloudUnavailable',
 } as const satisfies Partial<Record<CloudSnapshot['state'], Key>>
+
+/** Names of what is done with the files, besides the copy itself. */
+const steps = {
+  checking: 'cloudChecking', sending: 'cloudChanging', receiving: 'cloudChanging', saving: 'cloudSaving',
+} as const satisfies Record<NonNullable<CloudFilesState['step']>, Key>
 
 /**
  * Tell how much of the project was copied, which never goes back during a change of side.
@@ -72,50 +78,64 @@ export function serverWait({ change, state, place }: CloudSnapshot): Key | undef
   return ({ ...waits, ...change.started ? {} : stills } as Partial<Record<CloudSnapshot['state'], Key>>)[state]
 }
 
-function stageOf(cloud: CloudSnapshot, t: PropsLocale<'verboo'>['t']): { label: string; busy: boolean; percent?: number | undefined } {
-  const { change, state } = cloud
-  if (change !== null) {
-    if (change.waiting) return { label: t('cloudWaiting'), busy: true }
-    const wait = serverWait(cloud)
-    const copying = copyingLabel(cloud, t)
-    // Files go through a connection of their own, so a copy that began may go on without the other one.
-    if (copying !== undefined && (wait === undefined || cloud.place?.going === true)) {
-      return { label: copying, busy: true, percent: shownPercent(cloud) }
-    }
-    return { label: t(wait ?? 'cloudChanging'), busy: wait !== 'cloudStopped' && wait !== 'cloudUnavailable' }
+/**
+ * Name the step of a change, with its percentage while files are copied.
+ * @param cloud - what the window knows about the project, which is changing side.
+ * @param t - localized copy.
+ * @returns the name, whether something is being done, and how much was copied.
+ */
+export function stageOf(cloud: CloudSnapshot, t: PropsLocale<'verboo'>['t']): { label: string; busy: boolean; percent?: number | undefined } {
+  if (cloud.change?.waiting === true) return { label: t('cloudWaiting'), busy: true }
+  const wait = serverWait(cloud)
+  const copying = copyingLabel(cloud, t)
+  // Files go through a connection of their own, so a copy that began may go on without the other one.
+  if (copying !== undefined && (wait === undefined || cloud.place?.going === true)) {
+    return { label: copying, busy: true, percent: shownPercent(cloud) }
   }
-  if (cloud.place?.away !== true) return { label: t('cloudTurnOn'), busy: false }
-  if (state === 'ready') return { label: t('cloudTurnOff'), busy: false }
-  const still = (stills as Partial<Record<CloudSnapshot['state'], Key>>)[state]
-  return { label: t(still ?? 'cloudReconnecting'), busy: still === undefined }
+  const step = cloud.place?.files?.state === 'working' ? cloud.place.files.step : undefined
+  return { label: t(wait ?? (step === undefined ? 'cloudChanging' : steps[step])), busy: wait !== 'cloudStopped' && wait !== 'cloudUnavailable' }
 }
 
 /**
- * Turn the cloud on or off for one project, beside its name.
- * @param props - the project, what the window knows about it and its commands.
- * @returns nothing for accounts without an active server.
+ * Name what keeps a project from its server.
+ * @param state - what the server is doing.
+ * @returns the copy key, or undefined while it answers.
  */
-export function CloudToggle({ path, title, useProjectCloud, toggleCloud, openCloud, t }:
-  Pick<SidebarProps, 'useProjectCloud' | 'toggleCloud' | 'openCloud' | 't'> & { path: string; title: string }) {
+export function lostKey(state: CloudSnapshot['state']): Key | undefined {
+  return state === 'ready' ? undefined : (stills as Partial<Record<CloudSnapshot['state'], Key>>)[state] ?? 'cloudReconnecting'
+}
+
+/**
+ * Mark a project that works in the cloud, or that is changing side, beside its name.
+ * @param props - the project, what the window knows about it and the command that opens its details.
+ * @returns nothing for a project of this computer whose files need no attention.
+ */
+export function CloudStatus({ path, title, useProjectCloud, openCloud, t }:
+  Pick<SidebarProps, 'useProjectCloud' | 'openCloud' | 't'> & { path: string; title: string }) {
   const cloud = useProjectCloud(path)
   if (cloud?.offered !== true) return null
-  const { place, change } = cloud
-  const { label, busy, percent } = stageOf(cloud, t)
+  const { place, change, state } = cloud
   const attention = attentionOf(cloud)
   const files = t('cloudAttention', { count: attention })
+  const lost = lostKey(state)
+  const { label, busy, percent } = change === null ? { label: t(lost ?? 'cloudOn'), busy: false } : stageOf(cloud, t)
   return <>
     {attention > 0 && <Tooltip label={files} portal>
       <button type="button" className={css.side} aria-label={`${files}: ${title}`} data-attention onClick={() => { openCloud(path) }}>
         <Glyph name="triangle-alert" size={14} />
       </button>
     </Tooltip>}
-    <Tooltip label={label} portal>
+    {(change !== null || place?.away === true) && <Tooltip label={label} portal>
       <button type="button" className={css.side} aria-label={`${label}: ${title}`} aria-busy={busy}
-        aria-pressed={change === null ? place?.away === true : change.server !== null}
-        data-verboo-cloud={place?.away === true ? 'server' : 'computer'} onClick={() => { toggleCloud(path) }}>
-        <Glyph name={busy ? 'loader-circle' : 'cloud'} size={15} className={busy ? product.spin : undefined} />
+        data-verboo-cloud={change === null ? lost === undefined ? 'on' : 'lost' : 'changing'} onClick={() => { openCloud(path) }}>
         {percent !== undefined && <span>{t('cloudPercent', { percent })}</span>}
+        {percent === undefined
+          ? <Glyph name={busy ? 'loader-circle' : 'cloud'} size={15} className={busy ? product.spin : undefined} />
+          : <svg viewBox="0 0 16 16" width={15} height={15} className={css.ring} aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" pathLength="100" />
+            <circle cx="8" cy="8" r="6.5" pathLength="100" strokeDasharray={`${percent} 100`} />
+          </svg>}
       </button>
-    </Tooltip>
+    </Tooltip>}
   </>
 }

@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
-import { fireEvent, render, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, onTestFinished, vi } from 'vitest'
@@ -1393,32 +1393,43 @@ async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Pro
   }
   const button = (label: string, title = 'Site') => vi.waitFor(() =>
     inside('#verboo-desktop-context').getByRole('button', { name: `${label}: ${title}` }), 5_000)
+  /** Open the menu of a project and choose its cloud action. */
+  const turn = async (label: string, title = 'Site') => {
+    const menu = await button(t('projectActions'), title)
+    await vi.waitFor(() => {
+      if (screen.queryByRole('menu') === null) fireEvent.click(menu)
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }))
+    }, 5_000)
+  }
   show(talk)
   fireEvent.click(await vi.waitFor(() => inside('[data-verboo-window-bar]').getByRole('button', { name: t('expand') }), 5_000))
-  await button(t('cloudTurnOn'))
-  return { client, product, show, t, button, answers: () => inside('[role="dialog"]'), dialog: injected as CloudDialogInjected }
+  await button(t('projectActions'))
+  return { client, product, show, t, button, turn, answers: () => inside('[role="dialog"]'), dialog: injected as CloudDialogInjected }
 }
 
 test('takes a project to the cloud with its focused conversation, and offers it while a server is active', async ({ mock, start }) => {
-  const { client, show, t, button } = await cloudWindow({ mock, start })
+  const { client, show, t, button, turn } = await cloudWindow({ mock, start })
   const destinations = () => mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 4))
-  fireEvent.click(await button(t('cloudTurnOn')))
+  expect(document.querySelector('[data-verboo-cloud]')).toBeNull()
+  await turn(t('cloudTurnOn'))
   await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}]]) })
   mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })], servers: [{ id: shop, state: 'server_stopped' }] }))
-  expect((await button(t('cloudStopped'))).getAttribute('aria-pressed')).toBe('true')
+  expect((await button(t('cloudStopped'))).dataset.verbooCloud).toBe('lost')
 
   show(helper)
-  fireEvent.click(await button(t('cloudStopped')))
+  await turn(t('cloudTurnOff'))
   await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}], [site.path, talk, null, {}]]) })
   mock.streams.push('verboo/watchCloud', works())
   show(loose)
-  fireEvent.click(await button(t('cloudTurnOn'), 'Empty'))
-  fireEvent.click(await button(t('cloudTurnOn')))
+  await turn(t('cloudTurnOn'), 'Empty')
+  await turn(t('cloudTurnOn'))
   await vi.waitFor(() => { expect(destinations().slice(2)).toEqual([['/work/empty', null, shop, {}], [site.path, null, shop, {}]]) })
 
   mock.unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [server(shop, 'Shop')] } }))
   ;(page(client, 'verboo.servers') as ServersActions).loadServers()
-  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+  fireEvent.click(await button(t('projectActions')))
+  await vi.waitFor(() => { expect(screen.queryByRole('menuitem', { name: t('cloudTurnOn') })).toBeNull() })
+  expect(screen.getByRole('menuitem', { name: t('renameProject') })).toBeTruthy()
 }, 60_000)
 
 testBindings('stops following the cloud when the product is unloaded', async ({ mock, start }) => {
@@ -1434,14 +1445,15 @@ testBindings('stops following the cloud when the product is unloaded', async ({ 
 test('keeps the window working when the cloud state can no longer be followed', async ({ mock, start }) => {
   const report = vi.spyOn(console, 'error').mockImplementation(() => {})
   onTestFinished(() => { report.mockRestore() })
-  const { product, t, button } = await cloudWindow({ mock, start })
+  const { product, t, button, turn } = await cloudWindow({ mock, start })
+  mock.unary('verboo/switchCloud', ok({ outcome: 'working' }))
   mock.streams.end('verboo/watchCloud')
   await vi.waitFor(() => {
     expect(report).toHaveBeenCalledWith('Verboo: the cloud state could not be followed',
       expect.objectContaining({ message: 'cloud_stream_ended' }))
   })
-  fireEvent.click(await button(t('cloudTurnOn')))
-  await vi.waitFor(() => { expect(mock.remote.verboo.switchCloud).toHaveBeenCalledOnce() })
+  await turn(t('cloudTurnOn'))
+  await button(t('cloudWaiting'))
   await expect(product.signOut()).resolves.toBe(true)
   await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
 }, 60_000)
@@ -1458,14 +1470,14 @@ test('continues what an earlier window began, also in a project that this one do
 }, 60_000)
 
 test('carries every cloud decision to the Host and reports the ones it could not carry out', async ({ mock, start }) => {
-  const { dialog, t, button, answers } = await cloudWindow({ mock, start })
+  const { dialog, t, button, turn, answers } = await cloudWindow({ mock, start })
   const cloud = dialog.hooks.cloud
   const question = () => cloud.getSnapshot().asked?.question
   const failed = { kind: 'failed', server: shop }
   const lost = new Error('Fixture transport closed')
 
   mock.unary('verboo/switchCloud', missing)
-  fireEvent.click(await button(t('cloudTurnOn')))
+  await turn(t('cloudTurnOn'))
   await vi.waitFor(() => { expect(question()).toEqual(failed) })
   mock.remote.verboo.switchCloud.mockRejectedValueOnce(lost)
   dialog.decideCloud(shop, { take: true })
@@ -1491,7 +1503,7 @@ test('carries every cloud decision to the Host and reports the ones it could not
   mock.unary('verboo/switchCloud', ok({ outcome: 'working' })).unary('verboo/abandonCloud', ok(undefined))
   fireEvent.click(await button(t('cloudWaiting')))
   fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudCancel') })))
-  await button(t('cloudTurnOn'))
+  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
   expect(mock.remote.verboo.abandonCloud).toHaveBeenCalledExactlyOnceWith(placeOf().path)
   expect(cloud.getSnapshot()).toMatchObject({ change: null, asked: null })
 
@@ -1501,7 +1513,7 @@ test('carries every cloud decision to the Host and reports the ones it could not
   mock.unary('verboo/restoreCloudFiles', ok(true)).unary('verboo/allowCloudSecrets', ok(true)).unary('verboo/resolveCloudConflict', missing)
   fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudRestore') })))
   await vi.waitFor(() => { expect(mock.remote.verboo.restoreCloudFiles).toHaveBeenCalledExactlyOnceWith(placeOf().path) })
-  fireEvent.click(answers().getByRole('checkbox', { name: t('cloudSecrets') }))
+  fireEvent.click(answers().getByRole('switch', { name: t('cloudSecrets') }))
   await vi.waitFor(() => { expect(mock.remote.verboo.allowCloudSecrets).toHaveBeenCalledExactlyOnceWith(placeOf().path, true) })
   expect(question()).toEqual({ kind: 'details' })
   mock.unary('verboo/restoreCloudFiles', missing).unary('verboo/allowCloudSecrets', missing)

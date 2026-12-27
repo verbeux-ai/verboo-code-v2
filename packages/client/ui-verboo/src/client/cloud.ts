@@ -49,6 +49,8 @@ export interface CloudSnapshot {
   readonly offered: boolean
   readonly servers: readonly Pick<CloudServer, 'id' | 'name' | 'status'>[]
   readonly place: CloudPlace | null
+  /** Server that this project goes to unless another one is chosen, or null when the account has none. */
+  readonly next: CloudServerId | null
   /** What the server of this project, or the one it goes to, is doing. */
   readonly state: ServerState
   readonly change: CloudChange | null
@@ -120,7 +122,7 @@ export function copiedPercent(place: CloudPlace | null): number | undefined {
 export class CloudMode {
   /** The question that the window shows. */
   readonly state = createSnapshotStore<CloudQuestioned>({
-    offered: false, servers: [], place: null, state: 'connecting', change: null, asked: null,
+    offered: false, servers: [], place: null, next: null, state: 'connecting', change: null, asked: null,
   })
   private readonly projects = new Map<string, SnapshotStore<CloudSnapshot>>()
   private places = none
@@ -186,27 +188,25 @@ export class CloudMode {
   }
 
   /**
-   * Change the side of a project, or show what a change in progress is doing.
+   * Change the side of a project, unless it is already changing. The user first chooses among several servers.
    * @param path - project path on this computer.
    */
   readonly toggle = (path: string): void => {
     const place = this.placeOf(path)
-    const project = this.projectOf(path)
-    const running = this.changes.get(path)
-    if (running !== undefined) this.tell(project, running)
-    else if (place?.away === true) this.go(project, null)
-    else {
-      const server = this.serverFor(place)
-      if (server !== undefined) this.go(project, server)
-    }
+    const server = this.serverFor(place)
+    if (this.changes.has(path) || place === undefined && this.able().length > 1) this.details(path)
+    else if (place?.away === true) this.go(this.projectOf(path), null)
+    else if (server !== undefined) this.go(this.projectOf(path), server)
   }
 
   /**
-   * Show the server and the files of a project.
+   * Show the server and the files of a project, or what a change in progress is doing.
    * @param path - project path on this computer.
    */
   readonly details = (path: string): void => {
-    this.ask(this.projectOf(path), { kind: 'details' })
+    const running = this.changes.get(path)
+    if (running === undefined) this.ask(this.projectOf(path), { kind: 'details' })
+    else this.tell(this.projectOf(path), running)
   }
 
   /** Leave the open question. The project stays where it is. */
@@ -343,10 +343,14 @@ export class CloudMode {
     this.publish()
   }
 
+  private able(): CloudSnapshot['servers'] {
+    return this.servers.filter(one => one.status !== 'suspended')
+  }
+
   /** A project keeps its server. Another one goes where projects already work. */
   private serverFor(place: CloudPlace | undefined): CloudServerId | undefined {
     const { servers } = this
-    const able = servers.filter(one => one.status !== 'suspended')
+    const able = this.able()
     const used = this.places.projects.map(one => one.server)
     return (servers.find(one => one.id === place?.server) ?? able.find(one => used.includes(one.id)) ?? able[0] ?? servers[0])?.id
   }
@@ -392,9 +396,14 @@ export class CloudMode {
       })
     }
     this.changes.delete(project.path)
-    this.questions = this.questions.filter(one => one.project.path !== project.path || one.question.kind !== 'change')
-    if (question === undefined) this.publish()
-    else this.ask(project, question)
+    const told = this.questions.some(one => one.project.path === project.path && one.question.kind === 'change')
+    // Whoever follows the project to the server is told that it arrived.
+    if (question === undefined && told && server !== null) question = { kind: 'details' }
+    if (question !== undefined) this.ask(project, question)
+    else {
+      this.questions = this.questions.filter(one => one.project.path !== project.path || one.question.kind !== 'change')
+      this.publish()
+    }
   }
 
   /**
@@ -450,8 +459,11 @@ export class CloudMode {
     const running = path === undefined ? undefined : this.changes.get(path)
     const change = running === undefined ? null
       : { server: running.server, waiting: running.waiting, copied: running.copied, started: running.started }
-    const offered = place?.away === true || change !== null || servers.some(one => one.status !== 'suspended')
-    return { offered: this.places.available && offered, servers, place, change, state: this.stateOf(change?.server ?? place?.server) }
+    const offered = place?.away === true || change !== null || this.able().length > 0
+    return {
+      offered: this.places.available && offered, servers, place, next: this.serverFor(place ?? undefined) ?? null, change,
+      state: this.stateOf(change?.server ?? place?.server),
+    }
   }
 
   private publish(): void {
