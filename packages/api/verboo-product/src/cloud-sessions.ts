@@ -204,27 +204,31 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
 
   /**
    * Make a project work on a server, or on this computer again.
-   * @param id - open conversation of the project, which moves now.
+   * @param path - local path of the project.
+   * @param id - open conversation of the project, which moves now, or null. The others move when they are used.
    * @param server - owned server, or null for this computer.
    * @param how - what the user already decided.
    * @param signal - leaves while files are still being copied. The copy goes on, and `watch` tells which conversation it is for.
    * @returns what happened. Anything but `done` leaves the project where it was, or on this computer once it left another server.
    */
-  async switch(id: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal): Promise<CloudSwitch> {
-    const root = this.rootOf(id)
-    const path = this.ctx.workspaceRegistry.projectPathOf(root)
-    if (path === undefined) return { outcome: 'failed' }
+  async switch(
+    path: string, id: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+  ): Promise<CloudSwitch> {
+    if (!this.listed(path)) return { outcome: 'failed' }
+    const root = this.companion(path, id)
     let given = this.given.get(path)
     if (given === undefined) this.given.set(path, given = new AbortController())
     const either = AbortSignal.any([signal, given.signal])
-    return this.switches.take(path, async () => {
-      const result = await this.change(root, path, server, how, either)
-      if (!either.aborted && stopping(result) && this.projects.get(path)?.going !== undefined) {
+    const result = await this.switches.take(path, async () => {
+      const outcome = await this.change(root, path, server, how, either)
+      if (!either.aborted && stopping(outcome) && this.projects.get(path)?.going !== undefined) {
         await this.projects.update(path, { going: undefined })
         this.changed()
       }
-      return result
+      return outcome
     })
+    void this.gatherAll(path, how.copied === true)
+    return result
   }
 
   /**
@@ -245,7 +249,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   private async change(
-    root: SessionId, path: string, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+    root: SessionId | undefined, path: string, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
   ): Promise<CloudSwitch> {
     if (signal.aborted) return { outcome: 'failed' }
     try {
@@ -352,6 +356,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     // The first copy starts with the switch that asked for it.
     for (const [path, { server, directory, stopped }] of this.projects.all()) {
       if (server === host.place && directory !== undefined && stopped !== true) this.attempt(this.keep(path))
+      // A lost connection may have left some there.
+      void this.gatherAll(path, false)
     }
   }
 
@@ -693,12 +699,28 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     }
   }
 
+  private listed(path: string): boolean {
+    return this.ctx.workspaceRegistry.list().some(workspace => workspace.path === path)
+  }
+
+  /** The conversation that moves with a project: the one that is open, or the one that was when the change began. */
+  private companion(path: string, id: SessionId | null): SessionId | undefined {
+    const going = this.projects.get(path)?.going
+    const root = id !== null ? this.rootOf(id) : going === true ? undefined : going
+    // It may have been deleted or moved to another project meanwhile.
+    return root !== undefined && this.ctx.workspaceRegistry.projectPathOf(root) === path ? root : undefined
+  }
+
+  private membersOf(path: string): readonly SessionId[] {
+    return this.ctx.workspaceRegistry.list().filter(workspace => workspace.path === path).flatMap(workspace => workspace.sessionIds)
+  }
+
   private projectPlace(path: string): string | null {
     const project = this.projects.get(path)
     return project?.away === true ? project.server : null
   }
 
-  private async turn(root: SessionId, path: string, server: string | null, how: CloudSwitchOptions): Promise<CloudSwitch> {
+  private async turn(root: SessionId | undefined, path: string, server: string | null, how: CloudSwitchOptions): Promise<CloudSwitch> {
     const from = this.projectPlace(path)
     const project = this.projects.get(path)
     if (from !== server) {
@@ -712,15 +734,39 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         if (server !== null || how.copied !== true || !(error instanceof CloudFilesError && error.reason === 'unreachable')) throw error
       }
     }
-    await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true)
+    if (root !== undefined) await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true)
     if (project !== undefined) await this.projects.update(path, { away: server !== null, going: undefined })
     this.changed()
     return { outcome: 'done' }
   }
 
+  /**
+   * Bring back every conversation that is still at a server its project left. They would come when they are used, but by then
+   * that server may be off or gone. They come one at a time, so that one the user needs now does not wait for the others.
+   */
+  private async gatherAll(path: string, copied: boolean): Promise<void> {
+    for (const id of this.membersOf(path)) {
+      if (!this.strays(id, path)) continue
+      await this.moves.take(id, async () => {
+        // It may have followed its project meanwhile, or the project may be on its way back there.
+        const away = this.transfer.placeOf(id)
+        if (away === undefined || this.switches.busy(path) || !this.strays(id, path)) return
+        await this.back(id, away, copied)
+        this.showAgain(id)
+      }).catch((error: unknown) => { this.excuse(error) })
+    }
+  }
+
+  /** Whether a conversation is at a server where its project does not work. */
+  private strays(id: SessionId, path: string): boolean {
+    const away = this.transfer.placeOf(id)
+    // Without a directory it is a subagent, which comes with the conversation that started it.
+    return away?.directory !== undefined && away.place !== this.projectPlace(path)
+  }
+
   /** Copy the files of a project to a server that it is about to use. */
   private async prepare(
-    root: SessionId, path: string, server: string, secrets: boolean | undefined, signal: AbortSignal,
+    root: SessionId | undefined, path: string, server: string, secrets: boolean | undefined, signal: AbortSignal,
   ): Promise<CloudSwitch | undefined> {
     const last = this.projects.get(path)?.server
     const { identity, secrets: decided } = await this.projects.claim(path, server)
@@ -740,7 +786,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     await this.keep(path)
     if (this.given.get(path) !== given || this.projects.get(path)?.server !== server) return { outcome: 'failed' }
     // The server answered, so from here on only the user ends this, whatever happens to the page, the connection or this Host.
-    await this.projects.update(path, { going: root })
+    await this.projects.update(path, { going: root ?? true })
     this.changed()
     await this.level(path, 'computer', signal)
     return undefined
@@ -788,8 +834,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       available: true,
       projects: this.projects.all().map(([path, { identity, server, away, secrets = false, going }]) => ({
         path, server: server as CloudServerId, away, secrets, files: this.files.stateOf(identity) ?? null,
-        // It may have been deleted or moved to another project meanwhile.
-        going: going !== undefined && this.ctx.workspaceRegistry.projectPathOf(going) === path ? going : null,
+        going: going !== undefined && this.listed(path),
       })),
       servers: [...this.hosts.values()].map(({ place, state }) => ({ id: place as CloudServerId, state })),
     }
@@ -798,8 +843,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   /** Conversations of a project that are working now, with the server where they do. */
   private async working(path: string): Promise<(readonly [SessionId, CloudHost | undefined])[]> {
     const members = new Map<CloudHost | undefined, SessionId[]>()
-    const workspaces = this.ctx.workspaceRegistry.list().filter(workspace => workspace.path === path)
-    for (const id of workspaces.flatMap(workspace => workspace.sessionIds)) {
+    for (const id of this.membersOf(path)) {
       const place = this.transfer.placeOf(id)?.place
       const host = place === undefined ? undefined : this.host(place)
       members.set(host, [...members.get(host) ?? [], id])
@@ -825,7 +869,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     const starter = await this.transfer.starterOf(root)
     if (starter !== root) return this.admit(starter)
     // Another change of side may come first, so the side is read in this turn.
-    await this.projectTurns.take(path, () => this.align(root, this.projectPlace(path), this.projects.get(path)?.directory, false))
+    await this.projectTurns.take(path, () => {
+      // A server that the project left is not waited for. What it still has comes when it answers again.
+      return this.align(root, this.projectPlace(path), this.projects.get(path)?.directory, this.strays(root, path))
+    })
   }
 
   private align(id: SessionId, to: string | null, directory: string | undefined, copied: boolean): Promise<void> {
@@ -838,9 +885,14 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       }
       if (away !== undefined) await this.back(id, away, copied)
       if (to !== null) await this.out(id, to, directory as string)
-      this.shown.get(id)?.abort()
-      this.shown.delete(id)
+      this.showAgain(id)
     })
+  }
+
+  /** End what the page follows of a conversation that moved, so that it asks the new side. */
+  private showAgain(id: SessionId): void {
+    this.shown.get(id)?.abort()
+    this.shown.delete(id)
   }
 
   private async out(id: SessionId, place: string, directory: string): Promise<void> {
@@ -892,8 +944,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     if (away?.place !== host.place) return
     if (away.moving !== undefined) {
       await this.back(id, away, false)
-      this.shown.get(id)?.abort()
-      this.shown.delete(id)
+      this.showAgain(id)
       return
     }
     // Without a directory it never ran there: it is a subagent, or a copy that is still being written.
@@ -921,11 +972,12 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     // Without a record, everything came back with the conversation, except what someone did there since.
     const missed = asked !== undefined || (await Promise.all(family.map(member => this.has(host, member)))).includes(false)
     if (missed && await this.stored(host, id)) {
+      const known = await this.known(host, id)
       const [, ...subagents] = await host.ask<SessionId[]>('sessionTransfer/take', { sessionId: id, place: HERE })
       let kept: SessionId | undefined
       // Nothing is kept of a conversation that was deleted here meanwhile.
       const wanted = await this.transfer.count(id) !== undefined
-      if (wanted && !await this.has(host, id)) {
+      if (wanted && !await this.has(host, id) && !(known !== undefined && await this.idleSince(host, id, known))) {
         if (asked?.kept !== undefined && asked.partial) await this.resume(id, host.place, asked.kept)
         kept = this.projects.keptOf(id, host.place)
         // A kept conversation that is gone was deleted on purpose.
@@ -1007,6 +1059,19 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
 
   private async stored(host: CloudHost, id: SessionId): Promise<boolean> {
     return await host.ask<SessionTransferLog | null>('sessionTransfer/describe', { sessionId: id, count: 0 }) !== null
+  }
+
+  /** How much a server wrote in a conversation, when this computer has all of it. */
+  private async known(host: CloudHost, id: SessionId): Promise<number | undefined> {
+    const own = await this.transfer.count(id)
+    const there = await host.ask<SessionTransferLog>('sessionTransfer/describe', { sessionId: id, count: own ?? 0 })
+    return own === undefined || await this.differs(id, own, there) ? undefined : there.count
+  }
+
+  /** Whether a server wrote nothing to keep since then: letting go of a conversation makes it drop what waited for a turn. */
+  private async idleSince(host: CloudHost, id: SessionId, offset: number): Promise<boolean> {
+    const { events, more } = await host.ask<SessionTransferPage>('sessionTransfer/read', { sessionId: id, offset })
+    return !more && events.every(({ type, data }) => type === 'agent/inbox/spliced' && (data as { inserted: unknown[] }).inserted.length === 0)
   }
 
   /** Whether a conversation of this computer has all that a server wrote in one. */

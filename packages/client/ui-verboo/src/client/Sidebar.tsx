@@ -15,6 +15,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarProps, ProductProps } from './contracts.ts'
 import { Brand, BrandMark } from './Brand.tsx'
+import { CloudToggle } from './CloudToggle.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
 import { railPopupRect } from './rail-popup.ts'
@@ -181,6 +182,8 @@ export function ProjectGroup({
   close: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  const cloudDetails = props.useProjectCloud(workspace.path, cloud =>
+    cloud?.offered === true && (cloud.place !== null || cloud.servers.length > 1))
   const savedExpanded = props.useProjectDisclosure(s => s.value?.collapsedProjectFolders[workspace.workspaceId] !== true)
   const [pendingExpanded, setPendingExpanded] = useState<boolean | null>(null)
   const [disclosureFailed, setDisclosureFailed] = useState(false)
@@ -230,6 +233,8 @@ export function ProjectGroup({
           <Glyph name="folder" size={16} />
           <span>{workspaceDisplayTitle(workspace.title,props.t('workspace'))}</span>
         </button>
+        <CloudToggle path={workspace.path} title={workspace.title} useProjectCloud={props.useProjectCloud}
+          toggleCloud={props.toggleCloud} openCloud={props.openCloud} t={props.t} />
         <Menu
           open={menu}
           onClose={() =>{  setMenu(false) }}
@@ -248,6 +253,7 @@ export function ProjectGroup({
             </button>
           }
           items={[
+            ...cloudDetails ? [{ id: 'cloud', label: props.t('cloudDetails') }] : [],
             {
               id: 'rename',
               label: props.t('renameProject'),
@@ -267,6 +273,10 @@ export function ProjectGroup({
           ]}
           onSelect={(id) => {
             setMenu(false)
+            if (id === 'cloud') {
+              props.openCloud(workspace.path)
+              return
+            }
             setFailed(false)
             setTitle(workspace.title)
             setAction(id === 'rename' ? 'rename' : 'remove')

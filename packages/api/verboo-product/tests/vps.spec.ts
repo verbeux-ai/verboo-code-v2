@@ -219,7 +219,7 @@ describe('projects on a server', () => {
 
   it('need the program that copies files', async () => {
     const f = fixture()
-    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
+    expect(await f.product.switchCloud(shop, main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
     expect(await f.product.resolveCloudConflict(shop, 'a.ts', 'both')).toBeNull()
     expect(await f.product.restoreCloudFiles(shop)).toBe(false)
     expect(await f.product.allowCloudSecrets(shop, true)).toBe(false)
@@ -242,7 +242,7 @@ describe('projects on a server', () => {
     await f.product.getServers(f.signal)
     expect((await places.next()).value).toMatchObject({ available: true, projects: [{ path: shop, server: id, away: false }] })
 
-    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'done' })
+    expect(await f.product.switchCloud(shop, main, id, {}, f.signal)).toEqual({ outcome: 'done' })
     expect(f.engine.transfer.texts(main)).toEqual(['one', 'two', 'three'])
     expect(f.host.sessionController.rename).toHaveBeenCalledExactlyOnceWith({ sessionId: expect.any(String) as string, title: 'Relatório · Loja' })
     expect(f.fetch.mock.calls.filter(([url]) => url === ticketURL)).toHaveLength(f.entered())
@@ -302,6 +302,6 @@ describe('projects on a server', () => {
     answering.resolve(null)
     await vi.waitFor(() => { expect(f.states.listenerCount('state')).toBe(0) })
     expect(reset).toHaveBeenCalledOnce()
-    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
+    expect(await f.product.switchCloud(shop, main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
   })
 })

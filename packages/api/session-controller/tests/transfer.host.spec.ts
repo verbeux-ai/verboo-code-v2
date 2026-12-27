@@ -785,7 +785,7 @@ describe('the cloud mode between two Hosts', () => {
   it('keeps a conversation that the Host could not hold when it started, also after the next start', async () => {
     const { home, laptop, server, id } = await prepared()
     const { cloud } = await cloudOf(laptop, server)
-    await expect(cloud.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     const away = laptop.transfer.placeOf(id)
     expect(away).toEqual({ place, directory: join(server.project, 'moved') })
 
@@ -811,9 +811,9 @@ describe('the cloud mode between two Hosts', () => {
     const { home, laptop, server, id, child } = await limited()
     const fresh = SessionId('fresh')
     const { cloud, engine } = await cloudOf(laptop, server)
-    await expect(cloud.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     engine.leave()
-    await expect(cloud.switch(id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
     await laptop.stop()
     await works(server, id)
     await works(server, child)
@@ -827,7 +827,7 @@ describe('the cloud mode between two Hosts', () => {
     expect(kept).toHaveLength(1)
     for (const one of [id, child, fresh, ...kept]) expect(await modeOf(again, one)).toEqual({ mode: 'read-only' })
     await expect(server.ctx.sessionPersistence.list()).resolves.toEqual([])
-    await expect(next.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(next.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     expect(await server.transfer.children(id)).toEqual(expect.arrayContaining([child, fresh]))
     await again.stop()
 
@@ -845,7 +845,7 @@ describe('the cloud mode between two Hosts', () => {
   it('forks what works there with what it may do here, also after it continued here without the server', async () => {
     const { home, laptop, server, id, child } = await limited()
     const { cloud, engine, relay } = await cloudOf(laptop, server)
-    await expect(cloud.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     const forks: SessionId[] = []
     const requests: { sessionId: SessionId; atSeq: number }[] = []
     const fork = async (request: { sessionId: SessionId; atSeq: number }) => {
@@ -865,7 +865,7 @@ describe('the cloud mode between two Hosts', () => {
     }
     expect(laptop.transfer.away().map(([one]) => one)).toEqual([id, child])
     engine.leave()
-    await expect(cloud.switch(id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
     // The same messages again, which come before what the return wrote.
     for (const request of requests) await fork(request)
     expect([forks.length, laptop.transfer.away()]).toEqual([4, []])
@@ -884,9 +884,9 @@ describe('the cloud mode between two Hosts', () => {
   it('finishes what it was bringing back when it stopped, with what each subagent may do here', async () => {
     const { home, laptop, server, id, child } = await limited()
     const { cloud, engine, projects } = await cloudOf(laptop, server)
-    await expect(cloud.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     engine.leave()
-    await expect(cloud.switch(id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
     const count = await works(server, child)
     const releasing = vi.spyOn(laptop.transfer, 'release').mockReturnValue(new Promise(() => undefined))
     engine.down = undefined
@@ -910,20 +910,22 @@ describe('the cloud mode between two Hosts', () => {
     const other = await boot(await folder('other'))
     const elsewhere = 'other' as CloudServerId
     const { cloud, engine, projects } = await cloudOf(laptop, server, other)
-    await expect(cloud.switch(id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
     engine.leave()
-    await expect(cloud.switch(id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
-    await expect(cloud.switch(id, elsewhere, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, null, { copied: true }, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, elsewhere, {}, signal)).resolves.toEqual({ outcome: 'done' })
     await works(server, child)
     for (const one of [id, child, child]) await works(other, one)
     engine.down = undefined
     await eventually(() => { expect(projects.left()).toEqual([]) })
-    await expect(cloud.switch(id, null, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await expect(cloud.switch(laptop.project, id, null, {}, signal)).resolves.toEqual({ outcome: 'done' })
     const { events } = await other.stored(child)
     expect((await laptop.stored(child)).events.slice(0, events.length)).toEqual(events)
     const family = [id, ...await laptop.transfer.children(id)]
     expect(family).toHaveLength(3)
     for (const one of family) expect(await modeOf(laptop, one)).toEqual({ mode: 'read-only' })
-    for (const to of [elsewhere, place, null]) await expect(cloud.switch(id, to, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    for (const to of [elsewhere, place, null]) {
+      await expect(cloud.switch(laptop.project, id, to, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    }
   })
 })

@@ -5009,9 +5009,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the backend queued the command.',
       },
       {
-        signature: '@Remote async switchCloud( sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>',
-        description: 'Make the project of a conversation work on an owned server, or on this computer again.',
-        parameters: [{ name: 'sessionId', description: 'open conversation of the project.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'leaves while files are still being copied, which goes on until `abandonCloud`.' }],
+        signature: '@Remote async switchCloud( path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>',
+        description: 'Make a project work on an owned server, or on this computer again.',
+        parameters: [{ name: 'path', description: 'project path on this computer.' }, { name: 'sessionId', description: 'open conversation of the project, which moves at once, or null. The others move when they are used.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'leaves while files are still being copied, which goes on until `abandonCloud`.' }],
         returns: 'what happened. Anything but `done` leaves the project where it was.',
       },
       {
@@ -6816,7 +6816,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CloudPlace',
-    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n    readonly going: SessionId | null;\n}',
+    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n    readonly going: boolean;\n}',
   },
   {
     name: 'CloudPlaces',

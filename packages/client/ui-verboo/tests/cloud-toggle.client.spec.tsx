@@ -2,11 +2,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CloudFilesState } from '@deepseek-ai/dsh-api-verboo-product/types'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CloudSnapshot } from '../src/client/cloud.ts'
 import { CloudToggle } from '../src/client/CloudToggle.tsx'
 import { en } from '../src/client/locales.ts'
-import { filesOf, lab, placeOf, shop, snapshotOf, t } from './cloud-fixture.client.ts'
+import { filesOf, placeOf, projectCloud, shop, site, snapshotOf, t } from './cloud-fixture.client.ts'
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
@@ -19,46 +18,45 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function show(change: Partial<CloudSnapshot> = {}) {
   const cloud = snapshotOf(change)
   const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
-  const view = render(<CloudToggle t={t} useCloud={select => select(cloud)} {...actions} />)
+  const view = render(<CloudToggle path={site.path} title={site.title} t={t}
+    useProjectCloud={projectCloud(path => path === site.path ? cloud : undefined)} {...actions} />)
   return { ...actions, ...view }
 }
-const button = (name: string) => screen.getByRole('button', { name })
-const spins = (name: string) => button(name).querySelector('svg')?.hasAttribute('class') === true
+/** The button names what it does, or what happens, and its project. */
+const button = (label: string) => screen.getByRole('button', { name: `${label}: ${site.title}` })
+const spins = (label: string) => button(label).querySelector('svg')?.hasAttribute('class') === true
 const away = (files: CloudFilesState | null = null) => placeOf({ away: true, files })
 const going = { server: shop, waiting: false, copied: 0, started: false }
 
-it('is absent without the cloud, a project or a server to go to', () => {
-  for (const change of [{ available: false }, { project: null }, { servers: [] }, { servers: [], place: placeOf() }]) {
-    const view = show(change)
-    expect(view.container.childElementCount).toBe(0)
-    view.unmount()
-  }
-  show({ servers: [], place: away() })
-  expect(button(en.cloudMode).getAttribute('aria-pressed')).toBe('true')
+it('is absent where the cloud is not offered', () => {
+  expect(show({ offered: false, place: placeOf() }).container.childElementCount).toBe(0)
+  const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
+  const unknown = render(<CloudToggle path={site.path} title={site.title} t={t}
+    useProjectCloud={projectCloud(() => undefined)} {...actions} />)
+  expect(unknown.container.childElementCount).toBe(0)
 })
 
 it('tells the side of the project and what a click does', () => {
-  for (const [change, side, pressed, hint] of [
+  for (const [change, side, pressed, label] of [
     [{}, 'computer', 'false', en.cloudTurnOn],
     [{ place: placeOf() }, 'computer', 'false', en.cloudTurnOn],
     [{ place: away() }, 'server', 'true', en.cloudTurnOff],
   ] as const) {
     const view = show(change)
-    expect(view.container.querySelector('[data-verboo-cloud]')?.getAttribute('data-verboo-cloud')).toBe(side)
-    const toggle = button(en.cloudMode)
-    expect(toggle.getAttribute('aria-pressed')).toBe(pressed)
-    expect(toggle.getAttribute('aria-busy')).toBe('false')
-    expect(spins(en.cloudMode)).toBe(false)
+    const toggle = button(label)
+    expect(screen.getAllByRole('button')).toEqual([toggle])
+    expect(['data-verboo-cloud', 'aria-pressed', 'aria-busy'].map(name => toggle.getAttribute(name))).toEqual([side, pressed, 'false'])
+    expect([spins(label), toggle.textContent]).toEqual([false, ''])
     fireEvent.focus(toggle)
-    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(hint)
+    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(label)
     fireEvent.click(toggle)
-    expect(view.toggleCloud).toHaveBeenCalledOnce()
+    expect(view.toggleCloud).toHaveBeenCalledExactlyOnceWith(site.path)
     view.unmount()
   }
 })
 
 /** A project whose first copy already reached the server. */
-const began = (files: Partial<CloudFilesState> = {}) => placeOf({ files: filesOf(files), going: 'talk' as SessionId })
+const began = (files: Partial<CloudFilesState> = {}) => placeOf({ files: filesOf(files), going: true })
 
 it('does not seem to work while a copy that began waits for a server that stays off', () => {
   for (const [state, label] of [['server_stopped', en.cloudStopped], ['server_unverified', en.cloudUnavailable]] as const) {
@@ -69,7 +67,7 @@ it('does not seem to work while a copy that began waits for a server that stays 
   }
 })
 
-it('names the step of a change and what a click does meanwhile', () => {
+it('names the step of a change and shows how much was copied', () => {
   const copying = (files: number, allFiles: number, change: Partial<CloudFilesState> = {}) =>
     placeOf({ files: filesOf({ state: 'working', files, allFiles, ...change }) })
   const steps: [Partial<CloudSnapshot>, string][] = [
@@ -95,7 +93,7 @@ it('names the step of a change and what a click does meanwhile', () => {
     [{ place: began({ state: 'connecting' }) }, en.cloudReconnecting],
     [{ place: began() }, en.cloudChanging],
     [{ state: 'connecting', place: began({ state: 'working', files: 1, allFiles: 4 }) }, t('cloudSending', { percent: 25 })],
-    [{ state: 'preparing', place: { ...began({ state: 'working', files: 1, allFiles: 4 }), going: null } }, en.cloudPreparing],
+    [{ state: 'preparing', place: { ...began({ state: 'working', files: 1, allFiles: 4 }), going: false } }, en.cloudPreparing],
     [{ state: 'server_stopped', place: began(), change: { ...going, started: true } }, en.cloudStarting],
   ]
   for (const [change, label] of steps) {
@@ -104,8 +102,9 @@ it('names the step of a change and what a click does meanwhile', () => {
     expect(toggle.getAttribute('aria-busy')).toBe('true')
     expect(spins(label)).toBe(true)
     expect(toggle.getAttribute('aria-pressed')).toBe(String(change.change?.server !== null))
+    expect(toggle.textContent).toBe(/\d+%/.exec(label)?.[0] ?? '')
     fireEvent.focus(toggle)
-    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(en.cloudProgress)
+    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(label)
     fireEvent.click(toggle)
     expect(view.toggleCloud).toHaveBeenCalledOnce()
     view.unmount()
@@ -125,13 +124,7 @@ it.each([
   expect(button(label).getAttribute('aria-busy')).toBe(String(busy))
 })
 
-it('opens the details once there is something to see and counts the files that need attention', () => {
-  const plain = show()
-  expect(screen.getAllByRole('button')).toHaveLength(1)
-  plain.unmount()
-  show({ servers: [{ id: shop, name: 'Shop', status: 'running' }, { id: lab, name: 'Lab', status: 'running' }] })
-  expect(button(en.cloudDetails)).toBeTruthy()
-  cleanup()
+it('shows files that need attention beside the button, which open the details', () => {
   const conflict = { path: 'a.ts', computer: 'changed', server: 'changed' } as const
   const problem = { path: 'b.ts', side: 'server', reason: 'link' } as const
   for (const [files, count] of [
@@ -139,11 +132,12 @@ it('opens the details once there is something to see and counts the files that n
     [filesOf({ conflicts: [conflict], problems: [problem], more: 3 }), 5],
   ] as const) {
     const view = show({ place: placeOf({ files }) })
-    const more = button(count === 0 ? en.cloudDetails : t('cloudAttention', { count }))
-    expect(more.hasAttribute('data-attention')).toBe(count > 0)
-    fireEvent.click(more)
-    expect(view.openCloud).toHaveBeenCalledOnce()
-    expect(view.toggleCloud).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('button')).toHaveLength(count === 0 ? 1 : 2)
+    if (count > 0) {
+      fireEvent.click(button(t('cloudAttention', { count })))
+      expect(view.openCloud).toHaveBeenCalledExactlyOnceWith(site.path)
+      expect(view.toggleCloud).not.toHaveBeenCalled()
+    }
     view.unmount()
   }
 })

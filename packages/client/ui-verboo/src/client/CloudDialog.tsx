@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CloudFilesState, CloudServerId } from '@deepseek-ai/dsh-api-verboo-product/types'
-import type { CloudMode, CloudQuestion, CloudSnapshot } from './cloud.ts'
+import type { CloudMode, CloudQuestion, CloudQuestioned, CloudSnapshot } from './cloud.ts'
 import { attentionOf, copyingLabel, serverWait, shownPercent } from './CloudToggle.tsx'
 import type { Key } from './locales.ts'
 import product from './Product.module.css'
@@ -10,7 +10,7 @@ import css from './Cloud.module.css'
 
 /** The open question about a project, with every answer. */
 export interface CloudDialogInjected {
-  hooks: { cloud: HostObservable<CloudSnapshot>; preferences: HostObservable<{ locale: string }> }
+  hooks: { cloud: HostObservable<CloudQuestioned>; preferences: HostObservable<{ locale: string }> }
   dismissCloud: CloudMode['dismiss']
   decideCloud: CloudMode['decide']
   abandonCloud: CloudMode['abandon']
@@ -202,7 +202,7 @@ export function CloudDialog({ useCloud, usePreferences, ...props }: Props) {
   return <Modal open onClose={props.dismissCloud} title={title} closeLabel={props.t('close')} className={product.confirmDialog as string}
     {...(description === undefined ? {} : { description })}
     {...(answers === undefined ? {} : { footer: answers })}>
-    {question.kind !== 'details' && <p className={css.muted}>{project.title}</p>}
+    <p className={css.muted}>{project.title}</p>
     {body}
   </Modal>
 }

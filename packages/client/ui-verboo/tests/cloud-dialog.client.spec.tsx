@@ -153,7 +153,7 @@ it('says where the project works and lets another server be chosen', () => {
     [{ place: placeOf({ away: true }), servers: [] }, en.cloudMode],
   ] as const) {
     const view = show({ kind: 'details' }, change)
-    expect(lines(en.cloudMode)).toEqual([text])
+    expect(lines(en.cloudMode)).toEqual(['Site', text])
     expect(screen.queryByRole('combobox')).toBeNull()
     view.unmount()
   }

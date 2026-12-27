@@ -76,7 +76,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>
 /** The same, with the project and its first conversation already at the first server. */
 async function away(prepare?: (f: Prepared) => unknown) {
   const f = await fixture(prepare)
-  expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+  expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
   return { ...f, there: f.engines.one.transfer }
 }
 
@@ -120,7 +120,7 @@ describe('a project that changes side', () => {
 
     f.there.append(main, { text: 'four' })
     f.there.add('session-new-subagent' as SessionId, [], main)
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect([main, agent, 'session-new-subagent' as SessionId].map(id => f.transfer.texts(id)))
       .toEqual([['one', 'two', 'three', 'four'], ['of the subagent'], []])
     expect([f.transfer.away(), f.there.placeOf(main), f.projects.get(shop)?.away]).toEqual([[], { place: 'computer' }, false])
@@ -128,7 +128,7 @@ describe('a project that changes side', () => {
 
     f.transfer.append(main, { text: 'five' })
     f.engines.one.calls.length = 0
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.there.texts(main)).toEqual(['one', 'two', 'three', 'four', 'five'])
     expect(f.engines.one.calls.filter(([endpoint]) => endpoint === 'sessionTransfer/write').map(([, { batch }]) => batch))
       .toEqual([expect.objectContaining({ offset: 4, place: 'computer' })])
@@ -138,10 +138,10 @@ describe('a project that changes side', () => {
   it('stays where it is when asked for the side it is on', async () => {
     const f = await away()
     f.engines.one.calls.length = 0
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.engines.one.calls).toEqual([])
     const other = await fixture()
-    expect(await other.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await other.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(other.projects.get(shop)).toBeUndefined()
   })
 
@@ -155,7 +155,7 @@ describe('a project that changes side', () => {
     f.there.append(main, { file: { attachmentId: 'sha-b', bytes: 4, name: 'a.txt' } })
     f.there.append(main, { again: { attachmentId: 'sha-a', bytes: 5, mediaType: 'image/png' } })
     f.engines.one.calls.length = 0
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(f.transfer.attachments.get('sha-b')?.toString()).toBe('text')
     expect(f.engines.one.calls.filter(([endpoint]) => endpoint === 'sessionTransfer/bytes').map(([, { offset }]) => offset)).toEqual([0, 2])
   })
@@ -163,7 +163,7 @@ describe('a project that changes side', () => {
   it('returns with what the user allowed here, whatever was allowed there', async () => {
     const f = await away(({ transfer }) => { transfer.append(main, { text: 'project only' }, 'sandbox/mode') })
     f.there.append(main, { text: 'everything' }, 'sandbox/mode')
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(f.transfer.texts(main)?.slice(3)).toEqual(['project only', 'everything', 'project only'])
   })
 
@@ -171,7 +171,7 @@ describe('a project that changes side', () => {
     const f = await away(({ transfer }) => { transfer.append(main, { text: 'project only' }, 'sandbox/mode') })
     f.there.append(agent, { text: 'everything' }, 'sandbox/mode')
     f.transfer.logs.delete(agent)
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(f.transfer.texts(agent)).toEqual(['of the subagent', 'everything', 'project only'])
   })
 
@@ -186,7 +186,7 @@ describe('a project that changes side', () => {
       if (sessionId === last) throw new CloudUnreachable('server_unreachable')
       return f.there.read(sessionId as SessionId, offset as number)
     }
-    expect(await f.cloud.switch(main, null, { copied: true }, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, { copied: true }, signal)).toEqual(done)
     expect(f.transfer.texts(agent)).toEqual(['of the subagent', 'project only', 'everything', 'project only'])
     expect([f.transfer.texts(last), f.transfer.away(), f.projects.left()]).toEqual([['last'], [], [{ id: main, server: one }]])
   })
@@ -196,9 +196,9 @@ describe('a project that changes side', () => {
     const { busy } = side === 'server' ? f.engines.one.transfer : f.transfer
     const to = side === 'server' ? null : one
     busy.add(main)
-    expect(await f.cloud.switch(main, to, {}, signal)).toEqual({ outcome: 'working' })
+    expect(await f.cloud.switch(shop, main, to, {}, signal)).toEqual({ outcome: 'working' })
     expect(f.projects.get(shop)?.away).toBe(side === 'server')
-    expect(await f.cloud.switch(main, to, { take: true }, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, to, { take: true }, signal)).toEqual(done)
     expect(busy.size).toBe(0)
   })
 
@@ -206,9 +206,9 @@ describe('a project that changes side', () => {
     const f = await away()
     f.there.append(main, { text: 'four' })
     f.there.busy.add(main)
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual({ outcome: 'working' })
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual({ outcome: 'working' })
     expect(f.projects.get(shop)?.server).toBe(one)
-    expect(await f.cloud.switch(main, two, { take: true }, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, { take: true }, signal)).toEqual(done)
     expect(f.engines.two.transfer.texts(main)).toEqual(['one', 'two', 'three', 'four'])
     expect(f.projects.get(shop)).toMatchObject({ server: two, away: true })
   })
@@ -216,19 +216,19 @@ describe('a project that changes side', () => {
   it('asks once about files with keys and passwords', async () => {
     const f = await fixture()
     f.files.secrets.mockResolvedValue(['.env'])
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual({ outcome: 'secrets', files: ['.env'] })
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual({ outcome: 'secrets', files: ['.env'] })
     expect(f.files.keep).not.toHaveBeenCalled()
-    expect(await f.cloud.switch(main, one, { secrets: true }, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, { secrets: true }, signal)).toEqual(done)
     expect(f.files.keep).toHaveBeenLastCalledWith(expect.objectContaining({ secrets: true }))
-    await f.cloud.switch(main, null, {}, signal)
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    await f.cloud.switch(shop, main, null, {}, signal)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.files.secrets).toHaveBeenCalledOnce()
   })
 
   it.each([['/work/Minha loja (nova)', 'Minha-loja-nova-'], ['/work/.site', 'site'], ['/work/...', 'project']])('names the folder of %s as %s', async (path, name) => {
     const f = await fixture()
     f.project(path, 'session-of-it' as SessionId)
-    expect(await f.cloud.switch('session-of-it' as SessionId, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(path, 'session-of-it' as SessionId, one, {}, signal)).toEqual(done)
     expect(f.files.keep).toHaveBeenLastCalledWith(expect.objectContaining({ root: path, name }))
   })
 
@@ -255,7 +255,7 @@ describe('a project that changes side', () => {
   ])('stays here when %s', async (_case, breaks, outcome, warnings) => {
     const f = await fixture()
     breaks(f)
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(outcome)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(outcome)
     expect([f.projects.get(shop)?.away, f.transfer.away()]).toEqual([false, []])
     expect(f.warn).toHaveBeenCalledTimes(warnings)
   })
@@ -263,7 +263,7 @@ describe('a project that changes side', () => {
   it('goes although the commits stay behind', async () => {
     const f = await fixture()
     f.files.commits.mockRejectedValue(new CloudFilesError('failed'))
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.warn).toHaveBeenCalledTimes(2)
   })
 
@@ -274,10 +274,10 @@ describe('a project that changes side', () => {
       engines.two.opening = opening.promise
     })
     f.files.keep.mockRejectedValue(new CloudFilesError('unreachable'))
-    await f.cloud.switch(main, one, {}, signal)
+    await f.cloud.switch(shop, main, one, {}, signal)
     await vi.waitFor(async () => { expect((await places(f)).servers).toEqual([{ id: one, state: 'server_suspended' }]) })
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual({ ...silent, state: 'server_suspended' })
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual({ ...silent, server: two })
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual({ ...silent, state: 'server_suspended' })
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual({ ...silent, server: two })
     opening.resolve(undefined)
   })
 
@@ -286,13 +286,13 @@ describe('a project that changes side', () => {
     const copying = Promise.withResolvers<string>()
     f.files.keep.mockReturnValueOnce(copying.promise)
     const caller = new AbortController()
-    const switching = f.cloud.switch(main, one, {}, caller.signal)
+    const switching = f.cloud.switch(shop, main, one, {}, caller.signal)
     await vi.waitFor(() => { expect(f.files.keep).toHaveBeenCalledOnce() })
     caller.abort()
     expect(await switching).toEqual({ outcome: 'failed' })
-    expect(await f.cloud.switch(main, one, {}, caller.signal)).toEqual({ outcome: 'failed' })
+    expect(await f.cloud.switch(shop, main, one, {}, caller.signal)).toEqual({ outcome: 'failed' })
     expect(f.files.keep).toHaveBeenCalledOnce()
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
     const [flushes, commits] = [f.files.flush, f.files.commits].map(({ mock }) => mock.calls.length) as [number, number]
     copying.resolve('/root/of-the-first')
     await settled()
@@ -303,8 +303,8 @@ describe('a project that changes side', () => {
 
   it('does not leave its server when the request was given up before its turn, or when the other server does not answer', async () => {
     const f = await away(({ engines }) => { engines.two.down = 'server_stopped' })
-    for (const to of [null, two]) expect(await f.cloud.switch(main, to, {}, AbortSignal.abort())).toEqual({ outcome: 'failed' })
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual({ outcome: 'unreachable', server: two, state: 'server_stopped' })
+    for (const to of [null, two]) expect(await f.cloud.switch(shop, main, to, {}, AbortSignal.abort())).toEqual({ outcome: 'failed' })
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual({ outcome: 'unreachable', server: two, state: 'server_stopped' })
     expect(f.projects.get(shop)).toMatchObject({ server: one, away: true })
     expect([f.transfer.placeOf(main)?.place, f.there.away()]).toEqual([one, []])
   })
@@ -322,7 +322,7 @@ describe('a project that changes side', () => {
     const f = await away()
     const caller = new AbortController()
     breaks(f, caller)
-    expect(await f.cloud.switch(main, two, {}, caller.signal)).toEqual(outcome)
+    expect(await f.cloud.switch(shop, main, two, {}, caller.signal)).toEqual(outcome)
     expect([f.projects.get(shop)?.away, f.transfer.away(), f.there.placeOf(main)]).toEqual([false, [], { place: 'computer' }])
     expect(f.files.keep).toHaveBeenCalledTimes(copies)
   })
@@ -330,9 +330,14 @@ describe('a project that changes side', () => {
   it('tells which server does not answer when another conversation is still there', async () => {
     const f = await away()
     await f.call('session/prompt', {}, second)
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    f.engines.one.answers['sessionTransfer/take'] = ({ sessionId }) => {
+      if (sessionId === second) throw new CloudUnreachable('server_unreachable')
+      return f.there.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([[second, { place: one, directory: '/root/shop' }]]) })
     f.engines.one.answers['sessionTransfer/working'] = () => { throw new CloudUnreachable('server_unreachable') }
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(silent)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(silent)
   })
 
   it('returns whole after a return that stopped between its subagents', async () => {
@@ -342,13 +347,13 @@ describe('a project that changes side', () => {
       if (f.transfer.placeOf(agent) !== undefined) throw new CloudUnreachable('server_unreachable')
       return f.there.read(sessionId as SessionId, offset as number)
     }
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(silent)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(silent)
     expect(f.transfer.texts(agent)).toEqual(['of the subagent', 'project only', 'a', 'b'])
     expect(f.transfer.away()).toEqual([[main, { place: one, directory: '/root/shop' }], [agent, { place: one }]])
     delete f.engines.one.answers['sessionTransfer/read']
     f.engines.one.socket.say('sessionTransfer/changes', { sessionIds: [agent] })
     await vi.waitFor(() => { expect(f.transfer.texts(agent)?.at(-1)).toBe('c') })
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect([f.transfer.texts(agent), f.transfer.away()]).toEqual([['of the subagent', 'project only', 'a', 'b', 'c', 'project only'], []])
   })
 
@@ -360,9 +365,9 @@ describe('a project that changes side', () => {
       await gate.promise
       return '/root/shop-of-one' as never
     })
-    const first = f.cloud.switch(main, one, {}, signal)
+    const first = f.cloud.switch(shop, main, one, {}, signal)
     await vi.waitFor(() => { expect(f.files[step]).toHaveBeenCalledOnce() })
-    const last = f.cloud.switch(main, two, {}, signal)
+    const last = f.cloud.switch(shop, main, two, {}, signal)
     // Writes are stored in order, so a choice stored before its turn would be seen here.
     await f.projects.settle(third, one)
     await settled()
@@ -385,28 +390,29 @@ describe('a project that changes side', () => {
       if (++lists === 2) throw error
       return { items: [] }
     }
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect([lists, f.projects.get(shop)?.away, f.transfer.placeOf(main)?.place]).toEqual([2, true, one])
     expect(f.warn).toHaveBeenCalledTimes(warnings)
   })
 
   it('needs a project', async () => {
     const f = await fixture()
-    expect(await f.cloud.switch(alone, one, {}, signal)).toEqual({ outcome: 'failed' })
+    expect(await f.cloud.switch('/work/not-listed', alone, one, {}, signal)).toEqual({ outcome: 'failed' })
+    expect(f.projects.all()).toEqual([])
   })
 
   it('stays at a server that stops answering while the conversation returns, which goes on there', async () => {
     const f = await away()
     let reads = 0
     f.engines.one.answers['sessionTransfer/read'] = () => { throw reads++ === 0 ? new RemoteError('gateway/internal', 'disk error', {}) : new Error('unexpected') }
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual({ outcome: 'failed' })
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual({ outcome: 'failed' })
     await vi.waitFor(() => { expect(f.there.away()).toEqual([]) })
     expect(f.engines.one.calls.at(-1)).toEqual(['sessionTransfer/open', { sessionId: main, directory: '/root/shop' }])
     expect(f.transfer.placeOf(main)).toEqual({ place: one, directory: '/root/shop' })
     await leaves(f)
-    for (const to of [null, two]) expect(await f.cloud.switch(main, to, {}, signal)).toEqual(silent)
+    for (const to of [null, two]) expect(await f.cloud.switch(shop, main, to, {}, signal)).toEqual(silent)
     f.files.flush.mockRejectedValue(new CloudFilesError('unreachable'))
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(silent)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(silent)
     expect(f.transfer.placeOf(main)).toEqual({ place: one, directory: '/root/shop' })
     expect(f.projects.get(shop)).toMatchObject({ server: one, away: true })
   })
@@ -419,10 +425,10 @@ describe('a first copy that takes long', () => {
     const arrived = Promise.withResolvers<undefined>()
     f.files.flush.mockImplementationOnce(() => arrived.promise)
     const page = new AbortController()
-    const switching = f.cloud.switch(main, one, {}, page.signal)
+    const switching = f.cloud.switch(shop, main, one, {}, page.signal)
     await vi.waitFor(() => { expect(f.files.flush).toHaveBeenCalledOnce() })
     const going = async () => (await places(f)).projects[0]?.going
-    expect(await going()).toBe(main)
+    expect(await going()).toBe(true)
     const identity = f.projects.get(shop)?.identity as string
     return { ...f, page, switching, going, identity, arrive: () => { arrived.resolve(undefined) } }
   }
@@ -431,11 +437,11 @@ describe('a first copy that takes long', () => {
     const f = await copying()
     f.page.abort()
     expect(await f.switching).toEqual({ outcome: 'failed' })
-    expect([await f.going(), f.projects.get(shop)?.away]).toEqual([main, false])
-    const next = f.cloud.switch(main, one, {}, signal)
+    expect([await f.going(), f.projects.get(shop)?.away]).toEqual([true, false])
+    const next = f.cloud.switch(shop, main, one, {}, signal)
     f.arrive()
     expect(await next).toEqual(done)
-    expect([await f.going(), f.projects.get(shop)?.away, f.transfer.placeOf(main)?.place]).toEqual([null, true, one])
+    expect([await f.going(), f.projects.get(shop)?.away, f.transfer.placeOf(main)?.place]).toEqual([false, true, one])
     expect(f.files.pause).not.toHaveBeenCalled()
   })
 
@@ -444,12 +450,12 @@ describe('a first copy that takes long', () => {
     const answered = Promise.withResolvers<string>()
     f.files.keep.mockReturnValueOnce(answered.promise)
     const page = new AbortController()
-    const switching = f.cloud.switch(main, one, {}, page.signal)
+    const switching = f.cloud.switch(shop, main, one, {}, page.signal)
     await vi.waitFor(() => { expect(f.files.keep).toHaveBeenCalledOnce() })
     page.abort()
     await switching
     answered.resolve('/root/shop')
-    await vi.waitFor(async () => { expect((await places(f)).projects[0]?.going).toBe(main) })
+    await vi.waitFor(async () => { expect((await places(f)).projects[0]?.going).toBe(true) })
   })
 
   it('stops when the user gives it up, and stays so until the next request', async () => {
@@ -460,7 +466,7 @@ describe('a first copy that takes long', () => {
     f.arrive()
     await settled()
     expect([await f.going(), f.projects.get(shop), f.files.commits.mock.calls])
-      .toEqual([null, expect.objectContaining({ away: false, stopped: true }), []])
+      .toEqual([false, expect.objectContaining({ away: false, stopped: true }), []])
 
     // Neither a choice about its files nor a new connection copies anything.
     f.files.keep.mockClear()
@@ -469,7 +475,7 @@ describe('a first copy that takes long', () => {
     await settled()
     expect(f.files.keep).not.toHaveBeenCalled()
 
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.files.keep.mock.calls).toEqual([[expect.objectContaining({ identity: f.identity, secrets: true })]])
     expect(f.projects.get(shop)).toMatchObject({ away: true, whole: true })
     expect(f.projects.get(shop)?.stopped).toBeUndefined()
@@ -483,14 +489,14 @@ describe('a first copy that takes long', () => {
     const f = await fixture()
     const held = Promise.withResolvers<undefined>()
     const step = hold(f, held.promise)
-    const switching = f.cloud.switch(main, one, {}, signal)
+    const switching = f.cloud.switch(shop, main, one, {}, signal)
     await vi.waitFor(() => { expect(step).toHaveBeenCalledOnce() })
     await f.cloud.abandon(shop)
     expect(await switching).toEqual({ outcome: 'failed' })
     held.resolve(undefined)
     await settled()
     expect([f.files.keep, f.files.flush].map(({ mock }) => mock.calls.length)).toEqual([calls, 0])
-    expect((await places(f)).projects[0]?.going).toBeNull()
+    expect((await places(f)).projects[0]?.going).toBe(false)
   })
 
   it('is given up also when the program does not answer, and only once it began', async () => {
@@ -499,17 +505,17 @@ describe('a first copy that takes long', () => {
     expect(f.files.pause).not.toHaveBeenCalled()
     f.files.pause.mockRejectedValueOnce(new CloudFilesError('stopped'))
     await f.cloud.abandon(shop)
-    expect([await f.going(), f.projects.get(shop)?.stopped, f.warn.mock.calls]).toEqual([null, true, []])
+    expect([await f.going(), f.projects.get(shop)?.stopped, f.warn.mock.calls]).toEqual([false, true, []])
   })
 
   it('keeps files the same after a later change is given up, because both sides already had them', async () => {
     const f = await away()
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     f.transfer.busy.add(main)
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual({ outcome: 'working' })
-    expect((await places(f)).projects[0]?.going).toBe(main)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual({ outcome: 'working' })
+    expect((await places(f)).projects[0]?.going).toBe(true)
     await f.cloud.abandon(shop)
-    expect((await places(f)).projects[0]?.going).toBeNull()
+    expect((await places(f)).projects[0]?.going).toBe(false)
     expect(f.files.pause).not.toHaveBeenCalled()
     f.files.keep.mockClear()
     f.cloud.connected(f.cloud['host'](one))
@@ -520,7 +526,7 @@ describe('a first copy that takes long', () => {
     const f = await copying()
     f.page.abort()
     await f.switching
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
     expect(f.files.pause).toHaveBeenCalledExactlyOnceWith(f.identity)
     const [paused, kept] = [f.files.pause, f.files.keep].map(({ mock }) => mock.invocationCallOrder.at(-1) as number)
     expect(paused).toBeLessThan(kept as number)
@@ -529,31 +535,186 @@ describe('a first copy that takes long', () => {
     expect(f.projects.get(shop)).toMatchObject({ server: two, away: true })
   })
 
-  it.each<[string, (f: Fixture) => void, CloudSwitch, SessionId | null]>([
-    ['the disk is full', (f) => { f.files.flush.mockRejectedValue(new CloudFilesError('full')) }, { outcome: 'files', reason: 'full' }, null],
-    ['something unexpected fails', (f) => { f.files.flush.mockRejectedValue(new Error('unexpected')) }, { outcome: 'failed' }, null],
+  it.each<[string, (f: Fixture) => void, CloudSwitch, boolean]>([
+    ['the disk is full', (f) => { f.files.flush.mockRejectedValue(new CloudFilesError('full')) }, { outcome: 'files', reason: 'full' }, false],
+    ['something unexpected fails', (f) => { f.files.flush.mockRejectedValue(new Error('unexpected')) }, { outcome: 'failed' }, false],
     ['the server is suspended', (f) => { f.files.commits.mockRejectedValue(new CloudUnreachable('server_suspended', one)) },
-      { ...silent, state: 'server_suspended' }, null],
-    ['the server is lost', (f) => { f.files.commits.mockRejectedValue(new CloudFilesError('unreachable')) }, silent, main],
-    ['the conversation still works here', (f) => { f.transfer.busy.add(main) }, { outcome: 'working' }, main],
+      { ...silent, state: 'server_suspended' }, false],
+    ['the server is lost', (f) => { f.files.commits.mockRejectedValue(new CloudFilesError('unreachable')) }, silent, true],
+    ['the conversation still works here', (f) => { f.transfer.busy.add(main) }, { outcome: 'working' }, true],
   ])('goes on with the next request only when it may still end: %s', async (_case, breaks, outcome, going) => {
     const f = await fixture()
     breaks(f)
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(outcome)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(outcome)
     expect((await places(f)).projects[0]?.going).toBe(going)
   })
 
-  it('is continued after a restart for its conversation, while that one is still in the project', async () => {
+  it('is continued after a restart with its conversation, while that one is still in the project', async () => {
     const began = async ({ projects }: Prepared, going: SessionId) => {
       await projects.claim(shop, one)
       await projects.update(shop, { directory: '/root/shop', going })
     }
     const f = await fixture(prepared => began(prepared, main))
     await vi.waitFor(() => { expect(f.files.keep).toHaveBeenCalledOnce() })
-    expect((await places(f)).projects[0]?.going).toBe(main)
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
-    const moved = await fixture(prepared => began(prepared, 'session-deleted' as SessionId))
-    expect((await places(moved)).projects[0]?.going).toBeNull()
+    expect((await places(f)).projects[0]?.going).toBe(true)
+    expect(await f.cloud.switch(shop, null, one, {}, signal)).toEqual(done)
+    expect(f.transfer.placeOf(main)?.place).toBe(one)
+    const without = await fixture(prepared => began(prepared, 'session-deleted' as SessionId))
+    expect(await without.cloud.switch(shop, null, one, {}, signal)).toEqual(done)
+    expect([without.projects.get(shop)?.away, without.transfer.away()]).toEqual([true, []])
+  })
+
+  it('ends with the project when the user takes it out of the list', async () => {
+    const f = await copying()
+    f.workspaces.length = 0
+    expect(await f.going()).toBe(false)
+  })
+})
+
+describe('a project without an open conversation', () => {
+  it('goes alone, and each conversation follows when it is used', async () => {
+    const f = await fixture()
+    const arrived = Promise.withResolvers<undefined>()
+    f.files.flush.mockImplementationOnce(() => arrived.promise)
+    const page = new AbortController()
+    const began = f.cloud.switch(shop, null, one, {}, page.signal)
+    await vi.waitFor(() => { expect(f.projects.get(shop)?.going).toBe(true) })
+    page.abort()
+    await began
+    const next = f.cloud.switch(shop, null, one, {}, signal)
+    arrived.resolve(undefined)
+    expect(await next).toEqual(done)
+    expect([f.projects.get(shop)?.away, f.transfer.away()]).toEqual([true, []])
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(f.transfer.away().map(([id, { place }]) => [id, place])).toEqual([[second, one]])
+  })
+
+  it('takes nothing of another project along', async () => {
+    const f = await fixture()
+    f.project('/work/blog', third)
+    expect(await f.cloud.switch(shop, third, one, {}, signal)).toEqual(done)
+    expect([f.projects.get(shop)?.away, f.transfer.away()]).toEqual([true, []])
+  })
+
+  it('brings every conversation back while the server still answers', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    f.there.append(second, { text: 'four, there' })
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+    expect(f.transfer.texts(second)?.at(-1)).toBe('four, there')
+    expect(f.warn).not.toHaveBeenCalled()
+  })
+
+  it('answers in the conversation the user needs before the others are back', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    const slow = Promise.withResolvers<undefined>()
+    const asked: unknown[] = []
+    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
+      asked.push(sessionId)
+      if (sessionId === main) await slow.promise
+      return f.there.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(asked).toEqual([main]) })
+    expect(await f.call('session/prompt', { request: { sessionId: second } }, second)).toEqual({ ok: true, value: 'here' })
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main])
+    slow.resolve(undefined)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+    expect(asked).toEqual([main, second])
+  })
+
+  it('leaves everything at the server when the project goes back there at once', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    const returned = f.cloud.switch(shop, null, null, {}, signal)
+    expect(await Promise.all([returned, f.cloud.switch(shop, second, one, {}, signal)])).toEqual([done, done])
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main, second])
+    expect(f.engines.one.calls.map(([endpoint]) => endpoint)).not.toContain('sessionTransfer/take')
+  })
+
+  it('follows its project to another server when the last one does not answer', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    await leaves(f)
+    f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
+    expect(await f.cloud.switch(shop, main, two, { copied: true }, signal)).toEqual(done)
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(f.transfer.away().map(([id, { place }]) => [id, place]).sort()).toEqual([[main, two], [second, two]].sort())
+  })
+
+  it('answers here when the server goes away before a conversation came back', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main, second])
+    expect(await f.call('session/prompt', { request: { sessionId: second } }, second)).toEqual({ ok: true, value: 'here' })
+    expect([f.transfer.away().map(([id]) => id), f.projects.left().map(({ id }) => id)]).toEqual([[main], [second]])
+  })
+
+  it('stays where a message took it while the others were on their way', async () => {
+    const f = await fixture()
+    f.project(shop, main, second, third)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
+    for (const id of [second, third]) await f.call('session/prompt', { request: { sessionId: id } }, id)
+    const slow = { [second]: Promise.withResolvers<undefined>(), [third]: Promise.withResolvers<undefined>() }
+    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
+      await slow[sessionId as SessionId]?.promise
+      return f.engines.one.transfer.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
+    const asked = f.call('session/prompt', { request: { sessionId: third } }, third)
+    slow[second]?.resolve(undefined)
+    await vi.waitFor(() => { expect(f.transfer.placeOf(second)).toBeUndefined() })
+    await settled()
+    slow[third]?.resolve(undefined)
+    await asked
+    await settled()
+    expect(f.transfer.placeOf(third)?.place).toBe(two)
+    expect(f.engines.two.calls.filter(([endpoint]) => endpoint === 'session/prompt')).toHaveLength(1)
+  })
+
+  it('leaves nothing at a server that the project left for another one', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(f.transfer.away().map(([id, { place }]) => [id, place])).toEqual([[main, two]]) })
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(f.transfer.placeOf(second)?.place).toBe(two)
+  })
+
+  it('brings back what a lost connection left there once the server answers again', async () => {
+    const f = await away()
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main])
+    delete f.engines.one.answers['sessionTransfer/take']
+    await leaves(f)
+    await returns(f)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+  })
+
+  it('continues every conversation here when its server does not answer', async () => {
+    for (const open of [null, main]) {
+      const f = await away()
+      await f.call('session/prompt', { request: { sessionId: second } }, second)
+      await leaves(f)
+      f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
+      expect(await f.cloud.switch(shop, open, null, { copied: true }, signal)).toEqual(done)
+      for (const id of [second, main]) {
+        expect(await f.call('session/prompt', { request: { sessionId: id } }, id)).toEqual({ ok: true, value: 'here' })
+      }
+      expect(f.transfer.away()).toEqual([])
+      expect(f.projects.left().map(({ id }) => id).sort()).toEqual([main, second].sort())
+      await returns(f)
+      expect(await f.cloud.switch(shop, open, one, {}, signal)).toEqual(done)
+      expect(f.projects.get(shop)?.away).toBe(true)
+    }
   })
 })
 
@@ -566,10 +727,37 @@ describe('a project continued here without its server', () => {
     change(f)
     await leaves(f)
     f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
-    expect(await f.cloud.switch(main, null, copied, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, copied, signal)).toEqual(done)
     expect([f.projects.left(), f.transfer.away(), f.projects.get(shop)?.away]).toEqual([[{ id: main, server: one }], [], false])
     return f
   }
+
+  it('keeps nothing when the server only wrote that it let go of the conversation', async () => {
+    const f = await continued(({ there, engines }) => {
+      engines.one.answers['sessionTransfer/take'] = ({ sessionId, place }) => {
+        there.append(sessionId as SessionId, { target: 'next-step', start: 0, removedCount: 1, inserted: [] }, 'agent/inbox/spliced')
+        return there.take(sessionId as SessionId, place as string)
+      }
+    })
+    f.transfer.append(main, { text: 'four, here' })
+    const before = f.workspaces[0]?.sessionIds.length
+    await returns(f)
+    await vi.waitFor(() => { expect(f.projects.left()).toEqual([]) })
+    expect(f.workspaces[0]?.sessionIds).toHaveLength(before as number)
+    expect(f.transfer.texts(main)?.at(-1)).toBe('four, here')
+  })
+
+  it('keeps an answer that ended just before the server let go of the conversation', async () => {
+    const f = await continued(({ there, engines }) => {
+      engines.one.answers['sessionTransfer/take'] = ({ sessionId, place }) => {
+        if (sessionId === main) there.append(main, { text: 'late, there' })
+        return there.take(sessionId as SessionId, place as string)
+      }
+    })
+    await returns(f)
+    await vi.waitFor(() => { expect(f.projects.left()).toEqual([]) })
+    expect(f.workspaces[0]?.sessionIds.map(id => f.transfer.texts(id)?.at(-1))).toContain('late, there')
+  })
 
   it('keeps what the server did meanwhile as a conversation of its own', async () => {
     const f = await continued(({ there, engines }) => {
@@ -620,7 +808,7 @@ describe('a project continued here without its server', () => {
     allow(f.there, 'everything', main, agent, both, fresh)
     await leaves(f)
     f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
-    expect(await f.cloud.switch(main, null, copied, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, copied, signal)).toEqual(done)
     f.transfer.append(both, { text: 'here' })
     const known = new Set(f.transfer.logs.keys())
     f.engines.one.answers['sessionTransfer/release'] = () => {
@@ -644,7 +832,7 @@ describe('a project continued here without its server', () => {
     expect([beside, fresh].map(id => f.transfer.logs.get(id)?.header.parentSession)).toEqual([main, agent])
     expect([f.transfer.away(), f.there.logs.size]).toEqual([[], 0])
     expect(f.engines.one.calls.at(-1)).toEqual(['workspace/deleteSession', { request: { sessionId: main, stopActivity: true } }])
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect(f.warn).not.toHaveBeenCalled()
   })
 
@@ -703,9 +891,9 @@ describe('a project continued here without its server', () => {
   it('brings what only a subagent did there since everything came back, before the conversation goes again', async () => {
     const f = await away()
     const known = [...f.transfer.logs.keys()]
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     f.there.append(agent, { text: 'since then' })
-    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, one, {}, signal)).toEqual(done)
     expect([f.transfer.texts(agent), f.there.texts(agent)]).toEqual([['of the subagent', 'since then'], ['of the subagent', 'since then']])
     expect([...f.transfer.logs.keys()]).toEqual(known)
   })
@@ -834,7 +1022,7 @@ describe('a project continued here without its server', () => {
       await f.there.open(main, directory as string)
       f.there.append(main, { text: 'four' })
     }
-    const switching = f.cloud.switch(main, one, {}, signal)
+    const switching = f.cloud.switch(shop, main, one, {}, signal)
     await vi.waitFor(() => { expect(held).toHaveBeenCalledOnce() })
     f.engines.one.down = undefined
     await vi.advanceTimersByTimeAsync(10_000)
@@ -855,11 +1043,11 @@ describe('a project continued here without its server', () => {
       there.add(fresh, ['new, one'], main)
     })
     const known = new Set(f.transfer.logs.keys())
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
     f.engines.two.transfer.append(main, { text: 'four, two' })
     f.engines.two.leave()
     await settled()
-    expect(await f.cloud.switch(main, null, copied, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, copied, signal)).toEqual(done)
     expect(f.projects.left()).toEqual([{ id: main, server: one }, { id: main, server: two }])
 
     const kept = () => f.workspaces[0]?.sessionIds.slice(2).map(id => f.transfer.texts(id)?.at(-1))
@@ -867,7 +1055,7 @@ describe('a project continued here without its server', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     await vi.waitFor(() => { expect(f.projects.left()).toEqual([{ id: main, server: one }]) })
     expect(kept()).toEqual(['four, two'])
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
     const at = f.transfer.placeOf(main)
     expect(at?.place).toBe(two)
 
@@ -881,9 +1069,9 @@ describe('a project continued here without its server', () => {
       [['of the subagent', 'more, one'], main], [['new, one'], main],
     ])
     for (const text of ['a', 'b', 'c']) f.engines.two.transfer.append(agent, { text })
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(f.transfer.texts(agent)).toEqual(['of the subagent', 'a', 'b', 'c'])
-    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
     expect(f.engines.two.transfer.texts(fresh)).toEqual(['new, one'])
   })
 
@@ -893,7 +1081,7 @@ describe('a project continued here without its server', () => {
   ])('stays away when %s', async (_case, error, outcome) => {
     const f = await away()
     f.files.flush.mockRejectedValueOnce(error)
-    expect(await f.cloud.switch(main, null, copied, signal)).toEqual(outcome)
+    expect(await f.cloud.switch(shop, main, null, copied, signal)).toEqual(outcome)
     expect(f.projects.get(shop)?.away).toBe(true)
   })
 })
@@ -908,7 +1096,7 @@ describe('the other conversations of a project', () => {
     expect(f.engines.one.calls.at(-1)).toEqual(['session/prompt', { text: 'olá' }])
     expect(f.there.texts(second)).toEqual(['one', 'two', 'three'])
 
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect([...f.transfer.places.keys()]).toEqual([second])
     expect(await f.call('session/prompt', { text: 'olá' }, second)).toEqual({ ok: true, value: 'here' })
     expect(f.transfer.away()).toEqual([])
@@ -928,7 +1116,7 @@ describe('the other conversations of a project', () => {
     const following = f.call('session/prompt', {}, second)
     await vi.waitFor(() => { expect(calls(second)).toContain('sessionTransfer/write') })
     const waiting = f.call('session/prompt', {}, third)
-    const returning = f.cloud.switch(main, null, {}, signal)
+    const returning = f.cloud.switch(shop, main, null, {}, signal)
     await settled()
     sending.resolve(undefined)
     expect(await Promise.all([following, returning, waiting])).toEqual([{ ok: true, value: null }, done, { ok: true, value: 'here' }])
@@ -1098,7 +1286,7 @@ describe('calls of the page', () => {
     }
     expect(await fork(agent)).toEqual(unreachable)
     delete f.engines.one.answers['sessionTransfer/read']
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(f.transfer.texts(agent)?.slice(-2)).toEqual(['c', `limit of ${agent}`])
     expect(f.transfer.texts(fresh)?.slice(-2)).toEqual(['everything', `limit of ${main}`])
     expect(await fork(agent)).toEqual(f.transfer.texts(agent))
@@ -1114,7 +1302,7 @@ describe('calls of the page', () => {
       return f.there.take(sessionId as SessionId, place as string)
     }
     f.here.mockImplementation(async () => ({ ok: true, value: [f.transfer.texts(main)?.length, f.transfer.away().length] }))
-    const returning = f.cloud.switch(main, null, {}, signal)
+    const returning = f.cloud.switch(shop, main, null, {}, signal)
     await vi.waitFor(() => { expect(f.engines.one.calls.at(-1)?.[0]).toBe('sessionTransfer/take') })
     const forking = f.call('session/fork', { request: { sessionId: agent } })
     await settled()
@@ -1166,7 +1354,7 @@ describe('streams of the page', () => {
     expect(await shown.next()).toEqual({ done: false, value: 'copy' })
     expect(local).toHaveBeenCalledExactlyOnceWith({ payload: { args: follow }, signal: expect.any(AbortSignal) as AbortSignal })
     const ended = shown.next()
-    await f.cloud.switch(main, one, {}, signal)
+    await f.cloud.switch(shop, main, one, {}, signal)
     expect(await ended).toEqual({ done: true, value: undefined })
 
     const there = await f.open('session/follow', follow, main, endless('never'))
@@ -1247,7 +1435,7 @@ describe('streams of the page', () => {
 
     const taken = Promise.withResolvers<SessionId[]>()
     f.engines.one.answers['sessionTransfer/take'] = () => taken.promise
-    const back = f.cloud.switch(main, null, {}, signal)
+    const back = f.cloud.switch(shop, main, null, {}, signal)
     await vi.waitFor(() => { expect(f.transfer.placeOf(main)).toMatchObject({ moving: 'back' }) })
     await copied()
     taken.resolve([main])
@@ -1261,7 +1449,7 @@ describe('streams of the page', () => {
     const opened = Promise.withResolvers<undefined>()
     f.engines.one.answers['sessionTransfer/open'] = () => opened.promise
     local.mockClear()
-    const out = f.cloud.switch(main, one, {}, signal)
+    const out = f.cloud.switch(shop, main, one, {}, signal)
     await vi.waitFor(() => { expect(f.transfer.placeOf(main)).toBeDefined() })
     closed.mockClear()
     await copied()
@@ -1320,7 +1508,7 @@ describe('streams of the page', () => {
     const moved = await f.open('session/follow', follow, main, local)
     const second = moved.next()
     await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
-    await f.cloud.switch(main, null, {}, signal)
+    await f.cloud.switch(shop, main, null, {}, signal)
     expect(await second).toEqual({ done: false, value: 'copy' })
     expect(local).toHaveBeenLastCalledWith({ payload: { args: follow }, signal: expect.any(AbortSignal) as AbortSignal })
   })
@@ -1339,7 +1527,7 @@ describe('streams of the page', () => {
     await shown.next()
     await shown.return?.()
     expect(closed).toHaveBeenCalledOnce()
-    await f.cloud.switch(main, one, {}, signal)
+    await f.cloud.switch(shop, main, one, {}, signal)
     const there = await f.open('session/follow', follow, main, endless('never'))
     const item = there.next()
     await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
@@ -1353,7 +1541,7 @@ describe('streams of the page', () => {
     const f = await fixture()
     const here = await f.open('session/follow', follow, main, async function* () { /* nothing */ })
     expect(await here.next()).toEqual({ done: true, value: undefined })
-    await f.cloud.switch(main, one, {}, signal)
+    await f.cloud.switch(shop, main, one, {}, signal)
     const there = (await f.open('session/follow', follow, main, endless('never'))).next()
     await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
     f.engines.one.socket.finish('session/follow')
@@ -1490,7 +1678,7 @@ describe('requests of exact routes', () => {
     expect((await f.request('upload?sessionId=session-main', { method: 'POST', body: 'x' })).status).toBe(503)
     await returns(f)
     expect(await text(f.request(media))).toBe('from the server')
-    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
     expect(await text(f.request(media))).toBe(local)
   })
 
@@ -1707,13 +1895,13 @@ describe('a computer that starts again', () => {
     expect(f.workspaces[0]?.sessionIds.slice(2).map(id => f.transfer.texts(id)?.at(-1))).toEqual(['four, there'])
   })
 
-  it('finishes a move that was interrupted before the next message', async () => {
+  it('answers here when a move was interrupted and its server does not answer', async () => {
     const f = await fixture(async ({ transfer, engines }) => {
       await transfer.mark(main, { ...at, moving: 'opening' })
       engines.one.down = 'starting'
     })
-    expect(await f.call('session/prompt', {}, main)).toEqual(unreachable)
-    expect(f.transfer.placeOf(main)).toEqual({ ...at, moving: 'opening' })
+    expect(await f.call('session/prompt', {}, main)).toEqual({ ok: true, value: 'here' })
+    expect([f.transfer.away(), f.projects.left()]).toEqual([[], [{ id: main, server: one }]])
   })
 
   it('follows again what its servers have, and keeps the files of projects there the same', async () => {
@@ -1765,7 +1953,7 @@ describe('what a server announces', () => {
     await leaves(f)
     const reading = Promise.withResolvers<undefined>()
     const mark = vi.spyOn(f.transfer, 'mark').mockImplementationOnce(async () => { await reading.promise })
-    const switching = f.cloud.switch(main, null, { copied: true }, signal)
+    const switching = f.cloud.switch(shop, main, null, { copied: true }, signal)
     await vi.waitFor(() => { expect(mark).toHaveBeenCalledOnce() })
     f.engines.one.calls.length = 0
     await returns(f)
@@ -1792,14 +1980,14 @@ describe('the state of the cloud mode', () => {
     const watcher = new AbortController()
     const told = f.cloud.watch(watcher.signal)
     expect((await told.next()).value).toEqual({ available: true, projects: [], servers: [] })
-    await f.cloud.switch(main, one, {}, signal)
+    await f.cloud.switch(shop, main, one, {}, signal)
     const same = state({})
     f.files.states.set(f.projects.get(shop)?.identity ?? '', same)
     f.files.options.changed()
     let last: CloudPlaces | undefined
     while (last?.projects[0]?.files !== same) last = (await told.next()).value as CloudPlaces
     expect(last).toEqual({
-      available: true, projects: [{ path: shop, server: one, away: true, secrets: false, files: same, going: null }], servers: [{ id: one, state: 'ready' }],
+      available: true, projects: [{ path: shop, server: one, away: true, secrets: false, files: same, going: false }], servers: [{ id: one, state: 'ready' }],
     })
     watcher.abort()
     expect(await told.next()).toEqual({ done: true, value: undefined })

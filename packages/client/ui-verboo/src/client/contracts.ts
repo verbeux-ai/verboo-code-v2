@@ -9,6 +9,7 @@ import type {
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { CloudMode, CloudSnapshot } from './cloud.ts'
 import type { BillingState, CardSetupLabels, LifecycleAction } from './billing-model.ts'
 import type { ProductSnapshot } from './model.ts'
 import type { CreditsInjected } from './Credits.tsx'
@@ -155,6 +156,9 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
       /** Last Verboo model accepted by a focused conversation; null before one resolves. */
       staminaModel: HostObservable<StaminaModelState>
     }
+    keyedHooks: { projectCloud: (path: string) => HostObservable<CloudSnapshot> }
+    toggleCloud: CloudMode['toggle']
+    openCloud: CloudMode['details']
     openSupport(url: string): void
     /** Live account speed and requests in progress; the stream lasts until the signal aborts. */
     usageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>

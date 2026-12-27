@@ -143,8 +143,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }
   const background = new BackgroundReads(config.backgroundReads)
   const cloud = new CloudMode({
-    switch: async (session, server, how, signal) => {
-      const result = await ctx.remote.verboo.switchCloud(session, server, how, signal)
+    switch: async (path, session, server, how, signal) => {
+      const result = await ctx.remote.verboo.switchCloud(path, session, server, how, signal)
       return result.ok ? result.value : { outcome: 'failed' }
     },
     start: async (server) => {
@@ -165,12 +165,24 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     },
     abandon: async (path) => { await ctx.remote.verboo.abandonCloud(path) },
     titleOf: path => ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)?.title ?? path,
-    join: (sessionId, file, copies) => {
-      // The project may be known through a subagent, whose parent conversation is not open.
-      ctx.layout.beginNavigation()
-      ctx.uiWorkspace.openSession(sessionId)
-      const binding = ctx.sessions.binding(sessionId)
-      const scope = ctx.sessions.scope(sessionId)
+    join: async ({ path, sessionId }, file, copies) => {
+      let open = sessionId
+      if (open === null) {
+        const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)
+        if (workspace === undefined) return false
+        try {
+          await ctx.uiWorkspace.openWorkspace(workspace.workspaceId, (id) => { open = id })
+        } catch (_error) {
+          // The Workspace notice already tells why the conversation was not created.
+          return false
+        }
+      } else {
+        // The project may be known through a subagent, whose parent conversation is not open.
+        ctx.layout.beginNavigation()
+        ctx.uiWorkspace.openSession(open)
+      }
+      const binding = open === null ? undefined : ctx.sessions.binding(open)
+      const scope = open === null ? undefined : ctx.sessions.scope(open)
       if (!binding || !scope) return false
       const written = ctx.conversation.input.requestDraftInitialization(binding, {
         prompt: ctx.locale.bind('verboo')('cloudJoinPrompt', { file, copy: copies.join(', ') }), whenDraftExists: 'append',
@@ -183,7 +195,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
-  }, () => { navigationSearch.set(true) }, { hooks: { cloud: cloud.state }, toggleCloud: cloud.toggle, openCloud: cloud.details })
+  }, () => { navigationSearch.set(true) })
   ctx.effect(() => {
     const follow = () => {
       const { layout } = panes.getSnapshot()
@@ -192,7 +204,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       for (let from = sessionId; from !== null; from = ctx.sessions.subagentAddress(from)?.parentSessionId ?? null) sessionId = from
       const workspace = sessionId === null ? undefined
         : ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
-      cloud.focus(sessionId === null || workspace === undefined ? null : { path: workspace.path, title: workspace.title, sessionId })
+      cloud.focus(sessionId === null || workspace === undefined ? null : { path: workspace.path, sessionId })
     }
     const stops = [panes.subscribe(follow), ctx.sessions.list.subscribe(follow), ctx.workspaces.list.subscribe(follow)]
     follow()
@@ -1517,6 +1529,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           return {
             ...product,
             ...paid,
+            keyedHooks: { projectCloud: cloud.of }, toggleCloud: cloud.toggle, openCloud: cloud.details,
             openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
             usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {

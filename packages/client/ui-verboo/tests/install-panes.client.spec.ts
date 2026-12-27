@@ -16,7 +16,6 @@ import { installPanes } from '../src/client/panes/install.ts'
 import { leaves } from '../src/client/panes/layout.ts'
 import type { WindowHeaderInjected } from '../src/client/WindowHeader.tsx'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
-import { snapshotOf } from './cloud-fixture.client.ts'
 
 const alpha = 'alpha' as SessionId
 const beta = 'beta' as SessionId
@@ -84,11 +83,10 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   ctx.provide('locale', { bind: () => (name: string) => name } as never)
   ctx.provide('shortcuts', shortcuts)
   const splitClick = vi.fn()
-  const cloud = { hooks: { cloud: createSnapshotStore(snapshotOf()) }, toggleCloud: vi.fn(), openCloud: vi.fn() }
   let state: ReturnType<typeof installPanes> | undefined
   await ctx.plugin({
     inject: ['configForms', 'sessions', 'workspaces', 'uiWorkspace', 'layout', 'conversation', 'locale', 'shortcuts', 'slots'],
-    apply(scope) { state = installPanes(scope, Config({}), splitClick, vi.fn(), cloud) },
+    apply(scope) { state = installPanes(scope, Config({}), splitClick, vi.fn()) },
   }).await()
   if (state === undefined) throw new Error('Pane installation did not run')
   const seat = slots.entries('main').find(entry => entry.options.key === 'conversation')?.inject?.() as PanesInjected | undefined
@@ -110,7 +108,7 @@ async function fixture(platform: Shortcuts['platform'] = 'windows', runtime: Sho
   const reset = () => { for (const listener of listeners) listener({ type: 'reset' }) }
   const keyup = (key: string, ctrlKey = false) => { window.dispatchEvent(new KeyboardEvent('keyup', { key, ctrlKey })) }
   return { ctx, state, form, seat, host, list, projects, overlay, header, activePanel, toggleSidebar, openSession, startSession,
-    splitClick, cloud, focus, released, create, beginNavigation, fixed, listeners, keyboard, reset, keyup }
+    splitClick, focus, released, create, beginNavigation, fixed, listeners, keyboard, reset, keyup }
 }
 
 afterEach(() => {
@@ -219,7 +217,6 @@ it('routes desktop toolbar commands and restores focus to the portal when the se
   const header = f.header
   if (header === undefined) throw new Error('The native toolbar was not registered')
   expect(header.titlebar).toBe('overlay')
-  expect(header).toMatchObject(f.cloud)
   f.toggleSidebar.mockClear()
   header.toggleSidebar()
   header.startSession()

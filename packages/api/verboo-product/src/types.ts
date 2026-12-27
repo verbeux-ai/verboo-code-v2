@@ -1,6 +1,5 @@
 /** Safe product projections. OAuth grants and Composio credentials are Host/server-only. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TrialInferenceBlock } from '@deepseek-ai/dsh-verboo-account'
 /** Opaque identity of one user-owned Composio connection. */
 export type ConnectionId = Branded<'VerbooConnectionId'>
@@ -483,8 +482,8 @@ export interface CloudPlace {
   /** Whether files with keys and passwords go too. */
   readonly secrets: boolean
   readonly files: CloudFilesState | null
-  /** Conversation that goes there once the copy in progress ends. The change outlives the page that asked for it. */
-  readonly going: SessionId | null
+  /** Whether it goes there once the copy in progress ends. The change outlives the page that asked for it. */
+  readonly going: boolean
 }
 
 /** Where projects of this computer work, and what their servers are doing. */
