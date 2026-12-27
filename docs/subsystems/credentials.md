@@ -836,14 +836,15 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
 
 /**
- * Make the project of a conversation work on an owned server, or on this computer again.
- * @param sessionId - open conversation of the project.
+ * Make a project work on an owned server, or on this computer again.
+ * @param path - project path on this computer.
+ * @param sessionId - open conversation of the project, which moves at once, or null. The others move when they are used.
  * @param server - owned server, or null for this computer.
  * @param how - what the user already decided.
  * @param signal - leaves while files are still being copied, which goes on until `abandonCloud`.
  * @returns what happened. Anything but `done` leaves the project where it was.
  */
-@Remote async switchCloud( sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>
+@Remote async switchCloud( path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>
 
 /**
  * Give up taking a project to its server. What was already copied stays there, and the next request continues from it.

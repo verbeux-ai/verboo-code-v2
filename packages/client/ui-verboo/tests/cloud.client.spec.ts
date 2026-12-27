@@ -22,9 +22,9 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
     resolve: vi.fn<CloudApi['resolve']>().mockResolvedValue([]),
     restore: vi.fn<CloudApi['restore']>().mockResolvedValue(true),
     allowSecrets: vi.fn<CloudApi['allowSecrets']>().mockResolvedValue(true),
-    join: vi.fn<CloudApi['join']>().mockReturnValue(true),
+    join: vi.fn<CloudApi['join']>().mockResolvedValue(true),
     abandon: vi.fn<CloudApi['abandon']>().mockResolvedValue(undefined),
-    titleOf: vi.fn<CloudApi['titleOf']>(path => `Project of ${path}`),
+    titleOf: vi.fn<CloudApi['titleOf']>(path => [site, blog].find(one => one.path === path)?.title ?? `Project of ${path}`),
   }
   const mode = new CloudMode(api, retryMs, askMs)
   onTestFinished(() => { mode.dispose() })
@@ -33,14 +33,22 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
   }
   report(projects)
   mode.own(servers)
-  mode.focus(site)
   return {
     api, mode, report,
-    shown: () => mode.state.getSnapshot(),
+    shown: ({ path } = site) => ({ ...mode.of(path).getSnapshot(), asked: mode.state.getSnapshot().asked }),
+    /** Use the button of a project whose conversation is open. */
+    toggle: (project = site) => {
+      mode.focus(project)
+      mode.toggle(project.path)
+    },
+    details: (project = site) => {
+      mode.focus(project)
+      mode.details(project.path)
+    },
     question: () => mode.state.getSnapshot().asked?.question,
     settle: () => vi.advanceTimersByTimeAsync(0),
     retry: () => vi.advanceTimersByTimeAsync(retryMs),
-    destinations: () => api.switch.mock.calls.map(call => call[1]),
+    destinations: () => api.switch.mock.calls.map(call => call[2]),
     /** Leave the next request to the Host unanswered. */
     hold: () => {
       const { promise, resolve } = Promise.withResolvers<CloudSwitch>()
@@ -53,21 +61,45 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
   }
 }
 
-it('knows nothing before the first reports and needs a project to do anything', async () => {
+it('offers nothing before the first reports and needs a server or a question to do anything', async () => {
   const f = open()
-  f.mode.focus(null)
   f.mode.own(null)
-  expect(f.shown()).toEqual({
-    available: true, servers: [], project: null, place: null, state: 'connecting', change: null, asked: null,
-  })
-  f.mode.toggle()
-  f.mode.details()
+  expect(f.shown()).toEqual({ offered: false, servers: [], place: null, state: 'connecting', change: null, asked: null })
+  f.toggle()
   f.mode.decide(shop)
   f.mode.abandon()
   await f.mode.restore()
   await f.mode.allowSecrets(true)
   expect(f.shown().asked).toBeNull()
-  for (const operation of Object.values(f.api)) expect(operation).not.toHaveBeenCalled()
+  const { titleOf: _named, ...operations } = f.api
+  for (const operation of Object.values(operations)) expect(operation).not.toHaveBeenCalled()
+})
+
+it('is offered to accounts with an active server, and to a project that has to return', () => {
+  const one = (status: CloudServer['status']) => [server(shop, 'Shop', status)]
+  for (const [servers, projects, offered] of [
+    [[], [], false], [[], [placeOf()], false], [[], [placeOf({ away: true })], true],
+    [one('creating'), [], false], [one('terminated'), [], false], [one('suspended'), [], false], [one('suspended'), [placeOf({ away: true })], true],
+    [one('running'), [], true], [one('stopped'), [], true], [one('reinstalling'), [], true], [one('unknown'), [], true],
+  ] as const) expect(open({ servers: [...servers], projects: [...projects] }).shown().offered).toBe(offered)
+
+  const f = open()
+  void f.hold()
+  f.toggle()
+  f.mode.own(one('suspended'))
+  expect([f.shown().offered, f.shown(blog).offered]).toEqual([true, false])
+  f.mode.place({ available: false, projects: [], servers: [] })
+  expect(f.shown().offered).toBe(false)
+})
+
+it('takes the open conversation along only with its own project', () => {
+  const f = open()
+  f.mode.focus(site)
+  f.mode.toggle(blog.path)
+  f.mode.toggle(site.path)
+  f.mode.focus(null)
+  f.mode.toggle('/work/other')
+  expect(f.api.switch.mock.calls.map(call => call.slice(0, 2))).toEqual([[blog.path, null], [site.path, site.sessionId], ['/work/other', null]])
 })
 
 it('offers only servers that can work now or after a command', () => {
@@ -82,15 +114,15 @@ it('offers only servers that can work now or after a command', () => {
 it('takes the project to the only server and brings it back', async () => {
   const f = open({ states: { [shop]: 'ready' } })
   const there = f.hold()
-  f.mode.toggle()
+  f.toggle()
   expect(f.shown()).toMatchObject({ change: { server: shop, waiting: false }, state: 'ready' })
-  expect(f.api.switch).toHaveBeenCalledExactlyOnceWith(site.sessionId, shop, {}, expect.any(AbortSignal))
+  expect(f.api.switch).toHaveBeenCalledExactlyOnceWith(site.path, site.sessionId, shop, {}, expect.any(AbortSignal))
   await there({ outcome: 'done' })
   f.report([placeOf({ away: true })])
   expect(f.shown()).toMatchObject({ change: null, asked: null, place: { away: true }, state: 'ready' })
 
   const back = f.hold()
-  f.mode.toggle()
+  f.toggle()
   expect(f.shown()).toMatchObject({ change: { server: null }, state: 'ready' })
   await back({ outcome: 'done' })
   expect(f.shown()).toMatchObject({ change: null, asked: null })
@@ -113,7 +145,7 @@ it('chooses the server of the project, then one that other projects use, then th
   ]
   for (const [servers, projects, destinations] of cases) {
     const f = open({ servers, projects })
-    f.mode.toggle()
+    f.toggle()
     expect(f.destinations()).toEqual(destinations)
     expect(f.shown().asked).toBeNull()
   }
@@ -122,7 +154,7 @@ it('chooses the server of the project, then one that other projects use, then th
 it.each(['preparing', 'starting', 'reinstalling', 'ready'] as const)('keeps trying while the server is %s', async (state) => {
   const f = open({ states: { [shop]: 'connecting' } })
   f.api.switch.mockResolvedValueOnce({ outcome: 'unreachable', server: shop, state })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   f.report([], { [shop]: state })
   expect(f.shown()).toMatchObject({ change: { server: shop, waiting: false }, asked: null, state })
@@ -145,7 +177,7 @@ it('stops at what only the user can decide', async () => {
   for (const [result, question] of results) {
     const f = open()
     f.api.switch.mockResolvedValue(result)
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
     expect(f.shown()).toMatchObject({ change: null, asked: { project: site, question } })
     await f.retry()
@@ -156,17 +188,17 @@ it('stops at what only the user can decide', async () => {
 it.each(['server_unreachable', 'preparing'] as const)('names the %s server that the project cannot leave', async (state) => {
   const f = open({ projects: [placeOf({ away: true, server: lab })] })
   f.api.switch.mockResolvedValueOnce({ outcome: 'unreachable', server: lab, state })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   expect(f.question()).toEqual({ kind: 'unreachable', server: lab, state, to: null })
   f.mode.decide(null, { copied: true, take: true })
-  expect(f.api.switch).toHaveBeenLastCalledWith(site.sessionId, null, { copied: true, take: true }, expect.any(AbortSignal))
+  expect(f.api.switch).toHaveBeenLastCalledWith(site.path, site.sessionId, null, { copied: true, take: true }, expect.any(AbortSignal))
 })
 
 it('asks when the server being left does not answer and nobody knows why', async () => {
   const f = open({ servers: [server(shop, 'Shop'), server(lab, 'Lab')], projects: [placeOf({ away: true })] })
   f.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state: 'server_unreachable' })
-  f.mode.details()
+  f.details()
   f.mode.decide(lab)
   await f.retry()
   expect(f.question()).toEqual({ kind: 'unreachable', server: shop, state: 'server_unreachable', to: lab })
@@ -182,27 +214,27 @@ it('never lowers what a change copied, whatever is saved meanwhile, and starts o
   }
   expect(copied(9, 10)).toBeUndefined()
   const answer = f.hold()
-  f.mode.toggle()
+  f.toggle()
   expect([copied(1, 10), copied(99, 100), copied(200, 1_000)]).toEqual([10, 99, 99])
   f.report([placeOf({ files: filesOf() })])
   expect(f.shown().change?.copied).toBe(99)
   await answer({ outcome: 'done' })
   void f.hold()
-  f.mode.toggle()
+  f.toggle()
   expect([f.shown().change?.copied, copied(200, 1_000)]).toEqual([0, 20])
 })
 
 it('waits for the work in progress without asking and tells about it on a click', async () => {
   const f = open()
   f.api.switch.mockResolvedValue({ outcome: 'working' })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   const waiting = { change: { server: shop, waiting: true }, asked: null }
   expect(f.shown()).toMatchObject(waiting)
   await f.retry()
   expect(f.shown()).toMatchObject(waiting)
 
-  f.mode.toggle()
+  f.toggle()
   const asked = { ...waiting, asked: { project: site, question: { kind: 'change', server: shop } } }
   expect(f.shown()).toMatchObject(asked)
   await f.retry()
@@ -210,7 +242,7 @@ it('waits for the work in progress without asking and tells about it on a click'
   f.mode.dismiss()
   expect(f.shown()).toMatchObject(waiting)
   await f.retry()
-  expect(f.api.switch.mock.calls.map(call => call.slice(1, 3))).toEqual(Array(4).fill([shop, {}]))
+  expect(f.api.switch.mock.calls.map(call => call.slice(2, 4))).toEqual(Array(4).fill([shop, {}]))
 })
 
 it('gives up the wait or takes over, as the user answers', async () => {
@@ -220,25 +252,25 @@ it('gives up the wait or takes over, as the user answers', async () => {
   ] as const) {
     const f = open({ projects: [placeOf({ away: true })] })
     f.api.switch.mockResolvedValueOnce({ outcome: 'working' })
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
-    f.mode.toggle()
+    f.toggle()
     expect(f.question()).toEqual({ kind: 'change', server: null })
     answer(f)
     expect(f.shown()).toMatchObject({ change, asked: null })
-    expect(f.api.switch.mock.calls[0]?.[3].aborted).toBe(true)
+    expect(f.api.switch.mock.calls[0]?.[4].aborted).toBe(true)
     await f.retry()
     expect(f.shown()).toMatchObject({ change: null, asked: null })
-    expect(f.api.switch.mock.calls.map(call => call[2])).toEqual(calls)
+    expect(f.api.switch.mock.calls.map(call => call[3])).toEqual(calls)
   }
 })
 
 it('asks once about work that does not end, and not over what the user reads', async () => {
   const f = open()
   f.api.switch.mockResolvedValueOnce({ outcome: 'unreachable', server: shop, state: 'preparing' }).mockResolvedValue({ outcome: 'working' })
-  f.mode.toggle()
+  f.toggle()
   await f.retry()
-  f.mode.details()
+  f.details()
   for (let waited = 0; waited < askMs; waited += retryMs) await f.retry()
   expect([f.shown().change?.waiting, f.question()]).toEqual([true, { kind: 'details' }])
   f.mode.dismiss()
@@ -247,14 +279,14 @@ it('asks once about work that does not end, and not over what the user reads', a
   f.mode.dismiss()
   for (let waited = 0; waited < 3 * askMs; waited += retryMs) await f.retry()
   expect([f.shown().change?.waiting, f.question()]).toEqual([true, undefined])
-  f.mode.toggle()
+  f.toggle()
   expect(f.question()).toEqual({ kind: 'change', server: shop })
   f.mode.dismiss()
 
   f.api.switch.mockResolvedValue({ outcome: 'done' })
   await f.retry()
   f.api.switch.mockResolvedValue({ outcome: 'working' })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   await f.retry()
   await f.retry()
@@ -266,29 +298,28 @@ it('asks once about work that does not end, and not over what the user reads', a
 it('stops telling about work in progress once its change ends', async () => {
   const f = open()
   const results = new Map<string, CloudSwitch>()
-  f.api.switch.mockImplementation(async session => results.get(session) ?? { outcome: 'working' })
+  f.api.switch.mockImplementation(async path => results.get(path) ?? { outcome: 'working' })
   for (const project of [blog, site]) {
-    f.mode.focus(project)
-    f.mode.toggle()
+    f.toggle(project)
     await f.settle()
   }
-  f.mode.toggle()
-  results.set(blog.sessionId, { outcome: 'done' })
+  f.toggle()
+  results.set(blog.path, { outcome: 'done' })
   await f.retry()
   expect(f.shown().asked).toEqual({ project: site, question: { kind: 'change', server: shop } })
-  results.set(site.sessionId, { outcome: 'done' })
+  results.set(site.path, { outcome: 'done' })
   await f.retry()
   expect(f.shown()).toMatchObject({ change: null, asked: null })
 
   for (const [show, result, left] of [
-    [f.mode.toggle, { outcome: 'files', reason: 'full' }, { kind: 'files', server: shop, reason: 'full' }],
-    [f.mode.details, { outcome: 'done' }, { kind: 'details' }],
+    [f.toggle, { outcome: 'files', reason: 'full' }, { kind: 'files', server: shop, reason: 'full' }],
+    [f.details, { outcome: 'done' }, { kind: 'details' }],
   ] as const) {
-    results.delete(site.sessionId)
-    f.mode.toggle()
+    results.delete(site.path)
+    f.toggle()
     await f.settle()
     show()
-    results.set(site.sessionId, result)
+    results.set(site.path, result)
     await f.retry()
     expect(f.shown()).toMatchObject({ change: null, asked: { project: site, question: left } })
     f.mode.dismiss()
@@ -302,9 +333,9 @@ it('keeps showing a change that waits for something else, until it is given up',
   const going = { change: { server: shop, waiting: false }, asked: { question: { kind: 'change', server: shop } } }
   for (const [state, starts] of [['preparing', 0], ['server_stopped', 1]] as const) {
     f.api.switch.mockResolvedValue({ outcome: 'working' })
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
-    f.mode.toggle()
+    f.toggle()
     expect(f.question()).toEqual({ kind: 'change', server: shop })
     f.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state })
     await f.retry()
@@ -323,18 +354,15 @@ it('ends every change and question when the account leaves, and works again when
   const f = open()
   f.api.switch.mockResolvedValue({ outcome: 'working' })
   for (const project of [blog, site]) {
-    f.mode.focus(project)
-    f.mode.toggle()
+    f.toggle(project)
     await f.settle()
   }
-  f.mode.toggle()
-  f.mode.focus(blog)
-  f.mode.details()
-  f.mode.focus(site)
+  f.toggle()
+  f.details(blog)
   expect(f.shown().asked).toEqual({ project: site, question: { kind: 'change', server: shop } })
   f.mode.leave()
-  expect(f.shown()).toMatchObject({ project: site, change: null, asked: null })
-  expect(f.api.switch.mock.calls.map(call => call[3].aborted)).toEqual([true, true])
+  expect(f.shown()).toMatchObject({ change: null, asked: null })
+  expect(f.api.switch.mock.calls.map(call => call[4].aborted)).toEqual([true, true])
   expect(vi.getTimerCount()).toBe(0)
   await f.retry()
   expect(f.api.switch).toHaveBeenCalledTimes(2)
@@ -342,30 +370,30 @@ it('ends every change and question when the account leaves, and works again when
 
   f.api.switch.mockResolvedValue({ outcome: 'done' })
   f.report([])
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   expect(f.api.switch).toHaveBeenCalledTimes(3)
-  expect(f.shown()).toMatchObject({ available: true, change: null, asked: null })
+  expect(f.shown()).toMatchObject({ offered: true, change: null, asked: null })
 })
 
 it('shows a change on a second click and gives it up only when asked, whatever it was doing', async () => {
   const answering = open()
   const answer = answering.hold()
-  answering.mode.toggle()
-  answering.mode.toggle()
-  expect([answering.question(), answering.api.switch.mock.calls[0]?.[3].aborted]).toEqual([{ kind: 'change', server: shop }, false])
+  answering.toggle()
+  answering.toggle()
+  expect([answering.question(), answering.api.switch.mock.calls[0]?.[4].aborted]).toEqual([{ kind: 'change', server: shop }, false])
   answering.mode.abandon()
   expect(answering.api.abandon).toHaveBeenCalledExactlyOnceWith(site.path)
   expect(answering.shown().change).toBeNull()
-  expect(answering.api.switch.mock.calls[0]?.[3].aborted).toBe(true)
+  expect(answering.api.switch.mock.calls[0]?.[4].aborted).toBe(true)
   await answer({ outcome: 'failed' })
   expect(answering.shown().asked).toBeNull()
 
   const waiting = open()
   waiting.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state: 'preparing' })
-  waiting.mode.toggle()
+  waiting.toggle()
   await waiting.settle()
-  waiting.mode.toggle()
+  waiting.toggle()
   waiting.mode.abandon()
   expect(waiting.shown().change).toBeNull()
   expect(vi.getTimerCount()).toBe(0)
@@ -378,7 +406,7 @@ it.each(['server_stopped', 'server_unreachable'] as const)('turns a server on on
   f.api.switch.mockResolvedValueOnce({ outcome: 'unreachable', server: shop, state: 'server_stopped' })
     .mockResolvedValueOnce({ outcome: 'unreachable', server: shop, state })
     .mockResolvedValueOnce({ outcome: 'unreachable', server: shop, state })
-  f.mode.toggle()
+  f.toggle()
   for (const wait of [f.settle, f.retry, f.retry]) {
     await wait()
     expect(f.shown()).toMatchObject({ change: { server: shop, waiting: false }, asked: null })
@@ -395,7 +423,7 @@ it('reports a server that refused to turn on, unless the change is over', async 
     f.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state: 'server_stopped' })
     const started = Promise.withResolvers<boolean>()
     f.api.start.mockReturnValueOnce(started.promise)
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
     before(f)
     started.resolve(false)
@@ -406,7 +434,7 @@ it('reports a server that refused to turn on, unless the change is over', async 
   const refused = await refuse(() => {})
   expect(refused.shown()).toMatchObject({ change: null, asked: { project: site, question: { kind: 'failed', server: shop } } })
   const givenUp = (f: ReturnType<typeof open>) => {
-    f.mode.toggle()
+    f.toggle()
     f.mode.abandon()
   }
   for (const end of [givenUp, (f: ReturnType<typeof open>) => { f.mode.dispose() }]) {
@@ -418,25 +446,25 @@ it.each(['server_stopped', 'server_suspended'] as const)('leaves a server that i
   const f = open({ servers: [server(shop, 'Shop'), server(lab, 'Lab')], projects: [placeOf({ away: true })] })
   const asleep: CloudSwitch = { outcome: 'unreachable', server: shop, state }
   f.api.switch.mockResolvedValueOnce(asleep)
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
-  expect(f.api.switch.mock.calls.map(call => call.slice(1, 3))).toEqual([[null, {}], [null, { copied: true }]])
+  expect(f.api.switch.mock.calls.map(call => call.slice(2, 4))).toEqual([[null, {}], [null, { copied: true }]])
   expect(f.shown()).toMatchObject({ change: null, asked: null })
 
   // The server it goes to is off as well, and only that one has to work.
   f.api.switch.mockClear()
   f.api.switch.mockResolvedValueOnce({ outcome: 'unreachable', server: lab, state: 'server_stopped' }).mockResolvedValueOnce(asleep)
-  f.mode.details()
+  f.details()
   f.mode.decide(lab, { take: true })
   await f.retry()
-  expect(f.api.switch.mock.calls.map(call => call.slice(1, 3)))
+  expect(f.api.switch.mock.calls.map(call => call.slice(2, 4)))
     .toEqual([[lab, { take: true }], [lab, { take: true }], [lab, { take: true, copied: true }]])
   expect(f.api.start).toHaveBeenCalledExactlyOnceWith(lab)
   expect(f.shown()).toMatchObject({ change: null, asked: null })
 
   f.api.switch.mockClear()
   f.api.switch.mockResolvedValue(asleep)
-  f.mode.toggle()
+  f.toggle()
   await f.retry()
   expect(f.api.switch).toHaveBeenCalledTimes(2)
   expect(f.question()).toEqual({ kind: 'unreachable', server: shop, state, to: null })
@@ -446,7 +474,7 @@ it('carries out commands about the files and keeps the details open', async () =
   const f = open({ projects: [placeOf({ away: true })] })
   await f.mode.resolve('a.ts', 'computer')
   expect(f.api.resolve).not.toHaveBeenCalled()
-  f.mode.details()
+  f.details()
   for (const keep of ['computer', 'server'] as const) {
     await f.mode.resolve('a.ts', keep)
     expect(f.api.resolve).toHaveBeenLastCalledWith(site.path, 'a.ts', keep)
@@ -469,7 +497,7 @@ it('tells in the details when the Host refuses a command, even after they were c
   for (const refuse of refusals) {
     for (const close of [false, true]) {
       const f = open({ projects: [placeOf()] })
-      f.mode.details()
+      f.details()
       const refused = refuse(f)
       if (close) f.mode.dismiss()
       await refused
@@ -480,7 +508,7 @@ it('tells in the details when the Host refuses a command, even after they were c
 
 it('forgets a refused command once another one begins', async () => {
   const f = open({ projects: [placeOf()] })
-  f.mode.details()
+  f.details()
   for (const command of [() => f.mode.resolve('a.ts', 'server'), () => f.mode.restore(), () => f.mode.allowSecrets(true)]) {
     for (const refuse of refusals) {
       const refused = refuse(f)
@@ -504,14 +532,14 @@ it('ends with the page the commands that the Host had not answered', async () =>
   for (const command of commands) {
     const f = open({ projects: [placeOf()] })
     f.api.switch.mockResolvedValueOnce({ outcome: 'files', reason: 'emptied' })
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
     const pending = command(f)
     const last = f.shown()
     f.mode.dispose()
     await pending
     await f.settle()
-    expect(f.shown()).toBe(last)
+    expect(f.shown()).toEqual(last)
     expect(f.api.join).not.toHaveBeenCalled()
     expect(f.api.switch).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
@@ -521,13 +549,13 @@ it('ends with the page the commands that the Host had not answered', async () =>
 it('asks the assistant to join both versions and tells when the request was not written', async () => {
   const f = open({ projects: [placeOf()] })
   f.api.resolve.mockResolvedValue(['a (server).ts'])
-  f.mode.details()
+  f.details()
   await f.mode.resolve('a.ts', 'both')
-  expect(f.api.join).toHaveBeenCalledExactlyOnceWith(site.sessionId, 'a.ts', ['a (server).ts'])
+  expect(f.api.join).toHaveBeenCalledExactlyOnceWith(site, 'a.ts', ['a (server).ts'])
   expect(f.shown().asked).toBeNull()
 
-  f.api.join.mockReturnValueOnce(false)
-  f.mode.details()
+  f.api.join.mockResolvedValueOnce(false)
+  f.details()
   await f.mode.resolve('a.ts', 'both')
   expect(f.question()).toEqual({ kind: 'details', failed: true })
 
@@ -540,12 +568,22 @@ it('asks the assistant to join both versions and tells when the request was not 
   copies.resolve(['a (server).ts'])
   await joined
   expect(f.shown().asked).toBeNull()
+
+  const written = Promise.withResolvers<boolean>()
+  f.api.join.mockReturnValueOnce(written.promise)
+  f.details()
+  const late = f.mode.resolve('a.ts', 'both')
+  await f.settle()
+  f.mode.dispose()
+  written.resolve(false)
+  await late
+  expect(f.shown().asked).toBeNull()
 })
 
 it('offers the whole change again when the files could not be copied back', async () => {
   const f = open()
   f.api.switch.mockResolvedValueOnce({ outcome: 'files', reason: 'emptied' })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   f.api.restore.mockResolvedValueOnce(false)
   await f.mode.restore()
@@ -556,7 +594,7 @@ it('continues the change that lost files had stopped, unless its question was le
   for (const [toggled, away] of [[shop, false], [null, true]] as const) {
     const f = open({ projects: [placeOf({ away })] })
     f.api.switch.mockResolvedValueOnce({ outcome: 'files', reason: 'emptied' })
-    f.mode.toggle()
+    f.toggle()
     await f.settle()
     await f.mode.restore()
     expect(f.destinations()).toEqual([toggled, toggled])
@@ -564,7 +602,7 @@ it('continues the change that lost files had stopped, unless its question was le
   }
   const left = open()
   left.api.switch.mockResolvedValueOnce({ outcome: 'files', reason: 'missing' })
-  left.mode.toggle()
+  left.toggle()
   await left.settle()
   const restored = left.mode.restore()
   left.mode.dismiss()
@@ -572,35 +610,31 @@ it('continues the change that lost files had stopped, unless its question was le
   expect(left.api.switch).toHaveBeenCalledOnce()
 })
 
-it('keeps the change of each project while another one is focused', async () => {
+it('keeps the change of each project apart, and tells only the project that changed', async () => {
   const f = open({ projects: [placeOf({ path: blog.path, server: lab, away: true })], states: { [shop]: 'preparing', [lab]: 'ready' } })
   const answer = f.hold()
-  f.mode.toggle()
-  const same = f.shown()
-  f.mode.focus({ ...site })
-  expect(f.shown()).toBe(same)
+  const heard = vi.fn()
+  onTestFinished(f.mode.of(blog.path).subscribe(heard))
+  expect(f.mode.of(blog.path)).toBe(f.mode.of(blog.path))
+  f.toggle()
+  expect(f.shown()).toMatchObject({ place: null, change: { server: shop }, state: 'preparing' })
+  expect(f.shown(blog)).toMatchObject({ place: { server: lab, away: true }, change: null, state: 'ready' })
 
-  f.mode.focus(blog)
-  expect(f.shown()).toMatchObject({ project: blog, place: { server: lab, away: true }, change: null, state: 'ready' })
-  f.mode.focus({ ...blog, title: 'Journal' })
-  expect(f.shown().project?.title).toBe('Journal')
-  f.mode.focus(site)
-  expect(f.shown()).toMatchObject({ project: site, place: null, change: { server: shop }, state: 'preparing' })
-
-  f.mode.focus(blog)
   await answer({ outcome: 'secrets', files: ['.env'] })
-  expect(f.shown()).toMatchObject({ project: site, asked: { project: site, question: { kind: 'secrets' } } })
+  expect(f.mode.state.getSnapshot()).toMatchObject({ place: null, asked: { project: site, question: { kind: 'secrets' } } })
   f.mode.decide(shop, { secrets: true })
-  expect(f.api.switch).toHaveBeenLastCalledWith(site.sessionId, shop, { secrets: true }, expect.any(AbortSignal))
-  expect(f.shown()).toMatchObject({ project: blog, change: null })
+  expect(f.api.switch).toHaveBeenLastCalledWith(site.path, site.sessionId, shop, { secrets: true }, expect.any(AbortSignal))
+  f.report([placeOf({ path: blog.path, server: lab, away: true }), placeOf()], { [shop]: 'ready', [lab]: 'ready' })
+  expect(heard).not.toHaveBeenCalled()
+  f.report([placeOf({ path: blog.path, server: lab })], { [lab]: 'ready' })
+  expect(heard).toHaveBeenCalledOnce()
 })
 
 it('shows one question at a time, and only the latest of each project', async () => {
   const f = open({ projects: [placeOf({ path: blog.path })] })
   const answer = f.hold()
-  f.mode.toggle()
-  f.mode.focus(blog)
-  f.mode.details()
+  f.toggle()
+  f.details(blog)
   const copies = Promise.withResolvers<readonly string[] | null>()
   f.api.resolve.mockReturnValueOnce(copies.promise)
   const joined = f.mode.resolve('a.ts', 'both')
@@ -615,22 +649,21 @@ it('shows one question at a time, and only the latest of each project', async ()
   expect(f.shown().asked).toEqual(next)
   copies.resolve(['a (server).ts'])
   await joined
-  expect(f.api.join).toHaveBeenCalledExactlyOnceWith(blog.sessionId, 'a.ts', ['a (server).ts'])
+  expect(f.api.join).toHaveBeenCalledExactlyOnceWith(blog, 'a.ts', ['a (server).ts'])
   expect(f.shown().asked).toEqual(next)
   f.mode.dismiss()
-  expect(f.shown()).toMatchObject({ project: blog, asked: null })
+  expect(f.shown().asked).toBeNull()
 })
 
 it('stops every wait when the page goes away and leaves none behind while it retries', async () => {
   const f = open()
   f.api.switch.mockResolvedValue({ outcome: 'unreachable', server: shop, state: 'starting' })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
-  const signal = f.api.switch.mock.calls[0]![3]
+  const signal = f.api.switch.mock.calls[0]![4]
   for (let attempt = 0; attempt < 3; attempt++) await f.retry()
   expect(getEventListeners(signal, 'abort')).toHaveLength(1)
-  f.mode.focus(blog)
-  f.mode.toggle()
+  f.toggle(blog)
   await f.settle()
   expect(vi.getTimerCount()).toBe(2)
   const calls = f.api.switch.mock.calls.length
@@ -641,7 +674,7 @@ it('stops every wait when the page goes away and leaves none behind while it ret
   expect(f.api.switch).toHaveBeenCalledTimes(calls)
 })
 
-const goingTo = (change: Partial<CloudPlace> = {}) => placeOf({ going: site.sessionId, ...change })
+const goingTo = (change: Partial<CloudPlace> = {}) => placeOf({ going: true, ...change })
 
 it('continues once what an earlier page began, after its server is known', async () => {
   const f = open({ servers: [server(lab, 'Lab')], projects: [goingTo(), placeOf({ path: blog.path })] })
@@ -651,10 +684,10 @@ it('continues once what an earlier page began, after its server is known', async
   f.mode.own([server(lab, 'Lab'), server(shop, 'Shop')])
   f.report([goingTo()])
   await f.settle()
-  expect(f.api.switch).toHaveBeenCalledExactlyOnceWith(site.sessionId, shop, {}, expect.any(AbortSignal))
-  expect(f.shown()).toMatchObject({ project: site, change: { server: shop, waiting: true }, asked: null })
+  expect(f.api.switch).toHaveBeenCalledExactlyOnceWith(site.path, null, shop, {}, expect.any(AbortSignal))
+  expect(f.shown()).toMatchObject({ change: { server: shop, waiting: true }, asked: null })
   await vi.advanceTimersByTimeAsync(askMs + retryMs)
-  expect(f.shown().asked?.project).toEqual({ ...site, title: `Project of ${site.path}` })
+  expect(f.shown().asked?.project).toEqual({ ...site, sessionId: null })
 
   // The account may come back to the same page.
   f.mode.leave()
@@ -669,7 +702,7 @@ it('continues once what an earlier page began, after its server is known', async
 it('does not begin again a change that ended here, whatever the Host still tells', async () => {
   const f = open()
   f.api.switch.mockResolvedValue({ outcome: 'files', reason: 'full' })
-  f.mode.toggle()
+  f.toggle()
   await f.settle()
   f.report([goingTo()])
   await f.retry()
@@ -695,16 +728,16 @@ it('begins again only after the Host ended the change that was given up', async 
   const f = open()
   f.api.switch.mockResolvedValue({ outcome: 'working' })
   const giveUp = () => {
-    f.mode.toggle()
+    f.toggle()
     f.mode.abandon()
   }
   const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()]
   f.api.abandon.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-  f.mode.toggle()
+  f.toggle()
   giveUp()
-  f.mode.toggle()
+  f.toggle()
   giveUp()
-  f.mode.toggle()
+  f.toggle()
   expect(f.shown().change).toMatchObject({ server: shop })
   first.resolve(undefined)
   await f.settle()
@@ -714,6 +747,6 @@ it('begins again only after the Host ended the change that was given up', async 
   expect(f.api.switch).toHaveBeenCalledTimes(2)
   giveUp()
   await f.settle()
-  f.mode.toggle()
+  f.toggle()
   expect(f.api.switch).toHaveBeenCalledTimes(3)
 })

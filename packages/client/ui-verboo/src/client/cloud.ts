@@ -1,15 +1,17 @@
-/** Where the project of the focused conversation works: this computer or one of the account's servers. */
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+/** Where each project works: this computer or one of the account's servers. */
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   CloudConflictChoice, CloudEngineState, CloudPlace, CloudPlaces, CloudServer, CloudServerId, CloudSwitch, CloudSwitchOptions,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 
-/** The project of the focused conversation. */
+/** A project that the user chose a side for. */
 export interface CloudProject {
   readonly path: string
   readonly title: string
-  readonly sessionId: SessionId
+  /** Conversation of the project that was open then, or null. */
+  readonly sessionId: SessionId | null
 }
 
 type ServerState = CloudEngineState | 'connecting'
@@ -41,21 +43,27 @@ export interface CloudChange {
   readonly started: boolean
 }
 
-/** What the window shows about the project of the focused conversation. */
+/** What the window shows about one project. */
 export interface CloudSnapshot {
-  readonly available: boolean
+  /** The account has an active server, or the project still has to return from one. */
+  readonly offered: boolean
   readonly servers: readonly Pick<CloudServer, 'id' | 'name' | 'status'>[]
-  readonly project: CloudProject | null
   readonly place: CloudPlace | null
   /** What the server of this project, or the one it goes to, is doing. */
   readonly state: ServerState
   readonly change: CloudChange | null
+}
+
+/** The open question, with what the window knows about its project. */
+export interface CloudQuestioned extends CloudSnapshot {
   readonly asked: { readonly project: CloudProject; readonly question: CloudQuestion } | null
 }
 
 /** Host operations behind the choice. None of them rejects. */
 export interface CloudApi {
-  switch(this: void, session: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal): Promise<CloudSwitch>
+  switch(
+    this: void, path: string, session: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+  ): Promise<CloudSwitch>
   /** Turn on a server that is off. */
   start(this: void, server: CloudServerId): Promise<boolean>
   resolve(this: void, path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>
@@ -63,10 +71,13 @@ export interface CloudApi {
   allowSecrets(this: void, path: string, secrets: boolean): Promise<boolean>
   /** Stop taking a project to a server. */
   abandon(this: void, path: string): Promise<void>
-  /** Name a project whose conversation may not be open. */
+  /** Name a project. */
   titleOf(this: void, path: string): string
-  /** Open the conversation with a request for the assistant to join the two versions of a file. False when it was not written. */
-  join(this: void, session: SessionId, file: string, copies: readonly string[]): boolean
+  /**
+   * Open the conversation, or a new one of the project, with a request for the assistant to join the two versions of a file. False when it
+   * was not written.
+   */
+  join(this: void, project: CloudProject, file: string, copies: readonly string[]): Promise<boolean>
 }
 
 /** Servers that can work now or after a command of the user. */
@@ -79,7 +90,7 @@ const asleep = new Set<ServerState>(['server_stopped', 'server_suspended'])
 const off = new Set<ServerState>(['server_stopped', 'server_unreachable'])
 const none: CloudPlaces = { available: false, projects: [], servers: [] }
 
-type Asked = NonNullable<CloudSnapshot['asked']>
+type Asked = NonNullable<CloudQuestioned['asked']>
 
 interface Running {
   readonly server: CloudServerId | null
@@ -105,15 +116,16 @@ export function copiedPercent(place: CloudPlace | null): number | undefined {
   return Math.min(100, Math.floor((files.files + current) / files.allFiles * 100))
 }
 
-/** Follows the focused project and carries out what the user decides about it. Other projects keep their own side. */
+/** Follows where projects work and carries out what the user decides about each one. */
 export class CloudMode {
-  /** What the window shows. */
-  readonly state = createSnapshotStore<CloudSnapshot>({
-    available: false, servers: [], project: null, place: null, state: 'connecting', change: null, asked: null,
+  /** The question that the window shows. */
+  readonly state = createSnapshotStore<CloudQuestioned>({
+    offered: false, servers: [], place: null, state: 'connecting', change: null, asked: null,
   })
+  private readonly projects = new Map<string, SnapshotStore<CloudSnapshot>>()
   private places = none
   private servers: CloudSnapshot['servers'] = []
-  private project: CloudProject | null = null
+  private open: Pick<CloudProject, 'path'> & { readonly sessionId: SessionId } | null = null
   /** Open questions, at most one for each project. The first is shown. */
   private questions: readonly Asked[] = []
   private readonly changes = new Map<string, Running>()
@@ -155,33 +167,46 @@ export class CloudMode {
   }
 
   /**
-   * Follow another conversation.
-   * @param project - its project, or null when it has none.
+   * Adopt the focused conversation, which changes side at once with its project.
+   * @param open - the conversation with the path of its project, or null when it has none.
    */
-  readonly focus = (project: CloudProject | null): void => {
-    const last = this.project
-    if (project?.path === last?.path && project?.title === last?.title && project?.sessionId === last?.sessionId) return
-    this.project = project
-    this.publish()
+  readonly focus = (open: CloudMode['open']): void => {
+    this.open = open
   }
 
-  /** Change side, or show what a change in progress is doing. */
-  readonly toggle = (): void => {
-    const cloud = this.state.getSnapshot()
-    const { project, place } = cloud
-    if (project === null) return
-    const running = this.changes.get(project.path)
+  /**
+   * Follow one project.
+   * @param path - project path on this computer.
+   * @returns what the window shows about it, the same source for the same path.
+   */
+  readonly of = (path: string): SnapshotStore<CloudSnapshot> => {
+    let store = this.projects.get(path)
+    if (store === undefined) this.projects.set(path, store = createSnapshotStore(this.snapshotOf(path)))
+    return store
+  }
+
+  /**
+   * Change the side of a project, or show what a change in progress is doing.
+   * @param path - project path on this computer.
+   */
+  readonly toggle = (path: string): void => {
+    const place = this.placeOf(path)
+    const project = this.projectOf(path)
+    const running = this.changes.get(path)
     if (running !== undefined) this.tell(project, running)
     else if (place?.away === true) this.go(project, null)
     else {
-      const server = this.serverFor(cloud)
+      const server = this.serverFor(place)
       if (server !== undefined) this.go(project, server)
     }
   }
 
-  /** Show the server and the files of the project. */
-  readonly details = (): void => {
-    if (this.project !== null) this.ask(this.project, { kind: 'details' })
+  /**
+   * Show the server and the files of a project.
+   * @param path - project path on this computer.
+   */
+  readonly details = (path: string): void => {
+    this.ask(this.projectOf(path), { kind: 'details' })
   }
 
   /** Leave the open question. The project stays where it is. */
@@ -224,7 +249,9 @@ export class CloudMode {
     if (copies !== null) {
       const now = this.questions[0]
       if (now?.project === project && now.question.kind === 'details') this.dismiss()
-      if (this.api.join(project.sessionId, file, copies)) return
+      const written = await this.api.join(project, file, copies)
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposed while the conversation opened.
+      if (written || this.disposed) return
     }
     this.ask(project, { kind: 'details', failed: true })
   }
@@ -274,9 +301,14 @@ export class CloudMode {
   /** Continue what an earlier page or run of the application began, once its server is known to be of this account. */
   private resume(): void {
     for (const { path, server, going } of this.places.projects) {
-      if (going === null || this.continued.has(path) || !this.servers.some(one => one.id === server)) continue
-      this.go({ path, title: this.api.titleOf(path), sessionId: going }, server)
+      if (!going || this.continued.has(path) || !this.servers.some(one => one.id === server)) continue
+      // The Host remembers the conversation that was open when it began.
+      this.go({ path, title: this.api.titleOf(path), sessionId: null }, server)
     }
+  }
+
+  private projectOf(path: string): CloudProject {
+    return { path, title: this.api.titleOf(path), sessionId: this.open?.path === path ? this.open.sessionId : null }
   }
 
   /**
@@ -312,7 +344,8 @@ export class CloudMode {
   }
 
   /** A project keeps its server. Another one goes where projects already work. */
-  private serverFor({ place, servers }: CloudSnapshot): CloudServerId | undefined {
+  private serverFor(place: CloudPlace | undefined): CloudServerId | undefined {
+    const { servers } = this
     const able = servers.filter(one => one.status !== 'suspended')
     const used = this.places.projects.map(one => one.server)
     return (servers.find(one => one.id === place?.server) ?? able.find(one => used.includes(one.id)) ?? able[0] ?? servers[0])?.id
@@ -325,7 +358,7 @@ export class CloudMode {
     if (ending !== undefined) await ending
     for (;;) {
       if (signal.aborted) return
-      const result = await this.api.switch(project.sessionId, server, how, signal)
+      const result = await this.api.switch(project.path, project.sessionId, server, how, signal)
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the Host was asked.
       if (signal.aborted) return
       if (result.outcome === 'unreachable') {
@@ -346,7 +379,7 @@ export class CloudMode {
         }
       }
       this.wait(project, running, result.outcome === 'working')
-      question = this.questionOf(server, result, running.started || this.placeOf(project.path)?.going != null)
+      question = this.questionOf(server, result, running.started || this.placeOf(project.path)?.going === true)
       if (question !== undefined || result.outcome === 'done') break
       await new Promise<void>((resolve) => {
         const end = () => {
@@ -411,17 +444,23 @@ export class CloudMode {
     return asked
   }
 
-  private publish(): void {
-    const { project, servers } = this
-    const asked = this.questions[0] ?? null
-    const shown = asked?.project ?? project
-    const place = this.placeOf(shown?.path) ?? null
-    const running = shown === null ? undefined : this.changes.get(shown.path)
+  private snapshotOf(path: string | undefined): CloudSnapshot {
+    const { servers } = this
+    const place = this.placeOf(path) ?? null
+    const running = path === undefined ? undefined : this.changes.get(path)
     const change = running === undefined ? null
       : { server: running.server, waiting: running.waiting, copied: running.copied, started: running.started }
-    this.state.set({
-      available: this.places.available, servers, project: shown, place, change, asked,
-      state: this.stateOf(change?.server ?? place?.server),
-    })
+    const offered = place?.away === true || change !== null || servers.some(one => one.status !== 'suspended')
+    return { offered: this.places.available && offered, servers, place, change, state: this.stateOf(change?.server ?? place?.server) }
+  }
+
+  private publish(): void {
+    for (const [path, store] of this.projects) {
+      const next = this.snapshotOf(path)
+      // A copy reports many times a second, and only its own project has something new to show.
+      if (!deepEqualJson(store.getSnapshot(), next)) store.set(next)
+    }
+    const asked = this.questions[0] ?? null
+    this.state.set({ ...this.snapshotOf(asked?.project.path), asked })
   }
 }

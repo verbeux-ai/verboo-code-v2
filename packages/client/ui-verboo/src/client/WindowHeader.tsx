@@ -1,12 +1,11 @@
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { CloudToggle, type CloudToggleInjected } from './CloudToggle.tsx'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { Glyph } from './Glyph.tsx'
 import product from './Product.module.css'
 import css from './WindowHeader.module.css'
 
 /** Window commands and the destination for the current conversation header. */
-export interface WindowHeaderInjected extends CloudToggleInjected {
+export interface WindowHeaderInjected {
   titlebar: 'overlay' | 'native'
   setConversationHeader(this: void, element: HTMLDivElement | null): void
   toggleSidebar(this: void): void
@@ -22,9 +21,8 @@ export interface WindowHeaderInjected extends CloudToggleInjected {
  */
 export function WindowHeader({
   titlebar, sidebarCollapsed, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot, t,
-  useCloud, toggleCloud, openCloud,
 }: Pick<PropsRuntime<'shell.header'>, 'sidebarCollapsed' | 'usePanelInfo'> &
-  PropsRenderSlots<'shell.header.rightbar'> & PropsLocale<'verboo'> & InjectFace<WindowHeaderInjected>) {
+  PropsRenderSlots<'shell.header.rightbar'> & PropsLocale<'verboo'> & WindowHeaderInjected) {
   const inConversation = usePanelInfo(panel => panel.activePanelId === null)
   const sidebarLabel = t(sidebarCollapsed ? 'expand' : 'collapse')
   return (
@@ -58,7 +56,6 @@ export function WindowHeader({
       </div>
       {inConversation && <div className={css.conversation} data-verboo-window-conversation>
         <div ref={setConversationHeader} className={css.paneTools} data-verboo-window-header-outlet />
-        <CloudToggle useCloud={useCloud} toggleCloud={toggleCloud} openCloud={openCloud} t={t} />
         <div className={css.rightbarTool}>{renderSlot('shell.header.rightbar', {})}</div>
       </div>}
     </div>

@@ -17,8 +17,8 @@ const projectRecord = z.object({
   secrets: z.boolean().optional(),
   /** Whether it works there now, instead of on this computer. */
   away: z.boolean(),
-  /** Conversation that goes there with the project once its files were copied. */
-  going: z.string().transform(id => brandString<SessionId>(id)).optional(),
+  /** Present while it goes there: the conversation that goes with it once its files were copied, or true without one. */
+  going: z.union([z.string().transform(id => brandString<SessionId>(id)), z.literal(true)]).optional(),
   /** Whether both sides already had the same files once. */
   whole: z.boolean().optional(),
   /** The user gave up the first copy, which waits for another request. */

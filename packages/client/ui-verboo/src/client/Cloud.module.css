@@ -1,64 +1,46 @@
-.toggle {
-  display: flex;
+.side {
+  display: inline-flex;
   flex: none;
   align-items: center;
-  height: var(--verboo-toolbar-button, 28px);
-  border-radius: var(--dsw-radius-sm);
-  color: var(--verboo-muted);
-}
-
-.toggle:has(.side[aria-pressed='true']) {
-  background: var(--verboo-accent-solid);
-  color: var(--verboo-on-accent);
-}
-
-.toggle .side,
-.toggle .more {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 100%;
+  justify-content: center;
+  gap: 4px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
   border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
+  border-radius: var(--dsw-radius-xs);
+  background: none;
+  color: var(--verboo-muted);
   font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.toggle .side {
-  padding: 0 8px;
+.side[aria-pressed='true'] {
+  color: var(--verboo-accent);
 }
 
-.toggle .side span {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.toggle .more {
-  justify-content: center;
-  width: 22px;
-  margin-inline-start: -4px;
-  padding: 0;
-}
-
-.toggle:not(:has(.side[aria-pressed='true'])) .more[data-attention] {
+.side[data-attention] {
   color: var(--verboo-ink);
 }
 
+.side:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
 @media (hover: hover) {
-  .toggle:not(:has(.side[aria-pressed='true'])) button:hover {
-    color: var(--verboo-ink);
+  .side:hover {
+    background: var(--verboo-hover);
   }
 }
 
-.toggle button:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
+@media (pointer: coarse) {
+  .side {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 
 .details {

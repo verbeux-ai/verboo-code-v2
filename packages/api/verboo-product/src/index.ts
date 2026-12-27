@@ -2047,8 +2047,9 @@ export class VerbooProduct extends TypertRemoteService {
   }
 
   /**
-   * Make the project of a conversation work on an owned server, or on this computer again.
-   * @param sessionId - open conversation of the project.
+   * Make a project work on an owned server, or on this computer again.
+   * @param path - project path on this computer.
+   * @param sessionId - open conversation of the project, which moves at once, or null. The others move when they are used.
    * @param server - owned server, or null for this computer.
    * @param how - what the user already decided.
    * @param signal - leaves while files are still being copied, which goes on until `abandonCloud`.
@@ -2056,9 +2057,9 @@ export class VerbooProduct extends TypertRemoteService {
    */
   @Remote
   async switchCloud(
-    sessionId: SessionId, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+    path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
   ): Promise<CloudSwitch> {
-    return await this.cloudSessions?.switch(sessionId, server, how, signal) ?? { outcome: 'failed' }
+    return await this.cloudSessions?.switch(path, sessionId, server, how, signal) ?? { outcome: 'failed' }
   }
 
   /**

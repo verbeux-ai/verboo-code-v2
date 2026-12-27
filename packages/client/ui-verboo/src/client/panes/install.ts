@@ -8,7 +8,6 @@ import { findPaneElement, Pane, PaneControls, Panes } from './Panes.tsx'
 import type { PanesInjected } from './Panes.tsx'
 import { minimumSize, type PaneAxis } from './layout.ts'
 import { ConversationSwitcher, type ConversationSwitch, sidebarConversationOrder, stepConversation } from './ConversationSwitcher.tsx'
-import type { CloudToggleInjected } from '../CloudToggle.tsx'
 import { WindowHeader, type WindowHeaderInjected } from '../WindowHeader.tsx'
 
 /** Install one product-owned layout controller and its view registrations.
@@ -16,17 +15,15 @@ import { WindowHeader, type WindowHeaderInjected } from '../WindowHeader.tsx'
  * @param config - pane size constraints.
  * @param onSplitClick - observe a split control without pane or session data.
  * @param openNavigationSearch - open the desktop navigation picker.
- * @param cloud - where the focused project works, for the desktop toolbar.
  * @returns the owned pane state, for product-level composition. */
 export function installPanes(ctx: Context, config: Config, onSplitClick: (axis: PaneAxis) => void,
-  openNavigationSearch: () => void, cloud: CloudToggleInjected): PaneController['state'] {
+  openNavigationSearch: () => void): PaneController['state'] {
   const form = ctx.configForms.get<Pick<Config, 'paneLayout' | 'conversationWidth'>>('ui-verboo')
   const saveError = createSnapshotStore(false)
   const windowHeaderTarget = createSnapshotStore<HTMLDivElement | null>(null)
   const titlebar = globalThis.__VERBOO_DESKTOP__?.titlebar
   if (titlebar !== undefined) {
     const header: WindowHeaderInjected = {
-      ...cloud,
       titlebar,
       setConversationHeader: (element) => { windowHeaderTarget.set(element) },
       toggleSidebar: () => { ctx.layout.toggleSidebar() },
