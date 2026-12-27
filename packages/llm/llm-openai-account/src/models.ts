@@ -1,7 +1,7 @@
 /**
  * The model list the ChatGPT backend serves to the signed-in account.
  *
- * `GET {BASE_URL}/codex/models` is the list the official Codex client shows.
+ * `GET {baseURL}/codex/models` is the list the official Codex client shows.
  * It depends on the account and on the Codex release named in
  * `client_version`: the backend leaves out every model that needs a newer
  * release (https://learn.chatgpt.com/docs/model-catalogs). The current release
@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { fetchProviderJson } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { Api, Model } from '@earendil-works/pi-ai'
-import { BASE_URL, CATALOG_PROVIDER, MODELS_PATH } from './config.ts'
+import { CATALOG_PROVIDER, MODELS_PATH } from './config.ts'
 
 /** Published manifest of the newest Codex CLI release. */
 export const CODEX_RELEASE_URL = 'https://registry.npmjs.org/@openai/codex/latest'
@@ -65,7 +65,7 @@ export async function codexRelease(known: string, signal: AbortSignal): Promise<
 }
 
 /** Describe a model from what the backend states, over its installed entry when there is one. */
-function describe(entry: ListedModel, installed: Model<Api> | undefined): Model<Api> | undefined {
+function describe(entry: ListedModel, installed: Model<Api> | undefined, baseUrl: string): Model<Api> | undefined {
   const contextWindow = entry.context_window ?? installed?.contextWindow
   // Without a capacity the harness cannot decide when to compact, so the model stays out of the list.
   if (contextWindow === undefined) return undefined
@@ -81,7 +81,7 @@ function describe(entry: ListedModel, installed: Model<Api> | undefined): Model<
     id: entry.slug,
     api: 'openai-codex-responses',
     provider: CATALOG_PROVIDER,
-    baseUrl: BASE_URL,
+    baseUrl,
     reasoning: efforts.size > 0,
     // Every level is stated, because an absent one counts as supported.
     thinkingLevelMap: {
@@ -98,21 +98,24 @@ function describe(entry: ListedModel, installed: Model<Api> | undefined): Model<
  * Turn the backend's document into the models to offer.
  * @param body - parsed response body.
  * @param installed - catalog entries that describe the models they name.
+ * @param baseUrl - where requests for the other models go.
  * @returns descriptors of the models the backend shows in its own selector, in its order.
  * @throws Error when the document is not a model list.
  */
-export function listedModels(body: unknown, installed: readonly Model<Api>[]): readonly Model<Api>[] {
+export function listedModels(body: unknown, installed: readonly Model<Api>[], baseUrl: string): readonly Model<Api>[] {
   const known = new Map(installed.map(model => [model.id, model]))
   return listSchema.parse(body).models
     // One entry this build cannot read must not hide the rest.
     .flatMap(entry => entrySchema.safeParse(entry).data ?? [])
     .filter(entry => entry.visibility === 'list')
     .toSorted((left, right) => left.priority - right.priority)
-    .flatMap(entry => describe(entry, known.get(entry.slug)) ?? [])
+    .flatMap(entry => describe(entry, known.get(entry.slug), baseUrl) ?? [])
 }
 
 /** Everything one list read needs from the caller. */
 export interface ModelListRequest {
+  /** Backend, or the proxy that signs its requests. */
+  readonly baseURL: string
   /** Currently valid access token of the account. */
   readonly accessToken: string
   /** ChatGPT account identifier the backend selects the list by. */
@@ -132,10 +135,10 @@ export interface ModelListRequest {
  * @throws when the backend refuses, times out, or answers something else.
  */
 export async function readModels(request: ModelListRequest): Promise<readonly Model<Api>[]> {
-  const url = `${BASE_URL}${MODELS_PATH}?client_version=${encodeURIComponent(request.clientVersion)}`
+  const url = `${request.baseURL}${MODELS_PATH}?client_version=${encodeURIComponent(request.clientVersion)}`
   return listedModels(await fetchProviderJson(url, {
     ...attributionHeaders(),
     authorization: `Bearer ${request.accessToken}`,
     'chatgpt-account-id': request.accountId,
-  }, request.signal), request.installed)
+  }, request.signal), request.installed, request.baseURL)
 }

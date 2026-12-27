@@ -1,7 +1,7 @@
 /** What the route takes from the backend's model list, and what it never assumes. */
 import { resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import { describe, expect, it } from 'vitest'
-import { CATALOG_PROVIDER } from '../src/config.ts'
+import { BASE_URL, CATALOG_PROVIDER } from '../src/config.ts'
 import { listedModels } from '../src/models.ts'
 
 const installed = resolveProfiles({ [CATALOG_PROVIDER]: {} }).get(CATALOG_PROVIDER)?.piProvider?.getModels() ?? []
@@ -10,7 +10,7 @@ const entry = (fields: Record<string, unknown> = {}) => ({
   slug: 'gpt-9-nova', display_name: 'GPT-9 Nova', visibility: 'list', priority: 1, context_window: 400_000,
   input_modalities: ['text', 'image', 'audio'], supported_reasoning_levels: [], ...fields,
 })
-const read = (...models: unknown[]) => listedModels({ models }, installed)
+const read = (...models: unknown[]) => listedModels({ models }, installed, BASE_URL)
 
 describe('a model the installed catalog lacks', () => {
   it('is described only by what the backend states', () => {
@@ -43,5 +43,5 @@ it('skips an entry it cannot read without losing the others', () => {
 })
 
 it('refuses a document that is not a model list', () => {
-  expect(() => listedModels({ data: [] }, installed)).toThrow()
+  expect(() => listedModels({ data: [] }, installed, BASE_URL)).toThrow()
 })

@@ -562,3 +562,68 @@ describe('where the grant lives', () => {
     expect(source).toContain('homedir()')
   })
 })
+
+describe('an access lent to another machine of the user', () => {
+  const NOW = 1_800_000_000
+  const DAY = 86_400
+  /** An access token of ten days that was issued some days ago. */
+  const issued = (daysAgo: number, name = 'first') => jwt({ name, iat: NOW - daysAgo * DAY, exp: NOW + (10 - daysAgo) * DAY })
+  const answer = (token: string, overrides: Record<string, unknown> = {}) =>
+    Response.json(tokenResponse({ access_token: token, expires_in: undefined, ...overrides }))
+
+  async function signedIn(...answers: (() => Response | Promise<Response>)[]) {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW * 1000)
+    const requests: string[] = []
+    const service = await harness(async (_url, init) => {
+      requests.push(String(new URLSearchParams(init.body as URLSearchParams).get('grant_type')))
+      return answers.shift()!()
+    })
+    const stored = vi.fn()
+    service.ctx.on('openai-account/stored', stored)
+    await service.complete('code', 'verifier', 'http://127.0.0.1/callback', new AbortController().signal)
+    return { service, requests, stored }
+  }
+
+  it('carries the account and its end, and nothing that renews it', async () => {
+    const { service, requests, stored } = await signedIn(() => answer(issued(1)))
+    expect(await service.lend()).toEqual({
+      accessToken: issued(1), accountId: 'account-1', planType: 'team', expiresAt: (NOW + 9 * DAY) * 1000,
+    })
+    expect(requests).toEqual(['authorization_code'])
+    expect(stored).toHaveBeenCalledOnce()
+  })
+
+  it('is renewed once more than half of its life is over, which ordinary requests do not wait for', async () => {
+    const { service, requests, stored } = await signedIn(() => answer(issued(6)), () => answer(issued(0, 'second')))
+    expect(await service.accessToken()).toBe(issued(6))
+    const [one, two] = await Promise.all([service.lend(), service.lend()])
+    expect([one?.accessToken, two?.accessToken]).toEqual([issued(0, 'second'), issued(0, 'second')])
+    expect(requests).toEqual(['authorization_code', 'refresh_token'])
+    expect(stored).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays the previous one when it cannot be renewed ahead of time', async () => {
+    const { service } = await signedIn(() => answer(issued(6)), () => { throw new Error('offline') })
+    expect(await service.lend()).toMatchObject({ accessToken: issued(6) })
+  })
+
+  it('is absent without a session, without a known account and after the provider ended the session', async () => {
+    const none = await harness(() => { throw new Error('no request expected') })
+    expect(await none.lend()).toBeUndefined()
+    const { service: unknown } = await signedIn(() => answer(issued(1), { id_token: jwt({}) }))
+    expect(await unknown.lend()).toBeUndefined()
+    const { service: ended } = await signedIn(() => answer(issued(6)), () => Response.json({ error: 'invalid_grant' }, { status: 400 }))
+    expect(await ended.lend()).toBeUndefined()
+    const { service: opaque } = await signedIn(() => answer('opaque', {
+      expires_in: 3600, id_token: jwt({ [AUTH_CLAIMS]: { chatgpt_account_id: 'account-2' } }),
+    }))
+    expect(await opaque.lend()).toEqual({ accessToken: 'opaque', accountId: 'account-2', expiresAt: (NOW + 3600) * 1000 })
+  })
+
+  it('is absent without the credential store of the system', async () => {
+    vi.stubEnv('DSH_DISABLE_OS_KEYRING', '1')
+    const ctx = new Context()
+    contexts.push(ctx)
+    expect(await new OpenAiAccount(ctx).lend()).toBeUndefined()
+  })
+})

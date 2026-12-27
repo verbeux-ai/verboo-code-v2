@@ -112,7 +112,7 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     this.config = resolveConfig(config)
     this.codexRelease = this.config.minimumCodexRelease
     this.catalog = new LiveModelCatalog({
-      profiles: resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: DISPLAY_NAME } }),
+      profiles: resolveProfiles({ [CATALOG_PROVIDER]: { apiKeyEnv: TOKEN_REF, displayName: DISPLAY_NAME, baseURL: this.config.baseURL } }),
       scope: () => this.accountIdentifier(),
       timeoutMs: this.config.modelListTimeoutMs,
       refreshIntervalMs: this.config.modelListRefreshIntervalMs,
@@ -122,7 +122,7 @@ export class OpenAiAccountRoute extends TypertRemoteService {
         // Half of the deadline stays for the list, which an unreachable registry must not prevent.
         this.codexRelease = await codexRelease(this.codexRelease,
           AbortSignal.any([signal, AbortSignal.timeout(this.config.modelListTimeoutMs / 2)]))
-        return readModels({ accessToken, accountId, installed, signal, clientVersion: this.codexRelease })
+        return readModels({ baseURL: this.config.baseURL, accessToken, accountId, installed, signal, clientVersion: this.codexRelease })
       },
       onFailure: (error) => {
         ctx.logger.warn(`llm-openai-account: the ChatGPT model list could not be read (${error instanceof Error ? error.message : 'unknown failure'}); the previous list stays in use`)
@@ -177,6 +177,7 @@ export class OpenAiAccountRoute extends TypertRemoteService {
     }
     if (token === undefined || token.length === 0) return undefined
     return readUsage({
+      baseURL: this.config.baseURL,
       accessToken: token,
       ...accountId === undefined ? {} : { accountId },
       timeoutMs: this.config.usageTimeoutMs,
