@@ -262,7 +262,7 @@ function conversationView(hasHeader = true) {
   const f = catalog()
   const state: { session: SessionSnapshot | undefined; conversation: typeof EMPTY_CONVERSATION_SNAPSHOT | undefined } = {
     session: { sessionId: f.current.id, pendingSubmissions: [], running: false, subagent: null, removed: false,
-      openState: 'loading', openError: null, hasMore: false, loadingOlder: false, promptError: null, blank: true,
+      openState: 'loading', openError: null, hasMore: false, loadingOlder: false, catchingUp: false, promptError: null, blank: true,
       lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false },
     conversation: EMPTY_CONVERSATION_SNAPSHOT,
   }

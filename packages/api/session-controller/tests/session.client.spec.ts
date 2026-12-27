@@ -13,7 +13,7 @@ import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import { Session } from '../src/client/sessions/session.ts'
+import { OPEN_RETRY_MS, Session } from '../src/client/sessions/session.ts'
 import { SessionEventStream } from '../src/client/transport.ts'
 import type { SessionFollowRequest, SessionEventsPage, SessionPageRequest } from '../src/types.ts'
 import { entries, ev, historyValue, plainTurn } from './event-script.client.ts'
@@ -38,6 +38,19 @@ function windowEntries(session: Session) {
 
 function eventSeqs(session: Session): number[] {
   return windowEntries(session).map(entry => entry.event.seq)
+}
+
+/** Control the waits between automatic attempts to open a history. */
+function controlWaits(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  onTestFinished(() => { vi.useRealTimers() })
+}
+
+/** Let every automatic attempt fail, until the task settles. */
+async function afterRetries(task: Promise<unknown>): Promise<void> {
+  let settled = false
+  void task.finally(() => { settled = true })
+  while (!settled) await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0])
 }
 
 describe('Session open', () => {
@@ -101,23 +114,126 @@ describe('Session open', () => {
 
   it('lands exhausted carrier retries in openState=error as gateway/internal', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
+    controlWaits()
     // Two consecutive carrier losses before any opening is accepted exhaust the
     // Gateway's retry budget; the escaping failure crosses the stream boundary marked.
     mock.stream(FOLLOW, followScript(() => Promise.reject(new RemoteStreamCarrierError('history carrier down'))))
-    await session.open()
+    await afterRetries(session.open())
     expect(session.getSnapshot().openState).toBe('error')
     expect(session.getSnapshot().openError).toMatchObject({
       code: 'gateway/internal', message: 'history carrier down',
     })
-    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2 * (1 + OPEN_RETRY_MS.length))
   })
 
-  it('lands a Gateway-marked stream failure in openState=error', async ({ mock, start }) => {
+  it('lands a Gateway-marked stream failure in openState=error only after every automatic attempt', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
+    controlWaits()
     mock.stream(FOLLOW, followScript(() => Promise.reject(new Error('socket died'))))
-    await session.open()
+    const opening = session.open()
+    expect(session.open()).toBe(opening)
+    for (const [index, wait] of OPEN_RETRY_MS.entries()) {
+      await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(index + 1) })
+      await vi.advanceTimersByTimeAsync(wait / 2)
+      expect(session.getSnapshot()).toMatchObject({ openState: 'loading', openError: null, catchingUp: false })
+      await vi.advanceTimersByTimeAsync(wait / 2)
+    }
+    await opening
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1 + OPEN_RETRY_MS.length)
     expect(session.getSnapshot().openState).toBe('error')
     expect(session.getSnapshot().openError).toMatchObject({ code: 'gateway/internal', message: 'socket died' })
+  })
+
+  it('opens by itself once a passing failure is over, and again when asked after the error was shown', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    controlWaits()
+    mock.stream(FOLLOW, followScript(err(new RemoteError('session/host-unreachable', 'the server does not answer', {}))))
+    await afterRetries(session.open())
+    expect(session.getSnapshot()).toMatchObject({ openState: 'error', openError: { code: 'session/host-unreachable' } })
+
+    let attempts = 0
+    mock.stream(FOLLOW, followScript(() => (++attempts < 3
+      ? Promise.reject(new Error('socket died'))
+      : history(plainTurn(SessionSeq(0), 0, 'a', 'b')))))
+    const again = session.open()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'loading', openError: null })
+    await afterRetries(again)
+    expect(attempts).toBe(3)
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null, catchingUp: false })
+  })
+
+  it('shows a stored copy at once, and what is new when the current log arrives', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const current = Promise.withResolvers<RemoteResult<SessionEventsPage>>()
+    const stored = historyValue(plainTurn(SessionSeq(0), 0, 'a', 'b'), false)
+    mock.stream(FOLLOW, async (args, stream) => {
+      const request = args[0] as SessionFollowRequest
+      if (request.copy !== true) return followScript(current.promise)(args, stream)
+      stream.push({ ...followSnapshot(stored, request), copy: true })
+      stream.end()
+    })
+    await session.open()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', catchingUp: true })
+    expect(eventSeqs(session)).toEqual([0, 1, 2, 3, 4, 5])
+    await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
+    expect(session.getSnapshot().catchingUp).toBe(true)
+
+    current.resolve(history([...plainTurn(SessionSeq(0), 0, 'a', 'b'), ...plainTurn(SessionSeq(6), 1, 'c', 'd')]))
+    await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(false) })
+    expect(eventSeqs(session)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    await session.resync()
+    // Whatever is stored is older than what was already shown.
+    expect(mock.log.requests(FOLLOW).map(request => (request as SessionFollowRequest).copy)).toEqual([true, undefined, undefined])
+  })
+
+  it('keeps what it shows while a lost history opens again, and gives up only when it keeps failing', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    controlWaits()
+    const works = followScript(history(plainTurn(SessionSeq(0), 0, 'a', 'b')))
+    mock.stream(FOLLOW, works)
+    await session.open()
+    const lose = async (): Promise<void> => {
+      mock.streams.fail(FOLLOW, new RemoteError('gateway/internal', 'lost', {}))
+      await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(true) })
+      expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null })
+      expect(eventSeqs(session)).toHaveLength(6)
+    }
+    for (const wait of OPEN_RETRY_MS) {
+      await lose()
+      await vi.advanceTimersByTimeAsync(wait)
+      await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(false) })
+      expect(session.getSnapshot().openState).toBe('open')
+    }
+    mock.streams.fail(FOLLOW, new RemoteError('gateway/internal', 'lost', {}))
+    await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('error') })
+    expect(session.getSnapshot()).toMatchObject({ openError: { message: 'lost' }, catchingUp: false })
+
+    const reopened = session.open()
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', catchingUp: true })
+    await reopened
+    // A history that lasted starts the attempts over.
+    for (let round = 0; round <= OPEN_RETRY_MS.length; round++) {
+      await vi.advanceTimersByTimeAsync(60_000)
+      await lose()
+      await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0])
+      await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(false) })
+    }
+  })
+
+  it('stops waiting for another attempt when it is replaced or disposed', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    controlWaits()
+    mock.stream(FOLLOW, followScript(() => Promise.reject(new Error('socket died'))))
+    const first = session.open()
+    await vi.waitFor(() => { expect(vi.getTimerCount()).toBe(1) })
+    const second = session.resync()
+    await first
+    await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
+    await vi.waitFor(() => { expect(vi.getTimerCount()).toBe(1) })
+    await session.dispose()
+    await second
+    expect(vi.getTimerCount()).toBe(0)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
   })
 
   it('stitches live frames landing right behind the opening snapshot, dropping the page overlap', async ({ mock, start }) => {
@@ -484,7 +600,7 @@ describe('prompt and cancel errors', () => {
     expect(steered).toEqual({ ok: true, value: { accepted: true } })
     expect(cancelled).toEqual({ ok: true, value: { accepted: true } })
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true, copy: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     // The prompt mode crosses the wire as the request's delivery.
@@ -592,7 +708,7 @@ describe('prompt and cancel errors', () => {
     expect(mock.log.requests('subagents/prompt')).toMatchObject([{ childSessionId: SID }])
     expect(mock.log.calls('subagents/interruptByUser').map(call => call.args)).toEqual([[SID]])
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true, copy: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     expect(mock.log.requests('session/cancel')).toEqual([])
@@ -844,9 +960,10 @@ describe('remaining branches', () => {
 
   it('records an opening page that does not end at the opening cursor', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
+    controlWaits()
     mock.stream(FOLLOW, followScript(history(plainTurn(SessionSeq(0), 0, 'a', 'b')), { cursor: 11 }))
-    await session.open()
-    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+    await afterRetries(session.open())
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1 + OPEN_RETRY_MS.length)
     const snapshot = session.getSnapshot()
     expect(snapshot.openState).toBe('error')
     expect(snapshot.openError).toMatchObject({
@@ -868,8 +985,9 @@ describe('remaining branches', () => {
     const session = await sessionBench(mock, start, SID)
     await pushEvent(mock, ev.user(SessionSeq(0), '冷态帧')) // no follow is open: nothing receives it
     expect(eventSeqs(session)).toEqual([])
+    controlWaits()
     mock.stream(FOLLOW, followScript(err(new RemoteError('gateway/internal', 'x', {}))))
-    await session.open()
+    await afterRetries(session.open())
     await pushEvent(mock, ev.user(SessionSeq(0), '错态帧'))
     expect(eventSeqs(session)).toEqual([])
   })
@@ -888,7 +1006,7 @@ describe('remaining branches', () => {
     })
   })
 
-  it('coalesces queued gap frames behind one repair and exposes a failed repair', async ({ mock, start }) => {
+  it('coalesces queued gap frames behind one repair and opens the history again after a failed repair', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     mock.stream(FOLLOW, followScript(history(plainTurn(SessionSeq(0), 0, 'a', 'b'))))
     await session.open()
@@ -897,10 +1015,14 @@ describe('remaining branches', () => {
     await pushEvent(mock, ev.user(SessionSeq(9), '洞一'))
     await pushEvent(mock, ev.user(SessionSeq(10), '洞二'))
     await vi.waitFor(() => { expect(mock.log.requests(PAGE)).toHaveLength(1) })
+    controlWaits()
     gate.resolve(err(new RemoteError('gateway/internal', 'repair wire down', {})))
-    await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('error') })
-    expect(session.getSnapshot().openError).toMatchObject({ code: 'gateway/internal', message: 'repair wire down' })
+    await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(true) })
     expect(eventSeqs(session)).toHaveLength(6)
+    mock.stream(FOLLOW, followScript(history(plainTurn(SessionSeq(5), 1, 'c', 'd'))))
+    await vi.advanceTimersByTimeAsync(OPEN_RETRY_MS[0])
+    await vi.waitFor(() => { expect(session.getSnapshot()).toMatchObject({ openState: 'open', catchingUp: false }) })
+    expect(eventSeqs(session)).toEqual([5, 6, 7, 8, 9, 10])
   })
 
   it('drops a stale opening without replacing the new generation error state', async ({ mock, start }) => {

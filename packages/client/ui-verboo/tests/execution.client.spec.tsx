@@ -14,7 +14,7 @@ function fixture(locale = 'pt') {
   const sessionId = 'session-execution' as SessionId
   const session: SessionSnapshot = {
     sessionId, pendingSubmissions: [], running: false, subagent: null, removed: false,
-    openState: 'open', openError: null, hasMore: false, loadingOlder: false,
+    openState: 'open', openError: null, hasMore: false, loadingOlder: false, catchingUp: false,
     promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false,
   }
   const reading: { session: SessionSnapshot; connection: ConnectionState | undefined; waiting: boolean } = { session, connection: 'connected', waiting: false }

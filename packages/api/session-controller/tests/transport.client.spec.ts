@@ -222,7 +222,7 @@ describe.each(['snapshot', 'live', 'page'] as const)('Session %s wire acceptance
     const publish = vi.fn()
     const failed = vi.fn()
     const carrierFailed = vi.fn()
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { publish, failed, carrierFailed })
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false, publish, failed, carrierFailed })
     try {
       if (path === 'snapshot') {
         await expect(stream.open({})).rejects.toThrow()
@@ -280,7 +280,7 @@ describe('Session Client stream adapters', () => {
       const changes: SessionJournalChange[] = []
       let appended!: () => void
       const ready = new Promise<void>((resolve) => { appended = resolve })
-      const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+      const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
         publish: (change) => { changes.push(change); if (change.type === 'append') appended() },
         failed: vi.fn(),
       })
@@ -318,7 +318,7 @@ describe('Session Client stream adapters', () => {
       [],
     )
     const changes: SessionJournalChange[] = []
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       failed: vi.fn(),
     })
@@ -330,6 +330,28 @@ describe('Session Client stream adapters', () => {
     expect(changes).toMatchObject([
       { type: 'replace', page: { assistantStream: baseline } },
       { type: 'assistant-stream', frame },
+    ])
+    await stream.dispose()
+  })
+
+  it('accepts a stored copy only before the first window', async () => {
+    const remote = new ScriptedSessionRemote([
+      { frames: [], terminal: new RemoteStreamCarrierError('carrier lost') },
+      { frames: [{ ...snapshot(0, [entry(0)]), copy: true } as SessionFollowFrame] },
+      { frames: [snapshot(1, [entry(0), entry(1)])], hold: true },
+    ], [])
+    const changes: SessionJournalChange[] = []
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: true,
+      publish: (change) => { changes.push(change) },
+      failed: vi.fn(),
+    })
+
+    await stream.open({})
+    await vi.waitFor(() => { expect(changes).toHaveLength(2) })
+
+    expect(remote.followRequests.map(({ copy }) => copy)).toEqual([true, true, undefined])
+    expect(changes.map(change => change.type === 'replace' ? [change.page.copy, change.entries.length] : change)).toEqual([
+      [true, 1], [undefined, 2],
     ])
     await stream.dispose()
   })
@@ -350,7 +372,7 @@ describe('Session Client stream adapters', () => {
         projections: { asOfSeq: -1, values: {} },
       }],
     }], [])
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: vi.fn(),
       failed: vi.fn(),
     })
@@ -372,7 +394,7 @@ describe('Session Client stream adapters', () => {
         revision: 1, startedAfterSeq: -1, turn: 1, step: 1,
       })],
     }], [])
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: vi.fn(),
       failed: vi.fn(),
     })
@@ -417,7 +439,7 @@ describe('Session Client stream adapters', () => {
     ], [])
     const changes: SessionJournalChange[] = []
     const carrierFailed = vi.fn()
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       carrierFailed,
       failed: vi.fn(),
@@ -475,7 +497,7 @@ describe('Session Client stream adapters', () => {
     ], [])
     const changes: SessionJournalChange[] = []
     const carrierFailed = vi.fn()
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       carrierFailed,
       failed: vi.fn(),
@@ -502,7 +524,7 @@ describe('Session Client stream adapters', () => {
       [],
     )
     const changes: SessionJournalChange[] = []
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       failed: vi.fn(),
     })
@@ -537,7 +559,7 @@ describe('Session Client stream adapters', () => {
       ],
     )
     const changes: SessionJournalChange[] = []
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       failed: vi.fn(),
     })
@@ -575,7 +597,7 @@ describe('Session Client stream adapters', () => {
     )
     const changes: SessionJournalChange[] = []
     const carrierFailed = vi.fn()
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       carrierFailed,
       failed: vi.fn(),
@@ -607,7 +629,7 @@ describe('Session Client stream adapters', () => {
       ],
       [],
     )
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: vi.fn(),
       failed: vi.fn(),
     })
@@ -629,7 +651,7 @@ describe('Session Client stream adapters', () => {
       [{ ok: true, value: page([entry(0), entry(1), entry(2)]) }],
     )
     const changes: SessionJournalChange[] = []
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: (change) => { changes.push(change) },
       failed: vi.fn(),
     })
@@ -649,7 +671,7 @@ describe('Session Client stream adapters', () => {
       [{ frames: [snapshot(-1, [])], hold: true }],
       [{ ok: false, error: failure }],
     )
-    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, {
+    const stream = new SessionEventStream(sessionClient(remote), ADDRESS, { copy: false,
       publish: vi.fn(),
       failed: vi.fn(),
     })

@@ -44,6 +44,8 @@ export type SessionRemote = ClientRemote['session']
 interface SessionJournalPage extends SessionPage {
   readonly projections?: SessionProjectionBaseline
   readonly assistantStream?: SessionAssistantStreamBaseline
+  /** The page is a stored copy, and another one with everything replaces it. */
+  readonly copy?: true
 }
 
 /** One complete publication from the Session journal stream. */
@@ -100,6 +102,8 @@ export interface SessionControlStreamOptions {
 
 /** Domain sinks used by one addressed Session event journal. */
 export interface SessionEventStreamOptions {
+  /** Whether a stored copy may be published before the current log. */
+  readonly copy: boolean
   /** Apply one complete event-window change. */
   readonly publish: (change: SessionJournalChange) => void
   /** Observe a retryable carrier loss before reconnection. */
@@ -143,6 +147,8 @@ export class SessionEventStream extends RemoteJournalStream<
   ClientSessionPageRequest,
   SessionAssistantStreamFrame
 > {
+  private copy: boolean
+
   /**
    * @param remote - generated Session namespace and Gateway stream factory.
    * @param address - durable ordinary-Session or direct-subagent address.
@@ -169,6 +175,7 @@ export class SessionEventStream extends RemoteJournalStream<
         : { carrierFailed: options.carrierFailed }),
       failed: options.failed,
     })
+    this.copy = options.copy
   }
 
   /** @inheritdoc */
@@ -183,6 +190,7 @@ export class SessionEventStream extends RemoteJournalStream<
       address: this.address,
       activate: true,
       assistantStream: true,
+      ...(this.copy ? { copy: true as const } : {}),
       ...this.repairRequest(request),
     }, signal)) {
       if (frame.type === 'snapshot') {
@@ -195,6 +203,8 @@ export class SessionEventStream extends RemoteJournalStream<
           )
         }
         assistantRevision = frame.assistantStream.revision
+        // A copy is older than anything received after it.
+        this.copy = false
         yield {
           type: 'opened',
           cursor: frame.cursor,
@@ -203,6 +213,7 @@ export class SessionEventStream extends RemoteJournalStream<
             hasMore: frame.hasMore,
             projections: frame.projections,
             assistantStream: frame.assistantStream,
+            ...(frame.copy === undefined ? {} : { copy: frame.copy }),
           },
         }
         continue
