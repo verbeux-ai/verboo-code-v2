@@ -3,7 +3,7 @@
  * guarantees that keep a token out of every observable surface.
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -593,37 +593,55 @@ describe('an access lent to another machine of the user', () => {
     expect(stored).toHaveBeenCalledOnce()
   })
 
-  it('is renewed once more than half of its life is over, which ordinary requests do not wait for', async () => {
+  it('is renewed early only once more than half of its life is over, which ordinary requests do not wait for', async () => {
     const { service, requests, stored } = await signedIn(() => answer(issued(6)), () => answer(issued(0, 'second')))
-    expect(await service.accessToken()).toBe(issued(6))
-    const [one, two] = await Promise.all([service.lend(), service.lend()])
-    expect([one?.accessToken, two?.accessToken]).toEqual([issued(0, 'second'), issued(0, 'second')])
+    expect([await service.accessToken(), (await service.lend())?.accessToken]).toEqual([issued(6), issued(6)])
+    await Promise.all([service.renewEarly(), service.renewEarly()])
+    await service.renewEarly()
+    expect((await service.lend())?.accessToken).toBe(issued(0, 'second'))
     expect(requests).toEqual(['authorization_code', 'refresh_token'])
     expect(stored).toHaveBeenCalledTimes(2)
   })
 
   it('stays the previous one when it cannot be renewed ahead of time', async () => {
     const { service } = await signedIn(() => answer(issued(6)), () => { throw new Error('offline') })
+    await service.renewEarly()
     expect(await service.lend()).toMatchObject({ accessToken: issued(6) })
   })
 
-  it('is absent without a session, without a known account and after the provider ended the session', async () => {
+  it('is null only when nobody is signed in', async () => {
     const none = await harness(() => { throw new Error('no request expected') })
-    expect(await none.lend()).toBeUndefined()
+    expect(await none.lend()).toBeNull()
+    await none.renewEarly()
+    const { service: ended } = await signedIn(() => answer(issued(6)), () => Response.json({ error: 'invalid_grant' }, { status: 400 }))
+    await ended.renewEarly()
+    expect(await ended.lend()).toBeNull()
+  })
+
+  it('is undefined while that cannot be told, or while there is nothing worth giving', async () => {
     const { service: unknown } = await signedIn(() => answer(issued(1), { id_token: jwt({}) }))
     expect(await unknown.lend()).toBeUndefined()
-    const { service: ended } = await signedIn(() => answer(issued(6)), () => Response.json({ error: 'invalid_grant' }, { status: 400 }))
-    expect(await ended.lend()).toBeUndefined()
+    const { service: late } = await signedIn(() => answer(issued(10)))
+    expect(await late.lend()).toBeUndefined()
     const { service: opaque } = await signedIn(() => answer('opaque', {
       expires_in: 3600, id_token: jwt({ [AUTH_CLAIMS]: { chatgpt_account_id: 'account-2' } }),
     }))
+    await opaque.renewEarly()
     expect(await opaque.lend()).toEqual({ accessToken: 'opaque', accountId: 'account-2', expiresAt: (NOW + 3600) * 1000 })
+    const home = homes.at(-1) as string
+    // Another installation wrote it, or the folder cannot be read.
+    expect(await (await harness(() => new Response(), { home })).lend()).toBeUndefined()
+    await rm(home, { recursive: true })
+    await writeFile(home, '')
+    expect(await (await harness(() => new Response(), { home })).lend()).toBeUndefined()
   })
 
   it('is absent without the credential store of the system', async () => {
     vi.stubEnv('DSH_DISABLE_OS_KEYRING', '1')
     const ctx = new Context()
     contexts.push(ctx)
-    expect(await new OpenAiAccount(ctx).lend()).toBeUndefined()
+    const service = new OpenAiAccount(ctx)
+    await service.renewEarly()
+    expect(await service.lend()).toBeUndefined()
   })
 })

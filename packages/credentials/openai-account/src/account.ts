@@ -15,7 +15,7 @@
  */
 
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -325,22 +325,29 @@ export class OpenAiAccount extends Service {
   }
 
   /**
-   * Copy the access for another machine of the user. One past half of its life is renewed first, so the copy lasts.
-   * @returns the access, or `undefined` while no session is usable.
+   * Copy the stored access for another machine of the user. It is not renewed here.
+   * @returns the access, null when nobody is signed in, or undefined when that cannot be told or the access is about to end.
    */
-  async lend(): Promise<LentOpenAiAccess | undefined> {
+  async lend(): Promise<LentOpenAiAccess | null | undefined> {
     if (!this.vaultUsable) return undefined
-    await this.current((one) => {
-      const { issuedAt = 0, expiresAt = 0 } = claimsOf(one.accessToken)
-      return this.needsRenewal(one) || issuedAt > 0 && Date.now() - issuedAt > (expiresAt - issuedAt) / 2
-    })
-    // When it could not be renewed ahead of time, the previous access still works.
     const grant = await this.readGrant()
-    if (grant?.accountId === undefined || this.needsRenewal(grant)) return undefined
+    if (grant === undefined) {
+      return access(this.grantFile).then(() => undefined, (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? null : undefined)
+    }
+    if (grant.accountId === undefined || this.needsRenewal(grant)) return undefined
     return {
       accessToken: grant.accessToken, accountId: grant.accountId, expiresAt: this.endOf(grant),
       ...grant.planType === undefined ? {} : { planType: grant.planType },
     }
+  }
+
+  /** Renew the stored access once more than half of its life is over, so that a copy of it lasts. The previous one still works. */
+  async renewEarly(): Promise<void> {
+    if (!this.vaultUsable) return
+    await this.current((grant) => {
+      const { issuedAt = Infinity, expiresAt = Infinity } = claimsOf(grant.accessToken)
+      return this.needsRenewal(grant) || Date.now() - issuedAt > (expiresAt - issuedAt) / 2
+    })
   }
 
   /** Read the stored grant, renewed when it is due. Undefined when there is none or it could not be renewed. */

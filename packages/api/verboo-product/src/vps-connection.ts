@@ -103,7 +103,7 @@ function exchange(
  */
 export async function askServer(
   server: ServerIdentity,
-  request: { method: 'GET' | 'POST' | 'PUT'; path: string; bearer: string; body?: Readable; limitMs: number },
+  request: { method: 'DELETE' | 'GET' | 'POST' | 'PUT'; path: string; bearer: string; body?: Readable; limitMs: number },
   signal: AbortSignal,
 ): Promise<{ status: number | undefined; text: string } | ServerRunError> {
   const socket = await openConnection(server, signal)

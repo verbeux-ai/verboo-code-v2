@@ -10,6 +10,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { RemoteRelay } from '@deepseek-ai/dsh-api-gateway'
 import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
+import type { LentOpenAiAccess } from '@deepseek-ai/dsh-openai-account'
 import type { ScheduleService } from '@deepseek-ai/dsh-schedule'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -299,6 +300,11 @@ export class Engine {
     return socket
   }
 
+  /** Accesses to ChatGPT that it received, or null for one taken back, with the name of the computer. */
+  readonly accounts: [string, LentOpenAiAccess | null][] = []
+  /** Decides about each of them. */
+  accept: () => unknown = () => undefined
+
   /**
    * Stop answering.
    * @param state - why.
@@ -382,6 +388,12 @@ export class EngineLink extends CloudLink {
     const socket = new EngineSocket()
     this.engine.sockets.push(socket)
     return new CloudStreams(socket as never)
+  }
+
+  override async account(...given: [string, LentOpenAiAccess | null]): Promise<void> {
+    if (this.engine.down !== undefined) throw new CloudUnreachable(this.engine.down)
+    this.engine.accounts.push(given)
+    await this.engine.accept()
   }
 
   override async state(): ReturnType<CloudLink['state']> { return this.engine.down ?? 'ready' }

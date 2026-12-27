@@ -397,3 +397,41 @@ describe('streams of the engine', () => {
     await expect(dropped.link.streams()).rejects.toEqual(unreachable())
   })
 })
+
+describe('the ChatGPT account', () => {
+  const access = { accessToken: 'token', accountId: 'acc-1', planType: 'plus', expiresAt: Date.UTC(2026, 11, 30) }
+
+  it('is given and taken back as the server reads it, also after it lost its sessions', async () => {
+    const bodies: string[] = []
+    const refuse = forgetful(1, (response) => { response.writeHead(204).end() })
+    const f = await fixture({ account: async (request, response) => {
+      bodies.push(await text(request))
+      refuse(request, response)
+    } })
+    await f.link.account('this-computer', access)
+    await f.link.account('this-computer', { accessToken: 'other', accountId: 'acc-2', expiresAt: 0 })
+    await f.link.account('this-computer', null)
+    expect(f.requests).toEqual([
+      entering, `PUT /v1/cloud/chatgpt/this-computer ${first}`, entering, `PUT /v1/cloud/chatgpt/this-computer ${second}`,
+      `PUT /v1/cloud/chatgpt/this-computer ${second}`, `DELETE /v1/cloud/chatgpt/this-computer ${second}`,
+    ])
+    const sent = '{"token":"token","account":"acc-1","plan":"plus","expiresAt":"2026-12-30T00:00:00.000Z"}'
+    expect(bodies).toEqual([sent, sent, '{"token":"other","account":"acc-2","expiresAt":"1970-01-01T00:00:00.000Z"}', ''])
+  })
+
+  it('does not matter to a server from before it, and is reported when another one refuses it', async () => {
+    const f = await fixture({ account: (_request, response) => { answer(response, 404, 'page not found') } })
+    await f.link.account('this-computer', access)
+    const refusing = await fixture({ account: (_request, response) => { answer(response, 400, { error: 'account_invalid' }) } })
+    const refused = refusing.link.account('this-computer', access)
+    await expect(refused).rejects.toThrow('the server answered 400 about the ChatGPT account')
+    await expect(refused).rejects.not.toBeInstanceOf(CloudUnreachable)
+  })
+
+  it('waits for a server that does not answer', async () => {
+    const suspended = await fixture({ account: (_request, response) => { answer(response, 403, { error: 'suspended' }) } })
+    await expect(suspended.link.account('this-computer', access)).rejects.toEqual(unreachable('server_suspended'))
+    const gone = await fixture({ account: (_request, response) => { response.destroy() } })
+    await expect(gone.link.account('this-computer', null)).rejects.toEqual(unreachable())
+  })
+})
