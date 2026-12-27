@@ -8,6 +8,9 @@ on:
     paths:
       - '.github/workflows/cloud-engine.yml'
       - 'scripts/cloud-engine.mjs'
+      - 'apps/desktop/tauri/pack-runtime.mjs'
+      - 'apps/desktop/tauri/prepare-cloud-files.mjs'
+      - 'apps/desktop/tauri/prepare-runtime.mjs'
       - 'packages/bundle/verboo-cloud/**'
 
 permissions:
@@ -35,8 +38,13 @@ jobs:
         with:
           go-version-file: native/cloud-files/go.mod
           cache-dependency-path: native/cloud-files/go.sum
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq musl-tools
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:artifacts
+      - run: pnpm --dir native/system run build:native
       - run: node scripts/cloud-engine.mjs dist/cloud-engine
       - uses: actions/upload-artifact@v7.0.1
         with:
