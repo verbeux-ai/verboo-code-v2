@@ -172,7 +172,7 @@ it('does not hold a project whose server takes long to receive it', async () => 
   while (waits.mock.calls.length === 0) await turn()
   await vi.advanceTimersByTimeAsync(3_000)
   expect(await going).toEqual({ outcome: 'done' })
-  held.resolve()
+  held.resolve(undefined)
   await f.settled()
   expect(tokens(f)).toEqual(['first'])
 })
