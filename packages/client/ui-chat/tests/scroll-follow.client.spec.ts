@@ -44,6 +44,26 @@ describe('ScrollFollow', () => {
     expect(world.scrollTo).toHaveBeenCalledTimes(1)
   })
 
+  it('returns to where it was after its element moved in the document', () => {
+    const world = scrollport()
+    const follow = new ScrollFollow(false, 1)
+    world.element.scrollTop = 40
+    follow.restore(world.element)
+    expect(world.element.scrollTop).toBe(40)
+    world.element.scrollTop = 120
+    follow.sample(world.metrics())
+    world.element.scrollTop = 0
+    follow.restore(world.element)
+    expect(world.element.scrollTop).toBe(120)
+    expect(follow.active).toBe(false)
+    follow.toBottom(world.element, world.metrics(), 'instant')
+    world.element.scrollTop = 0
+    world.grow(800)
+    follow.restore(world.element)
+    expect(world.element.scrollTop).toBe(600)
+    expect(follow.active).toBe(true)
+  })
+
   it('releases only its own scrollport binding', () => {
     const { element } = scrollport()
     const first = new ScrollFollow(false, 1)

@@ -14,10 +14,11 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
  * @param contentRef - uncapped content whose size reports growth.
  * @param open - local disclosure state.
  * @param grouped - whether the display mode retains the group's height cap.
+ * @param place - changes when the group moves among the rows of its Turn.
  * @returns edge fades, DOM event bindings, and one-shot positioning for manual opening.
  */
 export function useProcessScroll(
-  bodyRef: RefObject<HTMLDivElement>, contentRef: RefObject<HTMLDivElement>, open: boolean, grouped: boolean,
+  bodyRef: RefObject<HTMLDivElement>, contentRef: RefObject<HTMLDivElement>, open: boolean, grouped: boolean, place: string,
 ): {
   edges: ScrollEdges
   events: Pick<DOMAttributes<HTMLDivElement>, 'onScroll' | 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>
@@ -69,6 +70,12 @@ export function useProcessScroll(
     follow.reset()
     if (!grouped || !open) initialPosition.current = null
   }, [follow, grouped, interrupt, open])
+  const placed = useRef(place)
+  useLayoutEffect(() => {
+    if (placed.current === place) return
+    placed.current = place
+    if (open && bodyRef.current !== null) follow.restore(bodyRef.current)
+  }, [bodyRef, follow, open, place])
   useLayoutEffect(() => {
     const body = bodyRef.current
     if (body === null || !open || typeof ResizeObserver === 'undefined') return
