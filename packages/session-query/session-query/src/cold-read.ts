@@ -13,7 +13,10 @@ export interface ColdSessionLog {
   readonly header: SessionHeader
   /** Exact fork-inherited event count paired with {@link header}. */
   readonly inheritedEventCount: SessionLogOffset
-  /** Stored events plus deterministic in-memory closers for an interrupted final turn; nothing is written back. */
+  /**
+   * Stored events, plus deterministic in-memory closers for an interrupted final turn unless another Host is running it;
+   * nothing is written back.
+   */
   readonly events: SessionEvent[]
 }
 
@@ -21,17 +24,20 @@ export interface ColdSessionLog {
  * Read one complete stored session log without taking ownership or mutating
  * storage: open a read handle, read the validated contiguous log, close the
  * handle, and append `interruptedTurnClosers` so a log whose writer crashed
- * mid-turn folds as a balanced transcript. Backend failures propagate
- * unmapped — each caller owns its error taxonomy.
+ * mid-turn folds as a balanced transcript. A turn that another Host runs is
+ * not interrupted, so its log is returned as it stands. Backend failures
+ * propagate unmapped — each caller owns its error taxonomy.
  * @param persistence - the mounted persistence service.
  * @param sessionId - the stored session to read.
  * @param signal - optional cancellation for the open and read work.
+ * @param runsElsewhere - whether another Host runs the Session.
  * @returns an adoptable seed in a caller-owned outer array, ready for in-place Session restoration.
  */
 export async function readColdSessionLog(
   persistence: SessionPersistence,
   sessionId: SessionId,
   signal?: AbortSignal,
+  runsElsewhere = false,
 ): Promise<ColdSessionLog> {
   const options = signal === undefined ? undefined : { signal }
   const handle = await persistence.open(sessionId, 'read', options)
@@ -52,6 +58,6 @@ export async function readColdSessionLog(
     eventState: read.eventState,
     header: handle.header,
     inheritedEventCount: handle.inheritedEventCount,
-    events: [...events, ...interruptedTurnClosers(events)],
+    events: runsElsewhere ? [...events] : [...events, ...interruptedTurnClosers(events)],
   }
 }

@@ -101,6 +101,7 @@ export abstract class SessionQueryEngine extends Service {
   private readonly _readWindowMax: number
   private readonly _corpus: SessionCorpus
   private readonly _observations: SessionObservationReader
+  private readonly _elsewhere = new Set<(sessionId: SessionId) => boolean>()
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'sessionQuery')
@@ -127,8 +128,20 @@ export abstract class SessionQueryEngine extends Service {
         'SESSION_QUERY_INVALID_CONFIG',
       )
     }
-    this._corpus = new SessionCorpus(ctx, persistedReadConcurrency)
-    this._observations = new SessionObservationReader(ctx, preparedSessionCacheSize)
+    const runsElsewhere = (sessionId: SessionId) => [...this._elsewhere].some(check => check(sessionId))
+    this._corpus = new SessionCorpus(ctx, persistedReadConcurrency, runsElsewhere)
+    this._observations = new SessionObservationReader(ctx, preparedSessionCacheSize, runsElsewhere)
+  }
+
+  /**
+   * Recognize stored Sessions that another Host runs. An open final turn of such a Session is still going there, so exact
+   * reads return its log as it stands instead of closing that turn as interrupted.
+   * @param check - tells whether another Host runs a Session now.
+   * @returns disposer that forgets the check.
+   */
+  registerRunningElsewhere(check: (sessionId: SessionId) => boolean): () => void {
+    this._elsewhere.add(check)
+    return () => { this._elsewhere.delete(check) }
   }
 
   /**
