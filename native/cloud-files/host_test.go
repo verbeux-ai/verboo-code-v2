@@ -138,6 +138,16 @@ func (f *fixture) cut() {
 	}
 }
 
+// apart changes something while the two sides do not see each other.
+func (f *fixture) apart(change func()) {
+	f.Helper()
+	f.offline.Store(true)
+	f.cut()
+	f.until("apart", func(p project) bool { return p.State == "connecting" })
+	change()
+	f.offline.Store(false)
+}
+
 func (f *fixture) listen(out io.Reader) {
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
@@ -280,6 +290,13 @@ func TestProjectStaysTheSameOnBothSides(t *testing.T) {
 	erase(t, filepath.Join(f.local, "b.txt"))
 	eventually(t, func() bool { return read(directory, "b.txt") == "-" })
 
+	// No rule written there brings a secret from here.
+	put(t, "!.env\n!**/.env\n!/.env\n", directory, ".gitignore")
+	eventually(t, func() bool { return read(f.local, ".gitignore") != "-" })
+	f.keep()
+	f.flush()
+	f.want("-", directory, ".env")
+
 	// Permission to carry secrets, and then a new rule of Git, apply to what is already there.
 	f.ok(command{Do: "keep", Root: f.local, Server: "one", Name: "site", Secrets: true})
 	f.flush()
@@ -380,8 +397,11 @@ func TestAnEmptyFolderErasesNothing(t *testing.T) {
 	put(t, "2", f.local, "b/c.txt")
 	directory := f.keep()
 	f.flush()
-	erase(t, filepath.Join(directory, "a.txt"))
-	erase(t, filepath.Join(directory, "b"))
+	// While both sides are connected, one file erased before the others is only a file erased.
+	f.apart(func() {
+		erase(t, filepath.Join(directory, "a.txt"))
+		erase(t, filepath.Join(directory, "b"))
+	})
 	state := f.until("emptied", func(p project) bool { return p.State == "emptied" })
 	if state.Side != "server" {
 		t.Fatal(state)
@@ -395,9 +415,10 @@ func TestAnEmptyFolderErasesNothing(t *testing.T) {
 	f.want("2", directory, "b/c.txt")
 
 	// A server installed again has not even the folder.
-	erase(t, directory)
-	erase(t, filepath.Join(f.projects, ".verboo"))
-	f.cut()
+	f.apart(func() {
+		erase(t, filepath.Join(f.projects, ".verboo"))
+		erase(t, directory)
+	})
 	f.keep()
 	f.flush()
 	f.want("1", f.local, "a.txt")
@@ -503,7 +524,7 @@ func TestIgnoresFollowGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := slices.Concat(never, secrets, []string{"/dist", "*.log", "!keep.log", "build/", "#odd", "/app/**/cache", "/app/out/tmp", "!/app/here"})
+	want := slices.Concat(never, []string{"/dist", "*.log", "!keep.log", "build/", "#odd", "/app/**/cache", "/app/out/tmp", "!/app/here"}, secrets, history)
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}

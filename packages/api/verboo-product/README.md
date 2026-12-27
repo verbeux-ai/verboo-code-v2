@@ -51,7 +51,7 @@ Host-only calls run a command on a server or copy files to it. Each call gets a 
 
 A project can also work on one of these servers. `switchCloud` makes the project of a conversation work there or on this computer again, one side at a time, and the conversation keeps its identity. The page only ever talks to this Host: it relays the calls of a conversation that is away to the [engine](../../bundle/verboo-cloud/README.md) over the same verified TLS connection, joins what that engine announces with its own events, and copies the log back while it grows. The copy opens the conversation while the server does not answer and continues it here at any time. Other conversations of the project follow before their next message. The server session stays in the memory of the Host.
 
-The [files program](../../../native/README.md) named by `cloudFilesProgram` keeps the two folders of a project the same, whichever side works. A switch first makes them equal and carries the Git commits. Files with keys and passwords stay behind until the user decides (`allowCloudSecrets`), a file that both sides changed waits for a choice (`resolveCloudConflict`), and losing the folder on one side never erases the other (`restoreCloudFiles`). `watchCloud` streams where each project works. Without the program the feature reports itself as unavailable and nothing else changes.
+The [files program](../../../native/README.md) named by `cloudFilesProgram` keeps the two folders of a project the same, whichever side works. A switch first makes them equal and carries the Git commits. Files with keys and passwords stay behind until the user decides (`allowCloudSecrets`), a file that both sides changed waits for a choice (`resolveCloudConflict`), and a side that comes back without the folder, or with it empty, erases nothing on the other (`restoreCloudFiles`). `watchCloud` streams where each project works. Without the program the feature reports itself as unavailable and nothing else changes.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -90,6 +90,7 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 
 <a id="known-limitations-and-deferred-work"></a>
 
+- Files erased on one side are erased on the other, however many they are. Only a folder that is missing or empty when the two sides meet again waits for the user.
 - A project works on one server. The tools of this computer are not available to a conversation that is away.
 - A new branch of a conversation that worked on a server receives the permissions of this computer right after it is created. If the app stops between those two steps, the branch keeps what was allowed on the server.
 - Catalog and subscription loading require both central API projections. Payment and entitlement decisions remain on the Verboo website and backend.

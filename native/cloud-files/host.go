@@ -236,7 +236,6 @@ func (h *host) keep(ctx context.Context, c command) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	skip = append(skip, history...)
 	configuration := configure(skip)
 	current, err := h.session(ctx, c.Project)
 	if err != nil {

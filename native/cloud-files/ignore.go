@@ -22,8 +22,7 @@ var never = []string{
 // history is every name under which a disk may find the folder that Git trusts:
 // some ignore case, Windows also dots and spaces at the end, and has short names,
 // and the older format of macOS also hidden characters. What is there can run
-// programs, so it never comes from the other side. These rules go last, because
-// the ones of a project can also be written there.
+// programs, so it never comes from the other side.
 var history = []string{
 	".[gG][iI][tT]", ".[gG][iI][tT][. :]*", "[gG][iI][tT]~[0-9]*",
 	".*" + hidden + "*", hidden + "*.*[gG]*[iI]*[tT]*",
@@ -33,15 +32,17 @@ const hidden = "[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]"
 
 // secrets hold keys and passwords. They stay on their machine until the person
 // allows them for a project.
-var secrets = []string{".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template", ".dev.vars", "*.pem", "id_rsa", "id_ed25519"}
+var secrets = []string{
+	".env", ".env.*", "!.env.example", "!.env.sample", "!.env.template", ".dev.vars", ".netrc",
+	"*.pem", "*.p12", "*.pfx", "id_rsa", "id_ecdsa", "id_ed25519",
+}
 
 // ignores lists what is not synchronized in a project: what Git ignores there,
-// and what never belongs on another machine.
+// and what never belongs on another machine. The last rule about a file wins. The
+// ones of a project can also be written on the other side, so they cannot release
+// a secret or a history.
 func ignores(root string, withSecrets bool) ([]string, error) {
 	out := slices.Clone(never)
-	if !withSecrets {
-		out = append(out, secrets...)
-	}
 	var found []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -80,8 +81,10 @@ func ignores(root string, withSecrets bool) ([]string, error) {
 	if withSecrets {
 		// They are usually ignored by Git too, and the person asked for them.
 		out = append(out, "!.env", "!.env.*", "!.dev.vars")
+	} else {
+		out = append(out, secrets...)
 	}
-	return out, nil
+	return append(out, history...), nil
 }
 
 // secretFiles lists what stays behind until the person decides.
