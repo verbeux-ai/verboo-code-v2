@@ -1410,7 +1410,7 @@ async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Pro
 test('takes a project to the cloud with its focused conversation, and offers it while a server is active', async ({ mock, start }) => {
   const { client, show, t, button, turn } = await cloudWindow({ mock, start })
   const destinations = () => mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 4))
-  expect(document.querySelector('[data-verboo-cloud]')).toBeNull()
+  expect((await button(t('cloudTurnOn'))).dataset.verbooCloud).toBe('off')
   await turn(t('cloudTurnOn'))
   await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}]]) })
   mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })], servers: [{ id: shop, state: 'server_stopped' }] }))
@@ -1421,7 +1421,7 @@ test('takes a project to the cloud with its focused conversation, and offers it 
   await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}], [site.path, talk, null, {}]]) })
   mock.streams.push('verboo/watchCloud', works())
   show(loose)
-  await turn(t('cloudTurnOn'), 'Empty')
+  fireEvent.click(await button(t('cloudTurnOn'), 'Empty'))
   await turn(t('cloudTurnOn'))
   await vi.waitFor(() => { expect(destinations().slice(2)).toEqual([['/work/empty', null, shop, {}], [site.path, null, shop, {}]]) })
 
@@ -1503,7 +1503,7 @@ test('carries every cloud decision to the Host and reports the ones it could not
   mock.unary('verboo/switchCloud', ok({ outcome: 'working' })).unary('verboo/abandonCloud', ok(undefined))
   fireEvent.click(await button(t('cloudWaiting')))
   fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudCancel') })))
-  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+  await button(t('cloudTurnOn'))
   expect(mock.remote.verboo.abandonCloud).toHaveBeenCalledExactlyOnceWith(placeOf().path)
   expect(cloud.getSnapshot()).toMatchObject({ change: null, asked: null })
 

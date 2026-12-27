@@ -158,14 +158,15 @@ describe('project conversation disclosure', () => {
     const other: WorkspaceView = { ...workspace, workspaceId: 'other' as WorkspaceView['workspaceId'], path: '/projects/other', title: 'Outro' }
     for (const [cloud, marked, listed] of [
       [undefined, false, []], [snapshotOf({ offered: false, place: placeOf() }), false, []],
-      [snapshotOf(), false, ['cloudTurnOn']], [snapshotOf({ place: placeOf() }), false, ['cloudTurnOn', 'cloudDetails']],
+      [snapshotOf(), true, ['cloudTurnOn']], [snapshotOf({ place: placeOf() }), true, ['cloudTurnOn', 'cloudDetails']],
       [snapshotOf({ place: placeOf({ away: true }) }), true, ['cloudTurnOff', 'cloudDetails']], [snapshotOf({ change }), true, ['cloudDetails']],
     ] as const) {
       const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
       const own = { ...props, ...actions, useProjectCloud: projectCloud(path => path === workspace.path ? cloud : snapshotOf()) }
       const view = render(<>{[workspace, other].map(one => <ProjectGroup key={one.workspaceId} workspace={one} sessions={[]}
         current={undefined} props={own} query="" close={vi.fn()} />)}</>)
-      expect(view.container.querySelector('[data-verboo-cloud]') !== null).toBe(marked)
+      expect(view.container.querySelector(`[data-verboo-cloud][aria-label$=': ${workspace.title}']`) !== null).toBe(marked)
+      expect(screen.getByRole('button', { name: 'Exemplo' }).querySelector('svg') === null).toBe(marked)
       const open = () => { fireEvent.click(screen.getByRole('button', { name: 'Ações do projeto: Exemplo' })) }
       open()
       expect(screen.getAllByRole('menuitem').map(one => one.textContent))

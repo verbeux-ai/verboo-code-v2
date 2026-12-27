@@ -1,59 +1,81 @@
-.side {
+.mark {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-width: 26px;
+  width: 26px;
   height: 26px;
-  padding: 0 5px;
+  /* The glyph stays where the folder of a project without a cloud is. */
+  margin: 0 4px 0 -5px;
+  padding: 0;
   border: 0;
   border-radius: var(--dsw-radius-xs);
   background: none;
   color: var(--verboo-muted);
-  font: inherit;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
-.side[data-verboo-cloud='on'] {
-  color: var(--verboo-accent);
-}
-
-.side[data-attention] {
+.mark[data-verboo-cloud='attention'] {
   color: var(--verboo-ink);
 }
 
-.side:focus-visible {
+.mark:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
+}
+
+.mark[data-verboo-cloud='off'] > svg + svg {
+  display: none;
+}
+
+.mark[data-verboo-cloud='off']:focus-visible > svg {
+  display: none;
+}
+
+.mark[data-verboo-cloud='off']:focus-visible > svg + svg {
+  display: block;
+}
+
+.percent {
+  flex: none;
+  padding: 0 5px;
+  color: var(--verboo-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ring {
   flex: none;
   fill: none;
-  stroke: color-mix(in srgb, var(--verboo-ink) 14%, transparent);
+  stroke: color-mix(in srgb, currentColor 30%, transparent);
   stroke-width: 2;
   transform: rotate(-90deg);
 }
 
 .ring circle + circle {
-  stroke: var(--verboo-accent-solid);
+  stroke: currentColor;
   stroke-linecap: round;
   transition: stroke-dasharray var(--dsw-motion-slow) var(--dsw-ease-standard);
 }
 
 @media (hover: hover) {
-  .side:hover {
+  .mark:hover {
     background: var(--verboo-hover);
+  }
+
+  :global([data-verboo-project]):hover .mark[data-verboo-cloud='off'] > svg {
+    display: none;
+  }
+
+  :global([data-verboo-project]):hover .mark[data-verboo-cloud='off'] > svg + svg {
+    display: block;
   }
 }
 
-@media (pointer: coarse) {
-  .side {
-    min-width: 36px;
-    min-height: 36px;
+/* Nothing shows the cloud before a touch, so only the menu takes the project there. */
+@media (hover: none) {
+  .mark[data-verboo-cloud='off'] {
+    pointer-events: none;
   }
 }
 

@@ -106,36 +106,58 @@ export function lostKey(state: CloudSnapshot['state']): Key | undefined {
 }
 
 /**
- * Mark a project that works in the cloud, or that is changing side, beside its name.
- * @param props - the project, what the window knows about it and the command that opens its details.
- * @returns nothing for a project of this computer whose files need no attention.
+ * Show the side of a project in the place of its folder. A folder turns into a cloud under the pointer and takes the project there
+ * when pressed. A cloud, the progress of a change or a warning about files opens the details.
+ * @param props - the project, what the window knows about it and what pressing does.
+ * @returns nothing where the cloud is not offered, so that the project keeps its folder.
  */
-export function CloudStatus({ path, title, useProjectCloud, openCloud, t }:
-  Pick<SidebarProps, 'useProjectCloud' | 'openCloud' | 't'> & { path: string; title: string }) {
+export function CloudMark({ path, title, useProjectCloud, openCloud, toggleCloud, t }:
+  Pick<SidebarProps, 'useProjectCloud' | 'openCloud' | 'toggleCloud' | 't'> & { path: string; title: string }) {
   const cloud = useProjectCloud(path)
   if (cloud?.offered !== true) return null
+  const { label, busy, percent, side, glyph } = markOf(cloud, t)
+  return <Tooltip label={label} portal>
+    <button type="button" className={css.mark} aria-label={`${label}: ${title}`} aria-busy={busy} data-verboo-cloud={side}
+      onClick={() => { (side === 'off' ? toggleCloud : openCloud)(path) }}>
+      {side === 'off' && <Glyph name="folder" size={16} />}
+      {percent === undefined
+        ? <Glyph name={glyph} size={16} className={busy ? product.spin : undefined} />
+        : <svg viewBox="0 0 16 16" width={16} height={16} className={css.ring} aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" pathLength="100" />
+          <circle cx="8" cy="8" r="6.5" pathLength="100" strokeDasharray={`${percent} 100`} />
+        </svg>}
+    </button>
+  </Tooltip>
+}
+
+/** Choose what the mark of a project says. A change in progress comes first, and its window lists the files that need attention too. */
+function markOf(cloud: CloudSnapshot, t: PropsLocale<'verboo'>['t']): ReturnType<typeof stageOf> & {
+  side: 'changing' | 'attention' | 'on' | 'lost' | 'off'
+  glyph: 'loader-circle' | 'triangle-alert' | 'cloud-alert' | 'cloud-off' | 'cloud'
+} {
   const { place, change, state } = cloud
-  const attention = attentionOf(cloud)
-  const files = t('cloudAttention', { count: attention })
+  if (change !== null) {
+    const stage = stageOf(cloud, t)
+    return { ...stage, side: 'changing', glyph: stage.busy ? 'loader-circle' : 'cloud-off' }
+  }
+  const away = place?.away === true
+  const count = attentionOf(cloud)
+  if (count > 0) {
+    return { label: t('cloudAttention', { count }), busy: false, side: 'attention', glyph: away ? 'cloud-alert' : 'triangle-alert' }
+  }
+  if (!away) return { label: t('cloudTurnOn'), busy: false, side: 'off', glyph: 'cloud' }
   const lost = lostKey(state)
-  const { label, busy, percent } = change === null ? { label: t(lost ?? 'cloudOn'), busy: false } : stageOf(cloud, t)
-  return <>
-    {attention > 0 && <Tooltip label={files} portal>
-      <button type="button" className={css.side} aria-label={`${files}: ${title}`} data-attention onClick={() => { openCloud(path) }}>
-        <Glyph name="triangle-alert" size={14} />
-      </button>
-    </Tooltip>}
-    {(change !== null || place?.away === true) && <Tooltip label={label} portal>
-      <button type="button" className={css.side} aria-label={`${label}: ${title}`} aria-busy={busy}
-        data-verboo-cloud={change === null ? lost === undefined ? 'on' : 'lost' : 'changing'} onClick={() => { openCloud(path) }}>
-        {percent !== undefined && <span>{t('cloudPercent', { percent })}</span>}
-        {percent === undefined
-          ? <Glyph name={busy ? 'loader-circle' : 'cloud'} size={15} className={busy ? product.spin : undefined} />
-          : <svg viewBox="0 0 16 16" width={15} height={15} className={css.ring} aria-hidden="true">
-            <circle cx="8" cy="8" r="6.5" pathLength="100" />
-            <circle cx="8" cy="8" r="6.5" pathLength="100" strokeDasharray={`${percent} 100`} />
-          </svg>}
-      </button>
-    </Tooltip>}
-  </>
+  return lost === undefined ? { label: t('cloudOn'), busy: false, side: 'on', glyph: 'cloud' }
+    : { label: t(lost), busy: false, side: 'lost', glyph: state in stills ? 'cloud-off' : 'cloud' }
+}
+
+/**
+ * Tell beside the name of a project how much of it was copied.
+ * @param props - the project and what the window knows about it.
+ * @returns nothing while nothing is being copied.
+ */
+export function CloudPercent({ path, useProjectCloud, t }: Pick<SidebarProps, 'useProjectCloud' | 't'> & { path: string }) {
+  const percent = useProjectCloud(path, cloud =>
+    cloud?.offered !== true || cloud.change === null ? undefined : stageOf(cloud, t).percent)
+  return percent === undefined ? null : <span className={css.percent} aria-hidden="true">{t('cloudPercent', { percent })}</span>
 }
