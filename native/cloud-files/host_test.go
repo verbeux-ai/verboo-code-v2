@@ -2,11 +2,15 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,6 +53,8 @@ type fixture struct {
 	access          access
 	offline         atomic.Bool
 	expired         atomic.Bool
+	// How long the server takes to read each part, how many bytes it read, and how many streams it accepted.
+	pace, sent, entered atomic.Int64
 
 	mu      sync.Mutex
 	last    int
@@ -115,6 +121,7 @@ func (f *fixture) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	f.entered.Add(1)
 	f.mu.Lock()
 	f.streams[conn] = true
 	f.mu.Unlock()
@@ -124,9 +131,22 @@ func (f *fixture) answer(w http.ResponseWriter, r *http.Request) {
 	cmd.Stdout, cmd.Stderr = conn, os.Stderr
 	stdin, _ := cmd.StdinPipe()
 	if cmd.Start() == nil {
-		go func() { _, _ = io.Copy(stdin, in); _ = stdin.Close() }()
+		go func() { _, _ = io.Copy(stdin, &paced{in, f}); _ = stdin.Close() }()
 		_ = cmd.Wait()
 	}
+}
+
+// paced is what the server receives, as slowly as the test wants.
+type paced struct {
+	io.Reader
+	f *fixture
+}
+
+func (p *paced) Read(to []byte) (int, error) {
+	time.Sleep(time.Duration(p.f.pace.Load()))
+	n, err := p.Reader.Read(to)
+	p.f.sent.Add(int64(n))
+	return n, err
 }
 
 func (f *fixture) cut() {
@@ -148,6 +168,25 @@ func (f *fixture) apart(change func()) {
 	change()
 	f.offline.Store(false)
 	f.keep()
+}
+
+// staged counts the files that the server received and did not put in place yet.
+func (f *fixture) staged() (count int) {
+	_ = filepath.WalkDir(f.projects, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() && strings.Contains(path, "staging") {
+			count++
+		}
+		return nil
+	})
+	return count
+}
+
+// copying waits until the first copy of a project is in the middle, then tells how much the server has.
+func (f *fixture) copying() int {
+	f.Helper()
+	var staged int
+	eventually(f.T, func() bool { staged = f.staged(); return staged > 3 })
+	return staged
 }
 
 func (f *fixture) listen(out io.Reader) {
@@ -322,8 +361,8 @@ func TestBothVersionsSurviveAConflict(t *testing.T) {
 			directory := f.keep()
 			f.flush()
 			f.offline.Store(true)
-			f.write(command{Do: "cut", Server: "other"})
-			f.write(command{Do: "cut", Server: "one"})
+			f.write(command{Do: "cut", Server: "other", All: true})
+			f.write(command{Do: "cut", Server: "one", All: true})
 			f.until("connecting", func(p project) bool { return p.State == "connecting" })
 			put(t, "mine", f.local, "a.txt")
 			put(t, "theirs", directory, "a.txt")
@@ -365,7 +404,7 @@ func TestBothVersionsCanStay(t *testing.T) {
 	directory := f.keep()
 	f.flush()
 	f.offline.Store(true)
-	f.write(command{Do: "cut", Server: "one"})
+	f.write(command{Do: "cut", Server: "one", All: true})
 	f.until("connecting", func(p project) bool { return p.State == "connecting" })
 	put(t, "mine", f.local, "src/a.txt")
 	put(t, "theirs", directory, "src/a.txt")
@@ -641,5 +680,153 @@ func TestProgressCountsTheWholeProject(t *testing.T) {
 		if c.all > 0 && (got.Size != 9_000 || got.Copied != 40 || got.Path != "a/b" || got.Received != 5 || got.Expected != 5) {
 			t.Errorf("%v: %+v", c.status, got)
 		}
+	}
+}
+
+// big makes a project that takes a while to copy over a slow connection.
+func big(t *testing.T, root string) {
+	t.Helper()
+	for i := range 40 {
+		raw := make([]byte, 64<<10)
+		_, _ = rand.Read(raw)
+		put(t, string(raw), root, fmt.Sprintf("big/%02d.bin", i))
+	}
+}
+
+func TestACopyThatLosesTheServerGoesOn(t *testing.T) {
+	limit := flushLimit
+	flushLimit = 100 * time.Millisecond
+	t.Cleanup(func() { flushLimit = limit })
+	f := setup(t)
+	f.pace.Store(int64(20 * time.Millisecond))
+	big(t, f.local)
+	directory := f.keep()
+	copied := make(chan reply, 1)
+	go func() { copied <- f.do(command{Do: "flush", Patient: true}) }()
+	before := f.copying()
+
+	// The control connection of the application was lost, and this one still copies.
+	entered := f.entered.Load()
+	f.write(command{Do: "cut", Server: "one"})
+	time.Sleep(300 * time.Millisecond)
+	if now := f.entered.Load(); now != entered {
+		t.Fatal("the copy was cut")
+	}
+
+	// The server itself is lost for longer than a flush that is not patient tries.
+	f.offline.Store(true)
+	f.cut()
+	f.until("connecting", func(p project) bool { return p.State == "connecting" })
+	time.Sleep(2 * flushLimit)
+	select {
+	case out := <-copied:
+		t.Fatal("gave up", out)
+	default:
+	}
+	f.sent.Store(0)
+	f.offline.Store(false)
+	if out := <-copied; out.Error != "" {
+		t.Fatal(out)
+	}
+	for i := range 40 {
+		name := fmt.Sprintf("big/%02d.bin", i)
+		f.want(read(f.local, name), directory, name)
+	}
+	if sent, all := f.sent.Load(), int64(40*64<<10); sent > all-int64(before-2)*(64<<10) {
+		t.Fatalf("sent %d bytes again of %d, and the server had %d files", sent, all, before)
+	}
+}
+
+func TestPauseStopsACopyUntilItIsKeptAgain(t *testing.T) {
+	f := setup(t)
+	if out := f.do(command{Do: "pause"}); out.Error != "" {
+		t.Fatal(out)
+	}
+	f.pace.Store(int64(20 * time.Millisecond))
+	big(t, f.local)
+	directory := f.keep()
+	copied := make(chan reply, 1)
+	go func() { copied <- f.do(command{Do: "flush", Patient: true}) }()
+	f.copying()
+
+	// Nobody can reach the server either, which must not hold the answer.
+	f.offline.Store(true)
+	f.cut()
+	f.until("connecting", func(p project) bool { return p.State == "connecting" })
+	began := time.Now()
+	f.ok(command{Do: "pause"})
+	if out := <-copied; out.Error == "" {
+		t.Fatal("the copy went on")
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatal("took", took)
+	}
+	f.offline.Store(false)
+	f.until("not listed", func(p project) bool { return p.Project == "" })
+	staged := f.staged()
+	f.stop()
+	f.start()
+	f.pace.Store(0)
+	time.Sleep(time.Second)
+	if now := f.staged(); now != staged || read(directory, "big/00.bin") != "-" {
+		t.Fatal("something was copied", staged, now)
+	}
+
+	f.keep()
+	f.ok(command{Do: "flush", Patient: true})
+	f.want(read(f.local, "big/39.bin"), directory, "big/39.bin")
+}
+
+func TestAStreamThatAcceptsNothingEnds(t *testing.T) {
+	limit := stallLimit
+	stallLimit = 200 * time.Millisecond
+	t.Cleanup(func() { stallLimit = limit })
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	accepted := make(chan net.Conn, 1)
+	go func() { conn, _ := listener.Accept(); accepted <- conn }()
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := <-accepted
+	defer func() { _ = other.Close() }()
+	one := &stream{Conn: conn, in: bufio.NewReader(conn), closed: func() {}}
+	if one.copying(time.Now()) {
+		t.Fatal("nothing was sent yet")
+	}
+	// It takes longer than the limit, and something is accepted all the time.
+	slow := make(chan struct{})
+	go func() {
+		defer close(slow)
+		part := make([]byte, 64<<10)
+		for read := 0; read < 16<<20; {
+			n, err := other.Read(part)
+			if err != nil {
+				return
+			}
+			read += n
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	if n, err := one.Write(make([]byte, 16<<20)); n != 16<<20 || err != nil {
+		t.Fatal(n, err)
+	}
+	<-slow
+	if !one.copying(time.Now()) || one.copying(time.Now().Add(2*movingFor)) {
+		t.Fatal("wrong about what moved")
+	}
+	began := time.Now()
+	if n, err := one.Write(make([]byte, 64<<20)); n == 64<<20 || err == nil {
+		t.Fatal("everything was accepted")
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Fatal("took", took)
+	}
+	if _, err := one.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the stream stayed open")
 	}
 }
