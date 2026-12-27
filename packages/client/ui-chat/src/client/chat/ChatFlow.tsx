@@ -9,6 +9,7 @@ import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.ts
 import { chatRenderKey } from './render-entry.ts'
 import { RunningStatus } from './RunningStatus.tsx'
 import { RunningWhaleTail } from './RunningWhaleTail.tsx'
+import { SelectionKeeper } from './SelectionKeeper.tsx'
 import { FlowRowVirtualizer } from './flow-row-virtualizer.ts'
 
 /** A local submission echo, or a Host-pending steering item without a local submission. */
@@ -67,6 +68,7 @@ export const ChatFlow = memo(function ChatFlow({
   const deferredRowCount = Math.max(0, entries.length - 100)
   const rows = useMemo(() => entries.map((entry, index) => {
     const deferOffscreenLayout = index < deferredRowCount
+    const above = entries[index - 1]
     switch (entry.kind) {
       case 'node':
         return <ChatNodeSeat {...seatProps} key={chatRenderKey(entry)} nodeKey={entry.key}
@@ -76,6 +78,7 @@ export const ChatFlow = memo(function ChatFlow({
           {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }} />
       case 'group':
         return <ChatGroupSeat {...seatProps} key={chatRenderKey(entry)} groupKey={entry.key}
+          place={above === undefined ? '' : chatRenderKey(above)}
           deferOffscreenLayout={deferOffscreenLayout}
           useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} />
       default:
@@ -122,5 +125,6 @@ export const ChatFlow = memo(function ChatFlow({
         fallback: <RunningWhaleTail />,
       })} t={t} />] : [],
     ...pendingRows,
+    <SelectionKeeper key="selection" rows={entries} />,
   ]
 })

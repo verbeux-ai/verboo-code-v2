@@ -319,16 +319,46 @@ describe('Definition-owned Chat process groups', () => {
 
   it('extends the same group when an older reply loads ahead of it', () => {
     // A reply renders outside the run without ending it, so newly loaded work
-    // joins the Turn's single group instead of opening a second one.
+    // joins the Turn's single group, which stays below the reply while the Turn runs.
     const h = harness([tool('retained', 4)])
     const first = h.store.entries[0]!
     if (first.kind !== 'group') throw new Error('expected group')
     const source = h.store.groupSource(first.key)
     h.builder.apply({ upserts: [assistant('older thought', 'older reply')], timeline })
     h.commit()
-    expect(h.store.entries.map(entry => entry.kind)).toEqual(['group', 'node'])
-    expect(h.store.entries[0]).toEqual(first)
+    expect(h.store.entries).toEqual([{ kind: 'node', key: 'assistant', groupPart: 'response' }, first])
     expect(source.getSnapshot()?.members.map(member => member.key)).toEqual(['assistant', 'retained'])
+  })
+
+  it('keeps a running group below the latest reply that work followed, and returns it when the Turn ends', () => {
+    const step = (key: string, seq: number, text: string): ChatNode<'assistant-step'> => ({ ...assistant(`${key} thought`, text), key, id: key, anchorSeq: seq })
+    const h = harness([tool('a', 2)])
+    const group = h.store.entries[0]!
+    const add = (...upserts: ChatNode[]) => {
+      h.builder.apply({ upserts, timeline })
+      h.commit()
+      return h.store.entries.map(entry => entry.kind === 'group' ? 'group' : entry.key)
+    }
+    expect(add({ ...step('first', 3, 'first reply'), data: { ...step('first', 3, '').data, blocks: [{ kind: 'text', text: 'first reply' }] } }))
+      .toEqual(['group', 'first'])
+    expect(add(tool('b', 4))).toEqual(['first', 'group'])
+    const entries = h.store.entries
+    h.builder.apply({ upserts: [tool('b', 4, 'read')], timeline })
+    h.commit()
+    expect(h.store.entries).toBe(entries)
+    expect(add(tool('c', 5))).toEqual(['first', 'group'])
+    expect(add(step('second', 6, 'second reply'))).toEqual(['first', 'group', 'second'])
+    expect(add(tool('d', 7))).toEqual(['first', 'second', 'group'])
+    expect(h.store.entries.at(-1)).toEqual(group)
+    const ended: TurnLocation = {
+      ...turn, status: 'closed',
+      end: { type: 'turn/end', seq: SessionSeq(8), time: 8, data: { turn: 1, reason: { kind: 'completed' } } },
+    }
+    h.builder.apply({ upserts: [], timeline: { turnOrder: [1], turns: new Map([[1, ended]]) }, changedTurns: [1] })
+    h.commit()
+    expect(h.store.entries).toEqual([
+      group, { kind: 'node', key: 'first', groupPart: 'response' }, { kind: 'node', key: 'second', groupPart: 'response' },
+    ])
   })
 
   it('splits an extended group without reusing one identity for two groups', () => {

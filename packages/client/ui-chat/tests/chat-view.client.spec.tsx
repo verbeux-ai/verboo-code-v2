@@ -23,7 +23,7 @@ import type {
 import type {
   ConversationGroupedView,
   ConversationSnapshot, ConversationViewSnapshotStore, GroupKey, GroupSnapshot,
-  MessageImagesOwnerProps, NodeKey, TurnLocation,
+  MessageImagesOwnerProps, NodeKey, RenderEntry, TurnLocation,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
@@ -1169,6 +1169,39 @@ describe('ChatView', () => {
     fireEvent.click(header)
     expect(body.hasAttribute('hidden')).toBe(true)
     expect(uncapped(body)).toBe(false)
+  })
+
+  it('keeps the place inside an open process group that moves below a new reply', () => {
+    const snapshot = chatSnapshotFixture({ nodes: [user(1, 'inside'), user(2, 'reply')] })
+    const h = makeHarness({}, { running: true }, snapshot)
+    const [inside, reply] = snapshot.order.map(key => ({ kind: 'node' as const, key: key as NodeKey }))
+    if (inside === undefined || reply === undefined) throw new Error('expected two Nodes')
+    const key = 'moving-process' as GroupKey
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const place = (entries: readonly RenderEntry[]) => {
+      groups.prepareAndInstall({
+        entries, groups: { kind: 'replace', snapshots: [{
+          key, members: [inside], data: { turn: 1, closed: false, summary: { counts: [], running: undefined, runningDetail: '' } },
+        }] },
+      }, id => snapshot.nodes.get(id))
+      h.setGrouped(groups)
+    }
+    place([{ kind: 'group', key }, reply])
+    const view = render(<h.ChatView {...h.props} />)
+    const header = view.container.querySelector<HTMLButtonElement>('[data-process-activity]')!
+    const body = view.container.querySelector<HTMLElement>('[data-step-process-body]')!
+    Object.defineProperties(body, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } })
+    fireEvent.click(header)
+    body.scrollTop = 120
+    fireEvent.scroll(body)
+    // A browser takes a scrollport back to its start when it moves in the document.
+    body.scrollTop = 0
+    act(() => { place([reply, { kind: 'group', key }]) })
+    expect(body.scrollTop).toBe(120)
+    fireEvent.click(header)
+    body.scrollTop = 0
+    act(() => { place([{ kind: 'group', key }, reply]) })
+    expect(body.scrollTop).toBe(0)
   })
 
   it.each([

@@ -33,21 +33,22 @@ Suppose the assistant thinks, reads a file, runs a command, posts a progress rep
 - User input.
 - Whole-Turn control.
 - Process content controlled by the whole-Turn control:
-  - Group G1: reasoning, `read`, `bash`.
-  - Group G2: reasoning, `run_code`.
-- Intermediate reply between G1 and G2, outside both groups and outside the process fold.
+  - Group G: reasoning, `read`, `bash`, reasoning, `run_code`.
+- Intermediate reply, outside the group and outside the process fold.
 - Final response, outside the process fold.
 - Completed-turn footer.
 
-Every reply separates secondary groups and, with the default [All replies](#folded-replies), stays outside whole-Turn folding, whichever Step it belongs to. Reasoning attached to any reply remains process content.
+Replies stand outside the group without ending it, so a Turn with several replies shows one process title. With the default [All replies](#folded-replies), they stay outside whole-Turn folding too, whichever Step they belong to. Reasoning attached to any reply remains process content.
+
+While the Turn runs, the group stands below the latest reply that work followed, so the current activity stays beside the newest content instead of scrolling away above it. When the group closes, it stands where its work began.
 
 | Question | Deciding rule | Result in this example |
 |---|---|---|
-| Which rows belong together? | Group boundaries | The reply separates G1 and G2; changing from `read` to `bash` does not. |
-| What did a group do? | Category counts | G1 has `read=1, commands=1`; G2 has `code=1`. Reasoning adds no tool count. |
+| Which rows belong together? | Group boundaries | Steering would start another group; the reply and the change from `read` to `bash` do not. |
+| What did a group do? | Category counts | G has `read=1, commands=1, code=1`. Reasoning adds no tool count. |
 | What does its title say? | Group state and summary | Running groups use their latest running activity; closed groups use their highest-count categories. Counts never decide folding. |
 | How much detail is visible? | Display mode and manual group opening | Compact, Standard, and Detailed retain historical group headers; Detailed shows running bodies directly, while Verbose shows both running and historical bodies directly. |
-| Is the process visible at all? | Whole-Turn opening | Closing the Turn hides G1 and G2 together; the intermediate reply and final response stay visible. |
+| Is the process visible at all? | Whole-Turn opening | Closing the Turn hides every group; the intermediate reply and final response stay visible. |
 
 ### What the reader sees
 
@@ -56,8 +57,8 @@ Assume the Turn above completed normally, with no inner disclosure manually open
 | Viewing state | Visible content |
 |---|---|
 | Whole Turn collapsed, Compact/Standard/Detailed | Input, whole-Turn control, intermediate reply, final response, and footer. No process headers or bodies. |
-| Whole Turn open, Compact/Standard/Detailed | G1/G2 headers, the intermediate reply, and final response. Group bodies start collapsed. |
-| Whole Turn and G1 open, Standard or Detailed | G1's reasoning and tool rows with the settled reasoning preview; G2 remains a header. Full reasoning/tool bodies are still manual. |
+| Whole Turn open, Compact/Standard/Detailed | G's header, the intermediate reply, and final response. The group body starts collapsed. |
+| Whole Turn and G open, Standard or Detailed | G's reasoning and tool rows with the settled reasoning preview. Full reasoning/tool bodies are still manual. |
 | Verbose | Whole-Turn duration/status header without a collapse action, all process rows, intermediate reply, and final response. No group headers; individual tool/reasoning bodies remain manual. |
 
 Visibility applies from outside inward: whole Turn → secondary group → individual reasoning/tool disclosure. Opening an inner layer cannot bypass a closed outer layer. Category changes never open or close a layer. Mode changes preserve membership and manual opening choices.
@@ -97,7 +98,7 @@ Trigger titles and icons use the recorded `source.kind`: `schedule`, `tool-jobs`
 
 With the default [All replies](#folded-replies), every Assistant reply remains outside whole-Turn folding; with Final answer only, only the final answer's reply does. Reasoning remains process content in both cases. The final answer is the latest Step's settled Assistant reply, provided it has visible reply content and no tool-call block. A Node whose [group-tree position](../contract/group-tree.ts) is `turn` or outer remains independent of whole-Turn folding. Turn inputs stand at `input` or `exchange`: user and steering messages and trigger notices; an input after the process start keeps the whole Turn open. Terminal errors, max-token notices, the completed-turn footer, and the Turn control stand at `turn`. A `process` Node, such as a model retry, separates secondary groups but whole-Turn folding still includes it.
 
-Loading an older page preserves the reader's group-opening choices. Newly loaded process content follows the same Turn state while the final answer is unchanged and whole-Turn folding remains eligible. If the page reveals an intervening input, individual group disclosures replace whole-Turn hiding. When the real start arrives, the duration becomes available; loading all history is not an additional folding condition. When new content only extends an existing group at its beginning, that group and its old message rows retain their identities and opening choices. Replies, steering, and other real boundaries in the new page still separate groups; not every new row joins the old group.
+Loading an older page preserves the reader's group-opening choices. Newly loaded process content follows the same Turn state while the final answer is unchanged and whole-Turn folding remains eligible. If the page reveals an intervening input, individual group disclosures replace whole-Turn hiding. When the real start arrives, the duration becomes available; loading all history is not an additional folding condition. When new content only extends an existing group at its beginning, that group and its old message rows retain their identities and opening choices. Steering and other real boundaries in the new page still separate groups; not every new row joins the old group.
 
 Clicking Load older anchors the first visible content item below that button in transcript order, regardless of its position in the viewport. A collapsed group anchors its header; an expanded group skips its header and anchors its first visible member. The whole-Turn process control is excluded because paging can move it ahead of newly loaded work and steering. When a whole Turn is collapsed, the anchor is its first remaining visible message, such as steering or a reply. Ordinary messages and steering anchor themselves; hidden and empty rows are skipped. Loading more content inside a collapsed group keeps its header stationary; adding earlier groups or rows preserves that same group header while they appear above it.
 
@@ -187,7 +188,7 @@ The labels below describe recorded activity, not successful outcomes. For exampl
 | Closed, three categories | Join all three ranked labels with commas. |
 | Closed, more than three categories | Show the first three labels followed by “etc.” (`等` in Chinese). |
 
-English lowercases the initial letter of joined labels after the first. Closing a group immediately selects the completed summary; the 150ms minimum applies to running-title changes, not to delaying completion. Detailed hides group headers in running Turns, including groups ended by a reply or steering before their Turn ends. Verbose also hides historical group headers.
+English lowercases the initial letter of joined labels after the first. Closing a group immediately selects the completed summary; the 150ms minimum applies to running-title changes, not to delaying completion. Detailed hides group headers in running Turns, including groups ended by steering before their Turn ends. Verbose also hides historical group headers.
 
 Group headers show a category icon, replace it with a down arrow on hover or keyboard focus, and show an up arrow while open. Manually expanded group bodies use 4px row spacing, a `min(400px, 50vh)` height cap, and 24px directional fades. Wheel scrolling can continue into the outer transcript at an edge. Detailed removes the group-level cap in running Turns; Verbose applies this layout to historical Turns as well. Process rows retain 4px spacing in both modes; Assistant responses have 12px clearance. Group headers have the same row height as process rows. Expanded group titles sit 8px above their content; Turn process controls retain 16px clearance from their input and from a directly following visible row; a reply separated from the control by folded rows keeps the 12px reply gap, so folding never changes its spacing.
 
@@ -211,7 +212,7 @@ Grouping reads each Node's [group-tree position](../contract/group-tree.ts), whi
 | Input | Membership and segmentation |
 |---|---|
 | Non-blank Assistant reasoning | Append one `reasoning` reference for that Assistant to the current group, creating a group if necessary. |
-| Assistant reply | End the preceding group and emit an independent `response` reference. If the same Node has reasoning, append that reasoning before ending the group. |
+| Assistant reply | Emit an independent `response` reference without ending the current group. If the same Node has reasoning, append that reasoning to the group, which precedes the reply. |
 | Node at `process` or an outer position: `model-retry`, Turn inputs, `turn-error`, `turn-max-tokens`, `turn-tail`, and the `turn-process` control | End the preceding group and retain the Node as an independent root. |
 | Other visible Nodes owned by a Turn without a position, including tools | Append the whole Node to the current group, creating a group if necessary. |
 | Node from another Turn or without a Turn | Break the same-Turn sequence. A Node without a Turn remains independent, including an unsplit Assistant. |
@@ -225,16 +226,17 @@ A reply contains non-blank text, an image, or another visible block; reasoning a
 
 | Input sequence | Grouped roots |
 |---|---|
-| `A1(thought, reply) → T1` in one Step | `G[A1.reasoning] → A1.response → G[T1]` |
+| `A1(thought, reply) → T1` in one Step, closed Turn | `G[A1.reasoning, T1] → A1.response` |
+| The same sequence while the Turn runs | `A1.response → G[A1.reasoning, T1]` |
 | `T1(step=1) → A2(thought, step=2) → T2` | `G[T1, A2.reasoning, T2]` |
 | `T1 → steering → T2` | `G[T1] → steering → G[T2]` |
 | `T1(turn=1) → U(no turn) → T2(turn=1)` | `G[T1] → U → G[T2]` |
 | `A1(reply)` | `A1.response`, without a process group |
-| `read → bash → subagent_codex` without an intervening reply or input | One group; changing tool category does not split it. |
+| `read → bash → subagent_codex` without an intervening input | One group; changing tool category does not split it. |
 | `run_code` with nested `read` and `bash` calls | One group member for the `run_code` tool Node; its nested calls do not create separate roots. |
 | A tool receives a failed result | Update that member without splitting its group; a separate `turn-error` Node does split the sequence. |
 
-Replies and independent separators close preceding groups immediately, even while the Turn is running. The final group also closes when another Turn or unscoped Node follows it, or when its Turn has status `closed`. Any other or unavailable Turn status alone does not close that trailing group. Regrouping after a separator disappears may reopen it.
+Independent separators close preceding groups immediately, even while the Turn is running. The final group also closes when another Turn or unscoped Node follows it, or when its Turn has status `closed`. Any other or unavailable Turn status alone does not close that trailing group. Regrouping after a separator disappears may reopen it.
 
 -----
 
@@ -314,7 +316,7 @@ Live selection uses call start `time`, not the latest output/progress time. A ca
 | Running parent and child share the same start time | The child wins because it is visited later; later siblings win equal-time ties. |
 | All tools settled; the group is not closed; a running Assistant has reasoning | No live tool category; use the latest nonempty reasoning paragraph as detail. |
 | No running tool or usable running reasoning; the group is not closed | No live tool category and empty detail, even when category counts are nonzero. |
-| A reply or another group boundary closes the group while a tool still lacks a result | Published live category and detail are cleared. Group closure takes precedence over the unfinished call. |
+| A group boundary closes the group while a tool still lacks a result | Published live category and detail are cleared. Group closure takes precedence over the unfinished call. |
 
 Tool detail uses the first nonempty supported argument field in this priority order: `title`, `description`, `objective`, `task`, `task_name`, `name`, `question`, `questions`, `prompt`, `message`, `command`, `cmd`, `queries`, `query`, `pattern`, `url`, `uri`, `file_path`, `path`, `target`, `action`, `status`. Strings may still be streaming; arrays become available when complete and must contain only strings, joined with `, `. The `questions` field instead selects the first nonempty `question` in its object array. Without usable detail, every category stays empty while fields can still arrive and falls back to the tool name only once the view is closed, invalid, or sealed after dispatch.
 
