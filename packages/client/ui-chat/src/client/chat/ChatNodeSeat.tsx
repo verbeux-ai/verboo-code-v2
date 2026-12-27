@@ -11,6 +11,7 @@ import { turnProcessAlwaysOpen } from '../contract/turn-process.ts'
 import { turnProcessOpen } from '../stores.ts'
 import { hiddenOrCollapsing } from './flow-motion.ts'
 import { FlowRowVirtualizer } from './flow-row-virtualizer.ts'
+import { useFoldedMount } from './use-folded-mount.ts'
 import css from './ChatView.module.css'
 
 interface ChatNodeSeatProps extends ChatNodeOwnerProps {
@@ -134,6 +135,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
     if (processMember) setOpen(true)
   }, [processMember, setOpen])
   const wrapperRef = useGroupAction(processHidden, revealProcess)
+  const contentMounted = useFoldedMount(processHidden)
   const canSuspendContent = deferOffscreenLayout
     && !processMember
     && routedNode?.kind === 'assistant-step'
@@ -206,7 +208,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-chat-history-row={deferOffscreenLayout || undefined}
       data-chat-content-virtualized={virtualization.suspended || undefined}
       style={virtualization.suspended && virtualization.height !== null
-        ? { minHeight: `${virtualization.height}px` }
+        ? { height: `${virtualization.height}px` }
         : undefined}
       data-chat-flow-empty={emptyFlow || undefined}
       data-chat-steering-batch-start={steeringBatchStart || undefined}
@@ -215,7 +217,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-turn-process-member={processMember || undefined}
       data-turn-process-hidden={processHidden || undefined}
     >
-      {renderSlot('conversation.chat.node', routedOwner, {
+      {contentMounted && renderSlot('conversation.chat.node', routedOwner, {
         entryKey: routedNode.kind,
         hookContext,
         fallback: (

@@ -92,12 +92,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
+    /** A conversation that the main view left and that stays loaded for a return. */
+    recentView: unknown
     workspaceOperation: unknown
   }
 }
 
 /** Dictionary namespace owned by this plugin. */
 const NS = 'workspace'
+
+/** Conversations that stay loaded after the main view leaves them. Each keeps its transcript in memory and one open stream. */
+const RECENT_CONVERSATIONS = 6
 
 /**
  * Required services (cordis fiber inject). The target slots are declared by
@@ -130,7 +135,7 @@ export function apply(ctx: Context): void {
   let toastSeq = 0
   const notify = (toast: RowToast): void => { rowToast.set({ ...toast, seq: ++toastSeq }) }
   const uiWorkspace = new UiWorkspaceService(
-    ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify,
+    ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify, RECENT_CONVERSATIONS,
   )
   ctx.slots.provideRoot({
     hooks: { workspaces: workspaces.list },

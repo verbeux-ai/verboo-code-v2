@@ -20,7 +20,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import { attachmentsIn, type SessionAway, type SessionTransfer } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -417,12 +417,16 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     if (OPENING.has(call.endpoint)) return next(withFiles(call.payload, file => this.projects.named(file, null)))
     const id = this.subject(call)
     if (id === undefined) return next()
-    if (STARTING.has(call.endpoint)) await this.admit(id)
-    await this.moves.settled(this.rootOf(id))
-    const host = this.hostOf(id)
-    const payload = this.located(id, host, call)
-    if (host === undefined || host.connected === undefined && COPIED.has(call.endpoint)) return next(payload)
-    return host.call(call.endpoint, payload, call.signal)
+    const received = STARTING.has(call.endpoint) ? await this.admit(id) : undefined
+    try {
+      await this.moves.settled(this.rootOf(id))
+      const host = this.hostOf(id)
+      const payload = this.located(id, host, call)
+      if (host === undefined || host.connected === undefined && COPIED.has(call.endpoint)) return await next(payload)
+      return await host.call(call.endpoint, payload, call.signal)
+    } finally {
+      this.reread(received)
+    }
   }
 
   async open(call: RemoteRelayCall, uplink: AsyncIterable<unknown>, next: NextStream): Promise<AsyncIterable<unknown>> {
@@ -441,7 +445,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     // Opening a file on this computer is not work for the server.
     const opening = id !== null && (url.pathname === '/api/changes.open' || url.pathname === '/api/present.open')
     try {
-      if (id !== null && request.method === 'POST' && !opening) await this.admit(id)
+      if (id !== null && request.method === 'POST' && !opening) this.reread(await this.admit(id))
       if (id !== null) await this.moves.settled(this.rootOf(id))
       const place = this.transfer.away().find(([, { directory }]) => directory !== undefined && path.startsWith(`${directory}/`))?.[1].place
       const host = id !== null ? this.hostOf(id) : place === undefined ? undefined : this.host(place)
@@ -734,7 +738,9 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         if (server !== null || how.copied !== true || !(error instanceof CloudFilesError && error.reason === 'unreachable')) throw error
       }
     }
-    if (root !== undefined) await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true)
+    if (root !== undefined) {
+      this.reread(await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true))
+    }
     if (project !== undefined) await this.projects.update(path, { away: server !== null, going: undefined })
     this.changed()
     return { outcome: 'done' }
@@ -856,37 +862,46 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     return busy.flat()
   }
 
-  /** Bring a conversation to the side of its project before it works. */
-  private async admit(id: SessionId): Promise<void> {
+  /**
+   * Bring a conversation to the side of its project before it works.
+   * @returns the server that just received it, whose list is read again once what the user waits for was sent.
+   */
+  private async admit(id: SessionId): Promise<CloudHost | undefined> {
     const root = this.rootOf(id)
     const path = this.ctx.workspaceRegistry.projectPathOf(root)
-    if (path === undefined) return
+    if (path === undefined) return undefined
     await this.projectTurns.settled(path)
     const away = this.transfer.placeOf(root)
     if ((away?.place ?? null) === this.projectPlace(path) && away?.moving === undefined
-      && (away === undefined || away.directory === this.projects.get(path)?.directory)) return
+      && (away === undefined || away.directory === this.projects.get(path)?.directory)) return undefined
     // A subagent that is not running looks like any other conversation, and must not move alone.
     const starter = await this.transfer.starterOf(root)
     if (starter !== root) return this.admit(starter)
     // Another change of side may come first, so the side is read in this turn.
-    await this.projectTurns.take(path, () => {
+    return this.projectTurns.take(path, () => {
       // A server that the project left is not waited for. What it still has comes when it answers again.
       return this.align(root, this.projectPlace(path), this.projects.get(path)?.directory, this.strays(root, path))
     })
   }
 
-  private align(id: SessionId, to: string | null, directory: string | undefined, copied: boolean): Promise<void> {
+  private align(id: SessionId, to: string | null, directory: string | undefined, copied: boolean): Promise<CloudHost | undefined> {
     return this.moves.take(id, async () => {
       const away = this.transfer.placeOf(id)
       if (to !== null && away?.place === to && away.moving === undefined) {
         // It is there already, in the directory of another project when it was dragged to this one.
         if (away.directory !== directory) await this.settleIn(this.host(to), id, { ...away, directory })
-        return
+        return undefined
       }
       if (away !== undefined) await this.back(id, away, copied)
-      if (to !== null) await this.out(id, to, directory as string)
+      const host = to === null ? undefined : await this.out(id, to, directory as string)
       this.showAgain(id)
+      return host
     })
+  }
+
+  /** Read again the list of a server that received a conversation. One that fails is read with the next connection. */
+  private reread(host: CloudHost | undefined): void {
+    if (host !== undefined) this.attempt(host.refresh())
   }
 
   /** End what the page follows of a conversation that moved, so that it asks the new side. */
@@ -895,21 +910,38 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     this.shown.delete(id)
   }
 
-  private async out(id: SessionId, place: string, directory: string): Promise<void> {
+  private async out(id: SessionId, place: string, directory: string): Promise<CloudHost> {
     const host = this.host(place)
     const away: SessionAway = { place, directory }
     await this.transfer.hold(id, { ...away, moving: 'out' })
     try {
-      await this.preserve(host, id)
-      for (const member of [id, ...await this.transfer.children(id)]) await this.send(host, member)
+      if (!await this.introduce(host, id)) {
+        await this.preserve(host, id)
+        for (const member of [id, ...await this.transfer.children(id)]) await this.send(host, member)
+      }
       await this.transfer.mark(id, { ...away, moving: 'opening' })
     } catch (error) {
       await this.transfer.release(id)
       throw error
     }
     await this.settleIn(host, id, away)
-    // The conversation is there now. A list that could not be read is read again with the next connection.
-    await host.refresh().catch((error: unknown) => { this.excuse(error) })
+    return host
+  }
+
+  /**
+   * Give a server a conversation that never left this computer, without asking first what the server has of it.
+   * @returns false when that has to be asked, which includes a server that refused it because it has part of it.
+   */
+  private async introduce(host: CloudHost, id: SessionId): Promise<boolean> {
+    if (this.transfer.returned(id) || this.projects.left().some(left => left.id === id)
+      || (await this.transfer.children(id)).length > 0) return false
+    try {
+      await this.send(host, id, true)
+      return true
+    } catch (error) {
+      if (error instanceof RemoteError) return false
+      throw error
+    }
   }
 
   /** Let the server run a conversation whose log it has. Repeating this changes nothing. */
@@ -1086,10 +1118,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     return there.count > own || (await this.transfer.describe(id, there.count))?.digest !== there.digest
   }
 
-  private async send(host: CloudHost, id: SessionId): Promise<void> {
+  private async send(host: CloudHost, id: SessionId, unknown = false): Promise<void> {
     const own = await this.transfer.count(id)
     if (own === undefined) throw new Error(`conversation "${id}" is no longer stored here`)
-    const there = await host.ask<SessionTransferLog | null>('sessionTransfer/describe', { sessionId: id, count: own })
+    const there = unknown ? null : await host.ask<SessionTransferLog | null>('sessionTransfer/describe', { sessionId: id, count: own })
     if (there !== null && await this.differs(id, own, there)) {
       throw new Error(`conversation "${id}" continued on both sides`)
     }

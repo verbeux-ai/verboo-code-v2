@@ -4959,7 +4959,8 @@ describe('ChatView', () => {
   it('tells that new messages are on their way after the ones already here', () => {
     const h = makeHarness({ nodes: [user(1, 'kept here')] }, { catchingUp: true })
     const view = render(<h.ChatView {...h.props} />)
-    const waiting = view.getByText('正在加载新消息…')
+    const waiting = view.getByRole('status')
+    expect(waiting.textContent).toBe('正在加载新消息…')
     expect(view.getByText('kept here').compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(view.queryByText('载入历史…')).toBeNull()
     act(() => { h.setSession({ catchingUp: false }) })

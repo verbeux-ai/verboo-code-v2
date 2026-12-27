@@ -51,6 +51,8 @@ export class CloudHost {
   state: CloudEngineState | 'connecting' = 'connecting'
   private clientId = ''
   private readonly running: Promise<void>
+  /** What the server announced during each list still on its way. */
+  private readonly reading = new Set<EventFrame[]>()
 
   /**
    * @param place - server identity.
@@ -153,10 +155,20 @@ export class CloudHost {
 
   /** Read every row again: what changed while disconnected was not announced. */
   async refresh(): Promise<void> {
-    const { items } = await this.value<{ items: SessionSummary[] }>('session/list', { _request: {} })
-    this.rows.clear()
-    for (const row of items) this.rows.set(row.sessionId, row)
-    for (const row of items) if (this.follows(row.sessionId)) this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    const announced: EventFrame[] = []
+    this.reading.add(announced)
+    try {
+      const { items } = await this.value<{ items: SessionSummary[] }>('session/list', { _request: {} })
+      this.rows.clear()
+      for (const row of items) this.rows.set(row.sessionId, row)
+      // The list may be older than what the server announced while it was on its way.
+      for (const frame of announced) this.note(frame)
+      for (const row of this.rows.values()) {
+        if (this.follows(row.sessionId)) this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+      }
+    } finally {
+      this.reading.delete(announced)
+    }
   }
 
   /** Start over with the login that this computer has now. */
@@ -276,15 +288,22 @@ export class CloudHost {
 
   private emitted(frame: EventFrame): void {
     if (!String(frame.event).startsWith('api-session/')) return
+    for (const announced of this.reading) announced.push(frame)
+    const { id, value } = this.note(frame)
+    // A conversation leaves the memory of the engine without leaving the server.
+    if (frame.event !== 'api-session/removed' && this.follows(id)) this.owner.announce(frame)
+    if (frame.event === 'api-session/status' && value === false) this.owner.idle(this, id)
+  }
+
+  /** Bring one row up to what the server announced about it. */
+  private note(frame: EventFrame): { readonly id: SessionId; readonly value: unknown } {
     const [subject, value] = frame.args as [SessionId | SessionSummary, unknown]
     const id = typeof subject === 'string' ? subject : subject.sessionId
     const row = this.rows.get(id)
     if (typeof subject !== 'string') this.rows.set(id, subject)
     else if (row !== undefined && frame.event === 'api-session/status') this.rows.set(id, { ...row, running: value === true })
     else if (row !== undefined && frame.event === 'api-session/activity') this.rows.set(id, { ...row, updatedAt: Number(value) })
-    // A conversation leaves the memory of the engine without leaving the server.
-    if (frame.event !== 'api-session/removed' && this.follows(id)) this.owner.announce(frame)
-    if (frame.event === 'api-session/status' && value === false) this.owner.idle(this, id)
+    return { id, value }
   }
 
   private observed(frame: SessionControlFrame): void {

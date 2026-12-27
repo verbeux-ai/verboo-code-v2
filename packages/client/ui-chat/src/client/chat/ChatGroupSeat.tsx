@@ -16,6 +16,7 @@ import { hiddenOrCollapsing } from './flow-motion.ts'
 import { chatRenderKey } from './render-entry.ts'
 import { processTitle } from './step-process.ts'
 import { useDisclosure } from './use-disclosure.ts'
+import { useFoldedMount } from './use-folded-mount.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import css from './ChatGroupSeat.module.css'
 
@@ -191,6 +192,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
   }, [outerHidden, rootRef, setOpen])
   const reveal = useCallback(() => { setOpen(true) }, [setOpen])
   const bodyRef = props.useGroupAction(grouped && !open, reveal)
+  const membersMounted = useFoldedMount(outerHidden || (grouped && !open))
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
   const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped, place)
@@ -222,7 +224,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">
-          <GroupMembers {...props} members={members} />
+          {membersMounted && <GroupMembers {...props} members={members} />}
         </div>
       </div>
     </div>

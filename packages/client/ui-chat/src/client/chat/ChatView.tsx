@@ -8,7 +8,7 @@ import type {
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
-  Button, IconChevronDownOutlineRegular, MarkdownDelegateProvider, Modal, TextShimmer, type MarkdownMenuTarget,
+  Button, IconChevronDownOutlineRegular, MarkdownDelegateProvider, Modal, StateDot, type MarkdownMenuTarget,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isAtOrOutside } from '../contract/group-tree.ts'
 import type { ChatFlowHookContext, ChatViewSlotProps, OpenFileOptions } from '../contract/slots.ts'
@@ -265,11 +265,6 @@ export function ChatView({
                 <Button variant="outline" size="sm" onClick={openHistory}>{t('retry')}</Button>
               </div>
             )}
-            {catchingUp && (
-              <div className={css.catchingUp} role="status" data-chat-catching-up>
-                <TextShimmer active>{t('chat.loadingLatest')}</TextShimmer>
-              </div>
-            )}
             <div ref={interactionSurfaceRef} className={css.textInteraction} data-text-interaction-surface=""
               aria-hidden={textInteraction.active === null}>
               {textInteraction.active !== null && renderSlot('conversation.chat.text-interaction', {
@@ -285,6 +280,14 @@ export function ChatView({
           <div className={css.turnSpacer} data-chat-turn-spacer aria-hidden="true" />
         </div>
       </div>
+      {catchingUp && (
+        <div className={css.catchingUpSlot}>
+          <div className={css.catchingUp} role="status" data-chat-catching-up>
+            <StateDot state="ongoing" />
+            {t('chat.loadingLatest')}
+          </div>
+        </div>
+      )}
       {!scroll.followingTail && (
         <div className={css.toBottomSlot}>
           <button

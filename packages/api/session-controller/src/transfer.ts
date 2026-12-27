@@ -234,10 +234,9 @@ export class SessionTransfer extends TypertRemoteService {
    * @returns that Session, which is the given one unless a subagent works in it.
    */
   async starterOf(id: SessionId): Promise<SessionId> {
-    const stored = new Map((await this.ctx.sessionPersistence.list()).map(({ header }) => [header.id, header]))
     const seen = new Set<SessionId>()
     for (let one = id; ;) {
-      const header = stored.get(one)
+      const header = (await this.ctx.sessionPersistence.stat(one))?.header
       if (header?.origin !== 'subagent' || header.parentSession === undefined || seen.has(one)) return one
       seen.add(one)
       one = header.parentSession
