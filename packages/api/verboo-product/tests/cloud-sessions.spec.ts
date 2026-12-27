@@ -1101,6 +1101,7 @@ describe('calls of the page', () => {
     expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
     expect(f.transfer.texts(agent)?.slice(-2)).toEqual(['c', `limit of ${agent}`])
     expect(f.transfer.texts(fresh)?.slice(-2)).toEqual(['everything', `limit of ${main}`])
+    expect(await fork(agent)).toEqual(f.transfer.texts(agent))
     expect(f.transfer.away()).toEqual([])
   })
 
