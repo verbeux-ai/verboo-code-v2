@@ -4914,10 +4914,10 @@ describe('ChatView', () => {
   it('offers older messages again only after the new ones arrived', () => {
     const h = makeHarness({ nodes: [user(1, 'kept here')] }, { catchingUp: true, hasMore: true })
     const view = render(<h.ChatView {...h.props} />)
-    const older = (): HTMLButtonElement => view.getByRole('button', { name: '加载更早' })
-    expect(older().disabled).toBe(true)
+    const older = () => view.getByRole('button', { name: '加载更早' }).hasAttribute('disabled')
+    expect(older()).toBe(true)
     act(() => { h.setSession({ catchingUp: false }) })
-    expect(older().disabled).toBe(false)
+    expect(older()).toBe(false)
   })
 
   it('offers another attempt after the messages already here', () => {
