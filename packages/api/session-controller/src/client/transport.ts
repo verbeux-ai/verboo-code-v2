@@ -15,6 +15,7 @@ import type {
   SessionAssistantStreamBaseline,
   SessionAssistantStreamFrame,
   SessionControlFrame,
+  SessionFollowFrame,
   SessionHistoryRecord,
   SessionPage,
   SessionPageRequest,
@@ -40,10 +41,14 @@ export type ClientSessionPageRequest = Omit<SessionPageRequest, 'address' | 'thr
 /** Complete generated `ctx.remote.session` namespace. */
 export type SessionRemote = ClientRemote['session']
 
+type SessionFollowSnapshot = Extract<SessionFollowFrame, { type: 'snapshot' }>
+
 /** Opening metadata carried only by a follow snapshot, never by loadOlder pages. */
 interface SessionJournalPage extends SessionPage {
   readonly projections?: SessionProjectionBaseline
   readonly assistantStream?: SessionAssistantStreamBaseline
+  /** The page is a stored copy, and another one with everything replaces it. */
+  readonly copy?: true
 }
 
 /** One complete publication from the Session journal stream. */
@@ -100,6 +105,8 @@ export interface SessionControlStreamOptions {
 
 /** Domain sinks used by one addressed Session event journal. */
 export interface SessionEventStreamOptions {
+  /** Whether a stored copy may be published before the current log. */
+  readonly copy: boolean
   /** Apply one complete event-window change. */
   readonly publish: (change: SessionJournalChange) => void
   /** Observe a retryable carrier loss before reconnection. */
@@ -143,6 +150,10 @@ export class SessionEventStream extends RemoteJournalStream<
   ClientSessionPageRequest,
   SessionAssistantStreamFrame
 > {
+  private copy: boolean
+  /** Opening of the stored copy, until the current log takes its place. */
+  private shown: SessionFollowSnapshot | undefined
+
   /**
    * @param remote - generated Session namespace and Gateway stream factory.
    * @param address - durable ordinary-Session or direct-subagent address.
@@ -169,6 +180,7 @@ export class SessionEventStream extends RemoteJournalStream<
         : { carrierFailed: options.carrierFailed }),
       failed: options.failed,
     })
+    this.copy = options.copy
   }
 
   /** @inheritdoc */
@@ -183,6 +195,7 @@ export class SessionEventStream extends RemoteJournalStream<
       address: this.address,
       activate: true,
       assistantStream: true,
+      ...(this.copy ? { copy: true as const } : {}),
       ...this.repairRequest(request),
     }, signal)) {
       if (frame.type === 'snapshot') {
@@ -195,14 +208,19 @@ export class SessionEventStream extends RemoteJournalStream<
           )
         }
         assistantRevision = frame.assistantStream.revision
+        // A copy is older than anything received after it.
+        this.copy = false
+        const window = this.joinCopy(frame)
+        this.shown = frame.copy === undefined ? undefined : frame
         yield {
           type: 'opened',
           cursor: frame.cursor,
           page: {
-            records: frame.records,
-            hasMore: frame.hasMore,
+            records: window.records,
+            hasMore: window.hasMore,
             projections: frame.projections,
             assistantStream: frame.assistantStream,
+            ...(frame.copy === undefined ? {} : { copy: frame.copy }),
           },
         }
         continue
@@ -221,6 +239,16 @@ export class SessionEventStream extends RemoteJournalStream<
       assertSessionWireEvent(frame.event)
       yield { type: 'entry', entry: frame }
     }
+  }
+
+  /** Keep what the copy shows before a current window that begins later, so nothing above the reader goes away. */
+  private joinCopy(current: SessionFollowSnapshot): Pick<SessionFollowSnapshot, 'records' | 'hasMore'> {
+    const [first] = current.records
+    if (this.shown === undefined || first === undefined || current.cursor < this.shown.cursor) return current
+    const start = historyRecordFirstSeq(first)
+    if (this.shown.cursor + 1 < start) return current
+    const older = this.shown.records.filter(record => historyRecordLastSeq(record) < start)
+    return older.length === 0 ? current : { records: [...older, ...current.records], hasMore: this.shown.hasMore }
   }
 
   /** @inheritdoc */

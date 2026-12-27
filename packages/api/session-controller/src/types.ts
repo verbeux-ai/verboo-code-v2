@@ -497,6 +497,11 @@ export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessa
   readonly activate?: boolean
   /** Include process-local assistant presentation frames for the Web client. */
   readonly assistantStream?: true
+  /**
+   * Accept the opening of a stored copy when another Host runs the Session. The
+   * stream ends after it, and a request without this field follows the Session itself.
+   */
+  readonly copy?: true
 }
 
 /** One active assistant attempt in a reconnect opening snapshot. */
@@ -567,6 +572,8 @@ export type SessionFollowFrame =
     readonly hasMore: boolean
     readonly projections: SessionProjectionBaseline
     readonly assistantStream?: SessionAssistantStreamBaseline
+    /** This is a stored copy: the Host that runs the Session may have more, and the stream ends here. */
+    readonly copy?: true
   }
   | SessionEventEntry
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }

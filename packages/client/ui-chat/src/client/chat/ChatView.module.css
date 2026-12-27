@@ -319,9 +319,32 @@
 }
 
 .openError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
   color: var(--dsw-alias-state-error-primary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+}
+
+/* Takes no room and waits before it appears, so a short wait neither moves nor flashes the transcript. */
+.catchingUp {
+  height: 0;
+  /* Keeps the text clear of the composer when the transcript follows its tail. */
+  translate: 0 -6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+  white-space: nowrap;
+  animation: catching-up-appears 160ms ease 400ms backwards;
+}
+
+@keyframes catching-up-appears {
+  from {
+    opacity: 0;
+  }
 }
 
 .older {

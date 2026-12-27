@@ -67,6 +67,14 @@ export class CloudHost {
   }
 
   /**
+   * Wait until the first attempt to connect ends, however it ends.
+   * @param signal - ends the wait.
+   */
+  async attempted(signal: AbortSignal): Promise<void> {
+    await Promise.race([this.tried.promise, aborted(signal)])
+  }
+
+  /**
    * Wait for the server.
    * @param signal - ends the wait.
    */

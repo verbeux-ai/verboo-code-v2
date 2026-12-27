@@ -44,6 +44,7 @@ type ChatActions = ChatInstance['actions']
 
 function sessionFakeFor() {
   return {
+    open: vi.fn<ISession['open']>(() => Promise.resolve()),
     loadOlder: vi.fn<ISession['loadOlder']>(() => Promise.resolve()),
     loadThrough: vi.fn<ISession['loadThrough']>(() => Promise.resolve()),
     readAttachment: vi.fn<ISession['readAttachment']>(() => Promise.resolve({
@@ -280,9 +281,11 @@ describe('Chat inject API', () => {
     }
   })
 
-  it('loads older history and forks through the Session Controller', async () => {
+  it('opens and extends the history and forks through the Session Controller', async () => {
     const b = await bench()
     const { injected } = b.chatViewApi(b.rootReference)
+    injected.openHistory()
+    expect(b.session.open).toHaveBeenCalledOnce()
     injected.loadOlder()
     expect(b.session.loadOlder).toHaveBeenCalledOnce()
 

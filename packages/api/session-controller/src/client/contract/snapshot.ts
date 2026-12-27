@@ -79,6 +79,8 @@ export interface SessionSnapshot {
   readonly openError: RemoteFailure | null
   readonly hasMore: boolean
   readonly loadingOlder: boolean
+  /** The window is readable but may lack the latest events, which are on their way. Older pages load only after that. */
+  readonly catchingUp: boolean
   readonly promptError: PromptError | null
   readonly blank: boolean
   readonly lastAgentError: string | null

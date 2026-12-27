@@ -15,10 +15,12 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteRelay, RemoteRelayCall } from '@deepseek-ai/dsh-api-gateway'
 import type {
-  SessionControlFrame, SessionSummary, SessionTransferAttachment, SessionTransferBytes, SessionTransferLog, SessionTransferPage,
+  SessionControlFrame, SessionFollowFrame, SessionSummary, SessionTransferAttachment, SessionTransferBytes, SessionTransferLog,
+  SessionTransferPage,
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import { attachmentsIn, type SessionAway, type SessionTransfer } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -73,6 +75,13 @@ function withFiles(value: unknown, named: (file: string) => string): unknown {
   ]))
 }
 
+/** Read a conversation without letting it work on this computer. */
+function passive(payload: unknown): unknown {
+  const args = argsOf(payload)
+  const { activate: _activate, ...request } = args.request as Record<string, unknown>
+  return { args: { ...args, request } }
+}
+
 /** Files that a result shown in a conversation lists. */
 const listed = z.object({ files: z.array(z.object({ path: z.string() })) })
 
@@ -95,6 +104,10 @@ class Turns<Key> {
     const forget = () => { if (this.last.get(key) === turn) this.last.delete(key) }
     turn.then(forget, forget)
     return turn
+  }
+
+  busy(key: Key): boolean {
+    return this.last.has(key)
   }
 
   /** Wait until nothing runs for a key, whatever became of it. */
@@ -477,6 +490,47 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   private async *show(id: SessionId, call: RemoteRelayCall, uplink: AsyncIterable<unknown>, next: NextStream): AsyncGenerator {
+    if (call.endpoint !== 'session/follow') {
+      yield* this.side(id, call, uplink, next)
+      return
+    }
+    const args = argsOf(call.payload)
+    // A server of another version refuses fields that it does not know.
+    const { copy, ...request } = args.request as Record<string, unknown>
+    const following = { ...call, payload: { args: { ...args, request } } }
+    if (copy === true && (this.hostOf(id) !== undefined || this.moves.busy(this.rootOf(id)))) {
+      const kept = await this.kept(following, next)
+      if (kept !== undefined) {
+        yield kept
+        return
+      }
+    }
+    // The page takes an end before the opening for a failure, so a lost server or a change of side starts over.
+    for (let again = true; again && !call.signal.aborted;) again = yield* this.side(id, following, uplink, next)
+  }
+
+  /** The opening of the copy kept here, unless it has no work to show. */
+  private async kept(call: RemoteRelayCall, next: NextStream): Promise<SessionFollowFrame | undefined> {
+    try {
+      for await (const item of await next({ payload: passive(call.payload), signal: call.signal })) {
+        const opening = item as Extract<SessionFollowFrame, { type: 'snapshot' }>
+        // A turn can be longer than the window.
+        return opening.hasMore || opening.records.some(({ event }) => event.type === 'turn/start') ? { ...opening, copy: true } : undefined
+      }
+    } catch (error) {
+      // Only the server has a subagent that started there and was not copied yet.
+      if (remoteErrorOf(error)?.code !== 'session/not-found') this.warn(error)
+    }
+    return undefined
+  }
+
+  /**
+   * Follow the side where a conversation is, until it changes.
+   * @returns whether nothing came, and the other side or the same server may still have it.
+   */
+  private async *side(
+    id: SessionId, call: RemoteRelayCall, uplink: AsyncIterable<unknown>, next: NextStream,
+  ): AsyncGenerator<unknown, boolean> {
     const root = this.rootOf(id)
     await this.moves.settled(root)
     let shown = this.shown.get(root)
@@ -484,28 +538,39 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     const signal = AbortSignal.any([call.signal, shown.signal])
     const host = this.hostOf(id)
     const payload = this.located(id, host, call)
-    if (host === undefined) {
-      yield* until(await next({ payload, signal }), signal)
-      return
+    const progress = { given: false }
+    const giving = async function* (source: AsyncIterable<unknown>) {
+      for await (const item of source) {
+        progress.given = true
+        yield item
+      }
     }
-    if (host.connected === undefined && call.endpoint === 'session/follow') {
-      // The copy kept here opens at once, and gives way to the server when it answers.
-      const args = argsOf(call.payload)
-      const { activate: _activate, ...request } = args.request as Record<string, unknown>
-      const back = new AbortController()
-      const copy = AbortSignal.any([signal, back.signal])
-      void host.ready(copy).then(() => { back.abort() })
-      yield* until(await next({ payload: { args: { ...args, request } }, signal: copy }), copy)
-      return
+    if (host === undefined) {
+      yield* giving(until(await next({ payload, signal }), signal))
+      return !progress.given && shown.signal.aborted
+    }
+    const log = call.endpoint === 'session/follow'
+    if (log) {
+      await host.attempted(signal)
+      if (!signal.aborted && host.connected === undefined) {
+        // The copy kept here gives way to the server when it answers.
+        const back = new AbortController()
+        const copy = AbortSignal.any([signal, back.signal])
+        void host.ready(copy).then(() => { back.abort() })
+        yield* giving(until(await next({ payload: passive(call.payload), signal: copy }), copy))
+        return !progress.given && copy.aborted
+      }
     }
     await host.ready(signal)
-    if (signal.aborted || host.connected === undefined) return
+    if (signal.aborted || host.connected === undefined) return true
     try {
-      yield* until(host.connected.open(call.endpoint, payload, signal, uplink), signal)
+      yield* giving(until(host.connected.open(call.endpoint, payload, signal, uplink), signal))
+      return !progress.given && shown.signal.aborted
     } catch (error) {
       if (!(error instanceof CloudUnreachable)) throw error
       // The page keeps what it shows, which the copy may not have yet. Ending makes it ask for the rest.
-      await host.ready(signal)
+      if (progress.given || !log) await host.ready(signal)
+      return !progress.given
     }
   }
 

@@ -50,6 +50,7 @@ const sessionState: SessionState = {
   openError: null,
   hasMore: false,
   loadingOlder: false,
+  catchingUp: false,
   promptError: null,
   blank: false,
   lastAgentError: null,

@@ -1183,9 +1183,12 @@ describe('streams of the page', () => {
   it('end once a lost server is back, so that the page asks for the rest', async () => {
     const f = await away()
     const shown = await f.open('session/follow', follow, main, endless('never'))
+    const live = shown.next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    f.engines.one.socket.say('session/follow', 'live')
+    expect(await live).toEqual({ done: false, value: 'live' })
     const ended = vi.fn()
     const ending = shown.next().then(ended)
-    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
     await leaves(f)
     expect(ended).not.toHaveBeenCalled()
     await returns(f)
@@ -1215,6 +1218,170 @@ describe('streams of the page', () => {
     await vi.waitFor(() => { expect(f.engines.one.socket.opened('job/follow')).toEqual({ args: { id: 'a' } }) })
     f.engines.one.socket.finish('job/follow')
     expect(await waiting).toEqual({ done: true, value: undefined })
+  })
+
+  it('open with the copy kept here when the page accepts one, also while the conversation changes side', async () => {
+    const f = await away()
+    const opening = { type: 'snapshot', cursor: 1, records: [{ event: { type: 'turn/start' } }] }
+    const closed = vi.fn()
+    const local = vi.fn(async function* () {
+      try {
+        yield opening
+        await new Promise(() => undefined)
+      } finally {
+        closed()
+      }
+    })
+    const wanted = { request: { ...follow.request, copy: true } }
+    const copied = async (): Promise<void> => {
+      const shown = await f.open('session/follow', wanted, main, local)
+      expect(await shown.next()).toEqual({ done: false, value: { ...opening, copy: true } })
+      expect(await shown.next()).toEqual({ done: true, value: undefined })
+      expect(closed).toHaveBeenCalledOnce()
+      expect(local).toHaveBeenCalledExactlyOnceWith({ payload: { args: { request: { address: main } } }, signal })
+      expect(f.engines.one.socket.opened('session/follow')).toBeUndefined()
+      closed.mockClear()
+      local.mockClear()
+    }
+    await copied()
+
+    const taken = Promise.withResolvers<SessionId[]>()
+    f.engines.one.answers['sessionTransfer/take'] = () => taken.promise
+    const back = f.cloud.switch(main, null, {}, signal)
+    await vi.waitFor(() => { expect(f.transfer.placeOf(main)).toMatchObject({ moving: 'back' }) })
+    await copied()
+    taken.resolve([main])
+    await back
+
+    // Here nothing else has more, so the page follows the conversation itself.
+    const shown = await f.open('session/follow', wanted, main, local)
+    expect(await shown.next()).toEqual({ done: false, value: opening })
+    expect(local).toHaveBeenCalledExactlyOnceWith({ payload: { args: follow }, signal: expect.any(AbortSignal) as AbortSignal })
+
+    const opened = Promise.withResolvers<undefined>()
+    f.engines.one.answers['sessionTransfer/open'] = () => opened.promise
+    local.mockClear()
+    const out = f.cloud.switch(main, one, {}, signal)
+    await vi.waitFor(() => { expect(f.transfer.placeOf(main)).toBeDefined() })
+    closed.mockClear()
+    await copied()
+    opened.resolve(undefined)
+    await out
+  })
+
+  it('open with the copy of a turn that is longer than the window', async () => {
+    const f = await away()
+    const opening = { type: 'snapshot', cursor: 900, hasMore: true, records: [{ event: { type: 'step/start' } }] }
+    const shown = await f.open('session/follow', { request: { ...follow.request, copy: true } }, main, endless(opening))
+    expect(await shown.next()).toEqual({ done: false, value: { ...opening, copy: true } })
+    await shown.return?.()
+  })
+
+  it('ask the server when the copy kept here has nothing to show', async () => {
+    const f = await away()
+    const missing = new RemoteError('session/not-found', 'no such conversation', { sessionId: main })
+    const refuse = (error: Error) => async function* () {
+      await Promise.reject(error)
+      yield undefined
+    }
+    const locals: [(() => AsyncIterable<unknown>), number][] = [
+      [endless({ type: 'snapshot', records: [{ event: { type: 'session/title' } }] }), 0],
+      [async function* () { /* nothing */ }, 0],
+      [refuse(missing), 0],
+      [refuse(new Error('damaged')), 1],
+    ]
+    for (const [local, warned] of locals) {
+      f.warn.mockClear()
+      const shown = await f.open('session/follow', { request: { ...follow.request, copy: true } }, main, local)
+      const item = shown.next()
+      f.engines.one.socket.received.length = 0
+      // A server of another version refuses fields that it does not know.
+      await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toEqual({ args: follow }) })
+      f.engines.one.socket.say('session/follow', 'live')
+      expect(await item).toEqual({ done: false, value: 'live' })
+      expect(f.warn).toHaveBeenCalledTimes(warned)
+      await shown.return?.()
+    }
+  })
+
+  it('never end before the opening while another side may give it', async () => {
+    const f = await away()
+    const local = vi.fn(endless('copy'))
+    const lost = await f.open('session/follow', follow, main, local)
+    const first = lost.next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    await leaves(f)
+    expect(await first).toEqual({ done: false, value: 'copy' })
+    await returns(f)
+    expect(await lost.next()).toEqual({ done: true, value: undefined })
+    vi.useRealTimers()
+
+    f.engines.one.socket.received.length = 0
+    const moved = await f.open('session/follow', follow, main, local)
+    const second = moved.next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    await f.cloud.switch(main, null, {}, signal)
+    expect(await second).toEqual({ done: false, value: 'copy' })
+    expect(local).toHaveBeenLastCalledWith({ payload: { args: follow }, signal: expect.any(AbortSignal) as AbortSignal })
+  })
+
+  it('close what the side gives when the page stops reading', async () => {
+    const f = await fixture()
+    const closed = vi.fn()
+    const shown = await f.open('session/follow', follow, main, async function* () {
+      try {
+        yield 'item'
+        yield 'more'
+      } finally {
+        closed()
+      }
+    })
+    await shown.next()
+    await shown.return?.()
+    expect(closed).toHaveBeenCalledOnce()
+    await f.cloud.switch(main, one, {}, signal)
+    const there = await f.open('session/follow', follow, main, endless('never'))
+    const item = there.next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    f.engines.one.socket.say('session/follow', 'live')
+    await item
+    await there.return?.()
+    expect(f.engines.one.socket.received.at(-1)).toMatchObject({ type: 'cancel' })
+  })
+
+  it('end without an opening when the side that has the conversation gives none', async () => {
+    const f = await fixture()
+    const here = await f.open('session/follow', follow, main, async function* () { /* nothing */ })
+    expect(await here.next()).toEqual({ done: true, value: undefined })
+    await f.cloud.switch(main, one, {}, signal)
+    const there = (await f.open('session/follow', follow, main, endless('never'))).next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    f.engines.one.socket.finish('session/follow')
+    expect(await there).toEqual({ done: true, value: undefined })
+    await leaves(f)
+    const copied = await f.open('session/follow', follow, main, async function* () { /* nothing */ })
+    expect(await copied.next()).toEqual({ done: true, value: undefined })
+  })
+
+  it('wait for the first attempt to reach the server before the copy stands for the conversation', async () => {
+    const connecting = Promise.withResolvers<undefined>()
+    const f = await fixture(async ({ projects, transfer, engines }) => {
+      engines.one.opening = connecting.promise
+      engines.one.down = 'server_unreachable'
+      await projects.claim(shop, one)
+      await projects.update(shop, { away: true, directory: '/root/shop' })
+      await transfer.mark(main, { place: one, directory: '/root/shop' })
+    })
+    const local = vi.fn(endless('copy'))
+    const caller = new AbortController()
+    const left = (await f.open('session/follow', follow, main, local, caller.signal)).next()
+    const item = (await f.open('session/follow', follow, main, local)).next()
+    await settled()
+    caller.abort()
+    expect(await left).toEqual({ done: true, value: undefined })
+    expect(local).not.toHaveBeenCalled()
+    connecting.resolve(undefined)
+    expect(await item).toEqual({ done: false, value: 'copy' })
   })
 
   it('leave the others to this computer', async () => {
