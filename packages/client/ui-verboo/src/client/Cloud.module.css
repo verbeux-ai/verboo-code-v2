@@ -46,9 +46,14 @@
   padding: 0;
 }
 
-.toggle:not(:has(.side[aria-pressed='true'])) button:hover,
 .toggle:not(:has(.side[aria-pressed='true'])) .more[data-attention] {
   color: var(--verboo-ink);
+}
+
+@media (hover: hover) {
+  .toggle:not(:has(.side[aria-pressed='true'])) button:hover {
+    color: var(--verboo-ink);
+  }
 }
 
 .toggle button:focus-visible {
