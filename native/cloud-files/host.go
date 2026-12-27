@@ -89,7 +89,7 @@ func runHost(in io.Reader, out io.Writer, projects string, logger *logging.Logge
 	}
 	h := &host{data: data, projects: projects, stdout: out}
 	h.servers = newServers(h.tell)
-	synchronization.ProtocolHandlers[url.Protocol_SSH] = h.servers
+	synchronization.ProtocolHandlers[url.Protocol_SSH] = guard{h.servers}
 	housekeeping.Housekeep()
 	manager, err := synchronization.NewManager(logger)
 	if err != nil {

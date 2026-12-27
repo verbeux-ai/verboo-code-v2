@@ -95,6 +95,9 @@ func describe(state *synchronization.State) project {
 		out.State = "emptied"
 	case synchronization.Status_HaltedOnRootDeletion, synchronization.Status_HaltedOnRootTypeChange:
 		out.State = "missing"
+		if state.AlphaState.Directories > 0 && state.BetaState.Directories > 0 {
+			out.State = "emptied"
+		}
 	case synchronization.Status_Watching:
 		if state.SuccessfulCycles > 0 {
 			out.State = "same"

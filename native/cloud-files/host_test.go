@@ -138,7 +138,8 @@ func (f *fixture) cut() {
 	}
 }
 
-// apart changes something while the two sides do not see each other.
+// apart changes something while the two sides do not see each other, and joins
+// them again as a switch does.
 func (f *fixture) apart(change func()) {
 	f.Helper()
 	f.offline.Store(true)
@@ -146,6 +147,7 @@ func (f *fixture) apart(change func()) {
 	f.until("apart", func(p project) bool { return p.State == "connecting" })
 	change()
 	f.offline.Store(false)
+	f.keep()
 }
 
 func (f *fixture) listen(out io.Reader) {
@@ -391,6 +393,57 @@ func TestBothVersionsCanStay(t *testing.T) {
 	}
 }
 
+func TestASmallProjectIsNotErasedEither(t *testing.T) {
+	for _, side := range []string{"computer", "server"} {
+		t.Run(side, func(t *testing.T) {
+			f := setup(t)
+			put(t, "1", f.local, "only/a.txt")
+			put(t, "2", f.local, "only/b/c.txt")
+			there := f.keep()
+			f.flush()
+			emptied, other := f.local, there
+			if side == "server" {
+				emptied, other = there, f.local
+			}
+			f.apart(func() { erase(t, filepath.Join(emptied, "only")) })
+			if state := f.until("emptied", func(p project) bool { return p.State == "emptied" }); state.Side != side {
+				t.Fatal(state)
+			}
+			f.want("1", other, "only/a.txt")
+			f.ok(command{Do: "restore"})
+			f.flush()
+			f.want("2", emptied, "only/b/c.txt")
+
+			// What the other side wrote meanwhile comes back without a question.
+			f.apart(func() {
+				erase(t, filepath.Join(emptied, "only"))
+				put(t, "3", other, "only/a.txt")
+				put(t, "4", other, "new/e.txt")
+			})
+			f.flush()
+			for _, folder := range []string{emptied, other} {
+				f.want("3", folder, "only/a.txt")
+				f.want("4", folder, "new/e.txt")
+			}
+			if state := f.until("the same", func(p project) bool { return p.State == "same" }); len(state.Problems)+len(state.Conflicts) > 0 {
+				t.Fatal(state)
+			}
+
+			// Emptied on both sides, there is nothing to protect.
+			f.apart(func() {
+				for _, folder := range []string{emptied, other} {
+					erase(t, filepath.Join(folder, "only"))
+					erase(t, filepath.Join(folder, "new"))
+				}
+			})
+			f.flush()
+			put(t, "5", emptied, "d.txt")
+			f.flush()
+			f.want("5", other, "d.txt")
+		})
+	}
+}
+
 func TestAnEmptyFolderErasesNothing(t *testing.T) {
 	f := setup(t)
 	put(t, "1", f.local, "a.txt")
@@ -419,7 +472,6 @@ func TestAnEmptyFolderErasesNothing(t *testing.T) {
 		erase(t, filepath.Join(f.projects, ".verboo"))
 		erase(t, directory)
 	})
-	f.keep()
 	f.flush()
 	f.want("1", f.local, "a.txt")
 	f.want("1", directory, "a.txt")
