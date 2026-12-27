@@ -258,6 +258,12 @@ it('keeps a transient 429 retryable as RATE_LIMIT', async () => {
   await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
 })
 
+it('keeps a failing backend or proxy retryable, although its answer does not name the status', async () => {
+  backend(502, { error: 'chatgpt_unavailable' })
+  const ctx = await harness(session())
+  await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'SERVER', status: 502 } })
+})
+
 it('removes an account-refused model from the catalog after translating its failure', async () => {
   listing(() => [listed('gpt-6-sol'), listed('gpt-6-astra')])
   const ctx = await harness(session({ accountId: 'fixture-account' }))

@@ -55,7 +55,7 @@ kind: "package-reference"
 
 ### 订阅限额
 
-拒绝以下列三种代码之一到达 Harness，代码决定重试策略和用户接下来做什么：
+拒绝以下列代码之一到达 Harness，代码决定重试策略和用户接下来做什么：
 
 | 证据 | 代码 | 可重试 | 处理方式 |
 |---|---|---|---|
@@ -63,8 +63,9 @@ kind: "package-reference"
 | 指明额度耗尽的理由（`workspace_member_credits_depleted`）、`x-codex-credits-has-credits: false`，或点名额度耗尽的措辞 | `ACCOUNT_QUOTA` | 否 | 补充额度 |
 | 渲染文本点名用量限额与重置时间的 429 | `QUOTA` | 否 | 等待窗口重置 |
 | 未点名任何终止理由的 429 | `RATE_LIMIT` | 是，按默认策略 | 重试 |
+| 来自提供方或代为签署请求的代理的 5xx | `SERVER` | 是，按默认策略 | 重试 |
 
-`QUOTA` 和 `ACCOUNT_QUOTA` 是 `dsh-llm` 已定义的代码；`RATE_LIMIT` 是默认可重试集合中的瞬时类别。因此终止性拒绝永远不会被重放，调用方在终止性拒绝时切换 provider 也不需要自有通道。
+`QUOTA` 和 `ACCOUNT_QUOTA` 是 `dsh-llm` 已定义的代码；`RATE_LIMIT` 和 `SERVER` 属于默认可重试集合。因此终止性拒绝永远不会被重放，调用方在终止性拒绝时切换 provider 也不需要自有通道。
 
 ### 用量读取
 

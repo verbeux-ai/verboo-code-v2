@@ -949,16 +949,18 @@ describe('mapStopReason / mapUsage', () => {
       stopReason: 'error',
       errorMessage: 'Failed to buffer the request body: length limit exceeded',
     }))).toMatchObject({ kind: 'error', failure: { code: 'INVALID_REQUEST' } })
-    expect(mapStopReason(assistant({
-      stopReason: 'error',
-      errorMessage: 'vector length limit exceeded',
-    }))).toMatchObject({ kind: 'error', failure: { code: 'PI_AI_ERROR' } })
+    for (const errorMessage of ['vector length limit exceeded', 'WebSocket closed 1009 message too big']) {
+      expect(mapStopReason(assistant({ stopReason: 'error', errorMessage }))).toMatchObject({ kind: 'error', failure: { code: 'PI_AI_ERROR' } })
+    }
   })
 
   it.each([
     'other side closed',
     'HTTP2 request did not get a response',
     'WebSocket closed unexpectedly',
+    'WebSocket closed 1006',
+    'WebSocket stream closed before response.completed',
+    'WebSocket error',
     // undici flattens a mid-stream socket drop to this bare word (its SocketError
     // cause is discarded upstream before it reaches us).
     'terminated',

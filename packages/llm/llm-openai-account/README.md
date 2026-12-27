@@ -55,7 +55,7 @@ While no list was read for the account, the route offers the installed catalog. 
 
 ### Subscription limits
 
-A refusal reaches the harness under one of three codes, and the code decides what the retry policy and the human do next:
+A refusal reaches the harness under one of these codes, and the code decides what the retry policy and the human do next:
 
 | Evidence | Code | Retryable | Remedy |
 |---|---|---|---|
@@ -63,8 +63,9 @@ A refusal reaches the harness under one of three codes, and the code decides wha
 | A credits-depleted reason (`workspace_member_credits_depleted`), `x-codex-credits-has-credits: false`, or wording that names depleted credits | `ACCOUNT_QUOTA` | no | replenish the credits |
 | A 429 whose rendered text names the usage limit and the reset time | `QUOTA` | no | wait for the window to reset |
 | A 429 that names no terminal reason | `RATE_LIMIT` | yes, under the default policy | retry |
+| A 5xx, from the provider or from the proxy that signs the requests | `SERVER` | yes, under the default policy | retry |
 
-`QUOTA` and `ACCOUNT_QUOTA` are the codes `dsh-llm` already defines; `RATE_LIMIT` is the default retryable set's transient class. A terminal refusal is therefore never replayed, and a caller that switches to another provider on a terminal refusal needs no channel of its own.
+`QUOTA` and `ACCOUNT_QUOTA` are the codes `dsh-llm` already defines; `RATE_LIMIT` and `SERVER` belong to the default retryable set. A terminal refusal is therefore never replayed, and a caller that switches to another provider on a terminal refusal needs no channel of its own.
 
 ### Usage reading
 
