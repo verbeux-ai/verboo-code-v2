@@ -1269,6 +1269,14 @@ describe('streams of the page', () => {
     await out
   })
 
+  it('open with the copy of a turn that is longer than the window', async () => {
+    const f = await away()
+    const opening = { type: 'snapshot', cursor: 900, hasMore: true, records: [{ event: { type: 'step/start' } }] }
+    const shown = await f.open('session/follow', { request: { ...follow.request, copy: true } }, main, endless(opening))
+    expect(await shown.next()).toEqual({ done: false, value: { ...opening, copy: true } })
+    await shown.return?.()
+  })
+
   it('ask the server when the copy kept here has nothing to show', async () => {
     const f = await away()
     const missing = new RemoteError('session/not-found', 'no such conversation', { sessionId: main })

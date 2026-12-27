@@ -240,15 +240,9 @@ export function ChatView({
             data-chat-motion={deferCompletedTurns && scroll.initialized
               && (running || motionTail || pendingInputs.length > 0) ? '' : undefined}>
             {openState === 'loading' && <div className={css.hint} data-chat-history-loading>{t('chat.loadingHistory')}</div>}
-            {openState === 'error' && openError !== null && (
-              <div className={css.openError} role="alert">
-                <span>{t('chat.loadError', { message: openError.message, code: openError.code })}</span>
-                <Button variant="outline" size="sm" onClick={openHistory}>{t('retry')}</Button>
-              </div>
-            )}
             {hasMore && (
               <div className={css.older}>
-                <button type="button" disabled={loadingOlder} onClick={scroll.loadEarlier}>
+                <button type="button" disabled={loadingOlder || catchingUp} onClick={scroll.loadEarlier}>
                   {loadingOlder ? t('loading') : t('chat.loadOlder')}
                 </button>
               </div>
@@ -264,6 +258,13 @@ export function ChatView({
                 cwd, openFile: requestOpenFile, inspectCall, forkAt, loadImage,
               }, { hookContext: flowContext })}
             </MarkdownDelegateProvider>
+            {/* After the messages already here, where the transcript follows its tail. */}
+            {openState === 'error' && openError !== null && (
+              <div className={css.openError} role="alert">
+                <span>{t('chat.loadError', { message: openError.message, code: openError.code })}</span>
+                <Button variant="outline" size="sm" onClick={openHistory}>{t('retry')}</Button>
+              </div>
+            )}
             {catchingUp && (
               <div className={css.catchingUp} role="status" data-chat-catching-up>
                 <TextShimmer active>{t('chat.loadingLatest')}</TextShimmer>

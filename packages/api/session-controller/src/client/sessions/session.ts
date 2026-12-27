@@ -430,7 +430,8 @@ export class Session implements SessionFace {
 
   /** Prepend one Turn-aligned page: at least 50 messages and two Turn starts, capped at 500 messages. */
   async loadOlder(): Promise<void> {
-    if (this.openState !== 'open' || !this.hasMore || this.loadingOlder) return
+    // The window that is on its way may begin later, which would leave a gap below an older page.
+    if (this.openState !== 'open' || this.catchingUp || !this.hasMore || this.loadingOlder) return
     const events = this.events
     if (events === undefined) return
     this.loadingOlder = true
@@ -452,7 +453,7 @@ export class Session implements SessionFace {
 
   /** Jump loader: page backwards until the window covers seq (see ISession.loadThrough). */
   loadThrough(seq: SessionSeq): Promise<void> {
-    if (this.openState !== 'open' || !this.hasMore || this.baseSeq <= seq) return Promise.resolve()
+    if (this.openState !== 'open' || this.catchingUp || !this.hasMore || this.baseSeq <= seq) return Promise.resolve()
     if (this.jumpPromise !== null) {
       // Retarget the running loop to the lowest requested seq.
       this.jumpTargetSeq = SessionSeq(Math.min(this.jumpTargetSeq ?? seq, seq))

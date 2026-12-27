@@ -4911,6 +4911,25 @@ describe('ChatView', () => {
     expect(view.queryByText('正在加载新消息…')).toBeNull()
   })
 
+  it('offers older messages again only after the new ones arrived', () => {
+    const h = makeHarness({ nodes: [user(1, 'kept here')] }, { catchingUp: true, hasMore: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const older = (): HTMLButtonElement => view.getByRole('button', { name: '加载更早' })
+    expect(older().disabled).toBe(true)
+    act(() => { h.setSession({ catchingUp: false }) })
+    expect(older().disabled).toBe(false)
+  })
+
+  it('offers another attempt after the messages already here', () => {
+    const h = makeHarness({ nodes: [user(1, 'kept here')] }, {
+      openState: 'error',
+      openError: { code: 'gateway/internal', message: 'boom' } as never,
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const failure = view.getByRole('alert')
+    expect(view.getByText('kept here').compareDocumentPosition(failure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('renders command nodes as durable rows: settled text, error state, executing spinner, run-less soft-fall', () => {
     // Settled success: the bare command name is the title, the outcome text
     // the summary — neither the dispatched `/` nor its arguments reach the row

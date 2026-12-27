@@ -323,6 +323,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding-block: 8px;
   color: var(--dsw-alias-state-error-primary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));

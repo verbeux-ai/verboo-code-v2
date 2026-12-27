@@ -514,7 +514,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     try {
       for await (const item of await next({ payload: passive(call.payload), signal: call.signal })) {
         const opening = item as Extract<SessionFollowFrame, { type: 'snapshot' }>
-        return opening.records.some(({ event }) => event.type === 'turn/start') ? { ...opening, copy: true } : undefined
+        // A turn can be longer than the window.
+        return opening.hasMore || opening.records.some(({ event }) => event.type === 'turn/start') ? { ...opening, copy: true } : undefined
       }
     } catch (error) {
       // Only the server has a subagent that started there and was not copied yet.

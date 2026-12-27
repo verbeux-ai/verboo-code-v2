@@ -165,7 +165,7 @@ describe('Session open', () => {
   it('shows a stored copy at once, and what is new when the current log arrives', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     const current = Promise.withResolvers<RemoteResult<SessionEventsPage>>()
-    const stored = historyValue(plainTurn(SessionSeq(0), 0, 'a', 'b'), false)
+    const stored = historyValue(plainTurn(SessionSeq(6), 1, 'a', 'b'), true)
     mock.stream(FOLLOW, async (args, stream) => {
       const request = args[0] as SessionFollowRequest
       if (request.copy !== true) return followScript(current.promise)(args, stream)
@@ -174,13 +174,17 @@ describe('Session open', () => {
     })
     await session.open()
     expect(session.getSnapshot()).toMatchObject({ openState: 'open', catchingUp: true })
-    expect(eventSeqs(session)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(eventSeqs(session)).toEqual([6, 7, 8, 9, 10, 11])
     await vi.waitFor(() => { expect(mock.log.requests(FOLLOW)).toHaveLength(2) })
-    expect(session.getSnapshot().catchingUp).toBe(true)
+    expect(session.getSnapshot()).toMatchObject({ catchingUp: true, hasMore: true })
+    // The current log may begin later, so a page before the copy would leave a gap.
+    await session.loadOlder()
+    await session.loadThrough(SessionSeq(0))
+    expect(session.getSnapshot()).toMatchObject({ loadingOlder: false, hasMore: true })
 
-    current.resolve(history([...plainTurn(SessionSeq(0), 0, 'a', 'b'), ...plainTurn(SessionSeq(6), 1, 'c', 'd')]))
+    current.resolve(history([...plainTurn(SessionSeq(6), 1, 'a', 'b'), ...plainTurn(SessionSeq(12), 2, 'c', 'd')]))
     await vi.waitFor(() => { expect(session.getSnapshot().catchingUp).toBe(false) })
-    expect(eventSeqs(session)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(eventSeqs(session)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
     await session.resync()
     // Whatever is stored is older than what was already shown.
     expect(mock.log.requests(FOLLOW).map(request => (request as SessionFollowRequest).copy)).toEqual([true, undefined, undefined])
