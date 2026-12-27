@@ -104,6 +104,13 @@ async function places(f: Fixture): Promise<CloudPlaces> {
 const state = (change: Partial<CloudFilesState>): CloudFilesState =>
   ({ state: 'same', files: 0, allFiles: 0, size: 0, copied: 0, received: 0, expected: 0, conflicts: [], problems: [], more: 0, ...change })
 
+describe('schedules', () => {
+  it('are answered here on a computer without them', async () => {
+    const f = await fixture()
+    expect(await f.call('schedule/catalog')).toEqual({ ok: true, value: 'here' })
+  })
+})
+
 describe('a project that changes side', () => {
   it('takes its files, its open conversation and the subagents to a server, and brings them back', async () => {
     const f = await away()

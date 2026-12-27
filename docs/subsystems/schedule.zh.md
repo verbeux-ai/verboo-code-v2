@@ -132,6 +132,11 @@ Session 收件箱持久化先于任务回执写入，因此两份存储之间崩
 
 管理变更提交后，Schedule 向除操作者之外的每个已加载相关 Agent 排队发送尽力而为的通知。通知加入下一模型步骤，不开启新轮次；其 Session I/O 不占用管理／投递队列。每次投递新建的 Session 不会累积到相关元数据中。
 
+<a id="delivery-by-another-host"></a>
+### 由另一台 Host 投递
+
+`registerElsewhere(check)` 指出每个当前由另一台 Host 投递的已解码 `ScheduleTask`。本 Host 仍会列出并允许编辑它，但不计时也不运行。`ScheduleStoredTask` 是以同一 id 在 Host 之间移动的完整行，可带有来源电脑用于新建 Session 和未限定时间的可选 `defaults`。`drop(task)` 返回 `ScheduleDropResult`：`dropped`、`missing`，或在已存储的行与给定行不同并因此保留时返回 `changed`。`adopt(task)` 存储该行，除非其 id 已存在。调用方在两次调用之间保存持久副本，并先移除再接收，因此两台 Host 绝不会投递同一任务。
+
 <a id="historical-session-changes"></a>
 ## 历史 Session 变更
 
@@ -154,6 +159,37 @@ Shared management service; reads and management writes never activate a Session,
 `sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.
 
 ```ts cordis-catalog
+/**
+ * Recognize stored tasks that another Host delivers. This Host keeps them listed and editable, and neither times nor
+ * runs them.
+ * @param check - tells whether another Host delivers a task now.
+ * @returns disposer that forgets the check.
+ */
+registerElsewhere(check: (task: ScheduleTask) => boolean): () => void
+
+/** Time every task again, after a registered check changed its answer. */
+recheck(): void
+
+/**
+ * Read every task as it is stored, for a Host that takes it over.
+ * @returns the stored tasks, whatever their status.
+ */
+@Remote('stored') async stored(): Promise<ScheduleStoredTask[]>
+
+/**
+ * Store a task that another Host let go of, with its identity and saved deliveries. A task that is already stored
+ * stays as it is, so repeating this changes nothing. No involved Session is told, because the task did not change.
+ * @param task - task as the other Host stored it.
+ */
+@Remote('adopt') async adopt(task: ScheduleStoredTask): Promise<void>
+
+/**
+ * Let go of a task that another Host takes over. An accepted delivery finishes first, and no involved Session is told.
+ * @param task - task as {@link ScheduleService.stored} returned it.
+ * @returns whether this Host still has the task, which it does when anything about it changed since then.
+ */
+@Remote('drop') async drop(task: ScheduleStoredTask): Promise<ScheduleDropResult>
+
 /** Read effective delivery limits without loading or activating a task.
  * @returns The configured minimum spacing between deliveries that each create a Session, in seconds.
  */

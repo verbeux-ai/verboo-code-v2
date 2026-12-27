@@ -68,7 +68,7 @@ Fork 将 `atSeq` 选定的含边界事件前缀（包括开放轮次内的截点
 
 恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
 
-`ctx.sessionTransfer` 以同一 id 把已存储的 Session 移到另一台 Host 并移回，任何时刻只有一个写入方。交出 Session 的 Host 持有其写句柄，并在持久化的 `session_transfer` domain 中记录去向，因此重启后也无法在此恢复它；它会追加另一台 Host 提交的事件。列表会先刷新收到此类事件的 Session 的缓存值；读取其日志时，绝不会闭合另一台 Host 上仍在进行的轮次。日志、日志的附件和直接子 agent 的 Session 以有界分页传输；`SESSION_FORMAT_VERSION` 不同的日志，或无法接续已存储事件的日志，都会被拒绝。`working` 与 `interrupt` 包含后台任务和用户终端中正在运行的命令，并忽略待触发的日程。决定 Session 何时移动并转发其调用的功能属于另一个包；所有 endpoint 仅限 owner。
+`ctx.sessionTransfer` 以同一 id 把已存储的 Session 移到另一台 Host 并移回，任何时刻只有一个写入方。交出 Session 的 Host 持有其写句柄，并在持久化的 `session_transfer` domain 中记录去向，因此重启后也无法在此恢复它；它会追加另一台 Host 提交的事件。列表会先刷新收到此类事件的 Session 的缓存值；读取其日志时，绝不会闭合另一台 Host 上仍在进行的轮次。日志、日志的附件和直接子 agent 的 Session 以有界分页传输；`SESSION_FORMAT_VERSION` 不同的日志，或无法接续已存储事件的日志，都会被拒绝。`working` 与 `interrupt` 包含后台任务和用户终端中正在运行的命令，并忽略待触发的日程。返回的 Session 只能执行 `limit` 为其保留的权限：此前在此获得的权限；若它始于另一台 Host，则为新 Session 在此获得的权限。决定 Session 何时移动并转发其调用的功能属于另一个包；所有 endpoint 仅限 owner。
 
 `loadThrough(seq)` 在共享目标被覆盖或加载结束前私下保留较早页面，随后把成功取得的页面按顺序作为一次前插发布。历史加载期间实时事件仍然可见。后续页面失败时保留已成功取得的部分；历史窗口被替换时丢弃被替换窗口的暂存页面。普通 `loadOlder()` 直接发布 Host 选取的一页结果。
 

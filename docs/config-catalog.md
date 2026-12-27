@@ -4524,7 +4524,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-schedule`
 
 - `inject`: `tools` · `systemPrompt`
-- `source`: [`packages/schedule/tool-schedule/src/index.ts:42`](../packages/schedule/tool-schedule/src/index.ts)
+- `source`: [`packages/schedule/tool-schedule/src/index.ts:43`](../packages/schedule/tool-schedule/src/index.ts)
 
 ```ts config-catalog
 /** Select whether automation creation waits for a user-selected destination. */

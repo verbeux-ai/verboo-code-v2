@@ -372,6 +372,14 @@ export type ScheduleTarget =
     readonly create: ScheduleSessionCreateSpec
   }
 
+/** Defaults of the computer whose person owns a task, kept while another Host delivers it. */
+export interface ScheduleDefaults {
+  /** Permission preset of each Session that a delivery creates; omission uses the delivering Host's own default. */
+  readonly permissionPreset?: string
+  /** IANA zone in which a delivered message reads unqualified dates and times; omission reports none. */
+  readonly timeZone?: string
+}
+
 /** Destination accepted by create and edit; the Host reserves the `new_once` Session id. */
 export type ScheduleTargetRequest =
   | {
@@ -447,6 +455,40 @@ export interface ScheduleDeliveryHistoryMiss {
 
 /** One saved-delivery page, or a non-mutating lookup miss. */
 export type ScheduleDeliveryHistoryResult = ScheduleDeliveryHistoryPage | ScheduleDeliveryHistoryMiss
+
+/** One complete saved task, as one Host hands it to another. */
+export interface ScheduleStoredTask {
+  /** Identity, title, prompt, and timing rule. */
+  readonly record: ScheduleRecord
+  /** Destination of the next delivery. */
+  readonly target: ScheduleTarget
+  /** Sessions told about later changes. */
+  readonly involvedSessionIds: SessionId[]
+  /** Only `active` tasks have a timer obligation. */
+  readonly status: 'active' | 'paused' | 'ended'
+  /** Canonical UTC creation time. */
+  readonly createdAt?: string | undefined
+  /** Canonical UTC time of the latest stored change. */
+  readonly updatedAt?: string | undefined
+  /** Most recent durably acknowledged inbox delivery. */
+  readonly lastDelivery?: ScheduleDeliveryReceipt
+  /** Saved deliveries, oldest first. */
+  readonly deliveryHistory: {
+    readonly records: ScheduleDeliveryRecord[]
+    readonly earlierRecordsUnavailable: boolean
+    readonly earlierRecordsPruned: boolean
+  }
+  /** Session reserved by a delivery that has not finished. */
+  readonly pendingDelivery?: { readonly targetSessionId: SessionId } | undefined
+  /** Present only while a Host delivers the task for another computer. */
+  readonly defaults?: ScheduleDefaults | undefined
+}
+
+/**
+ * What became of a stored task that its owner hands to another Host: `dropped` when this Host no longer has it,
+ * `missing` when it did not have it, and `changed` when it still has it because it differs from the one named.
+ */
+export type ScheduleDropResult = 'dropped' | 'missing' | 'changed'
 
 /** Browser-safe Host task state. */
 export type ScheduleCatalogEntry = ScheduleRecord & {

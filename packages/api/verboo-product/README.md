@@ -53,6 +53,8 @@ A project can also work on one of these servers. `switchCloud` makes a project w
 
 The [files program](../../../native/README.md) named by `cloudFilesProgram` keeps the two folders of a project the same, whichever side works. A switch first makes them equal and carries the Git commits. Files with keys and passwords stay behind until the user decides (`allowCloudSecrets`), a file that both sides changed waits for a choice (`resolveCloudConflict`), and a side that comes back without the folder, or with it empty, erases nothing on the other (`restoreCloudFiles`). The first copy can take long, so it does not depend on the page: it goes on after a lost connection, a reload or a restart, `watchCloud` tells that the project is going there, and the page repeats the request. The Host remembers the conversation that was open. Only `abandonCloud` ends it, which keeps what the server already has for the next request. `watchCloud` also streams where each project works. Without the program the feature reports itself as unavailable and nothing else changes.
 
+[Schedules](../../schedule/schedule/README.md) go with the project of the conversation or folder that they name, so they are delivered while this computer is off. The page keeps one list and the relay sends each change to the side that has the task. A task leaves one side before the other one stores it, and the `cloud_schedules` domain keeps it in between, so an interruption loses nothing and one side delivers each occurrence. A conversation that starts on the server, as the one of a scheduled task, appears here in its project like any other and has the permissions of a new conversation when it comes back.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -92,6 +94,9 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 
 - Files erased on one side are erased on the other, however many they are. Only a folder that is missing or empty when the two sides meet again waits for the user.
 - A project works on one server. The tools of this computer are not available to a conversation that is away.
+- A schedule can be delivered twice when its project came back without its server: both sides have it until the server answers and forgets its own.
+- An agent lists and changes only the schedules of the side where its conversation works. The page shows all of them.
+- While the engine of a server is older than this feature, the schedules of its projects wait here without being delivered.
 - A new branch of a conversation that worked on a server receives the permissions of this computer right after it is created. If the app stops between those two steps, the branch keeps what was allowed on the server.
 - Catalog and subscription loading require both central API projections. Payment and entitlement decisions remain on the Verboo website and backend.
 

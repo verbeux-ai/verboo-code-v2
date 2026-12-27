@@ -10,6 +10,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { RemoteRelay } from '@deepseek-ai/dsh-api-gateway'
 import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
+import type { ScheduleService } from '@deepseek-ai/dsh-schedule'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -137,8 +138,12 @@ export class MemoryTransfer implements Transfer {
     return this.logs.get(id)?.events.findLast(({ type }) => type === 'sandbox/mode')
   }
 
-  async limit(id: SessionId, from: SessionId): Promise<void> {
+  async limit(id: SessionId, from: SessionId | null): Promise<void> {
     if (this.limits.has(id)) return
+    if (from === null) {
+      this.limits.set(id, { type: 'sandbox/mode', seq: 0, time: 0, data: { mode: 'of a new conversation' } })
+      return
+    }
     if (!this.logs.has(from)) throw new Error(`session "${from}" is not stored`)
     this.limits.set(id, this.limits.has(from) ? this.limits.get(from) : this.allowed(from))
   }
@@ -281,6 +286,8 @@ export class Engine {
   /** Answers of the other methods, which otherwise return nothing. */
   readonly answers: Partial<Record<string, (args: Record<string, unknown>) => unknown>> = {}
   readonly sockets: EngineSocket[] = []
+  /** Schedules of the server. Without them it is an engine from before they could go there. */
+  schedule: ScheduleService | undefined
 
   /** @param transfer - conversations that the server stores. */
   constructor(readonly transfer = new MemoryTransfer()) {}
@@ -324,6 +331,11 @@ export class Engine {
     const { transfer } = this
     const answer = this.answers[endpoint]
     if (answer !== undefined) return answer(args)
+    if (endpoint.startsWith('schedule/')) {
+      if (this.schedule === undefined) throw new CloudUnreachable('server_unreachable')
+      const { task, request } = args as { task?: unknown; request?: unknown }
+      return (this.schedule[endpoint.slice('schedule/'.length) as 'catalog'] as (value?: unknown) => unknown)(task ?? request)
+    }
     switch (endpoint) {
       case 'session/list': return { items: [
         ...this.rows,
@@ -435,8 +447,15 @@ export async function computer() {
   }
   ctx.provide('workspaceRegistry', {
     list: () => workspaces,
+    archivedSessionIds: [],
     projectPathOf,
-    moveSession: async (id: SessionId, to: WorkspaceId) => { workspaces.find(workspace => workspace.id === to)?.sessionIds.push(id) },
+    moveSession: async (id: SessionId, to: WorkspaceId, { stopActivity = false } = {}) => {
+      if (!stopActivity && (await ctx.waterfall('workspace/session-activity', { sessionId: id }, async () => [])).length > 0) {
+        throw new Error(`session "${id}" is active`)
+      }
+      workspaces.find(workspace => workspace.id === to)?.sessionIds.push(id)
+      if (stopActivity) await ctx.parallel('workspace/session-stop', { sessionId: id })
+    },
     deleteSession: async (id: SessionId) => {
       if (transfer.places.has(id)) throw new Error(`session "${id}" has another writer`)
       transfer.logs.delete(id)

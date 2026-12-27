@@ -40,6 +40,15 @@ describe('browser request-zone context', () => {
     })
   })
 
+  it('takes the zone that a schedule names for its message', () => {
+    const scheduled = (clientTimeZone?: string) => createUserMessage({
+      content: [{ type: 'text', text: 'scheduled' }],
+      source: { kind: 'schedule', ...clientTimeZone === undefined ? {} : { clientTimeZone } } as never,
+    })
+    expect(deriveBrowserTimeZoneContext([scheduled()])).toEqual({ kind: 'missing' })
+    expect(deriveBrowserTimeZoneContext([scheduled('America/Sao_Paulo')])).toEqual({ kind: 'resolved', timeZone: 'America/Sao_Paulo' })
+  })
+
   it('validates every browser zone before classifying a mixed turn', () => {
     expect(() => deriveBrowserTimeZoneContext([
       browserMessage('+08:00'),

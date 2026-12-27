@@ -29,6 +29,8 @@ function fixture(prepare: (engine: Engine, link: EngineLink) => void = () => und
     control: vi.fn<CloudHostOwner['control']>(),
     grew: vi.fn<CloudHostOwner['grew']>(),
     idle: vi.fn<CloudHostOwner['idle']>(),
+    scheduled: vi.fn<CloudHostOwner['scheduled']>(),
+    appeared: vi.fn<CloudHostOwner['appeared']>(),
     warn: vi.fn<CloudHostOwner['warn']>(),
   }
   const host = new CloudHost('one', link, owner)
@@ -83,12 +85,15 @@ describe('a server that answers', () => {
     const others = [
       emit('api-session/added', row(foreign, { updatedAt: 3 })), emit('api-session/status', 'session-unknown', true),
       emit('api-session/activity', 'session-unknown', 7), emit('api-session/removed', given), emit('workspace/changed', given), { type: 'a-later-type' },
+      emit('schedule/changed'),
     ]
     f.engine.socket.say('$events', ...others, ...mine)
     await vi.waitFor(() => { expect(f.owner.announce.mock.calls).toEqual(mine.map(frame => [frame])) })
     expect([...f.host.rows.values()]).toEqual([
       row(given, { running: true, updatedAt: 7 }), row(child, { parentSessionId: given, updatedAt: 2 }), row(foreign, { updatedAt: 3 }),
     ])
+    expect(f.owner.appeared.mock.calls).toEqual([[f.host, foreign], [f.host, 'session-unknown'], [f.host, 'session-unknown']])
+    expect(f.owner.scheduled).toHaveBeenCalledOnce()
     expect(f.owner.idle).not.toHaveBeenCalled()
     f.engine.socket.say('$events', emit('api-session/status', foreign, false))
     await vi.waitFor(() => { expect(f.owner.idle).toHaveBeenCalledExactlyOnceWith(f.host, foreign) })

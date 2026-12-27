@@ -85,7 +85,7 @@ The composition is fixed for a release, so the prefix stays stable.
 - Terminals end when their conversation moves. The application asks first when a command, a background job or a turn is still running.
 - File changes of turns made before a move keep their summary only on the side that made them.
 - The settings, plugins and MCP servers of the computer have no effect here, and nobody can change those of the server.
-- Schedules stay on the computer. One that targets a conversation working here waits until it returns.
+- A schedule that names an agent preset of the computer which is not offered here cannot create its conversation.
 - Models paid with credits are not available here, and neither are the skills and plugins the customer installed for the user account of the computer. Those inside the project are.
 - Losing the connection to the customer environment ends the engine. The supervisor starts it again and conversations resume from storage.
 

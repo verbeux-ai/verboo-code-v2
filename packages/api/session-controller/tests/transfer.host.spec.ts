@@ -403,6 +403,7 @@ describe('Session transfer on one Host', () => {
     const copy = SessionId('copy')
     const other = await create('other')
     other.session.append('sandbox/mode', { mode: 'read-only' })
+    await expect(transfer.limit(copy, null)).rejects.toThrow('nothing decides what a new Session may do')
     await expect(transfer.limit(copy, SessionId('gone'))).rejects.toThrow('session "gone" is not stored')
     await transfer.limit(copy, id)
     await transfer.limit(copy, other.id)
@@ -781,6 +782,31 @@ describe('the cloud mode between two Hosts', () => {
     await laptop.ctx.workspaceRegistry.moveSession(agent.id, workspace.id, { stopActivity: true })
     return { home, laptop, server, agent, id: agent.id }
   }
+
+  it('shows a conversation that started on the server, which then goes on in the project of this computer', async () => {
+    const { laptop, server, id } = await prepared()
+    laptop.ctx.provide('permissionPresets', {
+      defaultPreset: 'ask', resolve: () => ({ sandbox: 'workspace-write', approval: 'on-request' }),
+    } as never)
+    const { cloud, engine } = await cloudOf(laptop, server)
+    await expect(cloud.switch(laptop.project, id, place, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    const directory = join(server.project, 'moved')
+    const { sessionId: born } = await server.controller.create({ sessionId: SessionId('born'), cwd: directory })
+    server.ctx.agents.get(born)?.session.append('sandbox/mode', { mode: 'danger-full-access' })
+    engine.socket.say('$events', { type: 'emit', event: 'api-session/added', args: [
+      { sessionId: born, cwd: directory, agentAvailable: true, updatedAt: 1, running: false, blank: false },
+    ] })
+    const { workspaceRegistry } = laptop.ctx
+    await eventually(() => { expect(workspaceRegistry.projectPathOf(born)).toBe(laptop.project) })
+    expect(laptop.transfer.placeOf(born)).toEqual({ place, directory })
+    expect(server.ctx.agents.get(born)).toBeDefined()
+
+    await expect(cloud.switch(laptop.project, null, null, {}, signal)).resolves.toEqual({ outcome: 'done' })
+    await eventually(() => { expect(laptop.transfer.placeOf(born)).toBeUndefined() })
+    expect(await modeOf(laptop, born)).toEqual({ mode: 'workspace-write' })
+    expect(workspaceRegistry.list().find(({ path }) => path === laptop.project)?.sessionIds).toContain(born)
+    expect(laptop.warn).not.toHaveBeenCalled()
+  })
 
   it('keeps a conversation that the Host could not hold when it started, also after the next start', async () => {
     const { home, laptop, server, id } = await prepared()

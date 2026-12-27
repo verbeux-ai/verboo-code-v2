@@ -32,6 +32,10 @@ export interface CloudHostOwner {
   grew(host: CloudHost, ids: readonly SessionId[]): void
   /** A conversation finished working there. */
   idle(host: CloudHost, id: SessionId): void
+  /** The schedules of a server changed. */
+  scheduled(): void
+  /** A server works in a conversation that was not given to it. */
+  appeared(host: CloudHost, id: SessionId): void
   warn(error: unknown): void
 }
 
@@ -276,6 +280,7 @@ export class CloudHost {
   }
 
   private emitted(frame: EventFrame): void {
+    if (frame.event === 'schedule/changed') this.owner.scheduled()
     if (!String(frame.event).startsWith('api-session/')) return
     const [subject, value] = frame.args as [SessionId | SessionSummary, unknown]
     const id = typeof subject === 'string' ? subject : subject.sessionId
@@ -284,7 +289,10 @@ export class CloudHost {
     else if (row !== undefined && frame.event === 'api-session/status') this.rows.set(id, { ...row, running: value === true })
     else if (row !== undefined && frame.event === 'api-session/activity') this.rows.set(id, { ...row, updatedAt: Number(value) })
     // A conversation leaves the memory of the engine without leaving the server.
-    if (frame.event !== 'api-session/removed' && this.follows(id)) this.owner.announce(frame)
+    if (frame.event !== 'api-session/removed') {
+      if (this.follows(id)) this.owner.announce(frame)
+      else this.owner.appeared(this, id)
+    }
     if (frame.event === 'api-session/status' && value === false) this.owner.idle(this, id)
   }
 

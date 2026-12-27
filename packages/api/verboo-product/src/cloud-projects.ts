@@ -2,6 +2,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { scheduleTaskSchema } from '@deepseek-ai/dsh-schedule'
+import type { ScheduleId, ScheduleStoredTask } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
@@ -52,9 +54,47 @@ const spec = defineDomain({
   },
 })
 
+/** A schedule that left this computer with its project, or that must still leave a server. */
+export interface CloudSchedule {
+  readonly server: string
+  /** Project of the task here, and its folder on that server. */
+  readonly path: string
+  readonly directory: string
+  /**
+   * `going` until the server has the task, `there` while it does, and `returning` once the server may have let go of it.
+   * With `left`, only the server still has to forget it.
+   */
+  readonly phase: 'going' | 'there' | 'returning' | 'left'
+  /** Latest known state, with the folders of this computer. */
+  readonly task: ScheduleStoredTask
+}
+
+/** Apart from the projects, so that an application from before this feature leaves it alone. */
+const schedules = defineDomain({
+  name: 'cloud_schedules',
+  version: 1,
+  tables: {
+    /** Server of each conversation that started there and was shown here once. */
+    welcomed: domainTable<SessionId, string>(z.string()),
+    held: domainTable<string, CloudSchedule>(z.object({
+      server: z.string(),
+      path: z.string(),
+      directory: z.string(),
+      phase: z.enum(['going', 'there', 'returning', 'left']),
+      task: scheduleTaskSchema,
+    })),
+  },
+})
+
 const WINDOWS_PATH = /^(?:[a-z]:|\\)\\/i
-/** Name a file under one folder as the same file under another, or nothing for a file outside it. */
-function moved(file: string, from: string, to: string): string | undefined {
+/**
+ * Name a file under one folder as the same file under another.
+ * @param file - absolute path.
+ * @param from - folder that has it.
+ * @param to - the same folder on the other side.
+ * @returns the path there, or undefined for a file outside the folder.
+ */
+export function moved(file: string, from: string, to: string): string | undefined {
   const rest = file.slice(from.length)
   if (!file.startsWith(from) || rest !== '' && !/^[\\/]/.test(rest)) return undefined
   return to + (WINDOWS_PATH.test(from) ? rest.replaceAll('\\', '/') : WINDOWS_PATH.test(to) ? rest.replaceAll('/', '\\') : rest)
@@ -62,7 +102,7 @@ function moved(file: string, from: string, to: string): string | undefined {
 
 /** Durable choices behind the cloud mode, keyed by the local path of each project. */
 export class CloudProjects {
-  private constructor(private readonly domain: Domain<typeof spec>) {}
+  private constructor(private readonly domain: Domain<typeof spec>, private readonly held: Domain<typeof schedules>) {}
 
   /**
    * Open the stored choices.
@@ -70,7 +110,7 @@ export class CloudProjects {
    * @returns the choices; `close` releases them.
    */
   static async open(ctx: Context): Promise<CloudProjects> {
-    return new CloudProjects(await ctx.storageDomain.open(spec))
+    return new CloudProjects(await ctx.storageDomain.open(spec), await ctx.storageDomain.open(schedules))
   }
 
   /**
@@ -166,8 +206,83 @@ export class CloudProjects {
     return left?.partial ? undefined : left?.kept
   }
 
+  /**
+   * Remember that a conversation of a server is shown here, so that deleting it here is final.
+   * @param id - conversation identity.
+   * @param server - where it started.
+   */
+  async welcome(id: SessionId, server: string): Promise<void> {
+    await this.held.table('welcomed').put(id, server)
+  }
+
+  /**
+   * Tell whether a conversation that started on a server was ever shown here.
+   * @param id - conversation identity.
+   * @returns true from then on, even once it is deleted.
+   */
+  welcomed(id: SessionId): boolean {
+    return this.held.table('welcomed').get(id) !== undefined
+  }
+
+  /**
+   * Find the project that a folder of this computer belongs to.
+   * @param file - absolute path here.
+   * @returns the local path of the innermost project used in the cloud, or undefined outside all of them.
+   */
+  around(file: string): string | undefined {
+    return this.all().map(([path]) => path).filter(path => moved(file, path, '') !== undefined)
+      .sort((left, right) => right.length - left.length)[0]
+  }
+
+  /**
+   * Find the project that a folder of a server belongs to.
+   * @param server - the server.
+   * @param directory - absolute path there.
+   * @returns the local path of the innermost project with its files around that folder, or undefined outside all of them.
+   */
+  across(server: string, directory: string): string | undefined {
+    return this.all().filter(([, project]) => project.server === server && project.directory !== undefined
+      && moved(directory, project.directory, '') !== undefined)
+      .sort(([, left], [, right]) => String(right.directory).length - String(left.directory).length)[0]?.[0]
+  }
+
+  /**
+   * List the schedules that left this computer, and those that a server must still forget.
+   * @returns each one with where it is.
+   */
+  schedules(): readonly CloudSchedule[] {
+    return [...this.held.table('held').entries()].map(([, one]) => one)
+  }
+
+  /**
+   * Read what this computer keeps about one schedule of a server.
+   * @param server - the server.
+   * @param id - task identity.
+   * @returns the record, or undefined when that server has nothing to do with it.
+   */
+  schedule(server: string, id: ScheduleId): CloudSchedule | undefined {
+    return this.held.table('held').get(`${server} ${id}`)
+  }
+
+  /**
+   * Keep the latest state of a schedule, before anything is asked of its server.
+   * @param schedule - replacement record.
+   */
+  async keepSchedule(schedule: CloudSchedule): Promise<void> {
+    await this.held.table('held').put(`${schedule.server} ${schedule.task.record.id}`, schedule)
+  }
+
+  /**
+   * Forget a schedule that is stored here again, or nowhere.
+   * @param schedule - record to remove.
+   */
+  async forgetSchedule(schedule: CloudSchedule): Promise<void> {
+    await this.held.table('held').delete(`${schedule.server} ${schedule.task.record.id}`)
+  }
+
   /** Release the storage. */
-  close(): Promise<void> {
-    return this.domain.close()
+  async close(): Promise<void> {
+    await this.domain.close()
+    await this.held.close()
   }
 }

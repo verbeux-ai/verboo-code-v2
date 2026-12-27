@@ -25,12 +25,14 @@ import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { z } from 'zod'
-import { FOLLOWING, SHARED } from './cloud-endpoints.ts'
+import { FOLLOWING, SCHEDULES, SHARED } from './cloud-endpoints.ts'
 import { changesOf, CloudHost, type CloudHostOwner, type EventFrame } from './cloud-host.ts'
 import { CloudUnreachable, type CloudLink } from './cloud-link.ts'
 import { CloudFiles, CloudFilesError } from './cloud-files.ts'
 import type { CloudProject, CloudProjects } from './cloud-projects.ts'
+import { CloudSchedules, type CloudSchedulesOwner } from './cloud-schedules.ts'
 import { Outlet, until } from './cloud-streams.ts'
+import { Turns } from './cloud-turns.ts'
 import type { CloudConflictChoice, CloudPlaces, CloudServerId, CloudSwitch, CloudSwitchOptions } from './types.ts'
 
 type Next = Parameters<RemoteRelay['invoke']>[1]
@@ -79,28 +81,6 @@ function unreachable(): ConnectionRpcHandlerResult {
   return { ok: false, error: { code: 'session/host-unreachable', message: 'the server does not answer', details: {} } }
 }
 
-/** Runs one task at a time for each key. */
-class Turns<Key> {
-  private readonly last = new Map<Key, Promise<unknown>>()
-
-  take<Value>(key: Key, task: () => Promise<Value>): Promise<Value> {
-    const turn = this.settled(key).then(task)
-    this.last.set(key, turn)
-    const forget = () => { if (this.last.get(key) === turn) this.last.delete(key) }
-    turn.then(forget, forget)
-    return turn
-  }
-
-  busy(key: Key): boolean {
-    return this.last.has(key)
-  }
-
-  /** Wait until nothing runs for a key, whatever became of it. */
-  async settled(key: Key): Promise<void> {
-    await this.last.get(key)?.catch(() => undefined)
-  }
-}
-
 function givenUp(signal: AbortSignal): Promise<CloudSwitch> {
   return new Promise((resolve) => {
     const end = () => { resolve({ outcome: 'failed' }) }
@@ -128,10 +108,12 @@ export interface CloudSessionsOptions {
 }
 
 /** Decides where each conversation of this computer runs, and answers for those that run on a server. */
-export class CloudSessions implements RemoteRelay, CloudHostOwner {
+export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedulesOwner {
   private readonly transfer: SessionTransfer
   private readonly files: CloudFiles
-  private readonly hosts = new Map<string, CloudHost>()
+  /** Schedules of the projects. */
+  readonly schedules: CloudSchedules
+  private readonly connections = new Map<string, CloudHost>()
   private readonly events = new Set<Outlet<EventFrame>>()
   private readonly controls = new Set<Outlet<SessionControlFrame>>()
   private readonly watchers = new Set<Outlet<CloudPlaces>>()
@@ -166,8 +148,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       changed: () => { this.changed() },
       warn: (error) => { this.warn(error) },
     })
+    this.schedules = new CloudSchedules(ctx, projects, this)
     ctx.effect(() => async () => {
-      await Promise.all([this.files.close(), ...[...this.hosts.values()].map(host => host.close())])
+      await Promise.all([this.files.close(), ...[...this.connections.values()].map(host => host.close())])
+      await this.schedules.idle()
       await projects.close()
     }, 'Verboo cloud conversations')
     ctx.effect(() => ctx.typertGateway.relay(this), 'Verboo cloud relay')
@@ -238,14 +222,14 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   ): Promise<CloudSwitch> {
     if (signal.aborted) return { outcome: 'failed' }
     try {
-      const from = this.projectPlace(path)
+      const from = this.placeOf(path)
       if (server !== null && from !== null && from !== server) {
         await this.host(server).reachable()
         const returned = await this.change(root, path, null, how, signal)
         if (returned.outcome !== 'done') return returned
       }
       // The first copy can take long, and the project keeps working here meanwhile.
-      if (server !== null && this.projectPlace(path) !== server) {
+      if (server !== null && this.placeOf(path) !== server) {
         const asked = await Promise.race([givenUp(signal), this.prepare(root, path, server, how.secrets, signal)])
         if (asked !== undefined) return asked
       }
@@ -321,7 +305,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
 
   /** The login changed: every server is entered again with the new one. */
   reset(): void {
-    for (const host of this.hosts.values()) {
+    for (const host of this.connections.values()) {
       this.files.cut(host.place, true)
       host.reset()
     }
@@ -338,12 +322,22 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       if (away.place === host.place) this.attempt(this.moves.take(id, () => this.recover(host, id)))
     }
     for (const { id, server } of this.projects.left()) if (server === host.place) this.reclaim(host, id)
+    for (const id of host.rows.keys()) this.appeared(host, id)
     // The first copy starts with the switch that asked for it.
     for (const [path, { server, directory, stopped }] of this.projects.all()) {
       if (server === host.place && directory !== undefined && stopped !== true) this.attempt(this.keep(path))
       // A lost connection may have left some there.
       void this.gatherAll(path, false)
     }
+    this.schedules.sync()
+  }
+
+  scheduled(): void {
+    this.schedules.sync()
+  }
+
+  appeared(host: CloudHost, id: SessionId): void {
+    if (host.rows.get(id)?.parentSessionId === undefined && this.projectOf(id) === undefined) this.attempt(this.welcome(host, id))
   }
 
   lost(host: CloudHost): void {
@@ -368,7 +362,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   idle(host: CloudHost, id: SessionId): void {
-    const path = this.ctx.workspaceRegistry.projectPathOf(this.rootOf(id))
+    const path = this.projectOf(id)
     const project = path === undefined ? undefined : this.projects.get(path)
     // What it just made is shown here without waiting for the next look at the server.
     if (project?.directory !== undefined) this.attempt(this.files.flush(project.identity))
@@ -393,12 +387,13 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   private async route(call: RemoteRelayCall, next: Next): Promise<ConnectionRpcHandlerResult> {
     if (call.endpoint === '$events/result') {
       const args = argsOf(call.payload)
-      for (const host of this.hosts.values()) if (host.asked.has(String(args.eventId))) return host.answer(args, call.signal)
+      for (const host of this.connections.values()) if (host.asked.has(String(args.eventId))) return host.answer(args, call.signal)
       return next()
     }
     if (call.endpoint === 'session/list') return this.list(await next())
     if (call.endpoint === 'session/fork') return this.fork(call, next)
     if (SHARED.has(call.endpoint)) return this.share(call, next)
+    if (SCHEDULES.has(call.endpoint)) return this.schedules.invoke(call, next)
     if (OPENING.has(call.endpoint)) return next(withFiles(call.payload, file => this.projects.named(file, null)))
     const id = this.subject(call)
     if (id === undefined) return next()
@@ -437,7 +432,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         return own.ok ? own : await this.openHere(request, url, id, host).catch(() => undefined) ?? own
       }
       if (host !== undefined && (host.connected !== undefined || request.method !== 'GET')) return await host.fetch(request)
-      const here = this.projects.named(path, null, id === null ? undefined : this.ctx.workspaceRegistry.projectPathOf(this.rootOf(id)))
+      const here = this.projects.named(path, null, id === null ? undefined : this.projectOf(id))
       if (here === path) return await next()
       // A conversation that came back still shows files as the server named them.
       query.set('path', here)
@@ -466,7 +461,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       shown = await (await host.fetch(new Request(summary, { signal }))).json()
     }
     const file = listed.parse(shown).files[Number(query.get('index'))]?.path
-    const project = this.ctx.workspaceRegistry.projectPathOf(this.rootOf(id))
+    const project = this.projectOf(id)
     if (file === undefined || project === undefined) return undefined
     const own = isAbsolute(file) ? file : join(project, file)
     const path = this.projects.named(own, null, project)
@@ -573,7 +568,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       if (joined) return
       joined = true
       this.events.add(outlet)
-      for (const host of this.hosts.values()) for (const asked of host.asked.values()) outlet.push(asked)
+      for (const host of this.connections.values()) for (const asked of host.asked.values()) outlet.push(asked)
     })
     try {
       yield* outlet.read()
@@ -590,7 +585,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       outlet.push(frame)
       if (frame.type !== 'baseline' || gone) return
       this.controls.add(outlet)
-      for (const host of this.hosts.values()) {
+      for (const host of this.connections.values()) {
         for (const [id, held] of host.projections) if (host.follows(id)) outlet.push(changesOf(id, held))
       }
     })
@@ -605,7 +600,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   private list(answer: ConnectionRpcHandlerResult): ConnectionRpcHandlerResult {
     if (!answer.ok) return answer
     const items = new Map((answer.value as { items: SessionSummary[] }).items.map(row => [row.sessionId, row]))
-    for (const host of this.hosts.values()) {
+    for (const host of this.connections.values()) {
       for (const [id, row] of host.rows) {
         if (host.follows(id)) items.set(id, host.connected === undefined ? { ...row, running: false } : row)
       }
@@ -656,13 +651,26 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   /** The page may name a file as the other side does, because a conversation shows what both did. */
   private located(id: SessionId, host: CloudHost | undefined, { endpoint, payload }: RemoteRelayCall): unknown {
     if (!endpoint.startsWith('workspaceFiles/')) return payload
-    const project = this.ctx.workspaceRegistry.projectPathOf(this.rootOf(id))
+    const project = this.projectOf(id)
     return withFiles(payload, file => this.projects.named(file, host?.place ?? null, project))
   }
 
-  private host(place: string): CloudHost {
-    let host = this.hosts.get(place)
-    if (host === undefined) this.hosts.set(place, host = new CloudHost(place, this.options.connect(place), this))
+  hosts(): readonly CloudHost[] {
+    return [...this.connections.values()]
+  }
+
+  placeOf(path: string): string | null {
+    const project = this.projects.get(path)
+    return project?.away === true ? project.server : null
+  }
+
+  projectOf(id: SessionId): string | undefined {
+    return this.ctx.workspaceRegistry.projectPathOf(this.rootOf(id))
+  }
+
+  host(place: string): CloudHost {
+    let host = this.connections.get(place)
+    if (host === undefined) this.connections.set(place, host = new CloudHost(place, this.options.connect(place), this))
     return host
   }
 
@@ -678,7 +686,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       if (leader !== undefined) return leader
       if (this.transfer.placeOf(root) !== undefined || this.ctx.workspaceRegistry.projectPathOf(root) !== undefined) return root
       const parent = this.ctx.sessions.get(root)?.header.parentSession
-        ?? [...this.hosts.values()].map(host => host.rows.get(root)?.parentSessionId).find(Boolean)
+        ?? [...this.connections.values()].map(host => host.rows.get(root)?.parentSessionId).find(Boolean)
       if (parent === undefined) return root
       root = parent
     }
@@ -700,13 +708,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     return this.ctx.workspaceRegistry.list().filter(workspace => workspace.path === path).flatMap(workspace => workspace.sessionIds)
   }
 
-  private projectPlace(path: string): string | null {
-    const project = this.projects.get(path)
-    return project?.away === true ? project.server : null
-  }
-
   private async turn(root: SessionId | undefined, path: string, server: string | null, how: CloudSwitchOptions): Promise<CloudSwitch> {
-    const from = this.projectPlace(path)
+    const from = this.placeOf(path)
     const project = this.projects.get(path)
     if (from !== server) {
       const working = await this.working(path)
@@ -722,6 +725,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     if (root !== undefined) await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true)
     if (project !== undefined) await this.projects.update(path, { away: server !== null, going: undefined })
     this.changed()
+    this.schedules.sync()
     return { outcome: 'done' }
   }
 
@@ -746,7 +750,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   private strays(id: SessionId, path: string): boolean {
     const away = this.transfer.placeOf(id)
     // Without a directory it is a subagent, which comes with the conversation that started it.
-    return away?.directory !== undefined && away.place !== this.projectPlace(path)
+    return away?.directory !== undefined && away.place !== this.placeOf(path)
   }
 
   /** Copy the files of a project to a server that it is about to use. */
@@ -821,7 +825,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         path, server: server as CloudServerId, away, secrets, files: this.files.stateOf(identity) ?? null,
         going: going !== undefined && this.listed(path),
       })),
-      servers: [...this.hosts.values()].map(({ place, state }) => ({ id: place as CloudServerId, state })),
+      servers: [...this.connections.values()].map(({ place, state }) => ({ id: place as CloudServerId, state })),
     }
   }
 
@@ -842,13 +846,13 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   /** Bring a conversation to the side of its project before it works. */
-  private async admit(id: SessionId): Promise<void> {
+  async admit(id: SessionId): Promise<void> {
     const root = this.rootOf(id)
     const path = this.ctx.workspaceRegistry.projectPathOf(root)
     if (path === undefined) return
     await this.projectTurns.settled(path)
     const away = this.transfer.placeOf(root)
-    if ((away?.place ?? null) === this.projectPlace(path) && away?.moving === undefined
+    if ((away?.place ?? null) === this.placeOf(path) && away?.moving === undefined
       && (away === undefined || away.directory === this.projects.get(path)?.directory)) return
     // A subagent that is not running looks like any other conversation, and must not move alone.
     const starter = await this.transfer.starterOf(root)
@@ -856,7 +860,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     // Another change of side may come first, so the side is read in this turn.
     await this.projectTurns.take(path, () => {
       // A server that the project left is not waited for. What it still has comes when it answers again.
-      return this.align(root, this.projectPlace(path), this.projects.get(path)?.directory, this.strays(root, path))
+      return this.align(root, this.placeOf(path), this.projects.get(path)?.directory, this.strays(root, path))
     })
   }
 
@@ -872,6 +876,35 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       if (to !== null) await this.out(id, to, directory as string)
       this.showAgain(id)
     })
+  }
+
+  /** Show a conversation that started on a server, for a schedule, like one that started here and went there. */
+  async welcome(host: CloudHost, id: SessionId): Promise<void> {
+    const cwd = host.rows.get(id)?.cwd
+    const path = cwd === undefined ? undefined : this.projects.across(host.place, cwd)
+    if (path === undefined) return
+    await this.moves.take(id, async () => {
+      // One that is not here any more was deleted here, or waits for what the server did without this computer.
+      if (this.transfer.placeOf(id) !== undefined || this.projects.welcomed(id) || this.projects.left().some(left => left.id === id)
+        || await this.transfer.count(id) !== undefined || !await this.stored(host, id)) return
+      // From here on, what an interruption leaves is finished as for any conversation that is there.
+      await this.transfer.mark(id, { place: host.place, directory: cwd })
+      await this.recover(host, id)
+    })
+    // Its project may be back already.
+    if (this.placeOf(path) !== host.place) await this.gatherAll(path, false)
+  }
+
+  /** Put in its project a conversation that started on a server. */
+  private async place(host: CloudHost, id: SessionId, directory: string): Promise<void> {
+    const path = this.projects.across(host.place, directory)
+    const workspace = this.ctx.workspaceRegistry.list().find(one => one.path === path)
+    if (workspace === undefined) return
+    await this.projects.welcome(id, host.place)
+    await this.ctx.workspaceRegistry.moveSession(id, workspace.id)
+    const [row, held] = [host.rows.get(id), host.projections.get(id)]
+    if (row !== undefined) this.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    if (held !== undefined) this.control(changesOf(id, held))
   }
 
   /** End what the page follows of a conversation that moved, so that it asks the new side. */
@@ -934,9 +967,12 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     }
     // Without a directory it never ran there: it is a subagent, or a copy that is still being written.
     if (away.directory === undefined) return
+    // It started there, and was deleted there before any of it arrived.
+    if (await this.transfer.count(id) === undefined && !await this.stored(host, id)) return this.transfer.release(id)
     // The server may still hold a conversation whose return was given up.
     await this.settleIn(host, id, away)
-    await this.copy(host, id)
+    await this.copy(host, id, id, null)
+    if (this.projectOf(id) === undefined) await this.place(host, id, away.directory)
   }
 
   /** Ask a server for what it did with a conversation that continued here without it. */
@@ -1094,8 +1130,11 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     }
   }
 
-  /** Copy what a conversation gained on its server. One that is new here may do what another one may. */
-  private copy(host: CloudHost, id: SessionId, as: SessionId = id, like: SessionId = as): Promise<void> {
+  /**
+   * Copy what a conversation gained on its server. One that is new here may do what `like` may, or without it, what any
+   * new conversation may.
+   */
+  private copy(host: CloudHost, id: SessionId, as: SessionId = id, like: SessionId | null = as): Promise<void> {
     return this.copies.take(as, async () => {
       const own = await this.transfer.count(as)
       for (let offset = own ?? 0, more = true; more;) {
@@ -1122,7 +1161,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
   }
 
   /** What a server that does not answer leaves undone is done when it answers again. */
-  private excuse(error: unknown): void {
+  excuse(error: unknown): void {
     if (!(error instanceof CloudUnreachable || error instanceof CloudFilesError)) this.warn(error)
   }
 }

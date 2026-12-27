@@ -480,6 +480,13 @@ describe('Schedule model tools', () => {
     expect(test.createSession).not.toHaveBeenCalled()
   })
 
+  it('creates Sessions in the project of the caller, which may not be where that was created', async () => {
+    const test = await setupWithPreset()
+    test.ctx.provide('workspaceRegistry', { projectPathOf: () => '/project', archivedSessionIds: [] } as never)
+    const task = await createTask(test, { target: 'new' })
+    expect(task.target).toEqual({ kind: 'new', create: { cwd: '/project', agentPreset: 'research' } })
+  })
+
   it('targets a new Session per delivery for new, omitting creation values the caller lacks', async () => {
     const test = await setupWithPreset()
     const task = await createTask(test, { target: 'new' })

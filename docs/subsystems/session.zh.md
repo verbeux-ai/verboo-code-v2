@@ -1315,9 +1315,9 @@ async count(id: SessionId): Promise<number | undefined>
 /**
  * Keep what a Session may do here, before another Host writes its log. Releasing it restores that.
  * @param id - Session identity. What was kept for it before stays.
- * @param from - Session that decides: itself, or the one it is copied from.
+ * @param from - Session that decides: itself, or the one it is copied from. Null gives it what a new Session gets here.
  */
-async limit(id: SessionId, from: SessionId): Promise<void>
+async limit(id: SessionId, from: SessionId | null): Promise<void>
 
 /**
  * Tell whether part of the log was written by another Host. A copy of that part would do what was allowed there.
