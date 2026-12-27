@@ -2085,11 +2085,15 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 ## `@deepseek-ai/dsh-llm-openai-account`
 
 - `inject`: `llm`
-- `source`: [`packages/llm/llm-openai-account/src/config.ts:34`](../packages/llm/llm-openai-account/src/config.ts)
+- `source`: [`packages/llm/llm-openai-account/src/config.ts:35`](../packages/llm/llm-openai-account/src/config.ts)
 
 ```ts config-catalog
 /** Configuration accepted by this plugin. */
 export interface Config {
+  /** Backend, or the proxy that signs its requests. */
+  baseURL?: string
+  /** Accept a cleartext proxy on this machine. */
+  allowLoopbackHttp?: boolean
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */
   usageTimeoutMs?: number
   /** Deadline in milliseconds of one model-list read, including the release lookup before it. */
@@ -2762,6 +2766,11 @@ export interface Config {
   scopes?: string[]
   /** Allow cleartext loopback endpoints for local integration fixtures. */
   allowLoopbackHttp?: boolean
+  /**
+   * Where a proxy beside this Host describes the account it signs requests with. Nobody signs in on such a Host, and it
+   * never holds a token.
+   */
+  machineAccountUrl?: string
   /** Maximum duration in milliseconds of one account HTTP request. */
   requestTimeoutMs?: number
   /** Maximum duration in milliseconds of one browser login attempt. */

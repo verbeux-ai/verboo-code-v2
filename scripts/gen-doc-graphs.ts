@@ -114,8 +114,8 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'openaiAccount', pkg: 'openai-account', title: '[OI] ChatGPT account', mode: 'service',
-    consumers: ['client-ui-verboo'],
-    note: 'Stores the [OI] subscription grant and reports the plan facts product surfaces show.',
+    consumers: ['client-ui-verboo', 'api-verboo-product'],
+    note: 'Stores the [OI] subscription grant, reports the plan facts product surfaces show, and lends the access to the servers of the user.',
   },
   {
     key: 'llmOpenaiAccount', pkg: 'llm-openai-account', title: '[OI] subscription routing', mode: 'service',

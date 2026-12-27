@@ -36,6 +36,8 @@ Mount this plugin beside the account plugin that owns the login, and keep `opena
 
 | Field | Default | Meaning |
 |---|---|---|
+| `baseURL` | `https://chatgpt.com/backend-api` | Backend of every request below, or a proxy that signs them |
+| `allowLoopbackHttp` | `false` | Accept an `http://127.0.0.1` proxy as `baseURL` |
 | `usageTimeoutMs` | `10,000` | Deadline of one usage read; a read that exceeds it yields no reading |
 | `modelListTimeoutMs` | `10,000` | Deadline of one model-list read; the Codex release lookup may use at most half of it |
 | `modelListRefreshIntervalMs` | `3,600,000` | Time between model-list reads while the application is open; at least one minute |
