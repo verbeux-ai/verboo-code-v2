@@ -506,17 +506,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
       }
     }
     // The page takes an end before the opening for a failure, so a lost server or a change of side starts over.
-    for (let opened = false, again = true; again && !opened && !call.signal.aborted;) {
-      const frames = this.side(id, following, uplink, next)
-      for (let item = await frames.next(); ; item = await frames.next()) {
-        if (item.done === true) {
-          again = item.value
-          break
-        }
-        opened = true
-        yield item.value
-      }
-    }
+    for (let again = true; again && !call.signal.aborted;) again = yield* this.side(id, following, uplink, next)
   }
 
   /** The opening of the copy kept here, unless it has no work to show. */
@@ -535,7 +525,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
 
   /**
    * Follow the side where a conversation is, until it changes.
-   * @returns whether the other side, or the same server, may still have what was asked.
+   * @returns whether nothing came, and the other side or the same server may still have it.
    */
   private async *side(
     id: SessionId, call: RemoteRelayCall, uplink: AsyncIterable<unknown>, next: NextStream,
@@ -547,9 +537,16 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     const signal = AbortSignal.any([call.signal, shown.signal])
     const host = this.hostOf(id)
     const payload = this.located(id, host, call)
+    let given = false
+    const giving = async function* (source: AsyncIterable<unknown>) {
+      for await (const item of source) {
+        given = true
+        yield item
+      }
+    }
     if (host === undefined) {
-      yield* until(await next({ payload, signal }), signal)
-      return shown.signal.aborted
+      yield* giving(until(await next({ payload, signal }), signal))
+      return !given && shown.signal.aborted
     }
     const log = call.endpoint === 'session/follow'
     if (log) {
@@ -559,24 +556,20 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         const back = new AbortController()
         const copy = AbortSignal.any([signal, back.signal])
         void host.ready(copy).then(() => { back.abort() })
-        yield* until(await next({ payload: passive(call.payload), signal: copy }), copy)
-        return true
+        yield* giving(until(await next({ payload: passive(call.payload), signal: copy }), copy))
+        return !given
       }
     }
     await host.ready(signal)
     if (signal.aborted || host.connected === undefined) return true
-    let given = false
     try {
-      for await (const item of until(host.connected.open(call.endpoint, payload, signal, uplink), signal)) {
-        given = true
-        yield item
-      }
-      return shown.signal.aborted
+      yield* giving(until(host.connected.open(call.endpoint, payload, signal, uplink), signal))
+      return !given && shown.signal.aborted
     } catch (error) {
       if (!(error instanceof CloudUnreachable)) throw error
       // The page keeps what it shows, which the copy may not have yet. Ending makes it ask for the rest.
       if (given || !log) await host.ready(signal)
-      return true
+      return !given
     }
   }
 

@@ -1317,6 +1317,30 @@ describe('streams of the page', () => {
     expect(local).toHaveBeenLastCalledWith({ payload: { args: follow }, signal: expect.any(AbortSignal) as AbortSignal })
   })
 
+  it('close what the side gives when the page stops reading', async () => {
+    const f = await fixture()
+    const closed = vi.fn()
+    const shown = await f.open('session/follow', follow, main, async function* () {
+      try {
+        yield 'item'
+        yield 'more'
+      } finally {
+        closed()
+      }
+    })
+    await shown.next()
+    await shown.return?.()
+    expect(closed).toHaveBeenCalledOnce()
+    await f.cloud.switch(main, one, {}, signal)
+    const there = await f.open('session/follow', follow, main, endless('never'))
+    const item = there.next()
+    await vi.waitFor(() => { expect(f.engines.one.socket.opened('session/follow')).toBeDefined() })
+    f.engines.one.socket.say('session/follow', 'live')
+    await item
+    await there.return?.()
+    expect(f.engines.one.socket.received.at(-1)).toMatchObject({ type: 'cancel' })
+  })
+
   it('end without an opening when the side that has the conversation gives none', async () => {
     const f = await fixture()
     const here = await f.open('session/follow', follow, main, async function* () { /* nothing */ })
