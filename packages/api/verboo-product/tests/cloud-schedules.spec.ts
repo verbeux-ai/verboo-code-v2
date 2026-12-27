@@ -37,8 +37,8 @@ async function scheduling(ctx: Context, transfer: MemoryTransfer): Promise<Sched
   return ctx.schedule
 }
 
-const create = (service: ScheduleService, title: string, target: Parameters<ScheduleService['create']>[0]['target']) =>
-  service.create({ title, prompt: 'Do work', timing: { kind: 'at', at: '2099-01-01T09:00:00Z' }, target } as never)
+const create = (service: ScheduleService, title: string, target: Parameters<ScheduleService['create']>[0]['target'], actor?: SessionId) =>
+  service.create({ title, prompt: 'Do work', timing: { kind: 'at', at: '2099-01-01T09:00:00Z' }, target } as never, actor)
 
 /** Add a delivery to a stored task, as the timer of its Host does. */
 async function deliver(service: ScheduleService, title: string, targetSessionId: SessionId): Promise<void> {
@@ -506,18 +506,27 @@ describe('an interruption', () => {
 
   it('does not hold a schedule when the project came back without its server, which forgets it later', async () => {
     const f = await away()
+    await create(f.service, 'Later', { kind: 'new_once', create: { cwd: shop } } as never, main)
+    await f.settled()
+    const later = async (service: ScheduleService) => (await service.stored()).find(({ record }) => record.title === 'Later')
+    const there = await later(f.remote)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     f.engine.leave()
     await f.settled()
     await f.change(null, { copied: true })
-    expect(titles(await f.service.stored())).toEqual(['Outside', 'Reminder', 'Report'])
-    expect(titles(await f.remote.stored())).toEqual(['Reminder', 'Report'])
-    expect((await f.list()).map(({ title }) => title).sort()).toEqual(['Outside', 'Reminder', 'Report'])
+    expect(titles(await f.service.stored())).toEqual(['Later', 'Outside', 'Reminder', 'Report'])
+    expect(titles(await f.remote.stored())).toEqual(['Later', 'Reminder', 'Report'])
+    // The server may have used the conversation that it reserved.
+    const reserved = (await later(f.service))?.target
+    expect(reserved).toEqual({ kind: 'new_once', sessionId: expect.stringMatching(/^session-/) as string, create: { cwd: shop } })
+    expect(reserved).not.toMatchObject({ sessionId: (there?.target as { sessionId: SessionId }).sessionId })
+    expect((await later(f.service))?.involvedSessionIds).toEqual([main, (reserved as { sessionId: SessionId }).sessionId])
+    expect((await f.list()).map(({ title }) => title).sort()).toEqual(['Later', 'Outside', 'Reminder', 'Report'])
     f.engine.down = undefined
     await vi.advanceTimersByTimeAsync(1_000)
     await vi.waitFor(async () => { expect(await f.remote.stored()).toEqual([]) })
     await vi.waitFor(() => { expect(f.projects.schedules()).toEqual([]) })
-    expect(titles(await f.service.stored())).toEqual(['Outside', 'Reminder', 'Report'])
+    expect(titles(await f.service.stored())).toEqual(['Later', 'Outside', 'Reminder', 'Report'])
   })
 
   it('sends nothing to a server that must still forget what it had', async () => {

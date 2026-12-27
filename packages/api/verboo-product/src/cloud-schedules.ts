@@ -5,8 +5,10 @@
  * deliver the same occurrence, and this computer keeps a copy from before it leaves until it is stored here again. The
  * page keeps one list, where the tasks of a server appear with the folders of this computer.
  */
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteRelay, RemoteRelayCall } from '@deepseek-ai/dsh-api-gateway'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import { compareScheduleEntries, scheduleEntry, type ScheduleService } from '@deepseek-ai/dsh-schedule'
@@ -46,6 +48,16 @@ export interface CloudSchedulesOwner {
 /** The conversation that a task writes to, also before its first delivery creates it. */
 function writesTo({ target }: ScheduleStoredTask): SessionId | undefined {
   return target.kind === 'new' ? undefined : target.sessionId
+}
+
+/** Reserve another conversation for a task that creates one at its first delivery. */
+function reservedAgain(task: ScheduleStoredTask): ScheduleStoredTask {
+  const { sessionId } = task.target as Extract<ScheduleStoredTask['target'], { kind: 'new_once' }>
+  const next = brandString<SessionId>(`session-${randomUUID()}`)
+  return {
+    ...task, target: { ...task.target, sessionId: next } as ScheduleStoredTask['target'],
+    involvedSessionIds: task.involvedSessionIds.map(id => id === sessionId ? next : id),
+  }
 }
 
 /** Name the folder of the conversations that a task creates as the other side does. */
@@ -268,10 +280,12 @@ export class CloudSchedules {
       await this.projects.forgetSchedule(held)
     } catch (error) {
       const last = this.projects.schedule(host.place, held.task.record.id) as CloudSchedule
-      const writes = writesTo(last.task)
+      const { target } = last.task
+      const known = target.kind === 'new' || this.owner.projectOf(target.sessionId) !== undefined
       // Only the server has the conversation that the task writes to, so it waits there too.
-      if (!(error instanceof CloudUnreachable) || writes !== undefined && this.owner.projectOf(writes) === undefined) throw error
-      await service.adopt(last.task)
+      if (!(error instanceof CloudUnreachable) || !known && target.kind === 'session') throw error
+      // The server may have created the reserved conversation meanwhile, so the next delivery here creates another one.
+      await service.adopt(known ? last.task : reservedAgain(last.task))
       await this.projects.keepSchedule({ ...last, phase: 'left' })
     }
   }
