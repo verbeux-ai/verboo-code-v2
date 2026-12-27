@@ -35,6 +35,8 @@ export interface CloudChange {
   readonly server: CloudServerId | null
   /** Work in progress has to end first. */
   readonly waiting: boolean
+  /** Highest percentage of the project copied so far. Files saved during the copy do not lower it. */
+  readonly copied: number
 }
 
 /** What the window shows about the project of the focused conversation. */
@@ -80,7 +82,20 @@ interface Running {
   since: number
   /** The user already saw what it is doing. */
   told: boolean
+  copied: number
   readonly control: AbortController
+}
+
+/**
+ * Tell how much of a whole project is already on the side being filled.
+ * @param place - where the project works.
+ * @returns whole percentage, or undefined when nothing is being copied.
+ */
+export function copiedPercent(place: CloudPlace | null): number | undefined {
+  const files = place?.files
+  if (files?.state !== 'working' || files.allFiles === 0) return undefined
+  const current = files.expected > 0 ? files.received / files.expected : 0
+  return Math.min(100, Math.floor((files.files + current) / files.allFiles * 100))
 }
 
 /** Follows the focused project and carries out what the user decides about it. Other projects keep their own side. */
@@ -110,6 +125,10 @@ export class CloudMode {
    */
   readonly place = (places: CloudPlaces): void => {
     this.places = places
+    for (const place of places.projects) {
+      const running = this.changes.get(place.path)
+      if (running !== undefined) running.copied = Math.max(running.copied, copiedPercent(place) ?? 0)
+    }
     this.publish()
   }
 
@@ -253,7 +272,7 @@ export class CloudMode {
 
   private go(project: CloudProject, server: CloudServerId | null, how: CloudSwitchOptions = {}): void {
     this.cancel(project.path)
-    const running: Running = { server, waiting: false, since: 0, told: false, control: new AbortController() }
+    const running: Running = { server, waiting: false, since: 0, told: false, copied: 0, control: new AbortController() }
     this.changes.set(project.path, running)
     this.publish()
     void this.run(project, running, how)
@@ -363,7 +382,7 @@ export class CloudMode {
     const shown = asked?.project ?? project
     const place = places.projects.find(one => one.path === shown?.path) ?? null
     const running = shown === null ? undefined : this.changes.get(shown.path)
-    const change = running === undefined ? null : { server: running.server, waiting: running.waiting }
+    const change = running === undefined ? null : { server: running.server, waiting: running.waiting, copied: running.copied }
     this.state.set({
       available: places.available, servers, project: shown, place, change, asked,
       state: this.stateOf(change?.server ?? place?.server),

@@ -24,7 +24,7 @@ function show(change: Partial<CloudSnapshot> = {}) {
 const button = (name: string) => screen.getByRole('button', { name })
 const spins = (name: string) => button(name).querySelector('svg')?.hasAttribute('class') === true
 const away = (files: CloudFilesState | null = null) => placeOf({ away: true, files })
-const going = { server: shop, waiting: false }
+const going = { server: shop, waiting: false, copied: 0 }
 
 it('is absent without the cloud, a project or a server to go to', () => {
   for (const change of [{ available: false }, { project: null }, { servers: [] }, { servers: [], place: placeOf() }]) {
@@ -67,14 +67,16 @@ it('names the step of a change and what a click does meanwhile', () => {
     [{ state: 'server_stopped' }, en.cloudStarting],
     [{ state: 'reinstalling' }, en.cloudReinstalling],
     [{ change: { ...going, waiting: true }, state: 'preparing' }, en.cloudWaiting],
-    [{ change: { server: null, waiting: true }, place: away() }, en.cloudWaiting],
+    [{ change: { server: null, waiting: true, copied: 0 }, place: away() }, en.cloudWaiting],
     [{}, en.cloudChanging],
     [{ place: placeOf({ files: filesOf() }) }, en.cloudChanging],
     [{ place: copying(0, 0) }, en.cloudChanging],
     [{ place: copying(1, 3) }, t('cloudSending', { percent: 33 })],
+    [{ change: { ...going, copied: 99 }, place: copying(1, 3) }, t('cloudSending', { percent: 99 })],
+    [{ change: { ...going, copied: 99 }, place: placeOf({ files: filesOf() }) }, en.cloudChanging],
     [{ place: copying(1, 3, { received: 5, expected: 10 }) }, t('cloudSending', { percent: 50 })],
     [{ place: copying(3, 3, { step: 'receiving', received: 1, expected: 1 }) }, t('cloudReceiving', { percent: 100 })],
-    [{ change: { server: null, waiting: false }, state: 'connecting', place: away() }, en.cloudChanging],
+    [{ change: { server: null, waiting: false, copied: 0 }, state: 'connecting', place: away() }, en.cloudChanging],
   ]
   for (const [change, label] of steps) {
     const view = show({ change: going, ...change })

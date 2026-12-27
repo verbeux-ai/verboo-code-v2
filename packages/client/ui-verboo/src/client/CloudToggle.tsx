@@ -1,6 +1,6 @@
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { CloudMode, CloudSnapshot } from './cloud.ts'
+import { copiedPercent, type CloudMode, type CloudSnapshot } from './cloud.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
 import product from './Product.module.css'
@@ -32,15 +32,13 @@ const stills = {
 } as const satisfies Partial<Record<CloudSnapshot['state'], Key>>
 
 /**
- * Tell how much of the whole project is already on the side being filled.
+ * Tell how much of the project was copied, which never goes back during a change of side.
  * @param cloud - what the window knows about the project.
  * @returns whole percentage, or undefined when nothing is being copied.
  */
-export function copiedPercent(cloud: CloudSnapshot): number | undefined {
-  const files = cloud.place?.files
-  if (files?.state !== 'working' || files.allFiles === 0) return undefined
-  const current = files.expected > 0 ? files.received / files.expected : 0
-  return Math.min(100, Math.floor((files.files + current) / files.allFiles * 100))
+export function shownPercent({ place, change }: CloudSnapshot): number | undefined {
+  const percent = copiedPercent(place)
+  return percent === undefined ? undefined : Math.max(percent, change?.copied ?? 0)
 }
 
 /**
@@ -50,7 +48,7 @@ export function copiedPercent(cloud: CloudSnapshot): number | undefined {
  * @returns the text, or undefined when nothing is being copied.
  */
 export function copyingLabel(cloud: CloudSnapshot, t: PropsLocale<'verboo'>['t']): string | undefined {
-  const percent = copiedPercent(cloud)
+  const percent = shownPercent(cloud)
   return percent === undefined ? undefined : t(cloud.place?.files?.step === 'receiving' ? 'cloudReceiving' : 'cloudSending', { percent })
 }
 

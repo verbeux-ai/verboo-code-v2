@@ -43,7 +43,7 @@ it('tells on which side the work in progress is and asks what to do with it', ()
     [null, placeOf({ away: true }), en.cloudWorkingThere],
     [lab, placeOf({ away: true }), en.cloudWorkingMove],
   ] as const) {
-    const view = show({ kind: 'change', server }, { place, change: { server, waiting: true } })
+    const view = show({ kind: 'change', server }, { place, change: { server, waiting: true, copied: 0 } })
     expect(lines(en.cloudWorkingTitle)).toEqual([hint, site.title])
     expect(answers()).toEqual([en.cloudCancel, en.cloudTake])
     press(en.cloudCancel)
@@ -73,7 +73,7 @@ it('shows what a change is doing with the whole project, and gives it up only wh
     [lab, { place: placeOf({ away: true, files: filesOf() }) }, en.cloudMoving, [en.cloudChanging], []],
   ]
   for (const [server, change, title, told, rows] of cases) {
-    const view = show({ kind: 'change', server }, { change: { server, waiting: false }, ...change })
+    const view = show({ kind: 'change', server }, { change: { server, waiting: false, copied: 0 }, ...change })
     expect(lines(title)).toEqual([site.title, ...told])
     expect([...view.baseElement.querySelectorAll('dl > div')].map(row => [...row.children].map(one => one.textContent))).toEqual(rows)
     expect(screen.queryByRole('progressbar')?.getAttribute('value')).toBe(rows.length > 0 ? '35' : undefined)
@@ -89,7 +89,7 @@ it('shows what a change is doing with the whole project, and gives it up only wh
 it('writes the size of a folder in the unit that fits', () => {
   for (const [size, text] of [[0, '0 kB'], [900, '1 kB'], [12_400, '12 kB'], [3_600_000, '4 MB'], [2_500_000_000_000, '2.5 TB'], [9e15, '9,000 TB']] as const) {
     const view = show({ kind: 'change', server: shop }, {
-      change: { server: shop, waiting: false }, place: placeOf({ files: filesOf({ state: 'working', allFiles: 1, size }) }),
+      change: { server: shop, waiting: false, copied: 0 }, place: placeOf({ files: filesOf({ state: 'working', allFiles: 1, size }) }),
     })
     expect(view.baseElement.querySelectorAll('dd')[1]?.textContent).toBe(text)
     view.unmount()

@@ -2,7 +2,7 @@ import { getEventListeners } from 'node:events'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { CloudPlace, CloudPlaces, CloudServer, CloudServerId, CloudSwitch } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { CloudMode, type CloudApi, type CloudQuestion } from '../src/client/cloud.ts'
-import { blog, lab, placeOf, server, shop, site } from './cloud-fixture.client.ts'
+import { blog, filesOf, lab, placeOf, server, shop, site } from './cloud-fixture.client.ts'
 
 const retryMs = 2_000
 const askMs = 5_000
@@ -170,6 +170,24 @@ it('asks when the server being left does not answer and nobody knows why', async
   expect(f.question()).toEqual({ kind: 'unreachable', server: shop, state: 'server_unreachable', to: lab })
   expect(f.api.switch).toHaveBeenCalledOnce()
   expect(f.api.start).not.toHaveBeenCalled()
+})
+
+it('never lowers what a change copied, whatever is saved meanwhile, and starts over with the next one', async () => {
+  const f = open()
+  const copied = (files: number, allFiles: number) => {
+    f.report([placeOf({ files: filesOf({ state: 'working', step: 'sending', files, allFiles }) }), placeOf({ path: blog.path })])
+    return f.shown().change?.copied
+  }
+  expect(copied(9, 10)).toBeUndefined()
+  const answer = f.hold()
+  f.mode.toggle()
+  expect([copied(1, 10), copied(99, 100), copied(200, 1_000)]).toEqual([10, 99, 99])
+  f.report([placeOf({ files: filesOf() })])
+  expect(f.shown().change?.copied).toBe(99)
+  await answer({ outcome: 'done' })
+  void f.hold()
+  f.mode.toggle()
+  expect([f.shown().change?.copied, copied(200, 1_000)]).toEqual([0, 20])
 })
 
 it('waits for the work in progress without asking and tells about it on a click', async () => {

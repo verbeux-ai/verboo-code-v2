@@ -3,7 +3,7 @@ import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CloudFilesState, CloudServerId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { CloudMode, CloudQuestion, CloudSnapshot } from './cloud.ts'
-import { attentionOf, copiedPercent, copyingLabel, serverWait } from './CloudToggle.tsx'
+import { attentionOf, copyingLabel, serverWait, shownPercent } from './CloudToggle.tsx'
 import type { Key } from './locales.ts'
 import product from './Product.module.css'
 import css from './Cloud.module.css'
@@ -114,7 +114,7 @@ function bytesOf(bytes: number, locale: string): string {
 function Change({ cloud, t, locale }: Pick<Body, 'cloud' | 't' | 'locale'>) {
   const files = cloud.place?.files
   const step = files?.state === 'working' ? files.step : undefined
-  const percent = copiedPercent(cloud)
+  const percent = shownPercent(cloud)
   const number = new Intl.NumberFormat(locale)
   const attention = attentionOf(cloud)
   const stage = copyingLabel(cloud, t) ?? t(serverWait(cloud) ?? (step === undefined ? 'cloudChanging' : steps[step]))
