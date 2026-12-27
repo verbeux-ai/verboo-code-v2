@@ -382,6 +382,14 @@ Exact reads, filters, and traces are backend-independent concrete behavior. A ba
 
 ```ts cordis-catalog
 /**
+ * Recognize stored Sessions that another Host runs. An open final turn of such a Session is still going there, so exact
+ * reads return its log as it stands instead of closing that turn as interrupted.
+ * @param check - tells whether another Host runs a Session now.
+ * @returns disposer that forgets the check.
+ */
+registerRunningElsewhere(check: (sessionId: SessionId) => boolean): () => void
+
+/**
  * Observe one exact live or prepared Session without a persistence listing preflight.
  * @param sessionId - logical Session identity.
  * @param options - cancellation and projection selection for this read.

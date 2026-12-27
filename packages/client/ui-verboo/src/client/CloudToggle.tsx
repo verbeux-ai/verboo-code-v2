@@ -63,20 +63,30 @@ export function attentionOf(cloud: CloudSnapshot): number {
   return files.conflicts.length + files.problems.length + files.more + (files.state === 'emptied' || files.state === 'missing' ? 1 : 0)
 }
 
+/** States of a server that lost the connection. */
+const lost = new Set<CloudSnapshot['state']>(['connecting', 'server_unreachable'])
+
 /**
- * Name what a server is doing before a change can go on.
+ * Name what a server is doing before a change can go on. A copy that already began waits for a server that is off, which nobody turns on.
  * @param cloud - what the window knows about the project.
  * @returns the copy key, or undefined when nothing waits for the server.
  */
-export function serverWait({ change, state }: CloudSnapshot): Key | undefined {
-  return change === null || change.server === null || state === 'ready' ? undefined : (waits as Partial<Record<CloudSnapshot['state'], Key>>)[state]
+export function serverWait({ change, state, place }: CloudSnapshot): Key | undefined {
+  if (change === null || change.server === null) return undefined
+  if (place?.going == null) return (waits as Partial<Record<CloudSnapshot['state'], Key>>)[state]
+  if (lost.has(state) || state === 'ready' && place.files?.state === 'connecting') return 'cloudReconnecting'
+  return ({ ...waits, ...change.started ? {} : stills } as Partial<Record<CloudSnapshot['state'], Key>>)[state]
 }
 
 function labelOf(cloud: CloudSnapshot, t: PropsLocale<'verboo'>['t']): { label: string; busy: boolean } {
   const { change, state } = cloud
   if (change !== null) {
-    const wait = change.waiting ? 'cloudWaiting' : serverWait(cloud)
-    return { label: wait === undefined ? copyingLabel(cloud, t) ?? t('cloudChanging') : t(wait), busy: true }
+    if (change.waiting) return { label: t('cloudWaiting'), busy: true }
+    const wait = serverWait(cloud)
+    const copying = copyingLabel(cloud, t)
+    // Files go through a connection of their own, so a copy that began may go on without the other one.
+    if (copying !== undefined && (wait === undefined || cloud.place?.going != null)) return { label: copying, busy: true }
+    return { label: t(wait ?? 'cloudChanging'), busy: wait !== 'cloudStopped' && wait !== 'cloudUnavailable' }
   }
   if (cloud.place?.away !== true || state === 'ready') return { label: t('cloudMode'), busy: false }
   const still = (stills as Partial<Record<CloudSnapshot['state'], Key>>)[state]

@@ -216,12 +216,15 @@ describe('Session transfer between two Hosts', () => {
     const opened = async ({ ctx, controller }: typeof laptop) => {
       const interrupted = vi.fn()
       const stop = ctx.on('session/interruption-observed', interrupted)
-      const reader = controller.follow({ address: { kind: 'session', sessionId: id } }, new AbortController().signal)[Symbol.asyncIterator]()
-      const { value } = await reader.next()
-      await reader.return?.()
-      stop()
-      expect(interrupted).not.toHaveBeenCalled()
-      return value?.type === 'snapshot' ? value.cursor : undefined
+      try {
+        for await (const item of controller.follow({ address: { kind: 'session', sessionId: id } }, new AbortController().signal)) {
+          expect(interrupted).not.toHaveBeenCalled()
+          return item.type === 'snapshot' ? item.cursor : undefined
+        }
+        return undefined
+      } finally {
+        stop()
+      }
     }
     await expect(listed(laptop)).resolves.toEqual({ [id]: true, [blank]: true })
     await laptop.transfer.limit(id, id)

@@ -1443,6 +1443,18 @@ test('keeps the window working when the cloud state can no longer be followed', 
   await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
 }, 60_000)
 
+test('continues what an earlier window began, also in a project that this one does not list', async ({ mock, start }) => {
+  const { dialog } = await cloudWindow({ mock, start })
+  const asked = () => dialog.hooks.cloud.getSnapshot().asked?.project
+  const elsewhere = { path: '/work/elsewhere', sessionId: loose }
+  mock.unary('verboo/switchCloud', ok({ outcome: 'files', reason: 'full' }))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ going: talk }), placeOf({ path: elsewhere.path, going: loose })] }))
+  await vi.waitFor(() => { expect(asked()).toEqual({ path: placeOf().path, sessionId: talk, title: 'Site' }) })
+  expect(mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 3))).toEqual([[talk, shop, {}], [loose, shop, {}]])
+  dialog.dismissCloud()
+  expect(asked()).toEqual({ ...elsewhere, title: elsewhere.path })
+}, 60_000)
+
 test('carries every cloud decision to the Host and reports the ones it could not carry out', async ({ mock, start }) => {
   const { dialog, t, button, answers } = await cloudWindow({ mock, start })
   const cloud = dialog.hooks.cloud
@@ -1474,10 +1486,11 @@ test('carries every cloud decision to the Host and reports the ones it could not
   mock.unary('verboo/controlServer', ok({ ok: true, data: null }))
   dialog.decideCloud(shop)
   await vi.waitFor(() => { expect(mock.remote.verboo.controlServer).toHaveBeenCalledTimes(2) })
-  mock.unary('verboo/switchCloud', ok({ outcome: 'working' }))
+  mock.unary('verboo/switchCloud', ok({ outcome: 'working' })).unary('verboo/abandonCloud', ok(undefined))
   fireEvent.click(await button(t('cloudWaiting')))
   fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudCancel') })))
   await button(t('cloudMode'))
+  expect(mock.remote.verboo.abandonCloud).toHaveBeenCalledExactlyOnceWith(placeOf().path)
   expect(cloud.getSnapshot()).toMatchObject({ change: null, asked: null })
 
   mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ files: filesOf({ state: 'emptied',

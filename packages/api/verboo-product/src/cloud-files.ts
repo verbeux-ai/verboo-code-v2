@@ -109,9 +109,18 @@ export class CloudFiles {
   /**
    * Copy every change made until now, in both directions.
    * @param identity - project identity.
+   * @param patient - goes on by itself whenever the server answers again, until the copy is paused.
    */
-  async flush(identity: string): Promise<void> {
-    await this.ask('flush', identity)
+  async flush(identity: string, patient = false): Promise<void> {
+    await this.ask('flush', identity, patient ? { patient } : {})
+  }
+
+  /**
+   * Stop copying a project until it is kept again. What each side already received stays there.
+   * @param identity - project identity.
+   */
+  async pause(identity: string): Promise<void> {
+    await this.ask('pause', identity)
   }
 
   /**
@@ -153,11 +162,12 @@ export class CloudFiles {
   }
 
   /**
-   * End the connections of a server that stopped answering.
+   * End the connections of a server that stopped answering, except the ones that still copy.
    * @param server - server identity.
+   * @param all - ends those too.
    */
-  cut(server: string): void {
-    if (this.running !== undefined) this.write(this.running, { do: 'cut', server })
+  cut(server: string, all = false): void {
+    if (this.running !== undefined) this.write(this.running, { do: 'cut', server, ...all ? { all } : {} })
   }
 
   /** Stop. What was not copied yet is copied the next time. */

@@ -4,7 +4,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/typ
 import type { ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 import { CloudFilesError } from '../src/cloud-files.ts'
 import { CloudUnreachable } from '../src/cloud-link.ts'
 import { CloudProjects } from '../src/cloud-projects.ts'
@@ -108,8 +108,10 @@ describe('a project that changes side', () => {
   it('takes its files, its open conversation and the subagents to a server, and brings them back', async () => {
     const f = await away()
     const project = f.projects.get(shop)
-    expect(project).toEqual({ identity: expect.any(String) as string, server: one, directory: '/root/shop', away: true })
+    expect(project).toEqual({ identity: expect.any(String) as string, server: one, directory: '/root/shop', away: true, whole: true })
     const identity = project?.identity
+    // Messages wait for the second one, which must not wait for a server.
+    expect(f.files.flush.mock.calls).toEqual([[identity, true], [identity, false]])
     expect(f.files.keep.mock.calls).toEqual([[{ identity, root: shop, server: one, name: 'shop', secrets: false }]])
     expect(f.files.commits.mock.calls).toEqual([[identity, 'computer'], [identity, 'computer']])
     expect(f.transfer.away()).toEqual([[main, { place: one, directory: '/root/shop' }]])
@@ -293,8 +295,8 @@ describe('a project that changes side', () => {
     expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
     const [flushes, commits] = [f.files.flush, f.files.commits].map(({ mock }) => mock.calls.length) as [number, number]
     copying.resolve('/root/of-the-first')
-    await vi.waitFor(() => { expect(f.files.flush).toHaveBeenCalledTimes(flushes + 1) })
     await settled()
+    expect(f.files.flush).toHaveBeenCalledTimes(flushes)
     expect(f.files.commits).toHaveBeenCalledTimes(commits)
     expect(f.projects.get(shop)).toMatchObject({ server: two, away: true, directory: '/root/shop' })
   })
@@ -407,6 +409,151 @@ describe('a project that changes side', () => {
     expect(await f.cloud.switch(main, two, {}, signal)).toEqual(silent)
     expect(f.transfer.placeOf(main)).toEqual({ place: one, directory: '/root/shop' })
     expect(f.projects.get(shop)).toMatchObject({ server: one, away: true })
+  })
+})
+
+describe('a first copy that takes long', () => {
+  /** Begin one whose files arrive only when told, asked by a page of its own. */
+  async function copying(prepare?: (f: Prepared) => unknown) {
+    const f = await fixture(prepare)
+    const arrived = Promise.withResolvers<undefined>()
+    f.files.flush.mockImplementationOnce(() => arrived.promise)
+    const page = new AbortController()
+    const switching = f.cloud.switch(main, one, {}, page.signal)
+    await vi.waitFor(() => { expect(f.files.flush).toHaveBeenCalledOnce() })
+    const going = async () => (await places(f)).projects[0]?.going
+    expect(await going()).toBe(main)
+    const identity = f.projects.get(shop)?.identity as string
+    return { ...f, page, switching, going, identity, arrive: () => { arrived.resolve(undefined) } }
+  }
+
+  it('goes on without the page that asked for it, and the next page takes the conversation there', async () => {
+    const f = await copying()
+    f.page.abort()
+    expect(await f.switching).toEqual({ outcome: 'failed' })
+    expect([await f.going(), f.projects.get(shop)?.away]).toEqual([main, false])
+    const next = f.cloud.switch(main, one, {}, signal)
+    f.arrive()
+    expect(await next).toEqual(done)
+    expect([await f.going(), f.projects.get(shop)?.away, f.transfer.placeOf(main)?.place]).toEqual([null, true, one])
+    expect(f.files.pause).not.toHaveBeenCalled()
+  })
+
+  it('tells its conversation also when the page left before the server answered', async () => {
+    const f = await fixture()
+    const answered = Promise.withResolvers<string>()
+    f.files.keep.mockReturnValueOnce(answered.promise)
+    const page = new AbortController()
+    const switching = f.cloud.switch(main, one, {}, page.signal)
+    await vi.waitFor(() => { expect(f.files.keep).toHaveBeenCalledOnce() })
+    page.abort()
+    await switching
+    answered.resolve('/root/shop')
+    await vi.waitFor(async () => { expect((await places(f)).projects[0]?.going).toBe(main) })
+  })
+
+  it('stops when the user gives it up, and stays so until the next request', async () => {
+    const f = await copying()
+    await f.cloud.abandon(shop)
+    expect(await f.switching).toEqual({ outcome: 'failed' })
+    expect(f.files.pause).toHaveBeenCalledExactlyOnceWith(f.identity)
+    f.arrive()
+    await settled()
+    expect([await f.going(), f.projects.get(shop), f.files.commits.mock.calls])
+      .toEqual([null, expect.objectContaining({ away: false, stopped: true }), []])
+
+    // Neither a choice about its files nor a new connection copies anything.
+    f.files.keep.mockClear()
+    expect(await f.cloud.allowSecrets(shop, true)).toBe(true)
+    f.cloud.connected(f.cloud['host'](one))
+    await settled()
+    expect(f.files.keep).not.toHaveBeenCalled()
+
+    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    expect(f.files.keep.mock.calls).toEqual([[expect.objectContaining({ identity: f.identity, secrets: true })]])
+    expect(f.projects.get(shop)).toMatchObject({ away: true, whole: true })
+    expect(f.projects.get(shop)?.stopped).toBeUndefined()
+  })
+
+  it.each<[string, number, (f: Fixture, held: Promise<void>) => Mock]>([
+    ['its files with keys were being looked for', 0, (f, held) => f.files.secrets.mockImplementationOnce(() => held.then(() => []))],
+    ['its choices were being stored', 0, (f, held) => vi.spyOn(f.projects, 'update').mockImplementationOnce(() => held)],
+    ['the server was being asked', 1, (f, held) => f.files.keep.mockImplementationOnce(() => held.then(() => '/root/shop'))],
+  ])('copies nothing more when it was given up while %s', async (_case, calls, hold) => {
+    const f = await fixture()
+    const held = Promise.withResolvers<undefined>()
+    const step = hold(f, held.promise)
+    const switching = f.cloud.switch(main, one, {}, signal)
+    await vi.waitFor(() => { expect(step).toHaveBeenCalledOnce() })
+    await f.cloud.abandon(shop)
+    expect(await switching).toEqual({ outcome: 'failed' })
+    held.resolve(undefined)
+    await settled()
+    expect([f.files.keep, f.files.flush].map(({ mock }) => mock.calls.length)).toEqual([calls, 0])
+    expect((await places(f)).projects[0]?.going).toBeNull()
+  })
+
+  it('is given up also when the program does not answer, and only once it began', async () => {
+    const f = await copying()
+    await f.cloud.abandon('/work/never-copied')
+    expect(f.files.pause).not.toHaveBeenCalled()
+    f.files.pause.mockRejectedValueOnce(new CloudFilesError('stopped'))
+    await f.cloud.abandon(shop)
+    expect([await f.going(), f.projects.get(shop)?.stopped, f.warn.mock.calls]).toEqual([null, true, []])
+  })
+
+  it('keeps files the same after a later change is given up, because both sides already had them', async () => {
+    const f = await away()
+    expect(await f.cloud.switch(main, null, {}, signal)).toEqual(done)
+    f.transfer.busy.add(main)
+    expect(await f.cloud.switch(main, one, {}, signal)).toEqual({ outcome: 'working' })
+    expect((await places(f)).projects[0]?.going).toBe(main)
+    await f.cloud.abandon(shop)
+    expect((await places(f)).projects[0]?.going).toBeNull()
+    expect(f.files.pause).not.toHaveBeenCalled()
+    f.files.keep.mockClear()
+    f.cloud.connected(f.cloud['host'](one))
+    expect(f.files.keep).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the last server alone when another one is chosen', async () => {
+    const f = await copying()
+    f.page.abort()
+    await f.switching
+    expect(await f.cloud.switch(main, two, {}, signal)).toEqual(done)
+    expect(f.files.pause).toHaveBeenCalledExactlyOnceWith(f.identity)
+    const [paused, kept] = [f.files.pause, f.files.keep].map(({ mock }) => mock.invocationCallOrder.at(-1) as number)
+    expect(paused).toBeLessThan(kept as number)
+    f.arrive()
+    await settled()
+    expect(f.projects.get(shop)).toMatchObject({ server: two, away: true })
+  })
+
+  it.each<[string, (f: Fixture) => void, CloudSwitch, SessionId | null]>([
+    ['the disk is full', (f) => { f.files.flush.mockRejectedValue(new CloudFilesError('full')) }, { outcome: 'files', reason: 'full' }, null],
+    ['something unexpected fails', (f) => { f.files.flush.mockRejectedValue(new Error('unexpected')) }, { outcome: 'failed' }, null],
+    ['the server is suspended', (f) => { f.files.commits.mockRejectedValue(new CloudUnreachable('server_suspended', one)) },
+      { ...silent, state: 'server_suspended' }, null],
+    ['the server is lost', (f) => { f.files.commits.mockRejectedValue(new CloudFilesError('unreachable')) }, silent, main],
+    ['the conversation still works here', (f) => { f.transfer.busy.add(main) }, { outcome: 'working' }, main],
+  ])('goes on with the next request only when it may still end: %s', async (_case, breaks, outcome, going) => {
+    const f = await fixture()
+    breaks(f)
+    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(outcome)
+    expect((await places(f)).projects[0]?.going).toBe(going)
+  })
+
+  it('is continued after a restart for its conversation, while that one is still in the project', async () => {
+    const began = async ({ projects }: Prepared, going: SessionId) => {
+      await projects.claim(shop, one)
+      await projects.update(shop, { directory: '/root/shop', going })
+    }
+    const f = await fixture(prepared => began(prepared, main))
+    await vi.waitFor(() => { expect(f.files.keep).toHaveBeenCalledOnce() })
+    expect((await places(f)).projects[0]?.going).toBe(main)
+    expect(await f.cloud.switch(main, one, {}, signal)).toEqual(done)
+    const moved = await fixture(prepared => began(prepared, 'session-deleted' as SessionId))
+    expect((await places(moved)).projects[0]?.going).toBeNull()
   })
 })
 
@@ -874,7 +1021,8 @@ describe('calls of the page', () => {
     const f = await away()
     f.engines.one.rows = [row(main, { updatedAt: 5, running: true }), row('session-foreign' as SessionId)]
     f.cloud.reset()
-    await vi.waitFor(() => { expect(f.files.cut).toHaveBeenCalledExactlyOnceWith(one) })
+    await vi.waitFor(() => { expect(f.files.cut).toHaveBeenCalledWith(one) })
+    expect(f.files.cut.mock.calls).toContainEqual([one, true])
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     f.here.mockResolvedValue({ ok: true, value: { items: [row(main), row(second, { updatedAt: 3 })] } })
     const listed = async () => {
@@ -1483,7 +1631,7 @@ describe('the state of the cloud mode', () => {
     let last: CloudPlaces | undefined
     while (last?.projects[0]?.files !== same) last = (await told.next()).value as CloudPlaces
     expect(last).toEqual({
-      available: true, projects: [{ path: shop, server: one, away: true, secrets: false, files: same }], servers: [{ id: one, state: 'ready' }],
+      available: true, projects: [{ path: shop, server: one, away: true, secrets: false, files: same, going: null }], servers: [{ id: one, state: 'ready' }],
     })
     watcher.abort()
     expect(await told.next()).toEqual({ done: true, value: undefined })

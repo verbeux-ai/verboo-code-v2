@@ -110,6 +110,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verboo/watchCloud': 'owner-only',
   'verboo/resolveCloudConflict': 'owner-only',
   'verboo/restoreCloudFiles': 'owner-only',
+  'verboo/abandonCloud': 'owner-only',
   'verboo/allowCloudSecrets': 'owner-only',
   'verboo/getCredits': 'owner-only',
   'verboo/getCreditTopup': 'owner-only',

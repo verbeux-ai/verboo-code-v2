@@ -23,7 +23,7 @@ export function filesOf(change: Partial<CloudFilesState> = {}): CloudFilesState 
 }
 
 export function placeOf(change: Partial<CloudPlace> = {}): CloudPlace {
-  return { path: site.path, server: shop, away: false, secrets: false, files: null, ...change }
+  return { path: site.path, server: shop, away: false, secrets: false, files: null, going: null, ...change }
 }
 
 export function snapshotOf(change: Partial<CloudSnapshot> = {}): CloudSnapshot {

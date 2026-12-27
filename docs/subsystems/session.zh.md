@@ -1271,6 +1271,20 @@ placeOf(id: SessionId): SessionAway | undefined
 leaderOf(id: SessionId): SessionId | undefined
 
 /**
+ * Tell whether lists may show less of a Session than its log has, because the log grew without running here.
+ * @param header - stored header.
+ * @returns true until `refresh()` brings what lists show up to date.
+ */
+outdated(header: SessionHeader): boolean
+
+/**
+ * Bring what lists show of a Session up to its log.
+ * @param id - Session that `outdated()` named, which only happens where values for lists are stored.
+ * @returns whether it is up to date.
+ */
+async refresh(id: SessionId): Promise<boolean>
+
+/**
  * Find the Session that a person started, from which a stored subagent Session descends.
  * @param id - Session identity.
  * @returns that Session, which is the given one unless a subagent works in it.
@@ -1406,7 +1420,7 @@ async children(id: SessionId): Promise<SessionId[]>
 @Remote({ mode: 'stream' }) async *changes(signal: AbortSignal): AsyncIterable<SessionTransferChanges>
 ```
 
-Types: [SessionId](core.zh.md)
+Types: [SessionHeader](persistence.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/api/session-controller/src/transfer.ts`](../../packages/api/session-controller/src/transfer.ts)
 

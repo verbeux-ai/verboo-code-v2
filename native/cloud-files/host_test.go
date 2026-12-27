@@ -830,3 +830,16 @@ func TestAStreamThatAcceptsNothingEnds(t *testing.T) {
 		t.Fatal("the stream stayed open")
 	}
 }
+
+func TestAPausedProjectAcceptsAnotherChoiceAboutSecrets(t *testing.T) {
+	f := setup(t)
+	put(t, "a", f.local, "a.txt")
+	put(t, "KEY=1", f.local, ".env")
+	directory := f.keep()
+	f.ok(command{Do: "pause"})
+	put(t, "b", f.local, "b.txt")
+	f.ok(command{Do: "keep", Root: f.local, Server: "one", Name: "site", Secrets: true})
+	f.flush()
+	f.want("b", directory, "b.txt")
+	f.want("KEY=1", directory, ".env")
+}

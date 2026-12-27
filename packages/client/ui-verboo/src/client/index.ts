@@ -163,6 +163,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       const result = await ctx.remote.verboo.allowCloudSecrets(path, secrets)
       return result.ok && result.value
     },
+    abandon: async (path) => { await ctx.remote.verboo.abandonCloud(path) },
+    titleOf: path => ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)?.title ?? path,
     join: (sessionId, file, copies) => {
       // The project may be known through a subagent, whose parent conversation is not open.
       ctx.layout.beginNavigation()

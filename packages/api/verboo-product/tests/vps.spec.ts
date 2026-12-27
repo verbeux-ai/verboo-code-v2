@@ -223,6 +223,7 @@ describe('projects on a server', () => {
     expect(await f.product.resolveCloudConflict(shop, 'a.ts', 'both')).toBeNull()
     expect(await f.product.restoreCloudFiles(shop)).toBe(false)
     expect(await f.product.allowCloudSecrets(shop, true)).toBe(false)
+    await expect(f.product.abandonCloud(shop)).resolves.toBeUndefined()
     for (const leavesFirst of [false, true]) {
       const page = new AbortController()
       const places = f.product.watchCloud(page.signal)[Symbol.asyncIterator]()
@@ -252,6 +253,9 @@ describe('projects on a server', () => {
     expect(await f.product.resolveCloudConflict(shop, 'a.ts', 'both')).toEqual(['a (server).ts'])
     expect(await f.product.restoreCloudFiles(shop)).toBe(true)
     expect(await f.product.allowCloudSecrets(shop, true)).toBe(true)
+    const abandon = vi.spyOn(CloudSessions.prototype, 'abandon')
+    await f.product.abandonCloud(shop)
+    expect(abandon).toHaveBeenCalledExactlyOnceWith(shop)
     for await (const value of f.product.watchCloud(f.signal)) {
       expect(value).toMatchObject({ available: true, projects: [{ path: shop, away: true, secrets: true }], servers: [{ id, state: 'ready' }] })
       break

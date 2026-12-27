@@ -217,7 +217,9 @@ export class SessionTransfer extends TypertRemoteService {
   async refresh(id: SessionId): Promise<boolean> {
     const cache = this.ctx.get('sessionProjectionCache') as SessionProjectionCache
     try {
-      await this.reading(id, async (handle) => { await cache.refresh(handle.header, handle.inheritedEventCount, (await handle.read()).events) })
+      await this.reading(id, async (handle) => {
+        await cache.refresh(handle.header, handle.inheritedEventCount, (await handle.read()).events)
+      })
       this.compared.add(id)
       return true
     } catch (error) {

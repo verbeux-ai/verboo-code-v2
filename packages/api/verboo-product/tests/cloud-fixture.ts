@@ -394,6 +394,7 @@ export class MemoryFiles implements Pick<CloudFiles, keyof CloudFiles> {
   readonly states = new Map<string, CloudFilesState>()
   readonly keep = vi.fn<CloudFiles['keep']>(async ({ name }) => `/root/${name}`)
   readonly flush = vi.fn<CloudFiles['flush']>(async () => undefined)
+  readonly pause = vi.fn<CloudFiles['pause']>(async () => undefined)
   readonly commits = vi.fn<CloudFiles['commits']>(async () => undefined)
   readonly restore = vi.fn<CloudFiles['restore']>(async () => undefined)
   readonly resolve = vi.fn<CloudFiles['resolve']>(async () => [])
