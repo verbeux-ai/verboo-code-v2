@@ -161,7 +161,9 @@ export class CloudHost {
     const { items } = await this.value<{ items: SessionSummary[] }>('session/list', { _request: {} })
     this.rows.clear()
     for (const row of items) this.rows.set(row.sessionId, row)
-    for (const row of items) if (this.follows(row.sessionId)) this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    for (const row of items.filter(({ sessionId }) => this.follows(sessionId))) {
+      this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    }
   }
 
   /** Start over with the login that this computer has now. */
