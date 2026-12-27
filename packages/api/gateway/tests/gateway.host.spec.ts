@@ -1389,6 +1389,32 @@ describe('TypertGatewayService', () => {
     await ctx.fiber.dispose()
   })
 
+  it('refuses every call that the deployment does not offer, whoever makes it and whatever a relay would do', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(RemoteAccessService)
+    await ctx.plugin(FakeConnectionService)
+    await ctx.plugin(TypertGatewayService, { endpoints: ['goals/passthrough'] })
+    await ctx.plugin(GoalService)
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    const handler = rawConnection(ctx).handler!
+    const { signal } = new AbortController()
+    const refused = (endpoint: string) => ({ ok: false, error: { code: 'gateway/method-unavailable', details: { endpoint } } })
+    const create = (peer?: PeerScope) =>
+      handler('goals/create', { args: { agentId: 'agent-1', request: { title: 'x' } } }, signal, peer)
+
+    await expect(handler('goals/passthrough', { args: { value: 1 } }, signal)).resolves.toMatchObject({ ok: true, value: 1 })
+    for (const peer of [undefined, peerFor(ctx, { kind: 'test-guest', guest: 'closed' })]) {
+      await expect(create(peer)).resolves.toMatchObject(refused('goals/create'))
+    }
+    await expect(handler('$events/result', { args: {} }, signal)).resolves.toMatchObject(refused('$events/result'))
+    ctx.typertGateway.relay({ invoke: (_call, next) => next(), open: (_call, _uplink, next) => next() })
+    await expect(create()).resolves.toMatchObject(refused('goals/create'))
+    expect(rawGoalService(ctx).calls).toEqual(['passthrough'])
+    await ctx.fiber.dispose()
+  })
+
   it('preserves a lookup policy rejection through the Connection RPC result', async () => {
     const ctx = new Context()
     await ctx.plugin(TypertRegistry)

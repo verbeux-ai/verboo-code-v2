@@ -1,3 +1,52 @@
+# Peers of this engine may call these endpoints and no other. The desktop application needs nothing else.
+- id: typert-gateway
+  config:
+    endpoints: [
+      '$events', '$events/result', agentPresets/select, agentTeams/setEnabled, commands/execute, commands/list, fileReferences/list,
+      fileUploads/upload, goals/clear, goals/complete, goals/create, goals/edit, goals/get, goals/pause, goals/resume, job/follow,
+      job/kill, job/list, session/attachment, session/cancel, session/control, session/events, session/follow, session/list,
+      session/observeEvent, session/observeProjections, session/observeState, session/page, session/projections, session/prompt,
+      session/rename, session/selectModel, session/state, session/updateQueue, session/wait, sessionTransfer/bytes,
+      sessionTransfer/changes, sessionTransfer/describe, sessionTransfer/interrupt, sessionTransfer/missing, sessionTransfer/open,
+      sessionTransfer/read, sessionTransfer/release, sessionTransfer/store, sessionTransfer/take, sessionTransfer/working,
+      sessionTransfer/write, skills/list, subagents/interruptByUser, subagents/prompt, terminal/attach, terminal/close, terminal/create,
+      terminal/environment, terminal/list, terminal/rename, terminal/retain, terminal/shells, toolResults/watch, userQuestions/answer,
+      userQuestions/attachWait, workspace/archiveSession, workspace/deleteSession, workspace/unarchiveSession, workspaceFiles/changes,
+      workspaceFiles/list, workspaceFiles/read, workspaceFiles/readBytes, workspaceFiles/stat,
+    ]
+# Nothing in this process can change what it is made of. The supervisor writes the profile, which this process only reads.
+- id: config-editor
+  disabled: true
+- id: settings
+  disabled: true
+- id: plugin-manager
+  disabled: true
+- id: hmr
+  disabled: true
+- id: client-hmr
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+# These run code or programs inside the engine instead of in the customer environment.
+- id: cordis-host-runner
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+- id: cordis-inspect-providers
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: verboo-mcp
+  disabled: true
+- id: directory-picker
+  disabled: true
+# Accounts of other services stay on the computer.
+- id: openai-account
+  disabled: true
+- id: llm-openai-account
+  disabled: true
 # The proxy beside the engine answers for models only. Every other address of the
 # account service points at it too, so nothing here reaches that service.
 - id: verboo-account
@@ -38,6 +87,14 @@
   disabled: true
 - id: sandbox
   disabled: true
+# The customer environment reads these files, so they are in a folder that both sides mount. All other temporary files of
+# this process stay out of there, because the environment could change them.
+- id: spill-local
+  config:
+    root: !!js process.env.VERBOO_SCRATCH && `${process.env.VERBOO_SCRATCH}/spill`
+- id: workspace-changes
+  config:
+    tempRoot: !!js process.env.VERBOO_SCRATCH
 - id: ptc-runtime
   inject: [ssh]
   config:

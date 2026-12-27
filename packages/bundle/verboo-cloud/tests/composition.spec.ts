@@ -31,6 +31,21 @@ it('sends every account request to the model proxy', () => {
   expect(rows.get('verboo-account')).toContain('machine: true')
 })
 
+it('turns off what could change the engine or run something inside it', () => {
+  // A row that matches nothing only warns when the profile starts, so a renamed one would come back unnoticed.
+  const below = ['../base/cordis.patch.yml', '../web-app/cordis.patch.yml', '../web-app/presets/cordis.patch.yml', '../verboo-app/cordis.patch.yml']
+    .map(read).join('\n')
+  const off = [...rows].flatMap(([id, row]) => id !== undefined && row.includes('disabled: true') ? [id] : [])
+  for (const id of off) expect(below).toMatch(new RegExp(`^ *- id: ${id}$`, 'm'))
+  expect(off).toEqual(expect.arrayContaining([
+    'config-editor', 'settings', 'plugin-manager', 'hmr', 'cordis-host-runner', 'preset-cordis', 'verboo-mcp',
+  ]))
+})
+
+it('offers a closed list of endpoints', () => {
+  expect(rows.get('typert-gateway')).toMatch(/^ {4}endpoints: \[$/m)
+})
+
 it('replaces the providers that act on the engine itself', () => {
   for (const id of ['fs-sandbox', 'subprocess', 'sandbox']) expect(rows.get(id)).toContain('disabled: true')
 })

@@ -166,6 +166,11 @@ export interface Config {
   readonly streamInboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /**
+   * The only endpoints that Peers may call here. `$events` and `$events/result` count as endpoints.
+   * A call to any other one ends with `gateway/method-unavailable`. Absent, Peers may call every mounted method.
+   */
+  readonly endpoints?: string[] | undefined
 }
 
 interface ResolvedConfig extends Config {
@@ -222,6 +227,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
       .default(DEFAULT_WEBSOCKET_HEARTBEAT_INTERVAL_MS),
     streamInboxBytes: z.number().step(1).min(1).default(DEFAULT_STREAM_INBOX_BYTES),
     websocketCompression: z.union([z.const('none'), z.const('deflate')]).default('deflate'),
+    endpoints: z.union([z.array(z.string()), z.const(undefined)]),
   })
 
   /** Carrier adapter shared by the WebSocket mux and local Host transports. */
@@ -233,6 +239,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   private srcClaims: ReadonlySet<string> | undefined
   private activeRelay: RemoteRelay | undefined
+  private readonly offered: ReadonlySet<string> | undefined
   private remoteEvents: RegisteredRemoteEventSource | undefined
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
@@ -247,6 +254,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'typertGateway')
     const resolved = config as ResolvedConfig
+    this.offered = resolved.endpoints === undefined ? undefined : new Set(resolved.endpoints)
     ctx.on('internal/service', () => {
       this.srcClaims = undefined
     })
@@ -391,6 +399,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
     if (this.activeRelay !== undefined) throw new Error('typert gateway: a Remote relay is already registered')
     this.activeRelay = relay
     return () => { if (this.activeRelay === relay) this.activeRelay = undefined }
+  }
+
+  /** Why Peers may not call an endpoint that this deployment does not offer. */
+  private refusal(endpoint: string): TypertGatewayError | undefined {
+    return this.offered?.has(endpoint) === false
+      ? new TypertGatewayError('gateway/method-unavailable', endpoint, 'this Host does not offer the method')
+      : undefined
   }
 
   private relayFor(peer: PeerScope): RemoteRelay | undefined {
@@ -553,6 +568,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
     signal: AbortSignal,
     peer: PeerScope,
   ): Promise<ConnectionRpcResult> {
+    const refusal = this.refusal(endpoint)
+    if (refusal !== undefined) return rpcFailure(refusal)
     if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) {
       try {
         assertPeerLive(peer, endpoint)
@@ -606,6 +623,11 @@ export class TypertGatewayService extends Service implements TypertGateway {
     control: AbortController,
     uplinkWindow?: RemoteInvocation['uplinkWindow'],
   ): Promise<AsyncIterable<unknown>> {
+    const refusal = this.refusal(endpoint)
+    if (refusal !== undefined) {
+      releaseUplink(uplink)
+      throw refusal
+    }
     if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT) {
       // A Gateway-owned stream reads no uplink: releasing it now keeps its items out of the bounded inbox.
       releaseUplink(uplink)

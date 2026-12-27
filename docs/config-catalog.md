@@ -235,6 +235,11 @@ export interface Config {
   readonly streamInboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /**
+   * The only endpoints that Peers may call here. `$events` and `$events/result` count as endpoints.
+   * A call to any other one ends with `gateway/method-unavailable`. Absent, Peers may call every mounted method.
+   */
+  readonly endpoints?: string[] | undefined
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-gateway -->
@@ -5161,6 +5166,8 @@ export interface Config {
   maxFileBytes: number
   /** Milliseconds a line comparison may run before it degrades to whole-file replacement. */
   diffTimeoutMs: number
+  /** Directory for the temporary files of each Session, which git must reach where it runs. Absent, the one of the system. */
+  tempRoot?: string | undefined
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
