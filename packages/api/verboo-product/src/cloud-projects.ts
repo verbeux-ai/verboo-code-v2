@@ -118,7 +118,9 @@ export function moved(file: string, from: string, to: string): string | undefine
 /** Durable choices behind the cloud mode, keyed by the local path of each project. */
 export class CloudProjects {
   private constructor(
-    private readonly domain: Domain<typeof spec>, private readonly held: Domain<typeof schedules>, private readonly lent: Domain<typeof accounts>,
+    private readonly domain: Domain<typeof spec>,
+    private readonly held: Domain<typeof schedules>,
+    private readonly lent: Domain<typeof accounts>,
   ) {}
 
   /**
@@ -127,7 +129,8 @@ export class CloudProjects {
    * @returns the choices; `close` releases them.
    */
   static async open(ctx: Context): Promise<CloudProjects> {
-    return new CloudProjects(await ctx.storageDomain.open(spec), await ctx.storageDomain.open(schedules), await ctx.storageDomain.open(accounts))
+    const { storageDomain } = ctx
+    return new CloudProjects(await storageDomain.open(spec), await storageDomain.open(schedules), await storageDomain.open(accounts))
   }
 
   /**

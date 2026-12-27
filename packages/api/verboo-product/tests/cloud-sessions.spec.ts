@@ -174,6 +174,15 @@ describe('a project that changes side', () => {
     expect(f.transfer.texts(main)?.slice(3)).toEqual(['project only', 'everything', 'project only'])
   })
 
+  it('brings back a conversation that only its folder ties to the project', async () => {
+    const f = await fixture(({ tied }) => { tied.set(alone, shop) })
+    expect(await f.cloud.switch(shop, alone, one, {}, signal)).toEqual(done)
+    f.engines.one.transfer.append(alone, { text: 'there' })
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+    expect(f.transfer.texts(alone)).toEqual(['alone', 'there'])
+  })
+
   it('returns a subagent that is no longer stored here with what the user allowed the conversation', async () => {
     const f = await away(({ transfer }) => { transfer.append(main, { text: 'project only' }, 'sandbox/mode') })
     f.there.append(agent, { text: 'everything' }, 'sandbox/mode')

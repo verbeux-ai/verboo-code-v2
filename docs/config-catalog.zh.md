@@ -2092,8 +2092,8 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 ```ts config-catalog
 /** Configuration accepted by this plugin. */
 export interface Config {
-  /** Backend, or the proxy that signs its requests. */
-  baseURL?: string
+  /** Backend, or the proxy beside this Host that takes its place and signs the requests. */
+  machineBackendUrl?: string
   /** Accept a cleartext proxy on this machine. */
   allowLoopbackHttp?: boolean
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */

@@ -52,7 +52,7 @@
     allowLoopbackHttp: true
 - id: llm-openai-account
   config:
-    baseURL: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href
+    machineBackendUrl: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href
     allowLoopbackHttp: true
 # The proxy beside the engine answers for models only. Every other address of the
 # account service points at it too, so nothing here reaches that service.

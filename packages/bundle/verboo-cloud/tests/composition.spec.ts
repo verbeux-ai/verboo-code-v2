@@ -33,7 +33,7 @@ it('sends every account request to the model proxy', () => {
 
 it('uses the ChatGPT account that the proxy signs for, without a way to sign in', () => {
   expect(rows.get('openai-account')).toContain("machineAccountUrl: !!js new URL('/chatgpt/account', process.env.VERBOO_ROUTER_BASE_URL).href")
-  expect(rows.get('llm-openai-account')).toContain("baseURL: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href")
+  expect(rows.get('llm-openai-account')).toContain("machineBackendUrl: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href")
   for (const id of ['openai-account', 'llm-openai-account']) expect(rows.get(id)).toContain('allowLoopbackHttp: true')
   expect(rows.get('typert-gateway')).not.toMatch(/openaiAccount/i)
 })

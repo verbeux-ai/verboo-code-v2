@@ -31,9 +31,8 @@ it('names the account the proxy has now, with a value that authorizes nothing', 
   const token = await account.accessToken()
   const [header, claims, signature] = (token ?? '').split('.')
   // The wire protocol decodes it with atob.
-  expect([header, claims].map(part => JSON.parse(atob(part ?? '')) as unknown)).toEqual([
-    { alg: 'none' }, { 'https://api.openai.com/auth': { chatgpt_account_id: 'acc-1' } },
-  ])
+  expect(JSON.parse(atob(header ?? ''))).toEqual({ alg: 'none' })
+  expect(JSON.parse(atob(claims ?? ''))).toEqual({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acc-1' } })
   expect(signature).toBe('machine')
   signedIn = false
   expect([await account.status(), await account.accessToken()]).toEqual([{ signedIn: false }, undefined])

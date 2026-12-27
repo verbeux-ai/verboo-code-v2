@@ -262,7 +262,8 @@ export class CloudLink {
     for (let again = true; ; again = false) {
       const session = await this.session()
       if (typeof session === 'string') return session
-      const answer = await askServer(session, { method, path, bearer: session.token, body: Readable.from([body]), limitMs: ANSWER_MS }, signal)
+      const request = { method, path, bearer: session.token, body: Readable.from([body]), limitMs: ANSWER_MS }
+      const answer = await askServer(session, request, signal)
       if (typeof answer === 'string') return answer === 'server_unverified' ? answer : 'server_unreachable'
       if (answer.status === 403) return 'server_suspended'
       if (answer.status !== 401 || !again) return answer

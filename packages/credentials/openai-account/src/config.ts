@@ -111,6 +111,6 @@ export function deploymentOf(config: Config = {}): Deployment {
     requestTimeoutMs: resolved.requestTimeoutMs,
     attemptTimeoutMs: resolved.attemptTimeoutMs,
     refreshLeewayMs: resolved.refreshLeewayMs,
-    ...resolved.machineAccountUrl === undefined ? {} : { machineAccountUrl: endpoint(resolved.machineAccountUrl, 'machineAccountUrl') },
+    ...config.machineAccountUrl === undefined ? {} : { machineAccountUrl: endpoint(config.machineAccountUrl, 'machineAccountUrl') },
   }
 }

@@ -332,7 +332,7 @@ export class OpenAiAccount extends Service {
     if (!this.vaultUsable) return undefined
     const grant = await this.readGrant()
     if (grant === undefined) {
-      return access(this.grantFile).then(() => undefined, (error: NodeJS.ErrnoException) => error.code === 'ENOENT' ? null : undefined)
+      return access(this.grantFile).then(() => undefined, (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined)
     }
     if (grant.accountId === undefined || this.needsRenewal(grant)) return undefined
     return {

@@ -452,10 +452,12 @@ export async function computer() {
   ctx.provide('sessions', {
     get: (id: SessionId) => transfer.placeOf(transfer.leaderOf(id) ?? id) === undefined ? transfer.logs.get(id) : undefined,
   } as never)
+  /** Conversations that only the folder in their header ties to a project. */
+  const tied = new Map<SessionId, string>()
   // Without a project of its own, a stored subagent is known by the folder in its header, which is that of its parent.
   const projectPathOf = (id: SessionId): string | undefined => {
     const parent = transfer.logs.get(id)?.header.parentSession
-    return workspaces.find(({ sessionIds }) => sessionIds.includes(id))?.path ?? (parent && projectPathOf(parent))
+    return workspaces.find(({ sessionIds }) => sessionIds.includes(id))?.path ?? tied.get(id) ?? (parent && projectPathOf(parent))
   }
   ctx.provide('workspaceRegistry', {
     list: () => workspaces,
@@ -488,5 +490,5 @@ export async function computer() {
     workspaces.push({ id: path as WorkspaceId, path, sessionIds: ids })
     for (const id of ids) transfer.add(id, ['one', 'two', 'three'])
   }
-  return { ctx, transfer, workspaces, project, relays, sessionController, sessionQuery }
+  return { ctx, transfer, workspaces, tied, project, relays, sessionController, sessionQuery }
 }

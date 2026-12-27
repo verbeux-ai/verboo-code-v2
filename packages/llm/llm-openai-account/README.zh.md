@@ -36,8 +36,8 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `baseURL` | `https://chatgpt.com/backend-api` | 下述所有请求的后端，或代为签署请求的代理 |
-| `allowLoopbackHttp` | `false` | 接受以 `http://127.0.0.1` 代理作为 `baseURL` |
+| `machineBackendUrl` | `https://chatgpt.com/backend-api` | 下述所有请求的后端，或本 Host 旁代替它并签署请求的代理 |
+| `allowLoopbackHttp` | `false` | 允许在此使用 `http://127.0.0.1` 地址 |
 | `usageTimeoutMs` | `10,000` | 一次用量读取的期限；超过期限的读取不产生读数 |
 | `modelListTimeoutMs` | `10,000` | 一次模型列表读取的期限；其中查询 Codex 版本最多使用一半 |
 | `modelListRefreshIntervalMs` | `3,600,000` | 应用打开期间两次读取模型列表的间隔；至少一分钟 |

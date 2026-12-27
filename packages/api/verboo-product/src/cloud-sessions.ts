@@ -689,8 +689,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
 
   needs(place: string): boolean {
     return this.projects.all().some(([, { server, away, going }]) => server === place && (away || going !== undefined))
-      // One of a project that returned is on its way. Outside every project, nothing brings a conversation back.
-      || this.ctx.workspaceRegistry.list().some(({ sessionIds }) => sessionIds.some(id => this.transfer.placeOf(id)?.place === place))
+      || this.transfer.away().some(([, away]) => away.place === place)
   }
 
   private hostOf(id: SessionId): CloudHost | undefined {
@@ -724,7 +723,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
   }
 
   private membersOf(path: string): readonly SessionId[] {
-    return this.ctx.workspaceRegistry.list().filter(workspace => workspace.path === path).flatMap(workspace => workspace.sessionIds)
+    const listed = this.ctx.workspaceRegistry.list().filter(workspace => workspace.path === path).flatMap(workspace => workspace.sessionIds)
+    // Only its folder ties a conversation to the project when it was created without one. It went there all the same.
+    const tied = this.transfer.away().map(([id]) => id).filter(id => this.ctx.workspaceRegistry.projectPathOf(id) === path)
+    return [...new Set([...listed, ...tied])]
   }
 
   private async turn(root: SessionId | undefined, path: string, server: string | null, how: CloudSwitchOptions): Promise<CloudSwitch> {

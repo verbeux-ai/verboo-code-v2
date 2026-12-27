@@ -33,8 +33,8 @@ export const MODELS_PATH = '/codex/models'
 
 /** Configuration accepted by this plugin. */
 export interface Config {
-  /** Backend, or the proxy that signs its requests. */
-  baseURL?: string
+  /** Backend, or the proxy beside this Host that takes its place and signs the requests. */
+  machineBackendUrl?: string
   /** Accept a cleartext proxy on this machine. */
   allowLoopbackHttp?: boolean
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */
@@ -49,7 +49,7 @@ export interface Config {
 
 /** Runtime schema for {@link Config}. */
 export const Config = Schema.object({
-  baseURL: Schema.string().default(BASE_URL),
+  machineBackendUrl: Schema.string().default(BASE_URL),
   allowLoopbackHttp: Schema.boolean().default(false),
   usageTimeoutMs: Schema.number().min(1).max(MAX_TIMER_DELAY_MS).default(10_000),
   modelListTimeoutMs: Schema.number().min(1).max(MAX_TIMER_DELAY_MS).default(10_000),
@@ -57,20 +57,20 @@ export const Config = Schema.object({
   minimumCodexRelease: Schema.string().pattern(/^\d+\.\d+\.\d+$/).default('0.180.0'),
 })
 
-/** Validated configuration with every default resolved. */
-export type ResolvedConfig = Readonly<Required<Config>>
+/** Validated configuration with every default resolved, and the base URL that every request uses. */
+export type ResolvedConfig = Readonly<Required<Omit<Config, 'machineBackendUrl' | 'allowLoopbackHttp'>> & { baseURL: string }>
 
 /**
  * Resolve the configured defaults.
  * @param config - parsed or plain plugin configuration.
  * @returns the resolved configuration.
- * @throws when a value is outside its documented range, or the base URL could expose the account.
+ * @throws when a value is outside its documented range, or the proxy address could expose the account.
  */
 export function resolveConfig(config: Config = {}): ResolvedConfig {
-  const resolved = Config(config)
-  const url = URL.parse(resolved.baseURL)
-  const loopback = url?.protocol === 'http:' && url.hostname === '127.0.0.1' && resolved.allowLoopbackHttp
+  const { machineBackendUrl, allowLoopbackHttp, ...resolved } = Config(config)
+  const url = URL.parse(machineBackendUrl)
+  const loopback = url?.protocol === 'http:' && url.hostname === '127.0.0.1' && allowLoopbackHttp
   if (url === null || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' || url.protocol !== 'https:' && !loopback)
-    throw new Error('[OI] subscription: baseURL is not an allowed address')
+    throw new Error('[OI] subscription: machineBackendUrl is not an allowed address')
   return { ...resolved, baseURL: url.href.replace(/\/$/, '') }
 }

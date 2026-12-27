@@ -379,7 +379,7 @@ it('sends every request to the proxy that signs them, for listed and installed m
     requests.push(url)
     return url.includes('/codex/models') ? Response.json({ models: [listed('gpt-9-nova')] }) : new Response('{}', { status: 400 })
   })
-  const ctx = await harness(session(), { baseURL: 'http://127.0.0.1:8077/chatgpt/', allowLoopbackHttp: true })
+  const ctx = await harness(session(), { machineBackendUrl: 'http://127.0.0.1:8077/chatgpt/', allowLoopbackHttp: true })
   await expect(offered(ctx)).resolves.toEqual(['gpt-9-nova'])
   for (const model of ['gpt-9-nova', 'gpt-6-sol']) await expect(finishOf(ctx, { model })).resolves.toMatchObject({ kind: 'error' })
   await readingOf(ctx)

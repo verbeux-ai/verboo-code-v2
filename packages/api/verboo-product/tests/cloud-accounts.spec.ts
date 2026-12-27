@@ -91,9 +91,6 @@ it('stays while a conversation is still there, although its project returned', a
   f.engine.leave()
   await f.change(null, { copied: true })
   expect(f.cloud.needs(one)).toBe(true)
-  // Nothing brings it back once it belongs to no project.
-  f.workspaces[0]!.sessionIds = [main]
-  expect(f.cloud.needs(one)).toBe(false)
   expect(f.projects.loan(one)).toBeDefined()
 })
 
@@ -167,7 +164,7 @@ it('is renewed ahead of time, at most once an hour even when each access already
 })
 
 it('does not hold a project whose server takes long to receive it', async () => {
-  const held = Promise.withResolvers<void>()
+  const held = Promise.withResolvers<undefined>()
   const f = await fixture(({ engine }) => { engine.accept = () => held.promise })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const waits = vi.spyOn(f.cloud.accounts, 'arrived')
