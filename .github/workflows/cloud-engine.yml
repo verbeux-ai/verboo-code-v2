@@ -53,9 +53,56 @@ jobs:
           retention-days: 5
           compression-level: 0
 
+  start:
+    name: Start the engine / Linux x64
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: cloud-engine
+          path: engine
+      # On a server this is another machine of the customer, reached as its root.
+      - name: Answer as the customer environment
+        run: |
+          command -v sshd || sudo apt-get install -yq openssh-server
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/vps
+          sudo install -m 700 -d /root/.ssh
+          sudo tee -a /root/.ssh/authorized_keys < ~/.ssh/vps.pub > /dev/null
+          printf 'Host vps\n  HostName 127.0.0.1\n  User root\n  IdentityFile ~/.ssh/vps\n  StrictHostKeyChecking accept-new\n' >> ~/.ssh/config
+          sudo systemctl start ssh
+          ssh -o BatchMode=yes vps true
+          sudo install -o "$USER" -d /projects
+      - name: Start the packed engine and open its screen
+        run: |
+          mkdir runtime home
+          tar -xzf engine/*.tar.gz -C runtime
+          modules="$PWD/runtime/application/node_modules/@deepseek-ai"
+          helper="$modules/dsh-ssh/lib/helper.js"
+          bootstrap="$modules/dsh-ptc-runtime-node/lib/process.js"
+          node="$PWD/runtime/node/bin/node"
+          mkdir -p home/data/profiles/verboo-cloud /projects/.verboo-tmp
+          echo '{"name":"verboo-cloud","private":true,"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-verboo-app","@deepseek-ai/dsh-verboo-cloud"]}}}' > home/data/profiles/verboo-cloud/package.json
+          env -i LANG=C.UTF-8 PATH="$(dirname "$node"):/usr/bin:/bin" HOME="$PWD/home" DSH_HOME="$PWD/home/data" DSH_DISABLE_OS_KEYRING=1 \
+            TMPDIR=/projects/.verboo-tmp VERBOO_PROJECTS=/projects VERBOO_ALLOW_LOOPBACK_HTTP=1 VERBOO_ROUTER_BASE_URL=http://127.0.0.1:8077/v1 \
+            VERBOO_HELPER="$helper" VERBOO_HELPER_HASH="$(sha256sum "$helper" | cut -d' ' -f1)" \
+            VERBOO_PTC_BOOTSTRAP="$bootstrap" VERBOO_PTC_BOOTSTRAP_HASH="$(sha256sum "$bootstrap" | cut -d' ' -f1)" \
+            "$node" --disable-sigusr1 "$modules/dsh/lib/bin.js" --profile verboo-cloud --no-open --port 3080 > engine.log 2>&1 &
+          engine=$!
+          trap 'sed -E "s/token=[A-Za-z0-9_-]+/token=hidden/g" engine.log; kill "$engine" || true' EXIT
+          for _ in $(seq 90); do
+            if token="$(grep -oEm1 '\?token=[A-Za-z0-9_-]+' engine.log)"; then break; fi
+            kill -0 "$engine"
+            sleep 1
+          done
+          curl -fsSL -c cookies -b cookies "http://127.0.0.1:3080/$token" | grep -qi '<div id="root"'
+          # The tools of the engine act through this program, as root of the customer environment.
+          pgrep -u root -f "$helper"
+
   publish:
     name: Publish the engine
-    needs: pack
+    needs: [pack, start]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
