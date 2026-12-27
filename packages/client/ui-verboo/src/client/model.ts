@@ -629,11 +629,9 @@ export class ProductModel {
    */
   loadServers(join = false): Promise<void> {
     if (join && this.serverRequest !== undefined) return this.serverRequest
-    const generation = this.generation
     const task = this.api.servers().catch(() => ({ ok: false as const })).then((result) => {
       if (this.serverRequest !== task) return
       this.serverRequest = undefined
-      if (generation !== this.generation) return
       this.patch(result.ok ? { servers: result.data, serversFailed: false } : { serversFailed: true })
     })
     this.serverRequest = task
@@ -1083,5 +1081,6 @@ export class ProductModel {
   dispose(): void {
     this.disposed = true
     this.generation++
+    this.serverRequest = undefined
   }
 }

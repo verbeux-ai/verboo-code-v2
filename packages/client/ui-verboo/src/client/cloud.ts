@@ -324,9 +324,9 @@ export class CloudMode {
     const ending = this.ending.get(project.path)
     if (ending !== undefined) await ending
     for (;;) {
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the last change ended, or between attempts.
       if (signal.aborted) return
       const result = await this.api.switch(project.sessionId, server, how, signal)
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- aborted while the Host was asked.
       if (signal.aborted) return
       if (result.outcome === 'unreachable') {
         if (result.server !== server && asleep.has(result.state) && how.copied !== true) {

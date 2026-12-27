@@ -40,7 +40,7 @@ export class SessionCorpus {
   constructor(
     private readonly _ctx: Context,
     private readonly _persistedReadConcurrency: number,
-    private readonly _runsElsewhere: (sessionId: SessionId) => boolean = () => false,
+    private readonly _runsElsewhere: (sessionId: SessionId) => boolean,
   ) {
     this._optionalPersistenceFiber = _ctx.inject(['sessionPersistence'], (childCtx: Context) => {
       const service = childCtx.sessionPersistence
