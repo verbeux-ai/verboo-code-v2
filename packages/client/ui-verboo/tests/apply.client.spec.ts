@@ -1896,6 +1896,8 @@ test('routes the first desktop draft, plugin command and model selection through
 
   const originalCta = trial.beginTrialComposerCta()
   const renewedBalance = { ...trialBalance, subscriptionId: 'new-fixture-trial' as TrialId }
+  // A refresh joins a read still in flight, which would answer with the previous trial.
+  await vi.waitFor(() => { expect(trial.hooks.trial.getSnapshot().loading).toBe(false) })
   mock.unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: trialNotices, freeTokenBalance: renewedBalance } }))
   trial.refreshTrial()
   await vi.waitFor(() => {

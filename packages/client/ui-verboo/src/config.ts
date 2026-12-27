@@ -17,6 +17,8 @@ export interface Config {
   /** Global conversation appearance, shared by all existing and future panes. */
   minimalist: boolean
   conversationWidth: ConversationWidth
+  /** Account reads that run together. The page has six connections to the Host, and what the user does needs the others. */
+  backgroundReads: number
   /** Wait in milliseconds between attempts to change the side of a project while its server prepares itself or work ends. */
   cloudRetryMs: number
   /** How long work in progress may hold a change of side before the user is asked about it, in milliseconds. */
@@ -52,6 +54,7 @@ export interface Config {
 export const ConfigFields = {
   minimalist: Schema.boolean().default(true),
   conversationWidth: Schema.union(['narrow', 'standard', 'wide']).default('standard'),
+  backgroundReads: Schema.natural().min(1).max(5).default(3),
   cloudRetryMs: Schema.number().min(500).max(60000).default(2000),
   cloudAskMs: Schema.number().min(1000).max(3600000).default(30000),
   paneLayout: Schema.string().default(''),

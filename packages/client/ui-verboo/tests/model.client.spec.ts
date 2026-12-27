@@ -148,6 +148,36 @@ describe('account-bound product presenter', () => {
     expect(model.state.getSnapshot()).toMatchObject({ servers: { canBuy: false }, serversFailed: false })
   })
 
+  it('joins a server read in flight only when asked to, and never the one of another account', async () => {
+    const { api, model } = fixture()
+    model.adopt(view('a'))
+    await model.loadServers()
+    vi.mocked(api.servers).mockClear()
+    type Answer = Awaited<ReturnType<ProductApi['servers']>>
+    const answers = Array.from({ length: 3 }, () => Promise.withResolvers<Answer>())
+    for (const { promise } of answers) vi.mocked(api.servers).mockReturnValueOnce(promise)
+    const answer = (index: number, waiting: number) => {
+      answers[index]?.resolve({ ok: true, data: { enabled: true, canBuy: false, waiting, servers: [] } })
+      return settle()
+    }
+    const shown = () => model.state.getSnapshot().servers?.waiting
+    void model.loadServers(true)
+    void model.loadServers(true)
+    expect(api.servers).toHaveBeenCalledTimes(1)
+    void model.loadServers()
+    expect(api.servers).toHaveBeenCalledTimes(2)
+    await answer(1, 2)
+    await answer(0, 1)
+    expect(shown()).toBe(2)
+    void model.loadServers()
+    model.adopt(view('b'))
+    void model.loadServers(true)
+    expect(api.servers).toHaveBeenCalledTimes(4)
+    await settle()
+    await answer(2, 3)
+    expect(shown()).not.toBe(3)
+  })
+
   it('does not repeat account and catalog reads for an unchanged account observation', async () => {
     const { api, model } = fixture()
     model.adopt(view('a'))
