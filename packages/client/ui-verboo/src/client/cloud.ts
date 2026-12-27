@@ -20,8 +20,8 @@ type ServerState = CloudEngineState | 'connecting'
 export type CloudQuestion =
   /** The latest command about the files may have been refused. */
   | { readonly kind: 'details'; readonly failed?: boolean }
-  /** What a change in progress is doing. It ends with the change. */
-  | { readonly kind: 'change'; readonly server: CloudServerId | null }
+  /** What a change in progress is doing. It ends with the change. The latest command about the files may have been refused. */
+  | { readonly kind: 'change'; readonly server: CloudServerId | null; readonly failed?: boolean }
   | { readonly kind: 'secrets'; readonly server: CloudServerId; readonly files: readonly string[] }
   /**
    * `server` does not answer, which can be the one being left. With `to` null the project is returning, and can continue here from what
@@ -248,12 +248,12 @@ export class CloudMode {
     if (this.disposed || copies?.length === 0) return
     if (copies !== null) {
       const now = this.questions[0]
-      if (now?.project === project && now.question.kind === 'details') this.dismiss()
+      if (now?.project.path === project.path && (now.question.kind === 'details' || now.question.kind === 'change')) this.dismiss()
       const written = await this.api.join(project, file, copies)
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposed while the conversation opened.
       if (written || this.disposed) return
     }
-    this.ask(project, { kind: 'details', failed: true })
+    this.refuse(project)
   }
 
   /** Fill again the side of the project shown that lost its files, and continue the change that it stopped. */
@@ -263,8 +263,10 @@ export class CloudMode {
     const { project, question } = asked
     const started = await this.api.restore(project.path)
     if (this.disposed) return
-    if (!started) this.ask(project, question.kind === 'files' ? { kind: 'failed', server: question.server } : { kind: 'details', failed: true })
-    else if (question.kind === 'files' && this.questions[0] === asked) this.decide(question.server)
+    if (!started) {
+      if (question.kind === 'files') this.ask(project, { kind: 'failed', server: question.server })
+      else this.refuse(project)
+    } else if (question.kind === 'files' && this.questions[0] === asked) this.decide(question.server)
   }
 
   /**
@@ -276,7 +278,7 @@ export class CloudMode {
     if (asked === undefined) return
     const { project } = asked
     const applied = await this.api.allowSecrets(project.path, secrets)
-    if (!this.disposed && !applied) this.ask(project, { kind: 'details', failed: true })
+    if (!this.disposed && !applied) this.refuse(project)
   }
 
   /** Forget every change and question: the account left, and nothing answers for its servers. */
@@ -443,8 +445,17 @@ export class CloudMode {
   /** Find the question that a command belongs to, and forget that the last command was refused. */
   private command(): Asked | undefined {
     const asked = this.questions[0]
-    if (asked?.question.kind === 'details' && asked.question.failed === true) this.ask(asked.project, { kind: 'details' })
+    if (asked === undefined) return undefined
+    const { project, question } = asked
+    if (question.kind === 'details' && question.failed === true) this.ask(project, { kind: 'details' })
+    if (question.kind === 'change' && question.failed === true) this.ask(project, { kind: 'change', server: question.server })
     return this.questions[0]
+  }
+
+  /** Tell that the Host refused a command about the files, without hiding a change in progress. */
+  private refuse(project: CloudProject): void {
+    const running = this.changes.get(project.path)
+    this.ask(project, running === undefined ? { kind: 'details', failed: true } : { kind: 'change', server: running.server, failed: true })
   }
 
   private close(): Asked | undefined {

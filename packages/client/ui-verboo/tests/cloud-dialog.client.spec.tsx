@@ -75,7 +75,7 @@ it('shows what a change is doing with the whole project, and gives it up only wh
     [shop, { state: 'server_stopped', place: placeOf({ going: true }) }, named('cloudGoing'), [en.cloudKeepWorking, en.cloudStopped], [...here, 'broken']],
     [shop, { place: working({ step: 'checking' }) }, named('cloudGoing'), [en.cloudKeepWorking, en.cloudChecking], [...here, 'moving']],
     [shop, { place: working({ step: 'sending', ...copying, path: 'media/video.mp4', received: 12_000_000, expected: 511_000_000, more: 2 }) },
-      named('cloudGoing'), [en.cloudKeepWorking, t('cloudSending', { percent: 35 }), facts, 'media/video.mp412 MB of 511 MB', t('cloudAttention', { count: 2 })],
+      named('cloudGoing'), [en.cloudKeepWorking, t('cloudSending', { percent: 35 }), facts, 'media/video.mp412 MB of 511 MB', t('cloudMore', { count: 2 })],
       [...here, 'moving']],
     [null, { place: { ...working({ step: 'receiving', ...copying }), away: true } }, named('cloudComing'),
       [t('cloudReceiving', { percent: 35 }), facts], ['This computer', 'Shop *', 'moving back']],
@@ -92,6 +92,22 @@ it('shows what a change is doing with the whole project, and gives it up only wh
     expect([view.dismissCloud.mock.calls.length, view.abandonCloud.mock.calls.length]).toEqual([1, 0])
     press(en.cloudCancel)
     expect(view.abandonCloud).toHaveBeenCalledOnce()
+    view.unmount()
+  }
+})
+
+it('keeps the files that need attention within reach while the project changes side', () => {
+  const change = { server: shop, waiting: false, copied: 0, started: false }
+  const files = filesOf({ state: 'working', step: 'sending', conflicts: [{ path: 'src/a.ts', computer: 'changed', server: 'changed' }],
+    problems: [{ path: 'media/locked.mp4', side: 'computer', reason: 'permission' }] })
+  for (const kind of ['change', 'details'] as const) {
+    const view = show({ kind, server: shop, failed: true }, { change, place: placeOf({ files }) })
+    expect(screen.getByRole('dialog', { name: named('cloudGoing') })).toBeTruthy()
+    expect(screen.getAllByRole('heading', { level: 3 }).map(one => one.textContent)).toEqual([en.cloudConflicts, en.cloudProblems])
+    press(en.cloudKeepServer)
+    expect(view.resolveCloudConflict).toHaveBeenCalledExactlyOnceWith('src/a.ts', 'server')
+    expect(screen.getByRole('alert').textContent).toBe(en.cloudCommandFailed)
+    expect(answers().at(-1)).toBe(en.cloudCancel)
     view.unmount()
   }
 })

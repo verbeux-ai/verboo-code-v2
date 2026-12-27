@@ -526,6 +526,25 @@ it('forgets a refused command once another one begins', async () => {
   }
 })
 
+it('tells about a refused command without hiding a change in progress', async () => {
+  for (const refuse of refusals) {
+    const f = open({ projects: [placeOf()] })
+    f.api.switch.mockResolvedValue({ outcome: 'working' })
+    f.toggle()
+    await f.settle()
+    f.details()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = refuse(f)
+      expect(f.question()).toEqual({ kind: 'change', server: shop })
+      await refused
+      expect(f.question()).toEqual({ kind: 'change', server: shop, failed: true })
+    }
+    f.api.resolve.mockResolvedValueOnce(['a (server).ts'])
+    await f.mode.resolve('a.ts', 'both')
+    expect(f.shown()).toMatchObject({ asked: null, change: { server: shop } })
+  }
+})
+
 it('ends with the page the commands that the Host had not answered', async () => {
   const commands: ((f: ReturnType<typeof open>) => Promise<void>)[] = [
     ...refusals,

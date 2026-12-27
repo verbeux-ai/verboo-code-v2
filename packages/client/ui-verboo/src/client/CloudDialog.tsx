@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CloudFilesState, CloudServerId } from '@deepseek-ai/dsh-api-verboo-product/types'
-import type { CloudMode, CloudQuestion, CloudQuestioned, CloudSnapshot } from './cloud.ts'
+import type { CloudChange, CloudMode, CloudQuestion, CloudQuestioned, CloudSnapshot } from './cloud.ts'
 import { attentionOf, copyingLabel, lostKey, shownPercent, stageOf } from './CloudStatus.tsx'
 import { Glyph } from './Glyph.tsx'
 import type { Key } from './locales.ts'
@@ -137,6 +137,10 @@ function Answer({ primary = false, onClick, children }: { primary?: boolean; onC
   return <button type="button" className={primary ? product.primary : product.secondary} onClick={onClick}>{children}</button>
 }
 
+function Refused({ t }: Pick<Body, 't'>) {
+  return <p className={product.error} role="alert">{t('cloudCommandFailed')}</p>
+}
+
 function restingLine(cloud: CloudSnapshot, t: Props['t']): Line {
   const { place, state } = cloud
   const files = place?.files
@@ -179,7 +183,7 @@ function detailsView(props: Body, failed: boolean, chosen: CloudServerId | null,
             onChange={(secrets) => { void allowCloudSecrets(secrets) }} />
         </label>}
       </div>}
-      {failed && <p className={product.error} role="alert">{t('cloudCommandFailed')}</p>}
+      {failed && <Refused t={t} />}
     </>,
     answers: <>
       {away && <Answer onClick={() => { decideCloud(null) }}>{t('cloudTurnOff')}</Answer>}
@@ -190,10 +194,9 @@ function detailsView(props: Body, failed: boolean, chosen: CloudServerId | null,
   }
 }
 
-function changeView({ cloud, t, locale, project, decideCloud, abandonCloud }: Body, server: CloudServerId | null): View {
+function changeView(props: Body, failed: boolean, { server, waiting }: CloudChange): View {
+  const { cloud, t, locale, project, decideCloud, abandonCloud } = props
   const away = cloud.place?.away === true
-  const waiting = cloud.change?.waiting === true
-  const attention = attentionOf(cloud)
   const { label, busy, percent } = stageOf(cloud, t)
   const name = cloud.servers.find(one => one.id === server)?.name ?? t('cloudMode')
   return {
@@ -203,7 +206,8 @@ function changeView({ cloud, t, locale, project, decideCloud, abandonCloud }: Bo
     body: <>
       <Sides cloud={cloud} t={t} server={server} line={{ label, percent, flow: waiting ? 'still' : busy ? 'moving' : 'broken', back: server === null }} />
       {!waiting && <Copied cloud={cloud} t={t} locale={locale} />}
-      {attention > 0 && <p className={css.note}>{t('cloudAttention', { count: attention })}</p>}
+      <Attention {...props} />
+      {failed && <Refused t={t} />}
     </>,
     answers: <>
       <Answer onClick={abandonCloud}>{t('cloudCancel')}</Answer>
@@ -254,8 +258,9 @@ function viewOf(question: Exclude<CloudQuestion, { kind: 'details' | 'change' }>
 function Window({ asked: { project, question }, ...props }: Omit<Body, 'project'> & { asked: Asked }) {
   const [chosen, choose] = useState<CloudServerId | null>(null)
   const body = { ...props, project: project.title }
-  const { title, description, body: content, answers } = question.kind === 'details'
-    ? detailsView(body, question.failed === true, chosen, choose) : question.kind === 'change' ? changeView(body, question.server) : viewOf(question, body)
+  const { change } = props.cloud
+  const { title, description, body: content, answers } = question.kind !== 'details' && question.kind !== 'change' ? viewOf(question, body)
+    : change === null ? detailsView(body, question.failed === true, chosen, choose) : changeView(body, question.failed === true, change)
   return <Modal open onClose={props.dismissCloud} title={title} closeLabel={props.t('close')} className={`${product.confirmDialog} ${css.window}`}
     contentClassName={css.scroll as string} footer={answers} {...(description === undefined ? {} : { description })}>
     <div className={css.body}>{content}</div>
