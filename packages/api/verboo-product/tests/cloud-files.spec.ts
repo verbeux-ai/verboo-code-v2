@@ -1,10 +1,19 @@
 /** The files controller with a real child process that speaks the protocol of the program. */
-import { ChildProcess } from 'node:child_process'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import type * as ChildProcessModule from 'node:child_process'
+import { ChildProcess, type SpawnOptions } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CloudFiles, CloudFilesError, type CloudFilesOptions } from '../src/cloud-files.ts'
+
+// Windows does not start scripts by themselves, so Node starts this one everywhere.
+vi.mock('node:child_process', async (load) => {
+  const actual = await load<typeof ChildProcessModule>()
+  const spawn = (file: string, args: readonly string[], options: SpawnOptions) =>
+    file.endsWith('.cjs') ? actual.spawn(process.execPath, [file, ...args], options) : actual.spawn(file, args, options)
+  return { ...actual, spawn }
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -44,8 +53,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (t
 async function fixture(options: Partial<CloudFilesOptions> = {}) {
   const data = await mkdtemp(join(tmpdir(), 'dsh-verboo-files-'))
   const file = join(data, 'program.cjs')
-  await writeFile(file, `#!/usr/bin/env node\n${program}`)
-  await chmod(file, 0o755)
+  await writeFile(file, program)
   const changed = vi.fn()
   const warn = vi.fn()
   const access = vi.fn<CloudFilesOptions['access']>()
@@ -61,7 +69,7 @@ async function fixture(options: Partial<CloudFilesOptions> = {}) {
 const shop = { identity: 'shop', root: '/work/shop', server: 'one', name: 'shop', secrets: false }
 const stopped = new CloudFilesError('stopped')
 
-describe.skipIf(process.platform === 'win32')('files of projects used in the cloud', () => {
+describe('files of projects used in the cloud', () => {
   it('starts one program with the first project and asks everything of it', async () => {
     vi.stubEnv('DSH_FIXTURE_SECRET', 'never-pass')
     const f = await fixture()
