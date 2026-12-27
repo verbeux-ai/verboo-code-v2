@@ -579,7 +579,7 @@ describe('an access lent to another machine of the user', () => {
       return answers.shift()!()
     })
     const stored = vi.fn()
-    service.ctx.on('openai-account/stored', stored)
+    contexts.at(-1)!.on('openai-account/stored', stored)
     await service.complete('code', 'verifier', 'http://127.0.0.1/callback', new AbortController().signal)
     return { service, requests, stored }
   }

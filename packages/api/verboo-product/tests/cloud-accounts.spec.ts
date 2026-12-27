@@ -69,9 +69,9 @@ it('is there before a conversation goes on, and is taken back once the last one 
   const f = await fixture()
   expect(f.engine.accounts).toEqual([])
   const early = vi.fn(() => tokens(f))
-  f.engine.answers['sessionTransfer/open'] = ({ sessionId, directory }) => {
+  f.engine.answers['sessionTransfer/open'] = ({ directory }) => {
     early()
-    return f.engine.transfer.open(sessionId, directory)
+    return f.engine.transfer.open(main, directory as string)
   }
   await f.change(one)
   expect(early.mock.results[0]?.value).toEqual(['first'])
