@@ -87,15 +87,17 @@ describe('saveFileVerbatim', () => {
     }
   })
 
-  it.skipIf(process.platform === 'win32')('sets the mode of its own home and leaves one that belongs to another account', async () => {
-    const account = vi.spyOn(process, 'getuid')
-    onTestFinished(() => { account.mockRestore() })
+  it('sets the mode of its own home and leaves one that belongs to another account', async () => {
+    const account = vi.fn<() => number>()
+    const known = Object.getOwnPropertyDescriptor(process, 'getuid')
+    onTestFinished(() => { Object.defineProperty(process, 'getuid', known ?? { value: undefined, configurable: true }) })
+    Object.defineProperty(process, 'getuid', { value: account, configurable: true })
     for (const [own, mode] of [[true, 0o700], [false, 0o750]] as const) {
       const root = await makeRoot(), home = join(root, '..', '..')
       await chmod(home, 0o750)
       account.mockReturnValue((await stat(home)).uid + (own ? 0 : 1))
       const ref = await saveFileVerbatim(root, { data: Uint8Array.from([1]), name: 'one.bin' })
-      expect((await stat(home)).mode & 0o777).toBe(mode)
+      if (process.platform !== 'win32') expect((await stat(home)).mode & 0o777).toBe(mode)
       expect(await readFile(storedFilePath(root, ref))).toEqual(Buffer.from([1]))
     }
   })
