@@ -19,6 +19,8 @@ const projectRecord = z.object({
   away: z.boolean(),
   /** Present while it goes there: the conversation that goes with it once its files were copied, or true without one. */
   going: z.union([z.string().transform(id => brandString<SessionId>(id)), z.literal(true)]).optional(),
+  /** The user continued it here from the copy, so a conversation whose server does not answer continues here too. */
+  copied: z.literal(true).optional(),
   /** Whether both sides already had the same files once. */
   whole: z.boolean().optional(),
   /** The user gave up the first copy, which waits for another request. */

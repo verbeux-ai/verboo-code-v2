@@ -605,6 +605,82 @@ describe('a project without an open conversation', () => {
     expect(f.transfer.texts(second)?.at(-1)).toBe('four, there')
     expect(f.warn).not.toHaveBeenCalled()
   })
+
+  it('answers in the conversation the user needs before the others are back', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    const slow = Promise.withResolvers<undefined>()
+    const asked: unknown[] = []
+    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
+      asked.push(sessionId)
+      if (sessionId === main) await slow.promise
+      return f.there.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(asked).toEqual([main]) })
+    expect(await f.call('session/prompt', { request: { sessionId: second } }, second)).toEqual({ ok: true, value: 'here' })
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main])
+    slow.resolve(undefined)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+    expect(asked).toEqual([main, second])
+  })
+
+  it('keeps at the server what goes back there before the others returned', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    const slow = Promise.withResolvers<undefined>()
+    f.engines.one.answers['sessionTransfer/take'] = async ({ sessionId }) => {
+      await slow.promise
+      return f.there.take(sessionId as SessionId, 'computer')
+    }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    const again = f.cloud.switch(shop, second, one, {}, signal)
+    slow.resolve(undefined)
+    expect(await again).toEqual(done)
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([second])
+    expect(f.engines.one.calls.filter(([endpoint]) => endpoint === 'sessionTransfer/take').map(([, args]) => args))
+      .toEqual([expect.objectContaining({ sessionId: main })])
+  })
+
+  it('leaves nothing at a server that the project left for another one', async () => {
+    const f = await away()
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(await f.cloud.switch(shop, main, two, {}, signal)).toEqual(done)
+    await vi.waitFor(() => { expect(f.transfer.away().map(([id, { place }]) => [id, place])).toEqual([[main, two]]) })
+    await f.call('session/prompt', { request: { sessionId: second } }, second)
+    expect(f.transfer.placeOf(second)?.place).toBe(two)
+  })
+
+  it('brings back what a lost connection left there once the server answers again', async () => {
+    const f = await away()
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    expect(await f.cloud.switch(shop, null, null, {}, signal)).toEqual(done)
+    await settled()
+    expect(f.transfer.away().map(([id]) => id)).toEqual([main])
+    delete f.engines.one.answers['sessionTransfer/take']
+    await leaves(f)
+    await returns(f)
+    await vi.waitFor(() => { expect(f.transfer.away()).toEqual([]) })
+  })
+
+  it('continues every conversation here when its server does not answer', async () => {
+    for (const open of [null, main]) {
+      const f = await away()
+      await f.call('session/prompt', { request: { sessionId: second } }, second)
+      await leaves(f)
+      f.files.flush.mockRejectedValueOnce(new CloudFilesError('unreachable'))
+      expect(await f.cloud.switch(shop, open, null, { copied: true }, signal)).toEqual(done)
+      for (const id of [second, main]) {
+        expect(await f.call('session/prompt', { request: { sessionId: id } }, id)).toEqual({ ok: true, value: 'here' })
+      }
+      expect(f.transfer.away()).toEqual([])
+      expect(f.projects.left().map(({ id }) => id).sort()).toEqual([main, second].sort())
+      await returns(f)
+      expect(await f.cloud.switch(shop, open, one, {}, signal)).toEqual(done)
+      expect(f.projects.get(shop)?.copied).toBeUndefined()
+    }
+  })
 })
 
 describe('a project continued here without its server', () => {
