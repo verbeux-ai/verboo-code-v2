@@ -697,6 +697,21 @@ describe('a project continued here without its server', () => {
     return f
   }
 
+  it('keeps nothing when the server only wrote that it let go of the conversation', async () => {
+    const f = await continued(({ there, engines }) => {
+      engines.one.answers['sessionTransfer/take'] = ({ sessionId, place }) => {
+        there.append(sessionId as SessionId, { target: 'next-step', removedCount: 1 }, 'agent/inbox/spliced')
+        return there.take(sessionId as SessionId, place as string)
+      }
+    })
+    f.transfer.append(main, { text: 'four, here' })
+    const before = f.workspaces[0]?.sessionIds.length
+    await returns(f)
+    await vi.waitFor(() => { expect(f.projects.left()).toEqual([]) })
+    expect(f.workspaces[0]?.sessionIds).toHaveLength(before as number)
+    expect(f.transfer.texts(main)?.at(-1)).toBe('four, here')
+  })
+
   it('keeps what the server did meanwhile as a conversation of its own', async () => {
     const f = await continued(({ there, engines }) => {
       there.append(main, { text: 'four, there' })

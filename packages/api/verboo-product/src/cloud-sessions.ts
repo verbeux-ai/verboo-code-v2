@@ -962,11 +962,13 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     // Without a record, everything came back with the conversation, except what someone did there since.
     const missed = asked !== undefined || (await Promise.all(family.map(member => this.has(host, member)))).includes(false)
     if (missed && await this.stored(host, id)) {
+      // Letting go of a conversation makes the server write that down, which is nothing to keep.
+      const same = await this.has(host, id)
       const [, ...subagents] = await host.ask<SessionId[]>('sessionTransfer/take', { sessionId: id, place: HERE })
       let kept: SessionId | undefined
       // Nothing is kept of a conversation that was deleted here meanwhile.
       const wanted = await this.transfer.count(id) !== undefined
-      if (wanted && !await this.has(host, id)) {
+      if (wanted && !same && !await this.has(host, id)) {
         if (asked?.kept !== undefined && asked.partial) await this.resume(id, host.place, asked.kept)
         kept = this.projects.keptOf(id, host.place)
         // A kept conversation that is gone was deleted on purpose.
