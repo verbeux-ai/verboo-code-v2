@@ -537,16 +537,16 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
     const signal = AbortSignal.any([call.signal, shown.signal])
     const host = this.hostOf(id)
     const payload = this.located(id, host, call)
-    let given = false
+    const progress = { given: false }
     const giving = async function* (source: AsyncIterable<unknown>) {
       for await (const item of source) {
-        given = true
+        progress.given = true
         yield item
       }
     }
     if (host === undefined) {
       yield* giving(until(await next({ payload, signal }), signal))
-      return !given && shown.signal.aborted
+      return !progress.given && shown.signal.aborted
     }
     const log = call.endpoint === 'session/follow'
     if (log) {
@@ -557,19 +557,19 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner {
         const copy = AbortSignal.any([signal, back.signal])
         void host.ready(copy).then(() => { back.abort() })
         yield* giving(until(await next({ payload: passive(call.payload), signal: copy }), copy))
-        return !given
+        return !progress.given
       }
     }
     await host.ready(signal)
     if (signal.aborted || host.connected === undefined) return true
     try {
       yield* giving(until(host.connected.open(call.endpoint, payload, signal, uplink), signal))
-      return !given && shown.signal.aborted
+      return !progress.given && shown.signal.aborted
     } catch (error) {
       if (!(error instanceof CloudUnreachable)) throw error
       // The page keeps what it shows, which the copy may not have yet. Ending makes it ask for the rest.
-      if (given || !log) await host.ready(signal)
-      return !given
+      if (progress.given || !log) await host.ready(signal)
+      return !progress.given
     }
   }
 
