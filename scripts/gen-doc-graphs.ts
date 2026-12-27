@@ -380,6 +380,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns Session commands, cold reads, durable-event following, live control state, model catalogs, workspace opening, and Agent activation policy.',
   },
   {
+    key: 'sessionTransfer',
+    pkg: 'api-session-controller',
+    title: 'Session moves between Hosts',
+    mode: 'core',
+    note: 'Gives a stored Session to another Host and takes it back, keeping one writer.',
+  },
+  {
     key: 'sessionFileReferences',
     pkg: 'api-session-controller',
     title: 'Session-addressed file-reference Remote adapter',

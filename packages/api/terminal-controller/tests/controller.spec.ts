@@ -411,6 +411,50 @@ describe('TerminalController', () => {
     expect(controller.list(agent.id)).toEqual([])
   })
 
+  it('tells which Sessions run a command in a terminal and ends those terminals on request', async () => {
+    const { controller, agent, handle, subprocess } = fixture()
+    expect(await controller.busy(agent.id)).toBe(false)
+    await controller.release(agent.id)
+    await controller.create(agent, request, signal())
+    expect(await controller.busy(agent.id)).toBe(false)
+    handle.inspectActivity.mockResolvedValue({ state: 'busy', revision: 1 })
+    expect(await controller.busy(agent.id)).toBe(true)
+    expect(await controller.busy('other' as SessionId)).toBe(false)
+    handle.inspectActivity.mockRejectedValueOnce(new Error('the connection to the provider ended'))
+    expect(await controller.busy(agent.id)).toBe(false)
+
+    await controller.release(agent.id)
+    expect(handle.terminate).toHaveBeenCalledOnce()
+    expect(controller.list(agent.id)).toEqual([])
+    expect(await controller.busy(agent.id)).toBe(false)
+    // The Session keeps working, so it can open another terminal.
+    await controller.create(agent, { ...request, id: 'another-terminal' as WebTerminalId }, signal())
+    expect(subprocess.spawnTerminal).toHaveBeenCalledTimes(2)
+  })
+
+  it('finds the one busy terminal of several and keeps the one it could not end for another try', async () => {
+    const { controller, agent, handle } = fixture()
+    await controller.create(agent, request, signal())
+    await controller.create(agent, { ...request, id: 'second-terminal' as WebTerminalId }, signal())
+    handle.inspectActivity.mockResolvedValueOnce({ state: 'idle', revision: 1 }).mockResolvedValueOnce({ state: 'busy', revision: 1 })
+    expect(await controller.busy(agent.id)).toBe(true)
+
+    handle.terminate.mockRejectedValueOnce(new Error('still alive'))
+    await expect(controller.release(agent.id)).rejects.toThrow('Session terminal cleanup failed')
+    expect(controller.list(agent.id)).toMatchObject([{ id }])
+    await controller.release(agent.id)
+    expect(controller.list(agent.id)).toEqual([])
+  })
+
+  it('does not take a shell that ended for a running command', async () => {
+    const { controller, agent, handle } = fixture()
+    handle.inspectActivity.mockResolvedValue({ state: 'busy', revision: 1 })
+    await controller.create(agent, request, signal())
+    await handle.terminate()
+    await vi.waitFor(() => { expect(controller.list(agent.id)).toMatchObject([{ state: 'exited' }]) })
+    expect(await controller.busy(agent.id)).toBe(false)
+  })
+
   it('cleans up a Session when its real Agent plugin fiber is disposed', async () => {
     const { controller, ctx, handle } = fixture()
     let agent: Agent | undefined

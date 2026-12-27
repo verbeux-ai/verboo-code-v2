@@ -17,6 +17,10 @@ export interface Config {
   /** Global conversation appearance, shared by all existing and future panes. */
   minimalist: boolean
   conversationWidth: ConversationWidth
+  /** Wait in milliseconds between attempts to change the side of a project while its server prepares itself or work ends. */
+  cloudRetryMs: number
+  /** How long work in progress may hold a change of side before the user is asked about it, in milliseconds. */
+  cloudAskMs: number
   /** Serialized pane arrangement, persisted in the Host profile across local-origin changes. */
   paneLayout: string
   /** Project folders explicitly collapsed in this Host profile, keyed by Workspace ID. */
@@ -48,6 +52,8 @@ export interface Config {
 export const ConfigFields = {
   minimalist: Schema.boolean().default(true),
   conversationWidth: Schema.union(['narrow', 'standard', 'wide']).default('standard'),
+  cloudRetryMs: Schema.number().min(500).max(60000).default(2000),
+  cloudAskMs: Schema.number().min(1000).max(3600000).default(30000),
   paneLayout: Schema.string().default(''),
   collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),

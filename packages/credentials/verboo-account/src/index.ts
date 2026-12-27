@@ -1,6 +1,7 @@
 /** Verboo Code accounts and the account-authorized inference gateway. */
 import type { Context } from '@deepseek-ai/cordis'
 import { VerbooAccount } from './account.ts'
+import { MachineAccount } from './machine.ts'
 import * as CreditsModels from './credits-models.ts'
 import * as Models from './models.ts'
 import type { Config } from './config.ts'
@@ -79,9 +80,10 @@ export const inject = ['credentials', 'authorization', 'llm']
  * @param config - public account and gateway deployment configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  ctx.plugin(VerbooAccount, config)
+  ctx.plugin(config.machine === true ? MachineAccount : VerbooAccount, config)
   ctx.plugin(Models, config)
-  ctx.plugin(CreditsModels, config)
+  // The access of a server covers the plan of its owner, never the credits.
+  if (config.machine !== true) ctx.plugin(CreditsModels, config)
 }
 
 export { VerbooHttp, AccountRequestError, operation, observe } from './http.ts'

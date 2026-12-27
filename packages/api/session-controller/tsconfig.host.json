@@ -25,11 +25,15 @@
     "src/list.ts",
     "src/media-references.ts",
     "src/archived-session-gate.ts",
-    "src/skill-catalog.ts"
+    "src/skill-catalog.ts",
+    "src/transfer.ts"
   ],
   "references": [
     {
       "path": "../gateway/tsconfig.host.json"
+    },
+    {
+      "path": "../terminal-controller/tsconfig.host.json"
     },
     {
       "path": "../../util/timeout"
@@ -126,6 +130,12 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../../util/brand"
     }
   ]
 }

@@ -34,7 +34,7 @@ import type {
   AccountCredentialRevision,
 } from '@deepseek-ai/dsh-deepseek-account/types'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { Config, deploymentOf } from './config.ts'
+import { Config, deploymentOf, routesToRouter } from './config.ts'
 import type { Deployment } from './config.ts'
 import { AccountRequestError, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
@@ -473,24 +473,8 @@ export class VerbooAccount extends DeepSeekAccount {
   }
   /* jscpd:ignore-end */
 
-  /**
-   * Whether one URL belongs to this deployment's router, which is the only
-   * destination this account hands a token to.
-   * @param url - the requesting URL.
-   * @returns true when the router owns the origin and path prefix.
-   */
-  private routesToRouter(url: string): boolean {
-    const target = new URL(url)
-    const router = new URL(this.deployment.routerBaseURL)
-    const prefix = router.pathname.replace(/\/$/, '')
-    return target.origin === router.origin
-      && !target.username
-      && !target.password
-      && (target.pathname === prefix || target.pathname.startsWith(`${prefix}/`))
-  }
-
   override async resolveToken(url: string): Promise<string | undefined> {
-    if (!this.routesToRouter(url)) return undefined
+    if (!routesToRouter(this.deployment, url)) return undefined
     const current = await this.readGrant()
     if (current === null) return undefined
     if (current.expiresAt > Date.now() + 60_000) return current.accessToken
@@ -502,7 +486,7 @@ export class VerbooAccount extends DeepSeekAccount {
     rejectedToken: string,
     signal?: AbortSignal,
   ): Promise<string | undefined> {
-    if (!this.routesToRouter(url)) return undefined
+    if (!routesToRouter(this.deployment, url)) return undefined
     const resultState = { rejected: false }
     const lifetime = this.lifetime
     const result = await this.ctx.credentials.modifyRecord(

@@ -1,9 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter, on } from 'node:events'
+import { text } from 'node:stream/consumers'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
-import { VerbooProduct } from '../src/index.ts'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { CloudProjects } from '../src/cloud-projects.ts'
+import { CloudSessions } from '../src/cloud-sessions.ts'
+import { VerbooProduct, type Config } from '../src/index.ts'
 import type { CloudServerId } from '../src/types.ts'
+import { computer, Engine, MemoryFiles, row } from './cloud-fixture.ts'
+import { answer, serveCloud } from './server-fixture.ts'
+
+vi.mock('../src/cloud-files.ts', async original => ({ ...await original<object>(), CloudFiles: (await import('./cloud-fixture.ts')).MemoryFiles }))
 
 class FixtureAccount extends DeepSeekAccount {
   getState = vi.fn<DeepSeekAccount['getState']>()
@@ -25,6 +35,7 @@ const contexts: Context[] = []
 afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   while (contexts.length) await contexts.pop()!.fiber.dispose()
 })
 
@@ -42,8 +53,7 @@ const account = {
   machines: [machine],
 }
 
-function fixture(data: unknown = account) {
-  const ctx = new Context()
+function fixture(data: unknown = account, config: Config = {}, ctx = new Context()) {
   contexts.push(ctx)
   const host = new FixtureAccount(ctx)
   const login = (session: string | undefined) => host.getPlatformSession.mockResolvedValue(session === undefined ? null : {
@@ -53,7 +63,8 @@ function fixture(data: unknown = account) {
   host.resolveToken.mockResolvedValue('fixture-token')
   const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data }))
   vi.stubGlobal('fetch', fetch)
-  return { product: new VerbooProduct(ctx, {}), fetch, login, signal: new AbortController().signal }
+  const watch = (states: DeepSeekAccount['watch']) => { host.watch.mockImplementation(states) }
+  return { product: new VerbooProduct(ctx, config), account: host, fetch, login, watch, signal: new AbortController().signal }
 }
 
 describe('customer servers', () => {
@@ -166,5 +177,127 @@ describe('whether the account has servers', () => {
     expect(await f.product.hasServers()).toBe(false)
     await vi.advanceTimersByTimeAsync(0)
     expect(await f.product.hasServers()).toBe(false)
+  })
+})
+
+describe('projects on a server', () => {
+  const main = 'session-main' as SessionId
+  const shop = '/work/shop'
+  const ticketURL = `https://code.verboo.ai/api/me/vps/${id}/connection`
+
+  /** The account of this file with a server that runs an engine, and this computer with one project that was there before. */
+  async function cloudFixture() {
+    vi.stubEnv('DSH_HOME', '/fixture-home')
+    const engine = new Engine()
+    const { server, requests } = await serveCloud({ engine: async (request, response) => {
+      const { method, payload } = JSON.parse(await text(request)) as { method: string; payload: unknown }
+      answer(response, 200, { result: await engine.call(method, payload) })
+    } })
+    const host = await computer()
+    host.project(shop, main)
+    const projects = await CloudProjects.open(host.ctx)
+    await projects.claim(shop, id)
+    await projects.leave({ id: main, server: id })
+    await projects.close()
+    engine.transfer.add(main, ['one', 'two', 'three', 'four, there'])
+    engine.rows = [row(main, { projections: { kind: 'cached', asOfSeq: 1, values: { title: 'Relatório' } } })]
+
+    const f = fixture(account, { cloudFilesProgram: '/program' }, host.ctx)
+    f.fetch.mockImplementation(async url => Response.json({ data: url === ticketURL ? server : account }))
+    const states = new EventEmitter()
+    f.watch(async function* (signal) {
+      try {
+        for await (const _state of on(states, 'state', { signal })) yield { status: 'signed-out' } as never
+      } catch (error) {
+        if (!signal.aborted) throw error
+      }
+    })
+    /** How many times the server was entered with a ticket of the account. */
+    const entered = () => requests.filter(request => request.startsWith('POST /v1/cloud/session')).length
+    return { ...f, host, engine, states, entered }
+  }
+
+  it('need the program that copies files', async () => {
+    const f = fixture()
+    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
+    expect(await f.product.resolveCloudConflict(shop, 'a.ts', 'both')).toBeNull()
+    expect(await f.product.restoreCloudFiles(shop)).toBe(false)
+    expect(await f.product.allowCloudSecrets(shop, true)).toBe(false)
+    for (const leavesFirst of [false, true]) {
+      const page = new AbortController()
+      const places = f.product.watchCloud(page.signal)[Symbol.asyncIterator]()
+      expect(await places.next()).toEqual({ done: false, value: { available: false, projects: [], servers: [] } })
+      if (leavesFirst) page.abort()
+      const ended = places.next()
+      page.abort()
+      expect(await ended).toEqual({ done: true, value: undefined })
+    }
+  })
+
+  it('go there with a ticket of the account, and what the server kept takes its name', async () => {
+    const f = await cloudFixture()
+    const places = f.product.watchCloud(f.signal)[Symbol.asyncIterator]()
+    expect((await places.next()).value).toMatchObject({ available: false })
+    await f.product.getServers(f.signal)
+    expect((await places.next()).value).toMatchObject({ available: true, projects: [{ path: shop, server: id, away: false }] })
+
+    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'done' })
+    expect(f.engine.transfer.texts(main)).toEqual(['one', 'two', 'three'])
+    expect(f.host.sessionController.rename).toHaveBeenCalledExactlyOnceWith({ sessionId: expect.any(String) as string, title: 'Relatório · Loja' })
+    expect(f.fetch.mock.calls.filter(([url]) => url === ticketURL)).toHaveLength(f.entered())
+
+    const files = MemoryFiles.created.at(-1)
+    expect(files?.options).toMatchObject({ program: '/program', data: dshHomePath('cloud-files') })
+    files?.resolve.mockResolvedValueOnce(['a (server).ts'])
+    expect(await f.product.resolveCloudConflict(shop, 'a.ts', 'both')).toEqual(['a (server).ts'])
+    expect(await f.product.restoreCloudFiles(shop)).toBe(true)
+    expect(await f.product.allowCloudSecrets(shop, true)).toBe(true)
+    for await (const value of f.product.watchCloud(f.signal)) {
+      expect(value).toMatchObject({ available: true, projects: [{ path: shop, away: true, secrets: true }], servers: [{ id, state: 'ready' }] })
+      break
+    }
+  })
+
+  it('keep following the login after it could not be read, and tell when it can no longer be followed', async () => {
+    const reset = vi.spyOn(CloudSessions.prototype, 'reset')
+    onTestFinished(() => { reset.mockRestore() })
+    const f = await cloudFixture()
+    const warn = vi.spyOn(f.host.ctx.logger, 'warn').mockImplementation(() => undefined)
+    await vi.waitFor(() => { expect([f.entered(), f.states.listenerCount('state')]).toEqual([1, 1]) })
+    f.account.getPlatformSession.mockRejectedValueOnce(new Error('keychain locked'))
+    f.states.emit('state')
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledExactlyOnceWith('Verboo cloud: the login could not be read: Error: keychain locked')
+    })
+    expect(reset).not.toHaveBeenCalled()
+    f.login('login-b')
+    f.states.emit('state')
+    await vi.waitFor(() => { expect(reset).toHaveBeenCalledOnce() })
+    f.states.emit('error', new Error('watch failed'))
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('cloud conversations: Error: watch failed')) })
+  })
+
+  it('enter the server again only with another login, until the product ends', async () => {
+    const reset = vi.spyOn(CloudSessions.prototype, 'reset')
+    onTestFinished(() => { reset.mockRestore() })
+    const f = await cloudFixture()
+    await vi.waitFor(() => { expect([f.entered(), f.states.listenerCount('state')]).toEqual([1, 1]) })
+    const asked = f.account.getPlatformSession.mock.calls.length
+    f.states.emit('state')
+    await vi.waitFor(() => { expect(f.account.getPlatformSession.mock.calls.length).toBeGreaterThan(asked) })
+    f.login('login-b')
+    f.states.emit('state')
+    await vi.waitFor(() => { expect(f.entered()).toBe(2) }, { timeout: 5_000 })
+    expect(reset).toHaveBeenCalledOnce()
+
+    const answering = Promise.withResolvers<null>()
+    const reading = f.account.getPlatformSession.mockReturnValue(answering.promise).mock.calls.length
+    f.states.emit('state')
+    await vi.waitFor(() => { expect(f.account.getPlatformSession.mock.calls.length).toBeGreaterThan(reading) })
+    await f.host.ctx.fiber.dispose()
+    answering.resolve(null)
+    await vi.waitFor(() => { expect(f.states.listenerCount('state')).toBe(0) })
+    expect(reset).toHaveBeenCalledOnce()
+    expect(await f.product.switchCloud(main, id, {}, f.signal)).toEqual({ outcome: 'failed' })
   })
 })

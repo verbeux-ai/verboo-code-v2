@@ -54,6 +54,8 @@ HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 host
 
 通过认证的共享 HTTP 请求在传输请求体之前经过 `connection/request` waterfall。监听器可以拒绝新请求，或等待 `next()` 直到响应完成；释放所属 fiber 会移除准入行为。Desktop 使用此扩展点，在已批准的安装期间锁住新的 API 工作，而不取消已接纳的工作。客户端断开会中止处理函数的信号；桥接器停止写入 socket，并排空剩余响应块。WebSocket 流仍由 API Gateway 负责。
 
+一个功能可以通过 `ctx.connection.fetch.relay()` 代替所有者回答精确 Fetch 路由的请求。它只会收到通过上述认证并被接纳的请求，`next` 则用原始请求或传入的请求执行该路由。
+
 <a id="connection-generation"></a>
 ## Connection generation
 

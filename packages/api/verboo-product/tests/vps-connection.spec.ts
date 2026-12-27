@@ -1,51 +1,24 @@
 /** Work on a customer server over a real TLS 1.3 connection to this computer. */
-import { X509Certificate } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createServer } from 'node:https'
-import { createServer as createTcpServer, type AddressInfo, type Server } from 'node:net'
+import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buffer, text } from 'node:stream/consumers'
 import { list } from 'tar'
-import { generate } from 'selfsigned'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runCommand, sendFiles, type ServerConnection } from '../src/vps-connection.ts'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { runCommand, sendFiles } from '../src/vps-connection.ts'
+import { answer, listen, serve } from './server-fixture.ts'
 
-const { cert, private: key } = generate([{ name: 'commonName', value: 'fixture' }], { keySize: 2048, algorithm: 'sha256' })
-const fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase()
 const finished = { exitCode: 0, stdout: 'olá\n', stderr: '', truncated: false, timedOut: false }
 const command = { command: 'echo olá', directory: '/root', timeoutSeconds: 5 }
 const signal = new AbortController().signal
 
-const cleanups: (() => Promise<unknown>)[] = []
-afterEach(async () => {
-  vi.restoreAllMocks()
-  await Promise.all(cleanups.splice(0).map(cleanup => cleanup()))
-})
-
-async function listen(server: Server, stop: () => void): Promise<ServerConnection> {
-  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
-  cleanups.push(() => new Promise((resolve) => {
-    server.close(resolve)
-    stop()
-  }))
-  return { address: `127.0.0.1:${(server.address() as AddressInfo).port}`, fingerprint, ticket: 'fixture.ticket' }
-}
-
-async function serve(handler: (request: IncomingMessage, response: ServerResponse) => unknown) {
-  const seen = vi.fn(handler)
-  const server = createServer({ cert, key, minVersion: 'TLSv1.3' }, (request, response) => { void seen(request, response) })
-  return { seen, server: await listen(server, () => { server.closeAllConnections() }) }
-}
-
-function answer(response: ServerResponse, status: number, body: unknown) {
-  response.writeHead(status, { 'content-type': 'application/json' }).end(typeof body === 'string' ? body : JSON.stringify(body))
-}
+afterEach(() => { vi.restoreAllMocks() })
 
 async function project() {
   const root = await mkdtemp(join(tmpdir(), 'dsh-verboo-upload-'))
-  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, 'src'))
   await writeFile(join(root, 'src', 'olá mundo.txt'), 'oi')
   await writeFile(join(root, '@page.txt'), 'at')
@@ -105,8 +78,8 @@ describe('command on a server', () => {
   it('gives up on a server that accepts the connection and never identifies itself', async () => {
     const elapsed = new AbortController()
     const limits = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(elapsed.signal)
-    const accepted = vi.fn((socket: { destroy: () => void }) => { cleanups.push(async () => { socket.destroy() }) })
-    const server = await listen(createTcpServer(accepted), () => undefined)
+    const accepted = vi.fn()
+    const server = await listen(createTcpServer(accepted))
     const result = runCommand(server, command, signal)
     await vi.waitFor(() => { expect(accepted).toHaveBeenCalledOnce() })
     elapsed.abort()

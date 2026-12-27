@@ -1,0 +1,70 @@
+# The proxy beside the engine answers for models only. Every other address of the
+# account service points at it too, so nothing here reaches that service.
+- id: verboo-account
+  config:
+    machine: true
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+- id: verboo-product
+  config:
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+- id: verboo-product-analytics
+  config:
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+    surface: dashboard
+- id: verboo-connections
+  disabled: true
+- id: browser-use
+  disabled: true
+- id: browser-use-verboo-extension
+  disabled: true
+- id: open-in-app
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: office-to-pdf
+  disabled: true
+# A task created here would run where the schedule screen of the person never shows it.
+- id: schedule
+  disabled: true
+- id: fs-sandbox
+  disabled: true
+- id: subprocess
+  disabled: true
+- id: sandbox
+  disabled: true
+- id: ptc-runtime
+  inject: [ssh]
+  config:
+    launch: !!js ctx.ssh.ptcLaunch
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.env.VERBOO_PROJECTS
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.env.VERBOO_PROJECTS
+- insert:
+    - id: guest-connection
+      name: '@deepseek-ai/dsh-ssh'
+      config:
+        host: vps
+        launch:
+          kind: node-script
+          node: !!js process.execPath
+          bootstrapPath: !!js process.env.VERBOO_PTC_BOOTSTRAP
+          bootstrapHash: !!js process.env.VERBOO_PTC_BOOTSTRAP_HASH
+        helper: !!js process.env.VERBOO_HELPER
+        helperHash: !!js process.env.VERBOO_HELPER_HASH
+        workspace: !!js process.env.VERBOO_PROJECTS
+    - id: guest-fs
+      name: '@deepseek-ai/dsh-fs-ssh'
+    - id: guest-subprocess
+      name: '@deepseek-ai/dsh-subprocess-ssh'
+    - id: guest-sandbox
+      name: '@deepseek-ai/dsh-sandbox-ssh'

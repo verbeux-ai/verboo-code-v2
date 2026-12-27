@@ -3,7 +3,7 @@
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type { NativeFileApplication } from '@deepseek-ai/dsh-native-command/types'
 import type {
-  ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType,
+  FileAttachmentRef, ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType,
 } from '@deepseek-ai/dsh-attachment'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/brand'
@@ -196,6 +196,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     }
     'session/projections-unavailable': Record<string, never>
     'session/writer-held': { readonly sessionId: SessionId }
+    /** The machine that runs the Session does not answer. */
+    'session/host-unreachable': Record<string, never>
     'session/agent-busy': { readonly reason: string }
     'session/invalid-time-zone': { readonly value: string }
     'session/workspace-attach-failed': { readonly sessionId: SessionId; readonly workspaceId: string }
@@ -724,3 +726,45 @@ export type SessionProjectionValue = JsonValue
 
 /** Application metadata returned by the serving desktop for one file. */
 export type SessionWorkspacePathApplication = NativeFileApplication
+
+/** What one Host stores of a Session that another Host also stores. */
+export interface SessionTransferLog {
+  readonly count: number
+  /** SHA-256 over the events both Hosts have. */
+  readonly digest: string
+}
+
+/** One page of a stored log. */
+export interface SessionTransferPage {
+  readonly header: SessionWireHeader
+  readonly inheritedEventCount: number
+  readonly events: readonly SessionWireEvent[]
+  readonly more: boolean
+}
+
+/** One stored image or file that events of a moved Session name. */
+export type SessionTransferAttachment = ImageAttachmentRef | FileAttachmentRef
+
+/** Consecutive bytes of one attachment. */
+export interface SessionTransferBytes {
+  readonly offset: number
+  /** Base64. */
+  readonly data: string
+  readonly more: boolean
+}
+
+/** Events that continue a stored log. */
+export interface SessionTransferBatch {
+  readonly header: SessionWireHeader
+  readonly inheritedEventCount: number
+  /** Position of the first event. */
+  readonly offset: number
+  readonly events: readonly SessionWireEvent[]
+  /** Host that sends the log and keeps it until told otherwise. */
+  readonly place: string
+}
+
+/** Sessions whose logs grew. */
+export interface SessionTransferChanges {
+  readonly sessionIds: readonly SessionId[]
+}

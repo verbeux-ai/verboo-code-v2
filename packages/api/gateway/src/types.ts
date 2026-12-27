@@ -4,7 +4,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { PeerScope, RemoteUplinkWindow, TypertResourceReader } from '@deepseek-ai/dsh-typert-protocol'
+import type { ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
+import type {
+  PeerScope, RemoteAccessResource, RemoteUplinkWindow, TypertResourceReader,
+} from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteEventAgentId, RemoteEventHostInfo } from './stream-protocol.ts'
 
 /** One Remote method request after a carrier has decoded its envelope. */
@@ -120,6 +123,31 @@ export interface TypertGatewayWireStream {
   }
 }
 
+/** One owner call that a {@link RemoteRelay} may answer in place of this Host. */
+export interface RemoteRelayCall {
+  readonly endpoint: string
+  readonly payload: unknown
+  readonly signal: AbortSignal
+  /** Resources the arguments name; empty when they are invalid, which only this Host reports. */
+  readonly resources: readonly RemoteAccessResource[]
+}
+
+/**
+ * Answers owner calls whose resources live on another Host. `next` runs the
+ * call here, with the original payload and signal unless the relay supplies others.
+ */
+export interface RemoteRelay {
+  readonly invoke: (
+    call: RemoteRelayCall,
+    next: (payload?: unknown) => Promise<ConnectionRpcHandlerResult>,
+  ) => Promise<ConnectionRpcHandlerResult>
+  readonly open: (
+    call: RemoteRelayCall,
+    uplink: AsyncIterable<unknown>,
+    next: (own?: { readonly payload?: unknown; readonly signal?: AbortSignal }) => Promise<AsyncIterable<unknown>>,
+  ) => Promise<AsyncIterable<unknown>>
+}
+
 /** Stable infrastructure and boundary failures emitted before or after business execution. */
 export type TypertGatewayErrorCode =
   | 'gateway/ambiguous-endpoint'
@@ -174,6 +202,13 @@ export interface TypertGateway {
     source: TypertRemoteEventSource,
     host: RemoteEventHostInfo,
   ): () => Promise<void>
+
+  /**
+   * Let one relay answer calls of owner Peers before this Host resolves them.
+   * @param relay - the relay that sees every owner call.
+   * @returns disposer after which this Host answers every call again.
+   */
+  relay(relay: RemoteRelay): () => void
 
   /**
    * Invoke one live Remote method without assuming a carrier or response envelope.

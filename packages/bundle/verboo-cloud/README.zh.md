@@ -1,0 +1,91 @@
+---
+description: "在客户自己的服务器上运行 Verboo Code 引擎，所有工具都在客户环境内执行。"
+kind: "package-bundle"
+---
+
+# @deepseek-ai/dsh-verboo-cloud
+
+[English](README.md) | 中文
+
+<a id="summary"></a>
+## 概述
+
+在客户自己的服务器上运行 Verboo Code 引擎，所有工具都在客户环境内执行。客户的电脑关闭后对话仍会继续运行，任何设备都能接着使用。
+
+<a id="table-of-contents"></a>
+## 目录
+
+- [使用此包](#use-this-package)
+- [了解实现](#understand-the-implementation)
+- [延伸阅读](#further-exploration)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+<a id="use-this-package"></a>
+## 使用此包
+
+服务器上的监管进程在基础、Web 与 `verboo-app` 之后启动此 bundle。它不是桌面应用的配置。监管进程提供：
+
+| 变量 | 含义 |
+|---|---|
+| `VERBOO_ROUTER_BASE_URL` | 模型的回环代理。它会加入此引擎从不持有的凭据。 |
+| `VERBOO_PROJECTS` | 项目文件夹，在此处与客户环境中挂载到同一路径。 |
+| `VERBOO_HELPER`, `VERBOO_HELPER_HASH` | 远程辅助程序及其 SHA-256，在客户环境中可读。 |
+| `VERBOO_PTC_BOOTSTRAP`, `VERBOO_PTC_BOOTSTRAP_HASH` | 程序化工具调用的引导文件及其 SHA-256。 |
+
+SSH 主机 `vps` 必须能在无提示的情况下连接到客户环境。
+
+<a id="understand-the-implementation"></a>
+## 了解实现
+
+<details>
+<summary>实现细节</summary>
+
+[补丁](cordis.patch.yml)用 SSH 提供方替换本地的文件、进程与沙箱提供方，因此命令与编辑都发生在客户环境中。引擎本身被视为由客户控制，不持有任何账号。
+
+- `verboo-account` 以机器模式运行：一个永久会话，其令牌只是占位符。
+- 所有账号地址都指向模型代理，而该代理只响应模型请求。产品与分析请求到此为止。
+- 需要客户电脑的集成已禁用。
+- 桌面端 Host 是唯一的客户端。它转发已交出对话的调用，并[移动对话日志](../../api/session-controller/src/transfer.ts)与[项目文件](../../api/verboo-product/README.zh.md)。
+- `TMPDIR` 是客户环境也会挂载的文件夹，因此工具可以读取引擎存储的输出。
+
+</details>
+
+<a id="further-exploration"></a>
+## 延伸阅读
+
+- [产品 bundle](../verboo-app/README.zh.md) — 此层之下的一层。
+- [SSH 连接](../../ssh/ssh/README.zh.md) — 辅助程序的传输与重连。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 服务器组合
+
+#### 模型看到什么
+
+与产品 bundle 相同的预设和工具，但不包含账号连接，以及客户电脑上的浏览器和应用。`/projects` 等路径与所有命令都属于客户环境。
+
+#### Token 影响
+
+被禁用的扩展会移除其工具与提示词文本。
+
+#### KV Cache 影响
+
+每个发布版本的组合是固定的，因此前缀保持稳定。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- 对话移动时，其终端会结束。仍有命令、后台任务或轮次在运行时，应用会先询问。
+- 移动之前各轮的文件改动，只在产生改动的一侧保留摘要。
+- 日程保留在电脑上。以正在此处工作的对话为目标的日程会等到它返回。
+- 使用余额付费的模型在此不可用，客户为电脑用户账号安装的技能与插件也不可用。项目内的技能与插件可以使用。
+- 与客户环境的连接断开会结束引擎。监管进程会重新启动它，对话从存储中恢复。
+
+<a id="dev-note"></a>
+### 开发备注
+
+无。

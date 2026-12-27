@@ -16,6 +16,8 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
+// Type-only: the `ctx.workspaceRegistry` service merge, read optionally below.
+import type {} from '@deepseek-ai/dsh-workspace'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
@@ -56,9 +58,11 @@ export const Config: z<Config> = z.object({
   diffTimeoutMs: z.number().default(100),
 })
 
-function eligible(session: Session): string | undefined {
+/** The project directory of a recorded Session; its header keeps the directory it was created in after a move. */
+function projectOf(ctx: Context, session: Session): string | undefined {
   const { cwd, origin, delegationDepth } = session.header
-  return origin === 'subagent' || (delegationDepth ?? 0) > 0 ? undefined : cwd
+  if (origin === 'subagent' || (delegationDepth ?? 0) > 0) return undefined
+  return ctx.get('workspaceRegistry')?.projectPathOf(session.id) ?? cwd
 }
 
 /**
@@ -129,10 +133,10 @@ export function apply(ctx: Context, config: Config): void {
     })
     return runner
   }
-  const recorderFor = (session: Session, cwd: string): TurnRecorder => {
+  const recorderFor = (session: Session): TurnRecorder => {
     let recorder = recorders.get(session)
     if (recorder === undefined) {
-      recorder = new TurnRecorder(session, cwd, {
+      recorder = new TurnRecorder(session, {
         git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
@@ -144,8 +148,8 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
-      const cwd = eligible(session)
-      if (cwd !== undefined) recorderFor(session, cwd).start(event.data.turn)
+      const project = projectOf(ctx, session)
+      if (project !== undefined) recorderFor(session).start(event.data.turn, project)
       return
     }
     if (event.type === 'tool/result') recorders.get(session)?.observe(event)

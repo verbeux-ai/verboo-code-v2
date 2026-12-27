@@ -37,6 +37,8 @@ import {
 import type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteRelay,
+  RemoteRelayCall,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -72,6 +74,8 @@ import {
 export type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteRelay,
+  RemoteRelayCall,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -228,6 +232,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
   }
 
   private srcClaims: ReadonlySet<string> | undefined
+  private activeRelay: RemoteRelay | undefined
   private remoteEvents: RegisteredRemoteEventSource | undefined
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
@@ -377,6 +382,42 @@ export class TypertGatewayService extends Service implements TypertGateway {
     }
   }
 
+  /**
+   * Let one relay answer calls of owner Peers before this Host resolves them.
+   * @param relay - the relay that sees every owner call.
+   * @returns disposer after which this Host answers every call again.
+   */
+  relay(relay: RemoteRelay): () => void {
+    if (this.activeRelay !== undefined) throw new Error('typert gateway: a Remote relay is already registered')
+    this.activeRelay = relay
+    return () => { if (this.activeRelay === relay) this.activeRelay = undefined }
+  }
+
+  private relayFor(peer: PeerScope): RemoteRelay | undefined {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    return peer.principal.kind === 'owner' ? this.activeRelay : undefined
+  }
+
+  private relayCall(endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope): RemoteRelayCall {
+    return { endpoint, payload, signal, resources: this.relayResources(endpoint, payload, signal, peer) }
+  }
+
+  private relayResources(
+    endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope,
+  ): readonly RemoteAccessResource[] {
+    if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT || endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return []
+    try {
+      const request = remoteRequest(endpoint, payload, signal, peer)
+      const descriptor = this.resolveDescriptor(request.namespace, request.method, endpoint)
+      assertExactArguments(request.args, descriptor, endpoint)
+      const args = validateArguments(descriptor, request.args, endpoint)
+      return callResources(this.ctx.typert, this.resourceReaders(descriptor), descriptor, args, signal) ?? []
+    } catch {
+      // The same failure reaches the caller when this Host runs the call.
+      return []
+    }
+  }
+
   private claimsEndpoint(endpoint: string): boolean {
     if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return true
     const segments = endpoint.split('/')
@@ -494,6 +535,24 @@ export class TypertGatewayService extends Service implements TypertGateway {
     signal: AbortSignal,
     peer: PeerScope,
   ): Promise<ConnectionRpcResult> {
+    const relay = this.relayFor(peer)
+    if (relay === undefined) return this.dispatchHere(endpoint, payload, signal, peer)
+    try {
+      return await relay.invoke(
+        this.relayCall(endpoint, payload, signal, peer),
+        (own = payload) => this.dispatchHere(endpoint, own, signal, peer),
+      )
+    } catch (error) {
+      return rpcFailure(error)
+    }
+  }
+
+  private async dispatchHere(
+    endpoint: string,
+    payload: unknown,
+    signal: AbortSignal,
+    peer: PeerScope,
+  ): Promise<ConnectionRpcResult> {
     if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) {
       try {
         assertPeerLive(peer, endpoint)
@@ -523,6 +582,22 @@ export class TypertGatewayService extends Service implements TypertGateway {
   }
 
   private async openWireStream(
+    endpoint: string,
+    payload: unknown,
+    uplink: AsyncIterable<unknown>,
+    peer: PeerScope,
+    signal: AbortSignal,
+    control: AbortController,
+    uplinkWindow?: RemoteInvocation['uplinkWindow'],
+  ): Promise<AsyncIterable<unknown>> {
+    const relay = this.relayFor(peer)
+    if (relay === undefined) return this.openStreamHere(endpoint, payload, uplink, peer, signal, control, uplinkWindow)
+    return relay.open(this.relayCall(endpoint, payload, signal, peer), uplink, (own = {}) => this.openStreamHere(
+      endpoint, own.payload ?? payload, uplink, peer, own.signal ?? signal, control, uplinkWindow,
+    ))
+  }
+
+  private async openStreamHere(
     endpoint: string,
     payload: unknown,
     uplink: AsyncIterable<unknown>,

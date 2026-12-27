@@ -112,6 +112,32 @@ describe('workspace-changes in a repository', () => {
     expect(ctx.workspaceChanges.summary(session.id, seq)).toBeUndefined()
   })
 
+  it('follows a Session to another project and keeps the comparisons of the project it left', async () => {
+    const [created, moved] = [await repository(), await repository()]
+    const { ctx } = await boot()
+    const place: { project?: string } = {}
+    ctx.provide('workspaceRegistry', { projectPathOf: () => place.project } as never)
+    const session = ctx.sessions.create(SessionId('moved'), { meta: { cwd: created } })
+    const turn = async (number: number, directory: string): Promise<number> => {
+      startTurn(session, number)
+      await settle(ctx, session)
+      await writeFile(join(directory, 'a.txt'), `turn ${number}\n`)
+      toolCall(session, number, 'bash', { command: 'x' })
+      endTurn(session, number)
+      await settle(ctx, session)
+      return announcedSeq(session)
+    }
+    const first = await turn(1, created)
+    place.project = moved
+    const second = await turn(2, moved)
+    expect(changes(ctx, session)).toMatchObject([{ turn: 1, cwd: created, total: 1 }, { turn: 2, cwd: moved, total: 1 }])
+    for (const [seq, text] of [[first, '+turn 1'], [second, '+turn 2']] as const) {
+      expect(await ctx.workspaceChanges.diff(session.id, seq, 0, signal)).toMatchObject({
+        kind: 'text', path: 'a.txt', hunks: [{ lines: expect.arrayContaining([text]) as string[] }],
+      })
+    }
+  })
+
   it('serves each listed file’s comparison from the snapshots or the captured copies', async () => {
     const cwd = await repository()
     await writeFile(join(cwd, 'long.txt'), `${'0123456789'.repeat(10)}\n`)

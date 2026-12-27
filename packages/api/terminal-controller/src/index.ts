@@ -255,6 +255,26 @@ export class TerminalController extends TypertRemoteService {
     }
   }
 
+  /**
+   * Tell whether a command is running in a terminal of a Session.
+   * @param sessionId - Session identity.
+   * @returns false when every shell waits for input or none is open.
+   */
+  async busy(sessionId: SessionId): Promise<boolean> {
+    const terminals = [...this.owners.get(sessionId)?.terminals.values() ?? []]
+    return (await Promise.all(terminals.map(terminal => terminal.busy()))).includes(true)
+  }
+
+  /**
+   * End every terminal of a Session, which can open new ones afterwards.
+   * @param sessionId - Session identity.
+   * @returns after provider cleanup succeeds. A failure retains the terminals for retry.
+   */
+  async release(sessionId: SessionId): Promise<void> {
+    const owner = this.owners.get(sessionId)
+    if (owner !== undefined) await this.disposeOwner(sessionId, owner)
+  }
+
   private owner(agent: Agent): OwnedSession {
     let owner = this.owners.get(agent.id)
     if (owner === undefined) {

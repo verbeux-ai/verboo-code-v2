@@ -260,6 +260,14 @@ abstract readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<Store
 imageHostPath(ref: ImageAttachmentRef): string | undefined
 
 /**
+ * Durably commit one normalized image that another store of this kind produced.
+ * Backends without content-addressed images keep this default rejection.
+ * @param ref - reference returned by the other store.
+ * @param data - exact stored bytes, refused when they do not match the reference.
+ */
+importImage(ref: ImageAttachmentRef, data: Uint8Array): Promise<void>
+
+/**
  * Durably commit one file byte-for-byte before its owning session event is
  * appended. Files carry no admission limits: any byte content and length is
  * accepted, and the stored object is the exact submitted bytes. Backends

@@ -647,6 +647,8 @@ export class Session implements SessionFace {
   private acceptEventChange(change: SessionJournalChange): void {
     switch (change.type) {
       case 'replace':
+        // Values of the longer log are not newer than what this one says.
+        if (change.rewound) this.projections.clear()
         this.installWindow(
           change.entries,
           change.hasMore,

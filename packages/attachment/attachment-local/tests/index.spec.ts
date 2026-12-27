@@ -107,6 +107,25 @@ describe('local attachment service', () => {
     }
   })
 
+  it('imports the exact image another store normalized and refuses bytes that do not match its reference', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-attachment-import-'))
+    try {
+      const from = new LocalAttachmentStore(new Context(), { dshHome: join(home, 'source') })
+      const to = new LocalAttachmentStore(new Context(), { dshHome: join(home, 'target') })
+      const png = await sharp({ create: { width: 3, height: 2, channels: 3, background: { r: 7, g: 8, b: 9 } } }).png().toBuffer()
+      const ref = await from.saveImage({ data: new Uint8Array(png), mediaType: 'image/png', name: 'moved.png' })
+      const { data } = await from.readImage(ref)
+
+      await expect(to.importImage(ref, data.map(byte => byte ^ 1))).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+      expect(existsSync(to.imageHostPath(ref))).toBe(false)
+      await to.importImage(ref, data)
+      await to.importImage(ref, data)
+      await expect(to.readImage(ref)).resolves.toEqual({ ref, data })
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('commits a fully prepared image batch in input order', async () => {
     const dshHome = await mkdtemp(join(tmpdir(), 'dsh-attachment-batch-success-'))
     try {

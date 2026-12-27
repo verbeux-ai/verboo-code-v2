@@ -20,12 +20,17 @@ function supported(values, current) {
     || values.every(value => value.startsWith('!')) || values.includes(current))
 }
 
+const desktopComputerUse = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+
 /**
  * Install local packages with peer providers and the reviewed dependency patches.
- * @param options - Source repository, private staging directory and pinned package manager.
+ * @param options - Source repository, private staging directory, pinned package manager and the packages that start the product.
  * @returns The generated npm-project directory.
  */
-export async function packRuntime({ repository, staging, packageManager, registry = 'https://registry.npmjs.org', storeDir, platform = process.platform }) {
+export async function packRuntime({
+  repository, staging, packageManager, registry = 'https://registry.npmjs.org', storeDir, platform = process.platform,
+  roots = ['@deepseek-ai/dsh', desktopComputerUse],
+}) {
   const require = createRequire(join(repository, 'package.json'))
   const yaml = require('js-yaml')
   const policy = yaml.load(readFileSync(join(repository, 'pnpm-workspace.yaml'), 'utf8'))
@@ -50,10 +55,10 @@ export async function packRuntime({ repository, staging, packageManager, registr
       }
     }
   }
-  visit('@deepseek-ai/dsh')
-  const desktopComputerUse = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
-  if (!packages.has(desktopComputerUse)) throw new Error('Desktop Computer Use provider is missing from the workspace')
-  visit(desktopComputerUse)
+  for (const name of roots) {
+    if (!packages.has(name)) throw new Error(`${name} is missing from the workspace`)
+    visit(name)
+  }
   const application = join(staging, 'application')
   const tarballs = join(application, 'packages')
   await mkdir(tarballs, { recursive: true })

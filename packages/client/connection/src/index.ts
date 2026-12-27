@@ -19,6 +19,7 @@ export type {
   ConnectionAdmission,
   ConnectionFetchMethod,
   ConnectionFetchHandler,
+  ConnectionFetchRelay,
   ConnectionFetchRoute,
   ConnectionIndexRequest,
   ConnectionIndexResponse,
