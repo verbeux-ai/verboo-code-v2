@@ -15,7 +15,8 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteRelay, RemoteRelayCall } from '@deepseek-ai/dsh-api-gateway'
 import type {
-  SessionControlFrame, SessionFollowFrame, SessionSummary, SessionTransferAttachment, SessionTransferBytes, SessionTransferLog, SessionTransferPage,
+  SessionControlFrame, SessionFollowFrame, SessionSummary, SessionTransferAttachment, SessionTransferBytes, SessionTransferLog,
+  SessionTransferPage,
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import { attachmentsIn, type SessionAway, type SessionTransfer } from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
