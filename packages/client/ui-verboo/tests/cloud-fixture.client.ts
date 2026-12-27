@@ -28,7 +28,7 @@ export function placeOf(change: Partial<CloudPlace> = {}): CloudPlace {
 
 export function snapshotOf(change: Partial<CloudQuestioned> = {}): CloudQuestioned {
   return {
-    offered: true, servers: [{ id: shop, name: 'Shop', status: 'running' }], place: null, state: 'ready',
+    offered: true, servers: [{ id: shop, name: 'Shop', status: 'running' }], place: null, next: null, state: 'ready',
     change: null, asked: null, ...change,
   }
 }

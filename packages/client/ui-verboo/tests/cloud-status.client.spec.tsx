@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { CloudFilesState } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { CloudSnapshot } from '../src/client/cloud.ts'
-import { CloudToggle } from '../src/client/CloudToggle.tsx'
+import { CloudMark, CloudPercent } from '../src/client/CloudStatus.tsx'
 import { en } from '../src/client/locales.ts'
 import { filesOf, placeOf, projectCloud, shop, site, snapshotOf, t } from './cloud-fixture.client.ts'
 
@@ -17,42 +17,49 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 function show(change: Partial<CloudSnapshot> = {}) {
   const cloud = snapshotOf(change)
-  const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
-  const view = render(<CloudToggle path={site.path} title={site.title} t={t}
-    useProjectCloud={projectCloud(path => path === site.path ? cloud : undefined)} {...actions} />)
+  const actions = { openCloud: vi.fn(), toggleCloud: vi.fn() }
+  const useProjectCloud = projectCloud(path => path === site.path ? cloud : undefined)
+  const shared = { path: site.path, title: site.title, t, ...actions, useProjectCloud }
+  const view = render(<><CloudMark {...shared} /><CloudPercent {...shared} /></>)
   return { ...actions, ...view }
 }
-/** The button names what it does, or what happens, and its project. */
+/** The mark names where the project is, or what happens, and its project. */
 const button = (label: string) => screen.getByRole('button', { name: `${label}: ${site.title}` })
-const spins = (label: string) => button(label).querySelector('svg')?.hasAttribute('class') === true
+const spins = (label: string) => button(label).querySelector('svg[class*="spin"]') !== null
 const away = (files: CloudFilesState | null = null) => placeOf({ away: true, files })
 const going = { server: shop, waiting: false, copied: 0, started: false }
 
 it('is absent where the cloud is not offered', () => {
-  expect(show({ offered: false, place: placeOf() }).container.childElementCount).toBe(0)
-  const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
-  const unknown = render(<CloudToggle path={site.path} title={site.title} t={t}
-    useProjectCloud={projectCloud(() => undefined)} {...actions} />)
-  expect(unknown.container.childElementCount).toBe(0)
+  expect(show({ offered: false, place: away() }).container.childElementCount).toBe(0)
+  const useProjectCloud = projectCloud(() => undefined)
+  const shared = { path: site.path, title: site.title, t, openCloud: vi.fn(), toggleCloud: vi.fn(), useProjectCloud }
+  expect(render(<><CloudMark {...shared} /><CloudPercent {...shared} /></>).container.childElementCount).toBe(0)
 })
 
-it('tells the side of the project and what a click does', () => {
-  for (const [change, side, pressed, label] of [
-    [{}, 'computer', 'false', en.cloudTurnOn],
-    [{ place: placeOf() }, 'computer', 'false', en.cloudTurnOn],
-    [{ place: away() }, 'server', 'true', en.cloudTurnOff],
-  ] as const) {
+it('takes a project of this computer to the cloud from the place of its folder', () => {
+  for (const change of [{}, { place: placeOf({ files: filesOf() }) }, { state: 'server_stopped' }] as const) {
     const view = show(change)
-    const toggle = button(label)
-    expect(screen.getAllByRole('button')).toEqual([toggle])
-    expect(['data-verboo-cloud', 'aria-pressed', 'aria-busy'].map(name => toggle.getAttribute(name))).toEqual([side, pressed, 'false'])
-    expect([spins(label), toggle.textContent]).toEqual([false, ''])
-    fireEvent.focus(toggle)
-    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(label)
-    fireEvent.click(toggle)
+    const mark = button(en.cloudTurnOn)
+    expect(screen.getAllByRole('button')).toEqual([mark])
+    expect([mark.dataset.verbooCloud, mark.querySelectorAll('svg').length, mark.textContent]).toEqual(['off', 2, ''])
+    fireEvent.click(mark)
     expect(view.toggleCloud).toHaveBeenCalledExactlyOnceWith(site.path)
+    expect(view.openCloud).not.toHaveBeenCalled()
     view.unmount()
   }
+})
+
+it('marks a project in the cloud and opens its details', () => {
+  const view = show({ place: away() })
+  const mark = button(en.cloudOn)
+  expect(screen.getAllByRole('button')).toEqual([mark])
+  expect(['data-verboo-cloud', 'aria-busy'].map(name => mark.getAttribute(name))).toEqual(['on', 'false'])
+  expect([spins(en.cloudOn), mark.textContent]).toEqual([false, ''])
+  fireEvent.focus(mark)
+  expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(en.cloudOn)
+  fireEvent.click(mark)
+  expect(view.openCloud).toHaveBeenCalledExactlyOnceWith(site.path)
+  expect(view.toggleCloud).not.toHaveBeenCalled()
 })
 
 /** A project whose first copy already reached the server. */
@@ -82,6 +89,9 @@ it('names the step of a change and shows how much was copied', () => {
     [{}, en.cloudChanging],
     [{ place: placeOf({ files: filesOf() }) }, en.cloudChanging],
     [{ place: copying(0, 0) }, en.cloudChanging],
+    [{ place: copying(0, 0, { step: 'checking' }) }, en.cloudChecking],
+    [{ place: copying(0, 0, { step: 'sending' }) }, en.cloudChanging],
+    [{ place: copying(0, 0, { step: 'saving' }) }, en.cloudSaving],
     [{ place: copying(1, 3) }, t('cloudSending', { percent: 33 })],
     [{ change: { ...going, copied: 99, started: false }, place: copying(1, 3) }, t('cloudSending', { percent: 99 })],
     [{ change: { ...going, copied: 99, started: false }, place: placeOf({ files: filesOf() }) }, en.cloudChanging],
@@ -98,46 +108,56 @@ it('names the step of a change and shows how much was copied', () => {
   ]
   for (const [change, label] of steps) {
     const view = show({ change: going, ...change })
-    const toggle = button(label)
-    expect(toggle.getAttribute('aria-busy')).toBe('true')
-    expect(spins(label)).toBe(true)
-    expect(toggle.getAttribute('aria-pressed')).toBe(String(change.change?.server !== null))
-    expect(toggle.textContent).toBe(/\d+%/.exec(label)?.[0] ?? '')
-    fireEvent.focus(toggle)
+    const mark = button(label)
+    const percent = /\d+(?=%)/.exec(label)?.[0]
+    expect(['data-verboo-cloud', 'aria-busy'].map(name => mark.getAttribute(name))).toEqual(['changing', 'true'])
+    expect(view.container.textContent).toBe(percent === undefined ? '' : `${percent}%`)
+    // The ring that fills takes the place of the spinner.
+    expect([spins(label), mark.querySelector('circle + circle')?.getAttribute('stroke-dasharray')])
+      .toEqual([percent === undefined, percent === undefined ? undefined : `${percent} 100`])
+    fireEvent.focus(mark)
     expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(label)
-    fireEvent.click(toggle)
-    expect(view.toggleCloud).toHaveBeenCalledOnce()
+    fireEvent.click(mark)
+    expect(view.openCloud).toHaveBeenCalledOnce()
     view.unmount()
   }
 })
 
 it.each([
-  ['server_stopped', en.cloudStopped, false],
-  ['server_suspended', en.cloudStopped, false],
-  ['server_unverified', en.cloudUnavailable, false],
-  ['unavailable', en.cloudUnavailable, false],
-  ['connecting', en.cloudReconnecting, true],
-  ['server_unreachable', en.cloudReconnecting, true],
-] as const)('tells when the server of a project in the cloud is %s', (state, label, busy) => {
+  ['server_stopped', en.cloudStopped],
+  ['server_suspended', en.cloudStopped],
+  ['server_unverified', en.cloudUnavailable],
+  ['unavailable', en.cloudUnavailable],
+  ['connecting', en.cloudReconnecting],
+  ['server_unreachable', en.cloudReconnecting],
+] as const)('keeps a quiet mark when the server of a project in the cloud is %s', (state, label) => {
   show({ place: away(), state })
-  expect(spins(label)).toBe(busy)
-  expect(button(label).getAttribute('aria-busy')).toBe(String(busy))
+  expect(spins(label)).toBe(false)
+  expect(['data-verboo-cloud', 'aria-busy'].map(name => button(label).getAttribute(name))).toEqual(['lost', 'false'])
 })
 
-it('shows files that need attention beside the button, which open the details', () => {
+it('warns about files in the same place, wherever the project works, and opens the details', () => {
   const conflict = { path: 'a.ts', computer: 'changed', server: 'changed' } as const
   const problem = { path: 'b.ts', side: 'server', reason: 'link' } as const
+  const drawn = () => screen.getAllByRole('button').map(one => [one.dataset.verbooCloud, one.querySelectorAll('svg').length])
   for (const [files, count] of [
     [null, 0], [filesOf(), 0], [filesOf({ state: 'emptied' }), 1], [filesOf({ state: 'missing' }), 1],
     [filesOf({ conflicts: [conflict], problems: [problem], more: 3 }), 5],
   ] as const) {
-    const view = show({ place: placeOf({ files }) })
-    expect(screen.getAllByRole('button')).toHaveLength(count === 0 ? 1 : 2)
-    if (count > 0) {
-      fireEvent.click(button(t('cloudAttention', { count })))
-      expect(view.openCloud).toHaveBeenCalledExactlyOnceWith(site.path)
-      expect(view.toggleCloud).not.toHaveBeenCalled()
+    for (const there of [true, false]) {
+      const view = show({ place: placeOf({ away: there, files }) })
+      expect(drawn()).toEqual([count > 0 ? ['attention', 1] : there ? ['on', 1] : ['off', 2]])
+      if (count > 0) {
+        fireEvent.click(button(t('cloudAttention', { count })))
+        expect(view.openCloud).toHaveBeenCalledExactlyOnceWith(site.path)
+        expect(view.toggleCloud).not.toHaveBeenCalled()
+      }
+      view.unmount()
     }
-    view.unmount()
   }
+})
+
+it('keeps the progress of a change in view while files need attention', () => {
+  show({ change: going, place: began({ state: 'working', files: 1, allFiles: 4, more: 2 }) })
+  expect(screen.getAllByRole('button')).toEqual([button(t('cloudSending', { percent: 25 }))])
 })
