@@ -115,6 +115,8 @@ export const ChatFlow = memo(function ChatFlow({
     ? [...rows.slice(0, -1), ...leadingRows, ...rows.slice(-1)]
     : rows
   const trailingLeadingRows = hasOpeningControl ? [] : leadingRows
+  // Rows change places only around the last group, which moves while its Turn runs and when it ends.
+  const above = entries[entries.findLastIndex(entry => entry.kind === 'group') - 1]
   // Rows enter before the keyed status and echoes after it, so React never moves its DOM node. The
   // running bit and the Turn's end arrive separately: after the bit clears, an open latest Turn keeps
   // the status slot (hidden) until its actions row takes the slot in the same commit.
@@ -125,6 +127,6 @@ export const ChatFlow = memo(function ChatFlow({
         fallback: <RunningWhaleTail />,
       })} t={t} />] : [],
     ...pendingRows,
-    <SelectionKeeper key="selection" rows={entries} />,
+    <SelectionKeeper key="selection" place={above === undefined ? '' : chatRenderKey(above)} />,
   ]
 })

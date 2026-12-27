@@ -10,7 +10,7 @@ afterEach(() => {
 })
 
 function Rows({ order, text = 'kept words' }: { order: readonly string[]; text?: string }) {
-  return <>{order.map(key => <p key={key} data-row={key}>{key === 'read' ? text : key}</p>)}<SelectionKeeper rows={order} /></>
+  return <>{order.map(key => <p key={key} data-row={key}>{key === 'read' ? text : key}</p>)}<SelectionKeeper place={order.join()} /></>
 }
 
 function select(end: number): void {
@@ -41,6 +41,13 @@ describe('SelectionKeeper', () => {
     vi.spyOn(document, 'getSelection').mockReturnValue(null)
     view.rerender(<Rows order={['read', 'tools', 'more']} />)
     expect(set).not.toHaveBeenCalled()
+  })
+
+  it('reads no selection while every row stays in its place', () => {
+    const read = vi.spyOn(document, 'getSelection')
+    const view = render(<Rows order={['read', 'tools']} />)
+    view.rerender(<Rows order={['read', 'tools']} text="more words" />)
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('gives up a selection whose text is gone', () => {

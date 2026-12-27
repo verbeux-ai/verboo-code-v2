@@ -14,10 +14,10 @@ function holds({ node, offset }: { node: Node; offset: number }): boolean {
 
 /** Moving a row in the document clears a selection inside it. This selects the same text again in the commit that moved it. */
 export class SelectionKeeper extends Component<{
-  /** Changes with the order of the rows. */
-  readonly rows: object
+  /** Changes when a row moves. Reading the selection makes the browser lay out the page, so other changes must not. */
+  readonly place: string
 }> {
-  override shouldComponentUpdate(next: Readonly<{ rows: object }>): boolean { return next.rows !== this.props.rows }
+  override shouldComponentUpdate(next: Readonly<{ place: string }>): boolean { return next.place !== this.props.place }
 
   override getSnapshotBeforeUpdate(): HeldSelection | null {
     const selection = document.getSelection()

@@ -1171,7 +1171,8 @@ describe('ChatView', () => {
     expect(uncapped(body)).toBe(false)
   })
 
-  it('keeps the place inside an open process group that moves below a new reply', () => {
+  /** A running Turn whose group of one row can stand on either side of its reply. */
+  function movingGroup() {
     const snapshot = chatSnapshotFixture({ nodes: [user(1, 'inside'), user(2, 'reply')] })
     const h = makeHarness({}, { running: true }, snapshot)
     const [inside, reply] = snapshot.order.map(key => ({ kind: 'node' as const, key: key as NodeKey }))
@@ -1186,7 +1187,12 @@ describe('ChatView', () => {
       }, id => snapshot.nodes.get(id))
       h.setGrouped(groups)
     }
-    place([{ kind: 'group', key }, reply])
+    return { h, group: { kind: 'group' as const, key }, reply, place }
+  }
+
+  it('keeps the place inside an open process group that moves below a new reply', () => {
+    const { h, group, reply, place } = movingGroup()
+    place([group, reply])
     const view = render(<h.ChatView {...h.props} />)
     const header = view.container.querySelector<HTMLButtonElement>('[data-process-activity]')!
     const body = view.container.querySelector<HTMLElement>('[data-step-process-body]')!
@@ -1196,12 +1202,28 @@ describe('ChatView', () => {
     fireEvent.scroll(body)
     // A browser takes a scrollport back to its start when it moves in the document.
     body.scrollTop = 0
-    act(() => { place([reply, { kind: 'group', key }]) })
+    act(() => { place([reply, group]) })
     expect(body.scrollTop).toBe(120)
     fireEvent.click(header)
     body.scrollTop = 0
-    act(() => { place([{ kind: 'group', key }, reply]) })
+    act(() => { place([group, reply]) })
     expect(body.scrollTop).toBe(0)
+  })
+
+  it('keeps selected text when the process group moves, and reads no selection otherwise', () => {
+    const { h, group, reply, place } = movingGroup()
+    place([group, reply])
+    const view = render(<h.ChatView {...h.props} />)
+    const selection = document.getSelection()!
+    selection.selectAllChildren(view.getByText('reply'))
+    const read = vi.spyOn(document, 'getSelection')
+    act(() => { place([group, reply]) })
+    expect(read).not.toHaveBeenCalled()
+    act(() => { place([reply, group]) })
+    expect(read).toHaveBeenCalled()
+    expect(selection.toString()).toBe('reply')
+    selection.removeAllRanges()
+    read.mockRestore()
   })
 
   it.each([
