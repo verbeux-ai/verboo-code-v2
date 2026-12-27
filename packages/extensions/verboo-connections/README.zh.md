@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-`verboo` 配置会加载此扩展。它通过现有生命周期将[工具贡献](src/tools.ts)附加到每个 Agent，包括插件加载时已存在的 Agent。
+`verboo` 配置会加载此扩展。它通过现有生命周期将[工具贡献](src/account-tools.ts)附加到每个 Agent，包括插件加载时已存在的 Agent。设置 `accountTools: false` 时，Agent 只获得[连接工具](src/tools.ts)，Host 也不需要 `ctx.verbooMcp`；客户服务器上的引擎使用此设置。
 
 `connections_list` 返回用户拥有的账号和无需凭据的公共服务。公共服务 ID 使用 `public_<toolkit>`；每次执行时，后端会检查工具集无需认证的声明以及发现的工具版本。OAuth 和用户提供的凭据始终由 Composio 托管的授权流程处理。
 

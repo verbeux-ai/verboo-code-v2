@@ -39,7 +39,7 @@ const SEARCH_EMAIL = {
 }
 
 /** Provide the two account-backed services this extension declares. */
-function provideProductStubs(ctx: Context): void {
+function provideProductStubs(ctx: Context, mcp = true): void {
   ctx.provide('verbooProduct', {
     hasServers: async () => true,
     listAgentConnections: async () => CATALOG,
@@ -47,7 +47,7 @@ function provideProductStubs(ctx: Context): void {
     executeAgentConnection: async () => '{}',
   } as never)
   ctx.provide('workingDirectory', { ensure: async () => process.cwd() } as never)
-  ctx.provide('verbooMcp', {
+  if (mcp) ctx.provide('verbooMcp', {
     summaries: async () => [],
     saveFromClient: async () => ({ ok: true, data: null }),
     removeFromClient: async () => ({ ok: true, data: null }),
@@ -55,7 +55,7 @@ function provideProductStubs(ctx: Context): void {
 }
 
 /** Mount the shipped Host spine plus this extension over stub product services. */
-async function harness() {
+async function harness(accountTools = true) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
@@ -66,9 +66,9 @@ async function harness() {
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalSubprocessRuntime)
-  provideProductStubs(ctx)
+  provideProductStubs(ctx, accountTools)
   await ctx.plugin(AgentLoop, { agents: [] })
-  await ctx.plugin(VerbooConnections, {})
+  await ctx.plugin(VerbooConnections, { accountTools })
   return ctx
 }
 
@@ -91,6 +91,12 @@ describe('product tool wiring for a real Agent', () => {
     // Discovery replaced the generic execute tool: provider actions are callable
     // as their own tools once a search adds them.
     expect(names).not.toContain('connections_execute')
+  })
+
+  it('gives only the connection tools where the account is managed elsewhere, even without MCP servers', async () => {
+    const ctx = await harness(false)
+    const agent = await ctx.agentLoop.create(SessionId('tool-wiring-connections'), { provider: 'mock', model: 'mock' })
+    expect(ctx.tools.schemas(agent).map(tool => tool.name).sort()).toEqual(['connections_list', 'connections_search'])
   })
 
   it('gives an Agent that already exists when the extension mounts the same tools', async () => {
