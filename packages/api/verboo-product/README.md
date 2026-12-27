@@ -94,7 +94,7 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 
 - Files erased on one side are erased on the other, however many they are. Only a folder that is missing or empty when the two sides meet again waits for the user.
 - A project works on one server. The tools of this computer are not available to a conversation that is away.
-- A schedule can be delivered twice when its project came back without its server: both sides have it until the server answers and forgets its own.
+- A schedule can be delivered twice when its project came back without its server: both sides have it until the server answers and forgets its own. A schedule that had not created its conversation yet reserves another one, so each side may create one, and later deliveries continue in the one from this computer.
 - An agent lists and changes only the schedules of the side where its conversation works. The page shows all of them.
 - While the engine of a server is older than this feature, the schedules of its projects wait here without being delivered.
 - A new branch of a conversation that worked on a server receives the permissions of this computer right after it is created. If the app stops between those two steps, the branch keeps what was allowed on the server.
