@@ -10,10 +10,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function probe() {
+function probe(opening = { current: true }) {
   const commits: boolean[] = []
   function Probe({ folded }: { readonly folded: boolean }) {
-    commits.push(useFoldedMount(folded))
+    commits.push(useFoldedMount(folded, opening))
     return null
   }
   return { commits, Probe }
@@ -27,6 +27,12 @@ describe('useFoldedMount', () => {
     view.rerender(<Probe folded={false} />)
     view.rerender(<Probe folded />)
     expect(commits.slice(2)).toEqual([true, true])
+  })
+
+  it('mounts folded content at once in a row added after the transcript opened', () => {
+    const { commits, Probe } = probe({ current: false })
+    render(<Probe folded />)
+    expect(commits).toEqual([true])
   })
 
   it('mounts visible content at once and keeps it when it folds', () => {

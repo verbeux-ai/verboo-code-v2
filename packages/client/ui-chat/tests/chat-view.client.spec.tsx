@@ -3434,6 +3434,27 @@ describe('ChatView', () => {
     expect(view.getByText(/Check the final decision/)).toBeTruthy()
   })
 
+  it('mounts folded rows after the transcript opens, and complete when they page in', () => {
+    const turn = (seq: number, number: number) => [
+      user(seq, `question ${number}`), reasoningAssistant(seq + 1, `thought ${number}`, number, 1),
+      assistant(seq + 2, `answer ${number}`, number, 2),
+    ]
+    const ends = new Map([[1, 4], [2, 14]])
+    const h = makeHarness({ nodes: turn(11, 2), turnEnds: ends }, { hasMore: true })
+    const container = document.body.appendChild(document.createElement('div'))
+    const mutations = new MutationObserver(() => {})
+    mutations.observe(container, { childList: true, subtree: true })
+    const filledLater = () => mutations.takeRecords()
+      .filter(record => (record.target as Element).closest('[data-turn-process-member]') !== null).length
+    const view = render(<h.ChatView {...h.props} />, { container })
+    expect(filledLater()).toBeGreaterThan(0)
+
+    act(() => { h.set({ nodes: [...turn(1, 1), ...turn(11, 2)], turnEnds: ends }) })
+    expect(view.getByText('thought 1').closest('[hidden]')).not.toBeNull()
+    expect(filledLater()).toBe(0)
+    mutations.disconnect()
+  })
+
   it('folds a completed Turn even while the reader is away from the tail', () => {
     const first = reasoningAssistant(2, 'first thought', 1, 1)
     const h = makeHarness({

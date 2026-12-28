@@ -192,7 +192,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({
   }, [outerHidden, rootRef, setOpen])
   const reveal = useCallback(() => { setOpen(true) }, [setOpen])
   const bodyRef = props.useGroupAction(grouped && !open, reveal)
-  const membersMounted = useFoldedMount(outerHidden || (grouped && !open))
+  const membersMounted = useFoldedMount(outerHidden || (grouped && !open), props.opening)
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
   const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped, place)

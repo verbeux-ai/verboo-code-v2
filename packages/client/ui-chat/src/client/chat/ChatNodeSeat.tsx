@@ -11,7 +11,7 @@ import { turnProcessAlwaysOpen } from '../contract/turn-process.ts'
 import { turnProcessOpen } from '../stores.ts'
 import { hiddenOrCollapsing } from './flow-motion.ts'
 import { FlowRowVirtualizer } from './flow-row-virtualizer.ts'
-import { useFoldedMount } from './use-folded-mount.ts'
+import { useFoldedMount, type TranscriptOpening } from './use-folded-mount.ts'
 import css from './ChatView.module.css'
 
 interface ChatNodeSeatProps extends ChatNodeOwnerProps {
@@ -33,6 +33,7 @@ interface ChatNodeSeatProps extends ChatNodeOwnerProps {
   readonly deferCollapse: boolean
   readonly useGroupAction: ChatFlowSlotProps['useGroupAction']
   readonly rowVirtualizer: FlowRowVirtualizer
+  readonly opening: TranscriptOpening
 }
 
 type RoutedChatNodeOwner = {
@@ -66,6 +67,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   nodeKey, groupPart, revealActions = false, deferOffscreenLayout = false, useChatNode, useChatNodeProcess, usePresentation,
   cwd, openFile, inspectCall, forkAt,
   loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, useGroupAction, rowVirtualizer,
+  opening,
 }: ChatNodeSeatProps) {
   const bottom = useChatNodeBottom(nodeKey)
   const node = useChatNode(nodeKey)
@@ -135,7 +137,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
     if (processMember) setOpen(true)
   }, [processMember, setOpen])
   const wrapperRef = useGroupAction(processHidden, revealProcess)
-  const contentMounted = useFoldedMount(processHidden)
+  const contentMounted = useFoldedMount(processHidden, opening)
   const canSuspendContent = deferOffscreenLayout
     && !processMember
     && routedNode?.kind === 'assistant-step'
