@@ -1100,7 +1100,8 @@ describe('the other conversations of a project', () => {
     expect(f.here).toHaveBeenLastCalledWith({ args: { a: 1 } })
     f.engines.one.answers['session/prompt'] = () => 'there'
     expect(await f.call('session/prompt', { text: 'olá' }, second)).toEqual({ ok: true, value: 'there' })
-    expect(f.engines.one.calls.at(-1)).toEqual(['session/prompt', { text: 'olá' }])
+    // What the user waits for goes first, and the list of the server is read again after it.
+    expect(f.engines.one.calls.slice(-2)).toEqual([['session/prompt', { text: 'olá' }], ['session/list', { _request: {} }]])
     expect(f.there.texts(second)).toEqual(['one', 'two', 'three'])
 
     expect(await f.cloud.switch(shop, main, null, {}, signal)).toEqual(done)
@@ -1108,6 +1109,30 @@ describe('the other conversations of a project', () => {
     expect(await f.call('session/prompt', { text: 'olá' }, second)).toEqual({ ok: true, value: 'here' })
     expect(f.transfer.away()).toEqual([])
     expect(await f.call('session/prompt', {}, alone)).toEqual({ ok: true, value: 'here' })
+  })
+
+  it('go without a question first, unless the server has part of them', async () => {
+    const f = await away(({ transfer }) => { transfer.add(third, ['one', 'two', 'three']) })
+    f.workspaces[0]?.sessionIds.push(third)
+    f.there.add(third, ['one'])
+    const asked = async (id: SessionId) => {
+      f.engines.one.calls.length = 0
+      expect(await f.call('session/prompt', {}, id)).toEqual({ ok: true, value: null })
+      return f.engines.one.calls.map(([endpoint]) => endpoint)
+    }
+    const went = ['sessionTransfer/open', 'session/prompt', 'session/list']
+    expect(await asked(second)).toEqual(['sessionTransfer/write', 'sessionTransfer/write', ...went])
+    expect(await asked(third)).toEqual([
+      'sessionTransfer/write', 'sessionTransfer/describe', 'sessionTransfer/describe', 'sessionTransfer/write', ...went,
+    ])
+    expect([second, third].map(id => f.there.texts(id))).toEqual([['one', 'two', 'three'], ['one', 'two', 'three']])
+  })
+
+  it('stay here when the server stops answering while it receives them', async () => {
+    const f = await away()
+    f.engines.one.answers['sessionTransfer/write'] = () => { throw new CloudUnreachable('server_unreachable') }
+    expect(await f.call('session/prompt', {}, second)).toEqual(unreachable)
+    expect([...f.transfer.places.keys()]).toEqual([main])
   })
 
   it('stay when the project returns while they wait for their turn to follow it', async () => {

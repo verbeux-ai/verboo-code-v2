@@ -100,6 +100,20 @@ describe('a server that answers', () => {
     expect(f.owner.warn).not.toHaveBeenCalled()
   })
 
+  it('keeps what the server announced while a list was on its way', async () => {
+    const f = await connected()
+    const late = Promise.withResolvers<{ items: SessionSummary[] }>()
+    f.engine.answers['session/list'] = () => late.promise
+    const reading = f.host.refresh()
+    const started: EventFrame = { type: 'emit', event: 'api-session/status', args: [given, true] }
+    f.engine.socket.say('$events', started)
+    await vi.waitFor(() => { expect(f.owner.announce.mock.calls).toEqual([[started]]) })
+    late.resolve({ items: [row(given), row(foreign)] })
+    await reading
+    expect([...f.host.rows.values()]).toEqual([row(given, { running: true }), row(foreign)])
+    expect(f.owner.announce).toHaveBeenLastCalledWith(added(row(given, { running: true })))
+  })
+
   it('passes on questions of its conversations and answers them as itself', async () => {
     const f = await connected()
     f.engine.socket.say('$events', { type: 'ready', clientId: 'client-9' }, question('q1', given), question('q2', foreign), question('q3', child))
