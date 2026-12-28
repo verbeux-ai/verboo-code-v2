@@ -16,6 +16,7 @@ describe('viewer endpoint classification', () => {
   it.each([
     'openaiAccountLogin/awaitLogin', 'openaiAccountLogin/beginLogin', 'openaiAccountLogin/completeLogin',
     'openaiAccountLogin/signOut', 'openaiAccountLogin/status',
+    'llmAnthropicConsole/signIn', 'llmAnthropicConsole/signOut', 'llmAnthropicConsole/status',
     'llmOpenaiAccount/discoverModels', 'llmOpenaiAccount/usage',
     'verboo/getUsageActivity', 'verboo/getUsageSubscriptions', 'verboo/getUsageSummary', 'verboo/watchUsageSpeed',
     'verboo/getSupportIdentity', 'verboo/requestSupportWelcome', 'verboo/getUsageWindows', 'verboo/getProfileSettings', 'verboo/updateProfileSettings',
