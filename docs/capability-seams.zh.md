@@ -14,12 +14,12 @@ flowchart LR
   pkg_client_ui_verboo["client-ui-verboo"]
   pkg_openai_account["openai-account"]
   svc_openaiAccount["ctx.openaiAccount<br/>[OI] ChatGPT account"]
+  pkg_api_verboo_product["api-verboo-product"]
   pkg_llm_openai_account["llm-openai-account"]
   svc_llmOpenaiAccount["ctx.llmOpenaiAccount<br/>[OI] subscription routing"]
   pkg_api_verboo_mcp["api-verboo-mcp"]
   svc_verbooMcp["ctx.verbooMcp<br/>Verboo account MCP servers"]
   pkg_verboo_connections["verboo-connections"]
-  pkg_api_verboo_product["api-verboo-product"]
   svc_verbooProduct["ctx.verbooProduct<br/>Verboo account product API"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
@@ -563,6 +563,7 @@ flowchart LR
   svc_lsp --> pkg_tool_lsp
   svc_mcpResources --> pkg_mcp_resources
   svc_officeToPdf --> pkg_client_ui_sidebar_documentpreview
+  svc_openaiAccount --> pkg_api_verboo_product
   svc_openaiAccount --> pkg_client_ui_verboo
   svc_otel --> pkg_host_product_telemetry_otel
   svc_otel --> pkg_session_telemetry_otel
@@ -681,7 +682,7 @@ flowchart LR
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.verbooAnalytics` | `service` | [`host-verboo-analytics`](../packages/host/verboo-analytics) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | 负责产品授权、仅含元数据的观测，以及通过回执校验的持久投递队列。 |
-| `ctx.openaiAccount` | `service` | [`openai-account`](../packages/credentials/openai-account) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | Stores the [OI] subscription grant and reports the plan facts product surfaces show. |
+| `ctx.openaiAccount` | `service` | [`openai-account`](../packages/credentials/openai-account) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`api-verboo-product`](../packages/api/verboo-product) | - | Stores the [OI] subscription grant, reports the plan facts product surfaces show, and lends the access to the servers of the user. |
 | `ctx.llmOpenaiAccount` | `service` | [`llm-openai-account`](../packages/llm/llm-openai-account) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | Routes the subscription models and reports the usage and limit readings the composer shows. |
 | `ctx.verbooMcp` | `service` | [`api-verboo-mcp`](../packages/api/verboo-mcp) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`verboo-connections`](../packages/extensions/verboo-connections) | - | 按账号存储服务器定义，并协调使用凭据的 MCP 注册。 |
 | `ctx.verbooProduct` | `service` | [`api-verboo-product`](../packages/api/verboo-product) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`verboo-connections`](../packages/extensions/verboo-connections) | - | 读取当前账号的方案和连接，并将已连接工具的操作交给 Verboo 中央 API。 |

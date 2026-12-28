@@ -12,6 +12,7 @@ import type { ReadableStream as NodeStream } from 'node:stream/web'
 import { parseRemoteStreamServerMessage, type RemoteStreamServerMessage } from '@deepseek-ai/dsh-api-gateway/stream-protocol'
 import type { ConnectionRpcAttachment, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import { Deque } from '@deepseek-ai/dsh-deque'
+import type { LentOpenAiAccess } from '@deepseek-ai/dsh-openai-account'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { WebSocket } from 'ws'
 import { z } from 'zod'
@@ -226,23 +227,47 @@ export class CloudLink {
    * @returns the engine state, or why the server did not tell.
    */
   async state(signal: AbortSignal): Promise<CloudEngineState> {
+    const answer = await this.base({ method: 'GET', path: '/v1/cloud/status' }, signal)
+    if (typeof answer === 'string') return answer
+    try {
+      return observed.parse(JSON.parse(answer.text)).state
+    } catch {
+      return 'server_unreachable'
+    }
+  }
+
+  /**
+   * Let the server use a ChatGPT account, or take back what this computer gave it.
+   * @param from - names this computer, because another one may have given an access too.
+   * @param access - access that ends by itself, or null.
+   * @throws CloudUnreachable when the server did not answer; it may still have done what it received.
+   */
+  async account(from: string, access: LentOpenAiAccess | null): Promise<void> {
+    const answer = await this.base({
+      path: `/v1/cloud/chatgpt/${from}`, ...access === null ? { method: 'DELETE' } : {
+        method: 'PUT', body: JSON.stringify({
+          token: access.accessToken, account: access.accountId, plan: access.planType, expiresAt: new Date(access.expiresAt).toISOString(),
+        }),
+      },
+    }, this.lifetime.signal)
+    if (typeof answer === 'string') throw new CloudUnreachable(answer)
+    // A server from before this feature does not know the path, and has no access either.
+    if (answer.status !== 204 && answer.status !== 404) throw new Error(`the server answered ${String(answer.status)} about the ChatGPT account`)
+  }
+
+  /** Ask the system that runs the engine, and once more when it ended the session. */
+  private async base(
+    { method, path, body = '' }: { method: 'DELETE' | 'GET' | 'PUT'; path: string; body?: string }, signal: AbortSignal,
+  ): Promise<{ status: number | undefined; text: string } | Refusal> {
     for (let again = true; ; again = false) {
       const session = await this.session()
       if (typeof session === 'string') return session
-      const answer = await askServer(session, {
-        method: 'GET', path: '/v1/cloud/status', bearer: session.token, limitMs: ANSWER_MS,
-      }, signal)
+      const request = { method, path, bearer: session.token, body: Readable.from([body]), limitMs: ANSWER_MS }
+      const answer = await askServer(session, request, signal)
       if (typeof answer === 'string') return answer === 'server_unverified' ? answer : 'server_unreachable'
-      if (answer.status === 401 && again) {
-        this.forget(session)
-        continue
-      }
       if (answer.status === 403) return 'server_suspended'
-      try {
-        return observed.parse(JSON.parse(answer.text)).state
-      } catch {
-        return 'server_unreachable'
-      }
+      if (answer.status !== 401 || !again) return answer
+      this.forget(session)
     }
   }
 

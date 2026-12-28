@@ -35,6 +35,9 @@
       "path": "../../credentials/deepseek-account"
     },
     {
+      "path": "../../credentials/openai-account"
+    },
+    {
       "path": "../../typert/protocol"
     },
     {

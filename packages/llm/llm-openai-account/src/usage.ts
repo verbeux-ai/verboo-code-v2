@@ -2,7 +2,7 @@
  * Reading of the [OI] subscription usage and limit headers.
  *
  * The subscription backend exposes one reading at `GET
- * {BASE_URL}/codex/usage` and repeats the governing limit facts on every
+ * {baseURL}/codex/usage` and repeats the governing limit facts on every
  * model response as `x-codex-*` headers. This module turns either source into
  * the single {@link SubscriptionUsage} value the Host serves, and answers
  * `undefined` whenever the facts are absent or unusable — never a zeroed
@@ -19,7 +19,7 @@ import {
   REACHED_TYPE_HEADER,
   UNLIMITED_HEADER,
 } from './limits.ts'
-import { BASE_URL, USAGE_PATH } from './config.ts'
+import { USAGE_PATH } from './config.ts'
 import type { SubscriptionAdditionalLimit, SubscriptionUsage } from './types.ts'
 import { headerOf } from './headers.ts'
 
@@ -301,6 +301,8 @@ export function accountIdFromToken(accessToken: string): string | undefined {
 
 /** Everything one usage read needs from the caller. */
 export interface UsageReadRequest {
+  /** Backend, or the proxy that signs its requests. */
+  readonly baseURL: string
   /** Currently valid access token; the caller resolves it before this call. */
   readonly accessToken: string
   /** ChatGPT account identifier the backend expects in `chatgpt-account-id`; derived from the token when omitted. */
@@ -337,7 +339,7 @@ export async function readUsage(request: UsageReadRequest): Promise<Subscription
   }
   let response: Response
   try {
-    response = await fetch(`${BASE_URL}${USAGE_PATH}`, { method: 'GET', headers, signal })
+    response = await fetch(`${request.baseURL}${USAGE_PATH}`, { method: 'GET', headers, signal })
   } catch (error) {
     // Transport failure, deadline, or caller cancellation: this read produced
     // no facts, which is exactly what `undefined` reports.

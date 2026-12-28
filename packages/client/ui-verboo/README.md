@@ -30,7 +30,7 @@ ChatGPT uses `remote.openaiAccountLogin` and `remote.llmOpenaiAccount`. The sele
 
 Failed plan or connection reads retain previous data with a stale-data notice and a retry action; signed-out accounts also offer sign-in. Update failures appear in the sidebar with a retry action.
 
-**Connections → Providers** gives each provider its own row. ChatGPT opens the account sign-in.
+**Connections → Providers** gives each provider its own row. ChatGPT opens the account sign-in. For accounts with an active server, that window also says that projects in the cloud use the account.
 
 Open **Connections → Plugins** or run `/plugin` in the chat. Discover lists curated skill bundles. **Review** shows the skills before you choose Project or Profile and install. The import menu accepts a GitHub link, an npm package, or a local folder. `/plugin install <source>` opens a prefilled GitHub or npm import.
 

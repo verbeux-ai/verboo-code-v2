@@ -1086,6 +1086,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   TrialPayment: 'Payment recovery is documented in packages/api/verboo-product/README.md and src/types.ts',
   SweepResult: 'Model availability sweeps are documented in packages/llm/llm-openai-account/README.md and src/availability.ts',
   SubscriptionUsage: 'Subscription readings are documented in packages/llm/llm-openai-account/README.md and src/usage.ts',
+  LentOpenAiAccess: 'Lent [OI] access is documented in packages/credentials/openai-account/README.md and src/types.ts',
   OpenAiAccountStatus: '[OI] account status is documented in packages/credentials/openai-account/README.md and src/types.ts',
 
   ActionCardDecision: 'packages/experimental/action-cards/README.md',

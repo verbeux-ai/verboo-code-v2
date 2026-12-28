@@ -2237,6 +2237,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['AccountRequestError when the caller cancels.'],
       },
       {
+        signature: 'async lend(): Promise<LentOpenAiAccess | null | undefined>',
+        description: 'Copy the stored access for another machine of the user. It is not renewed here.',
+        parameters: [],
+        returns: 'the access, null when nobody is signed in, or undefined when that cannot be told or the access is about to end.',
+      },
+      {
+        signature: 'async renewEarly(): Promise<void>',
+        description: 'Renew the stored access once more than half of its life is over, so that a copy of it lasts. The previous one still works.',
+        parameters: [],
+      },
+      {
         signature: 'async signOut(): Promise<void>',
         description: 'Remove the stored grant and tell the tree no session remains.',
         parameters: [],
@@ -5987,6 +5998,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'openai-account/stored',
+    mode: 'emit',
+    signature: '\'openai-account/stored\'(): void',
+    summary: 'A session was stored, whether by a sign-in or by a renewal.',
+    description: 'A session was stored, whether by a sign-in or by a renewal.',
+    parameters: [],
+  },
+  {
     name: 'permission-presets/catalog-changed',
     mode: 'emit',
     signature: '\'permission-presets/catalog-changed\'(): void',
@@ -8009,6 +8028,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
+  },
+  {
+    name: 'LentOpenAiAccess',
+    declaration: 'export interface LentOpenAiAccess {\n    readonly accessToken: string;\n    readonly accountId: string;\n    readonly planType?: string;\n    readonly expiresAt: number;\n}',
   },
   {
     name: 'ListVersionsOptions',

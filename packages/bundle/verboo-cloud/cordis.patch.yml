@@ -44,11 +44,16 @@
   disabled: true
 - id: directory-picker
   disabled: true
-# Accounts of other services stay on the computer.
+# The user signs in on the computer, which lends the account to the proxy beside the
+# engine. The proxy signs the requests, and the engine only learns whose account it is.
 - id: openai-account
-  disabled: true
+  config:
+    machineAccountUrl: !!js new URL('/chatgpt/account', process.env.VERBOO_ROUTER_BASE_URL).href
+    allowLoopbackHttp: true
 - id: llm-openai-account
-  disabled: true
+  config:
+    machineBackendUrl: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href
+    allowLoopbackHttp: true
 # The proxy beside the engine answers for models only. Every other address of the
 # account service points at it too, so nothing here reaches that service.
 - id: verboo-account

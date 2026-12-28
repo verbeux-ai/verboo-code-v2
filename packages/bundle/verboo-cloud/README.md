@@ -29,7 +29,7 @@ A supervisor on the server starts this bundle after base, Web and `verboo-app`. 
 
 | Variable | Meaning |
 |---|---|
-| `VERBOO_ROUTER_BASE_URL` | Loopback proxy for models and connected services. It adds the credential that this engine never holds. |
+| `VERBOO_ROUTER_BASE_URL` | Loopback proxy for models, connected services and the ChatGPT account. It adds the credentials that this engine never holds. |
 | `VERBOO_PROJECTS` | Projects folder, mounted at the same path here and in the customer environment. |
 | `VERBOO_SCRATCH` | Folder for temporary files that both sides use, at the same path in each. This process must be able to delete what the customer environment creates in it. |
 | `VERBOO_HELPER`, `VERBOO_HELPER_HASH` | Remote helper and its SHA-256, readable in the customer environment. |
@@ -49,6 +49,7 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 - Nothing here can change the composition: settings, the configuration editor, plugin management, reloading, and every extension that runs code or a program inside the engine are off. The profile may be read-only.
 - `verboo-account` runs in machine mode: a permanent session whose token is a placeholder.
 - Every account address points at the model proxy, which answers only for models. Product and analytics requests end there.
+- `openai-account` asks that proxy which ChatGPT account it signs for, and offers no way to sign in or out. The computer lends the access to the server while a project works there, and the engine never reads it.
 - Integrations that need the customer's computer are disabled.
 - The desktop Host is the only client. It relays the calls of the conversations it gave away, and [moves their logs](../../api/session-controller/src/transfer.ts) and [project files](../../api/verboo-product/README.md).
 - `VERBOO_SCRATCH` holds the output that tools read back and the snapshots that git takes in the customer environment. `TMPDIR` must stay out of reach of that environment: this process loads native modules from there.
@@ -68,7 +69,7 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 
 #### What the model sees
 
-The same presets and tools as the product bundle, without the browser and applications of the customer's computer. Agents use the services connected to the account; connecting one, the plan and the servers stay in the application. Paths such as `/projects` and every command belong to the customer environment.
+The same presets and tools as the product bundle, without the browser and applications of the customer's computer. Agents use the services connected to the account, and conversations keep using the ChatGPT models of the computer; connecting an account or a service, the plan and the servers stay in the application. Paths such as `/projects` and every command belong to the customer environment.
 
 #### Token effect
 
@@ -86,6 +87,7 @@ The composition is fixed for a release, so the prefix stays stable.
 - File changes of turns made before a move keep their summary only on the side that made them.
 - The settings, plugins and MCP servers of the computer have no effect here, and nobody can change those of the server.
 - A schedule that names an agent preset of the computer which is not offered here cannot create its conversation.
+- ChatGPT models work for some days without the computer, until the access that it lent ends. The computer lends a new one whenever the application is open.
 - Models paid with credits are not available here, and neither are the skills and plugins the customer installed for the user account of the computer. Those inside the project are.
 - Losing the connection to the customer environment ends the engine. The supervisor starts it again and conversations resume from storage.
 

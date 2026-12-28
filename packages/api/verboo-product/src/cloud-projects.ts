@@ -86,6 +86,21 @@ const schedules = defineDomain({
   },
 })
 
+/** An access to an account that a server may still have. */
+export interface CloudLoan {
+  /** Names this computer to that server. */
+  readonly id: string
+  /** Epoch milliseconds at which the access ends by itself. */
+  readonly until: number
+}
+
+/** Apart from the projects, for the same reason as the schedules. */
+const accounts = defineDomain({
+  name: 'cloud_accounts',
+  version: 1,
+  tables: { loans: domainTable<string, CloudLoan>(z.object({ id: z.uuid(), until: z.number() })) },
+})
+
 const WINDOWS_PATH = /^(?:[a-z]:|\\)\\/i
 /**
  * Name a file under one folder as the same file under another.
@@ -102,7 +117,11 @@ export function moved(file: string, from: string, to: string): string | undefine
 
 /** Durable choices behind the cloud mode, keyed by the local path of each project. */
 export class CloudProjects {
-  private constructor(private readonly domain: Domain<typeof spec>, private readonly held: Domain<typeof schedules>) {}
+  private constructor(
+    private readonly domain: Domain<typeof spec>,
+    private readonly held: Domain<typeof schedules>,
+    private readonly lent: Domain<typeof accounts>,
+  ) {}
 
   /**
    * Open the stored choices.
@@ -110,7 +129,8 @@ export class CloudProjects {
    * @returns the choices; `close` releases them.
    */
   static async open(ctx: Context): Promise<CloudProjects> {
-    return new CloudProjects(await ctx.storageDomain.open(spec), await ctx.storageDomain.open(schedules))
+    const { storageDomain } = ctx
+    return new CloudProjects(await storageDomain.open(spec), await storageDomain.open(schedules), await storageDomain.open(accounts))
   }
 
   /**
@@ -280,9 +300,47 @@ export class CloudProjects {
     await this.held.table('held').delete(`${schedule.server} ${schedule.task.record.id}`)
   }
 
+  /**
+   * List the servers that may have an access to an account.
+   * @returns each one with its loan.
+   */
+  loans(): readonly (readonly [string, CloudLoan])[] {
+    return [...this.lent.table('loans').entries()]
+  }
+
+  /**
+   * Read what a server may have.
+   * @param server - the server.
+   * @returns the loan, or undefined when there is nothing to take back.
+   */
+  loan(server: string): CloudLoan | undefined {
+    return this.lent.table('loans').get(server)
+  }
+
+  /**
+   * Remember that a server is about to receive an access.
+   * @param server - the server.
+   * @param until - when that access ends, in epoch milliseconds.
+   * @returns the name of this computer for that server.
+   */
+  async lend(server: string, until: number): Promise<string> {
+    const { id } = this.loan(server) ?? { id: randomUUID() }
+    await this.lent.table('loans').put(server, { id, until })
+    return id
+  }
+
+  /**
+   * Forget an access that a server gave back, or that ended.
+   * @param server - the server.
+   */
+  async endLoan(server: string): Promise<void> {
+    await this.lent.table('loans').delete(server)
+  }
+
   /** Release the storage. */
   async close(): Promise<void> {
     await this.domain.close()
     await this.held.close()
+    await this.lent.close()
   }
 }

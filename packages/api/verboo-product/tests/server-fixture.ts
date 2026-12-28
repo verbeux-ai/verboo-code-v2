@@ -67,6 +67,8 @@ export function replaceCertificate(https: HttpsServer): void {
 export interface CloudRoutes {
   session: (request: IncomingMessage, response: ServerResponse) => unknown
   status: (request: IncomingMessage, response: ServerResponse) => unknown
+  /** ChatGPT account that a computer lends. */
+  account: (request: IncomingMessage, response: ServerResponse) => unknown
   /** Every route of the engine except the WebSocket. */
   engine: (request: IncomingMessage, response: ServerResponse) => unknown
   /** Refuse the WebSocket by answering on its connection. */
@@ -86,6 +88,7 @@ export async function serveCloud(routes: Partial<CloudRoutes> = {}) {
   const all: CloudRoutes = {
     session: (_request, response) => { answer(response, 200, { session: `fixture-session-of-login-${String(++sessions)}` }) },
     status: (_request, response) => { answer(response, 200, { state: 'ready' }) },
+    account: (_request, response) => { response.writeHead(204).end() },
     engine: (_request, response) => { answer(response, 200, { result: { ok: true, value: 'done' } }) },
     refuse: () => false,
     stream: () => undefined,
@@ -94,6 +97,7 @@ export async function serveCloud(routes: Partial<CloudRoutes> = {}) {
   const { https, server } = await serve((request, response) => {
     note(request)
     if (request.url === '/v1/cloud/session') return all.session(request, response)
+    if (request.url?.startsWith('/v1/cloud/chatgpt/') === true) return all.account(request, response)
     return request.url === '/v1/cloud/status' ? all.status(request, response) : all.engine(request, response)
   })
   const sockets = new WebSocketServer({ noServer: true })

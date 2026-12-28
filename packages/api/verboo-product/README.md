@@ -55,6 +55,8 @@ The [files program](../../../native/README.md) named by `cloudFilesProgram` keep
 
 [Schedules](../../schedule/schedule/README.md) go with the project of the conversation or folder that they name, so they are delivered while this computer is off. The page keeps one list and the relay sends each change to the side that has the task. A task leaves one side before the other one stores it, and the `cloud_schedules` domain keeps it in between, so an interruption loses nothing and one side delivers each occurrence. A conversation that starts on the server, as the one of a scheduled task, appears here in its project like any other and has the permissions of a new conversation when it comes back.
 
+The [ChatGPT account](../../credentials/openai-account/README.md) of this computer goes along. The server keeps a copy of the current access, never what renews it, from before a project goes there until its last project and conversation are back, or the user signs out. A new access replaces the copy, and a server that was away gets it when it answers. The `cloud_accounts` domain records each copy until its access ends, so that one left behind is deleted after a restart. Only a sign-out or a server without work deletes a copy; an account that this computer cannot read at the moment leaves it.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -97,6 +99,7 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 - A schedule can be delivered twice when its project came back without its server: both sides have it until the server answers and forgets its own. A schedule that had not created its conversation yet reserves another one, so each side may create one, and later deliveries continue in the one from this computer.
 - An agent lists and changes only the schedules of the side where its conversation works. The page shows all of them.
 - While the engine of a server is older than this feature, the schedules of its projects wait here without being delivered.
+- The copy of the ChatGPT account works for some days after this computer was last open, until its access ends. A sign-out reaches a server that does not answer when it answers again.
 - A new branch of a conversation that worked on a server receives the permissions of this computer right after it is created. If the app stops between those two steps, the branch keeps what was allowed on the server.
 - Catalog and subscription loading require both central API projections. Payment and entitlement decisions remain on the Verboo website and backend.
 

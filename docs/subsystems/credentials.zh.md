@@ -421,6 +421,15 @@ async status(): Promise<OpenAiAccountStatus>
  */
 async accessToken(signal?: AbortSignal): Promise<string | undefined>
 
+/**
+ * Copy the stored access for another machine of the user. It is not renewed here.
+ * @returns the access, null when nobody is signed in, or undefined when that cannot be told or the access is about to end.
+ */
+async lend(): Promise<LentOpenAiAccess | null | undefined>
+
+/** Renew the stored access once more than half of its life is over, so that a copy of it lasts. The previous one still works. */
+async renewEarly(): Promise<void>
+
 /** Remove the stored grant and tell the tree no session remains. */
 async signOut(): Promise<void>
 ```
@@ -1070,6 +1079,22 @@ The stored session was removed locally, whether by sign-out or by a rejected ref
  * @mode emit
  */
 'openai-account/signed-out'(): void
+```
+
+Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/credentials/openai-account/src/types.ts)
+
+<a id="openai-accountstored--emit"></a>
+
+#### `openai-account/stored` — emit
+
+A session was stored, whether by a sign-in or by a renewal.
+
+```ts cordis-catalog
+/**
+ * A session was stored, whether by a sign-in or by a renewal.
+ * @mode emit
+ */
+'openai-account/stored'(): void
 ```
 
 Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/credentials/openai-account/src/types.ts)
