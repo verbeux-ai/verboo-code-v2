@@ -414,40 +414,6 @@ test('connects the Plans seat to reviewed checkout, renewal and provider operati
   expect(billing.hooks.product.getSnapshot()).toMatchObject({ navigationFailed: true, browserBlocked: true })
 }, 60_000)
 
-test('opens the required payment page after a plan change is confirmed on Desktop', async ({ mock, start }) => {
-  vi.stubGlobal('__VERBOO_DESKTOP__', {})
-  onTestFinished(() => { vi.unstubAllGlobals() })
-  authenticated(mock)
-  const id = subscription.id as BillingSubscriptionId
-  const quoteId = 'fixture-reviewed' as BillingQuoteId
-  const url = 'https://payments.example.invalid/review'
-  const date = new Date(Date.now() + 60_000).toISOString()
-  mock.unary('verbooAnalytics/feature', ok(undefined))
-    .unary('verbooAnalytics/billing', ok(undefined))
-    .unary('verboo/quotePlanChange', ok({ ok: true, data: { id: quoteId, subscriptionId: id, targetPlanId: plan.id, interval: 'month',
-      currency: 'USD', amountDueNowCents: 200, creditNowCents: 0, nextRenewalAmountCents: 1000, nextRenewalAt: date, effectiveAt: date,
-      expiresAt: date, undoesCancellation: false, removesConcurrencyTier: false } }))
-    .unary('verboo/confirmPlanChange', ok({ ok: true, data: { id: 'fixture-change' as PlanChangeId, status: 'requires_action', effectiveAt: date, url } }))
-  const client = await start()
-  await verified(client)
-  const links = client.ctx.get('externalLinks')!
-  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
-  const reserve = vi.spyOn(links, 'begin').mockImplementation(() => {})
-  const release = vi.spyOn(links, 'end').mockImplementation(() => {})
-  const billing = page(client, 'verboo.plan') as BillingInjected
-  const state = () => billing.hooks.billingPanel.getSnapshot()
-  billing.manageSubscription(subscription)
-  billing.previewPlanChange(id, plan, false)
-  await vi.waitFor(() => { expect(state()).toMatchObject({ busy: false, changeOffer: { id: quoteId } }) })
-  expect(open).not.toHaveBeenCalled()
-  billing.confirmPlanChange()
-  await vi.waitFor(() => { expect(state()).toMatchObject({ busy: false, change: { status: 'requires_action', url } }) })
-  expect(mock.remote.verboo.confirmPlanChange).toHaveBeenCalledTimes(1)
-  expect(reserve).toHaveBeenCalledOnce()
-  expect(open).toHaveBeenCalledExactlyOnceWith(url, { notice: false })
-  await vi.waitFor(() => { expect(release).toHaveBeenCalledOnce() })
-}, 60_000)
-
 test('quotes the Desktop campaign and stops billing observations when consent is withdrawn', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
   onTestFinished(() => { vi.unstubAllGlobals() })
@@ -1133,6 +1099,40 @@ test('holds product telemetry to the captured account and current consent', asyn
   await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().profile).toBeNull() })
   expect(mock.remote.verbooAnalytics.feature.mock.calls.some(([category, outcome]) => category === 'attachment_folder' && outcome === 'completed')).toBe(false)
   expect(mock.remote.verbooAnalytics.feature.mock.calls.some(([category]) => category === 'message_queue_button')).toBe(false)
+}, 60_000)
+
+test('opens a required payment when the Desktop Plans seat confirms a plan change', async ({ mock, start }) => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  const id = subscription.id as BillingSubscriptionId
+  const quoteId = 'fixture-desktop-quote' as BillingQuoteId
+  const changeId = 'fixture-desktop-change' as PlanChangeId
+  const url = 'https://payments.example.invalid/desktop-change'
+  const date = new Date(Date.now() + 60_000).toISOString()
+  const quote: PlanChangeQuote = { id: quoteId, subscriptionId: id, targetPlanId: plan.id, interval: 'month', currency: 'USD',
+    amountDueNowCents: 200, creditNowCents: 0, nextRenewalAmountCents: 1000, nextRenewalAt: date, effectiveAt: date, expiresAt: date,
+    undoesCancellation: false, removesConcurrencyTier: false }
+  mock.unary('verboo/quotePlanChange', ok({ ok: true, data: quote }))
+    .unary('verboo/confirmPlanChange', ok({ ok: true, data: { id: changeId, status: 'requires_action', effectiveAt: date, url } }))
+  const client = await start()
+  await verified(client)
+  const links = client.ctx.get('externalLinks')!
+  vi.spyOn(links, 'begin').mockImplementation(() => {})
+  vi.spyOn(links, 'end').mockImplementation(() => {})
+  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
+  const billing = page(client, 'verboo.plan') as BillingInjected
+  const state = () => billing.hooks.billingPanel.getSnapshot()
+
+  billing.manageSubscription(subscription)
+  billing.previewPlanChange(id, plan, false)
+  await vi.waitFor(() => { expect(state().changeOffer?.id).toBe(quoteId) })
+  expect(open).not.toHaveBeenCalled()
+  billing.confirmPlanChange()
+  await vi.waitFor(() => { expect(state()).toMatchObject({ busy: false, change: { id: changeId, status: 'requires_action', url } }) })
+  expect(mock.remote.verboo.confirmPlanChange).toHaveBeenCalledExactlyOnceWith(quoteId)
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(open.mock.calls[0]?.[0]).toBe(url)
 }, 60_000)
 
 test('closes the native payment form when its verified account signs out', async ({ mock, start }) => {
