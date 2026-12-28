@@ -1535,13 +1535,13 @@ test('writes the request to join a conflict in the project conversation, also fr
   mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({
     files: filesOf({ conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
   show(helper)
-  await vi.waitFor(() => { expect(sessions.binding(talk)).toBeUndefined() })
   const join = async () => {
     fireEvent.click(await button(t('cloudAttention', { count: 1 })))
     fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudJoin') })))
   }
   const refused = () => vi.waitFor(() => { expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed')) })
-  const closed = vi.spyOn(uiWorkspace, 'openSession').mockImplementationOnce(() => {})
+  const closed = vi.spyOn(uiWorkspace, 'openSession')
+    .mockImplementationOnce(() => { vi.spyOn(sessions, 'scope').mockReturnValueOnce(undefined) })
   await join()
   await refused()
   expect(closed).toHaveBeenCalledExactlyOnceWith(talk)
