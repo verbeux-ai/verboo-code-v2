@@ -9,7 +9,9 @@
         api: openai-completions
         apiKeyEnv: VERBOO_CODE_CI_API_KEY
         baseURL: https://code.verboo.ai/router/v1
+        compat:
+          thinkingFormat: deepseek
         models:
-          - id: qwen3.8-27b
+          - id: deepseek-v4.1-flash
             contextWindow: 128000
             maxTokens: 8000

@@ -99,7 +99,7 @@ jobs:
           })
           if (!response.ok) throw new Error(`Verboo Code model catalog returned HTTP ${response.status}`)
           const catalog = await response.json()
-          if (!Array.isArray(catalog.data) || !catalog.data.some(model => model.id === 'qwen3.8-27b')) {
+          if (!Array.isArray(catalog.data) || !catalog.data.some(model => model.id === 'deepseek-v4.1-flash')) {
             throw new Error('The Verboo Code CI identity cannot access the integration model')
           }
           console.log('Authenticated Verboo Code model catalog verified.')

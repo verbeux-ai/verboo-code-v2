@@ -24,7 +24,7 @@ const entry = process.env.DSH_OFFICE_TEST_ENTRY ?? join(repo, 'apps/cli/lib/bin.
 const verboo = Boolean(process.env.VERBOO_CODE_CI_API_KEY?.trim())
 const developmentGateway = !verboo && process.env.DSH_OFFICE_TEST_API === 'openai-completions'
 const provider = verboo ? 'verboo-live' : developmentGateway ? 'office-test' : 'deepseek-official'
-const model = verboo ? 'qwen3.8-27b' : process.env.MODEL_NAME ?? 'deepseek-v4-flash'
+const model = verboo ? 'deepseek-v4.1-flash' : process.env.MODEL_NAME ?? 'deepseek-v4-flash'
 const scenario = `agent discovers and executes the ${carrier} Office CLI without Node on PATH`
 
 it.skipIf((!verboo && !process.env.DEEPSEEK_API_KEY) || process.platform === 'win32')(scenario, async () => {

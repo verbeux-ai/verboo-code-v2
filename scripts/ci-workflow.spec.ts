@@ -1234,7 +1234,7 @@ describe('Verboo Code e2e workflow', () => {
       {
         id: 'llm-pi-ai', config: { providers: { 'verboo-live': {
           api: 'openai-completions', apiKeyEnv: 'VERBOO_CODE_CI_API_KEY', baseURL: 'https://code.verboo.ai/router/v1',
-          models: [{ id: 'qwen3.8-27b' }],
+          models: [{ id: 'deepseek-v4.1-flash' }],
         } } },
       },
     ])

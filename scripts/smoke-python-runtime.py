@@ -1283,7 +1283,7 @@ def smoke_sdk_live() -> None:
         )
         with DeepSeekHarness(
             provider="verboo-live",
-            model="qwen3.8-27b",
+            model="deepseek-v4.1-flash",
             cwd=str(root),
             dsh_home=str(dsh_home),
             patches=(str(route_patch),),
