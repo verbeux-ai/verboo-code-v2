@@ -407,7 +407,8 @@ describe('compact product sidebar', () => {
     expect(screen.queryByRole('button', { name: pt.collapse })).toBeNull()
     const account = screen.getByRole('button', { name: pt.account })
     fireEvent.click(account)
-    fireEvent.click(screen.getByRole('menuitem', { name: pt.help }))
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.helpMenu }))
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.documentation }))
     expect(help).toHaveBeenCalledOnce()
     fireEvent.click(account)
     fireEvent.click(screen.getByRole('menuitem', { name: pt.signOut }))
@@ -416,19 +417,25 @@ describe('compact product sidebar', () => {
     expect(signOut).toHaveBeenCalledOnce()
   })
 
-  it('opens support from the account menu, leaving usage readings beside the account in the rail', () => {
+  it('replaces the rail support link with the help center in the account menu', () => {
     vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
     const { sidebar } = navigation()
-    const { container } = render(<Sidebar {...sidebar} />)
+    const { container } = render(<Sidebar {...sidebar} help={vi.fn()} />)
     const footer = container.querySelector('footer')!
     expect(within(footer).queryByRole('link')).toBeNull()
     expect(within(footer).getAllByRole('button')).toHaveLength(1)
     expect(footer.querySelector('[data-usage-meters]')?.nextElementSibling)
       .toBe(within(footer).getByRole('button', { name: pt.account }).closest('footer > *'))
-    fireEvent.click(within(footer).getByRole('button', { name: pt.account }))
-    fireEvent.click(screen.getByRole('menuitem', { name: pt.support }))
-    expect(sidebar.openSupport).toHaveBeenCalledExactlyOnceWith('https://verboo.quackback.io/support')
-    expect(screen.queryByRole('dialog')).toBeNull()
+    const account = within(footer).getByRole('button', { name: pt.account })
+    fireEvent.click(account)
+    const help = screen.getByRole('menuitem', { name: pt.helpMenu })
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    expect(sidebar.openSupport).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.helpCenter }))
+    expect(sidebar.openSupport).toHaveBeenCalledExactlyOnceWith()
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('opens from the shell and delegates panel icon rendering through the requested slot', () => {

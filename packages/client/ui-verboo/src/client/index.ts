@@ -1580,7 +1580,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             ...product,
             ...paid,
             keyedHooks: { projectCloud: cloud.of }, toggleCloud: cloud.toggle, openCloud: cloud.details,
-            openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
+            openSupport: () => { void open('https://verboo.ai/help').catch(() => { model.reportActionFailure() }) },
             usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]

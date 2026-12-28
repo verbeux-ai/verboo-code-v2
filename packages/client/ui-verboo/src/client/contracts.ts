@@ -164,7 +164,8 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
     keyedHooks: { projectCloud: (path: string) => HostObservable<CloudSnapshot> }
     toggleCloud: CloudMode['toggle']
     openCloud: CloudMode['details']
-    openSupport(url: string): void
+    /** Open the public help center in an external browser. */
+    openSupport(): void
     /** Live account speed and requests in progress; the stream lasts until the signal aborts. */
     usageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>
     setProjectExpanded(workspaceId: WorkspaceId, expanded: boolean): Promise<boolean>

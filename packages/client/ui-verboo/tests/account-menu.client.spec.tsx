@@ -7,7 +7,7 @@ import { railPopupRect } from '../src/client/rail-popup.ts'
 
 afterEach(() => { cleanup() })
 const t = (key: string) => (pt as Record<string, string>)[key] ?? key
-const outside = { support: vi.fn(), help: vi.fn() }
+const outside = { openSupport: vi.fn(), help: vi.fn() }
 
 it.each([true, false])('opens account navigation from the sidebar, wide=%s', (wide) => {
   const go = vi.fn()
@@ -32,22 +32,24 @@ it('opens My plan from the account menu', () => {
   expect(go).toHaveBeenCalledWith('verboo.plan')
 })
 
-it('offers support and documentation as ordinary entries, even without a signed-in account', () => {
+it('offers support and documentation under Help, even without a signed-in account', () => {
   const support = vi.fn()
   const help = vi.fn()
-  render(<AccountMenu name={null} wide={false} selected={null} go={vi.fn()} support={support} help={help} t={t} />)
+  render(<AccountMenu name={null} wide={false} selected={null} go={vi.fn()} openSupport={support} help={help} t={t} />)
   const trigger = screen.getByRole('button', { name: pt.account })
   fireEvent.click(trigger)
   const items = within(screen.getByRole('menu')).getAllByRole('menuitem')
-  expect(items.map(item => item.textContent)).toEqual([pt.preferences, pt.analytics, pt.plan, pt.support, pt.help])
+  expect(items.map(item => item.textContent)).toEqual([pt.preferences, pt.analytics, pt.plan, pt.helpMenu])
   const glyphs = items.map(item => item.querySelector('svg')!)
   expect(new Set(glyphs.map(glyph => glyph.getAttribute('width')))).toEqual(new Set(['16']))
   expect(new Set(glyphs.map(glyph => glyph.innerHTML)).size).toBe(glyphs.length)
-  fireEvent.click(items[3]!)
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.helpMenu }))
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.helpCenter }))
   expect(support).toHaveBeenCalledOnce()
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(trigger)
-  fireEvent.click(screen.getByRole('menuitem', { name: pt.help }))
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.helpMenu }))
+  fireEvent.click(screen.getByRole('menuitem', { name: pt.documentation }))
   expect(help).toHaveBeenCalledOnce()
 })
 

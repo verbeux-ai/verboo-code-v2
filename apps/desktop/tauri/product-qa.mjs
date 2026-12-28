@@ -869,29 +869,31 @@ async function verifyDesktopUpdater() {
   await update.getByRole('status', { name: 'Instalando atualização' }).waitFor()
   console.log('Desktop updater layout, pause, resume, cancel and restart passed. Screenshots:', dir)
 }
-async function verifySupportLink(context) {
-  const destination = 'https://verboo.quackback.io/support'
-  await context.route(destination, route => route.fulfill({ contentType: 'text/html', body: '<title>Support fixture</title>' }))
+async function verifyHelpMenu(context) {
+  const destinations = [
+    ['Central de ajuda', 'https://verboo.ai/help'],
+    ['Documentação', 'https://code.verboo.ai/pt/docs'],
+  ]
+  for (const [, destination] of destinations) {
+    await context.route(destination, route => route.fulfill({ contentType: 'text/html', body: '<title>Help fixture</title>' }))
+  }
   if (await page.getByRole('link', { name: 'Suporte', exact: true }).count()) throw new Error('Support still occupies the rail')
   const account = page.getByRole('button', { name: 'Conta Verboo', exact: true })
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme })
     await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, colorScheme === 'dark')
-    await account.click()
-    const support = page.getByRole('menuitem', { name: 'Suporte', exact: true })
-    const icons = await page.getByRole('menuitem').locator('svg').evaluateAll(glyphs => glyphs.map((glyph) => {
-      const box = glyph.getBoundingClientRect()
-      return `${box.width}x${box.height} ${getComputedStyle(glyph).color}`
-    }))
-    if (new Set(icons).size !== 1) throw new Error(`Account menu icons differ in ${colorScheme} mode: ${icons.join(', ')}`)
-    await capture(`support-${colorScheme}.png`)
-    const popup = page.waitForEvent('popup')
-    await support.press('Enter')
-    const portal = await popup
-    await portal.waitForURL(destination)
-    await portal.close()
-    if (await page.getByRole('dialog', { name: 'Suporte', exact: true }).count()) throw new Error('Opened an embedded support dialog')
-    console.log(`Account menu support matches its ${icons.length} neighbouring icons in ${colorScheme} mode`)
+    for (const [label, destination] of destinations) {
+      await account.click()
+      await page.getByRole('menuitem', { name: 'Ajuda', exact: true }).hover()
+      const action = page.getByRole('menuitem', { name: label, exact: true })
+      await action.waitFor()
+      if (label === 'Central de ajuda') await capture(`help-menu-${colorScheme}.png`)
+      const popup = page.waitForEvent('popup')
+      await action.click()
+      const external = await popup
+      await external.waitForURL(destination)
+      await external.close()
+    }
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }
@@ -1086,7 +1088,7 @@ async function runQa() {
     .waitFor({ state: 'hidden', timeout: 20000 })
   if (state.refreshes !== 0) throw new Error('The QA login refreshed before the workspace was observed')
   if (supportQa) {
-    await verifySupportLink(context)
+    await verifyHelpMenu(context)
     if (errors.length) throw new Error('Browser runtime error: ' + errors[0])
     return
   }
@@ -1094,7 +1096,7 @@ async function runQa() {
     await page.getByRole('dialog', { name: 'Boas-vindas ao Verboo Code!' })
       .getByRole('button', { name: 'Agora não', exact: true }).click()
     console.log('Desktop first-use tour opened and dismissed (browser online: %s)', await page.evaluate(() => navigator.onLine))
-    await verifySupportLink(context)
+    await verifyHelpMenu(context)
     const conversation = await verifyDesktopNavigation()
     await verifyDesktopUpdater()
     await verifyProjectDisclosurePersistence()

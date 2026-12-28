@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   Menu,
   MenuItemButton,
+  type MenuEntry,
   Modal,
   Tooltip,
   useCollapseSettled,
@@ -32,8 +33,6 @@ const panels = {
   preferences: 'verboo.preferences' as MainPanelId,
 }
 
-const supportUrl = 'https://verboo.quackback.io/support'
-
 /** Recent conversations revealed each time scrolling approaches the end of the list. */
 const RECENT_PAGE = 20
 
@@ -42,13 +41,13 @@ const RECENT_PAGE = 20
  * @param options - profile identity, sidebar layout and navigation actions.
  * @returns the account control and its navigation menu.
  */
-export function AccountMenu({ name, wide, selected, go, support, help, signOut, busy = false, signOutFailed = false, t }: {
+export function AccountMenu({ name, wide, selected, go, help, openSupport, signOut, busy = false, signOutFailed = false, t }: {
   name: string | null | undefined
   wide: boolean
   selected: MainPanelId | null
   go: (id: MainPanelId) => void
-  support: () => void
   help: () => void
+  openSupport: () => void
   signOut?: (() => Promise<boolean>) | undefined
   busy?: boolean
   signOutFailed?: boolean
@@ -69,10 +68,26 @@ export function AccountMenu({ name, wide, selected, go, support, help, signOut, 
     { id: 'plan', icon: 'credit-card' },
   ] as const
   const active = entries.some(({ id }) => panels[id] === selected)
+  const footer: MenuEntry[] = [{
+    id: 'help',
+    label: <span className={css.profileHelpLabel}>{t('helpMenu')}<Glyph name="chevron-right" size={14} /></span>,
+    icon: <Glyph name="circle-help" size={16} />,
+    submenu: [
+      { id: 'helpCenter', label: t('helpCenter'), icon: <Glyph name="globe" size={16} /> },
+      { id: 'documentation', label: t('documentation'), icon: <Glyph name="book-open-text" size={16} /> },
+    ],
+  }]
+  if (signOut !== undefined) footer.push({ id: 'signOut', label: t('signOut'), icon: <Glyph name="log-out" size={16} /> })
   return <>
     <Menu open={open} onClose={() => { setOpen(false) }} side={wide ? 'top' : 'right'}
       portal align={wide ? 'start' : 'end'} autoFocus getAnchorRect={getMenuRect}
-      className={css.profileMenu} listClassName={css.profileMenuList}
+      className={css.profileMenu} listClassName={css.profileMenuList} footer={footer}
+      onSelect={(id) => {
+        setOpen(false)
+        if (id === 'helpCenter') openSupport()
+        else if (id === 'documentation') help()
+        else if (id === 'signOut') setConfirmSignOut(true)
+      }}
       anchor={<Tooltip portal label={t('account')} disabled={wide}>
         <button ref={trigger} type="button" className={css.profileShortcut} data-active={active}
           aria-label={t('account')} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
@@ -88,14 +103,6 @@ export function AccountMenu({ name, wide, selected, go, support, help, signOut, 
         current={selected === panels[id]} onSelect={() => { setOpen(false); go(panels[id]) }}>
         {t(id)}
       </MenuItemButton>)}
-      <MenuItemButton icon={<Glyph name="circle-help" size={16} />} separatorBefore
-        onSelect={() => { setOpen(false); support() }}>{t('support')}</MenuItemButton>
-      <MenuItemButton icon={<Glyph name="book-open-text" size={16} />}
-        onSelect={() => { setOpen(false); help() }}>{t('help')}</MenuItemButton>
-      {signOut !== undefined && <MenuItemButton icon={<Glyph name="log-out" size={16} />}
-        onSelect={() => { setOpen(false); setConfirmSignOut(true) }}>
-        {t('signOut')}
-      </MenuItemButton>}
     </Menu>
     {signOut !== undefined && <SignOutDialog open={confirmSignOut} busy={busy} failed={signOutFailed}
       onClose={() => { setConfirmSignOut(false) }} signOut={signOut} t={t} />}
@@ -460,7 +467,7 @@ export function Sidebar(props: SidebarProps) {
   const update = <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
     setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
   const account = (full: boolean) => <AccountMenu name={state.profile?.name} wide={full} selected={selected} go={go} t={t}
-    support={() => { props.openSupport(supportUrl) }} help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
+    help={props.help} openSupport={props.openSupport} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
     busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
   const projectTools = (
     <div className={css.sectionActions}>

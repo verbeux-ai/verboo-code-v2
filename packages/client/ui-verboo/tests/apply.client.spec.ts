@@ -1210,11 +1210,11 @@ test('hands the support link to external navigation and reports a refused handof
   const sidebar = seat.inject() as SidebarProps & ProductInjected
   const open = vi.spyOn(client.ctx.get('externalLinks')!, 'open')
     .mockResolvedValueOnce('window').mockResolvedValueOnce('blocked')
-  const url = 'https://verboo.quackback.io/support'
-  sidebar.openSupport(url)
+  const url = 'https://verboo.ai/help'
+  sidebar.openSupport()
   expect(open).toHaveBeenCalledExactlyOnceWith(url, { notice: false })
   expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
-  sidebar.openSupport(url)
+  sidebar.openSupport()
   await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
 }, 60_000)
 
