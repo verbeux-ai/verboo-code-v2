@@ -18,7 +18,7 @@ on:
         required: false
         default: false
       macos_arm64_runner:
-        description: Apple Silicon runner. GetMac is reserved for releases on master. Verification and other refs use macos-26 when GetMac is selected.
+        description: Apple Silicon runner. GetMac serves releases and verification on master. Other refs use macos-26 when GetMac is selected.
         type: choice
         default: getmac-sequoia
         options:
@@ -27,10 +27,11 @@ on:
           - macos-15
           - xcode-27
       macos_intel_runner:
-        description: Hosted Intel runner image for this manual build.
+        description: Intel build runner. GetMac builds the Intel application on Apple Silicon through Rosetta and serves master only. Other refs use macos-15-intel when GetMac is selected.
         type: choice
-        default: macos-15-intel
+        default: getmac-sequoia
         options:
+          - getmac-sequoia
           - macos-15-intel
           - macos-26-intel
       add_apple_silicon_to:
@@ -91,10 +92,11 @@ jobs:
     name: Build ${{ matrix.label }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || needs.prepare.outputs.apple_silicon_tag && '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"}]}' || '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
-    # Only publishing builds on master may spend GetMac minutes.
+      matrix: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.verify_only && inputs.verify_windows_only) && '{"include":[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"}]}' || needs.prepare.outputs.apple_silicon_tag && '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"}]}' || '{"include":[{"runner":"getmac-sequoia","target":"aarch64-apple-darwin","label":"macOS-Apple-Silicon","bundles":"app"},{"runner":"getmac-sequoia","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"Windows-x64","bundles":"nsis","directory":"D:\\v"},{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","label":"Linux-x64","bundles":"appimage,deb"}]}') }}
+    # The GetMac runner group admits this workflow on master only.
     runs-on: >-
-      ${{ (matrix.label == 'macOS-Apple-Silicon' && (github.ref != 'refs/heads/master' || inputs.verify_only) && (inputs.macos_arm64_runner || matrix.runner) == 'getmac-sequoia' && 'macos-26')
+      ${{ (matrix.label == 'macOS-Apple-Silicon' && github.ref != 'refs/heads/master' && (inputs.macos_arm64_runner || matrix.runner) == 'getmac-sequoia' && 'macos-26')
+      || (matrix.label == 'macOS-Intel' && github.ref != 'refs/heads/master' && (inputs.macos_intel_runner || matrix.runner) == 'getmac-sequoia' && 'macos-15-intel')
       || (matrix.label == 'macOS-Apple-Silicon' && inputs.macos_arm64_runner)
       || (matrix.label == 'macOS-Intel' && inputs.macos_intel_runner)
       || matrix.runner }}
@@ -128,9 +130,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C 'D:\v' checkout --detach $env:VERBOO_RELEASE_SOURCE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare Rosetta for the Intel build on Apple Silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && matrix.target == 'x86_64-apple-darwin'
+        run: |
+          arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+          arch -x86_64 /usr/bin/true
+      # The packaged Node, native addons and helper programs follow the architecture of this Node process.
       - uses: actions/setup-node@v4
         with:
           node-version: 26.4.0
+          architecture: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}
       - name: Require Apple distribution signing and notarization credentials
         if: runner.os == 'macOS'
         env:
@@ -236,7 +245,7 @@ jobs:
       - name: Prepare native test resources
         run: pnpm --filter @deepseek-ai/dsh-desktop run prepare:tauri
       - name: Test native process ownership
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked ${{ matrix.target == 'x86_64-apple-darwin' && '--target x86_64-apple-darwin' || '' }}
       - name: Authenticate the Windows signing identity
         id: azure_signing_login
         if: runner.os == 'Windows'
@@ -267,7 +276,7 @@ jobs:
           NO_STRIP: 'true'
         run: pnpm run build:desktop --skip-build --verbose --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - name: Use TCP for Apple ticket requests on the hosted Intel runner
-        if: runner.os == 'macOS' && matrix.target == 'x86_64-apple-darwin'
+        if: runner.os == 'macOS' && matrix.target == 'x86_64-apple-darwin' && runner.environment == 'github-hosted'
         # GitHub confirmed intermittent HTTP/3 failures: https://github.com/actions/runner-images/issues/14924
         # This disposable runner keeps HTTPS over TCP; all notarization checks remain required.
         run: |

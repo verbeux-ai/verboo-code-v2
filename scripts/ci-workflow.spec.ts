@@ -1241,6 +1241,25 @@ describe('Verboo Code e2e workflow', () => {
   })
 })
 
+describe('Desktop release workflow', () => {
+  it('builds the Intel application on GetMac with an x64 Node process', () => {
+    const workflow = loadWorkflow('.github/workflows/verboo-desktop-release.yml')
+    const build = workflowJob(workflow, 'build')
+    if (!isRecord(build.strategy) || !Array.isArray(build.steps)) throw new TypeError('Desktop release workflow must define a build matrix and steps')
+    expect(build.strategy.matrix).toContain('{"runner":"getmac-sequoia","target":"x86_64-apple-darwin","label":"macOS-Intel","bundles":"app"}')
+    // The runner group rejects other refs, whose jobs would otherwise wait without a machine.
+    for (const label of ['macOS-Apple-Silicon', 'macOS-Intel']) {
+      expect(build['runs-on']).toContain(`matrix.label == '${label}' && github.ref != 'refs/heads/master'`)
+    }
+    const steps = build.steps.filter(isRecord)
+    const rosetta = steps.findIndex(step => step.name === 'Prepare Rosetta for the Intel build on Apple Silicon')
+    const node = steps.findIndex(step => typeof step.uses === 'string' && step.uses.startsWith('actions/setup-node@'))
+    expect(rosetta).toBeGreaterThanOrEqual(0)
+    expect(rosetta).toBeLessThan(node)
+    expect(steps[node]).toMatchObject({ with: { architecture: "${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || '' }}" } })
+  })
+})
+
 describe('Python release workflows', () => {
   it('keeps complete wheel validation separate from protected public publication', () => {
     const workflow = loadWorkflow('.github/workflows/python-release.yml')
