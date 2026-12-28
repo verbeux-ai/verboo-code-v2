@@ -174,6 +174,52 @@ it.each([
   expect(events.at(-1)).toMatchObject({ billingStatus: expected, fromPlan: 'pro', toPlan: 'max', toInterval: 'year' })
 })
 
+it('opens the required Desktop payment once after confirming the reviewed change', async () => {
+  const { api, model, snapshot } = fixture()
+  const awaiting = { ...change, status: 'requires_action', url: checkoutUrl }
+  api.confirmChange.mockResolvedValueOnce(ok(awaiting))
+  model.manage(subscription)
+  await model.preview(subscriptionId, year)
+  expect(api.open).not.toHaveBeenCalled()
+  await Promise.all([model.confirmChange(true), model.confirmChange(true)])
+  expect(api.confirmChange).toHaveBeenCalledExactlyOnceWith(changeQuote.id)
+  expect(api.open).toHaveBeenCalledExactlyOnceWith(checkoutUrl)
+  expect(snapshot().change).toEqual(awaiting)
+
+  api.changeStatus.mockResolvedValueOnce(ok({ ...change, status: 'completed' }))
+  await model.refresh()
+  expect(api.changeStatus).toHaveBeenCalledExactlyOnceWith(change.id, expect.any(AbortSignal))
+  expect(api.refreshPlans).toHaveBeenCalledOnce()
+  expect(api.open).toHaveBeenCalledTimes(1)
+})
+
+it('retains the original payment link after a blocked browser without resubmitting the change', async () => {
+  const { api, model, snapshot } = fixture()
+  const awaiting = { ...change, status: 'requires_action', url: checkoutUrl }
+  api.confirmChange.mockResolvedValueOnce(ok(awaiting))
+  api.open.mockRejectedValueOnce(new Error('browser blocked'))
+  model.manage(subscription)
+  await model.preview(subscriptionId, year)
+  await model.confirmChange(true)
+  expect(snapshot()).toMatchObject({ change: awaiting, notice: 'trialNavigationFailed', busy: false })
+  await model.open(checkoutUrl)
+  expect(api.open.mock.calls).toEqual([[checkoutUrl], [checkoutUrl]])
+  expect(api.confirmChange).toHaveBeenCalledTimes(1)
+})
+
+it('does not open a pending payment after the account changes', async () => {
+  const { api, model, signIn } = fixture()
+  const result = Promise.withResolvers<Result<PlanChangeProgress>>()
+  api.confirmChange.mockReturnValueOnce(result.promise)
+  model.manage(subscription)
+  await model.preview(subscriptionId, year)
+  const confirming = model.confirmChange(true)
+  signIn('second-owner')
+  result.resolve(ok({ ...change, status: 'requires_action', url: checkoutUrl }))
+  await confirming
+  expect(api.open).not.toHaveBeenCalled()
+})
+
 it('drops abandoned changes, stale account responses and unavailable observers without affecting checkout', async () => {
   const { api, model, events, signIn } = fixture()
   model.manage(subscription)
