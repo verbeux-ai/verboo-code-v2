@@ -25,12 +25,13 @@ Run the Verboo Code engine on the customer's own server, with every tool acting 
 <a id="use-this-package"></a>
 ## Use this package
 
-A supervisor on the server starts this bundle after base, Web and `verboo-app`. It is not a profile of the desktop application. The supervisor provides:
+A supervisor on the server starts this bundle after base, Web and `verboo-app`. It is not a profile of the desktop application. The supervisor should run it as an ordinary user, own the profile and `DSH_HOME` itself, and leave this process write access only to the data it stores there. It also provides:
 
 | Variable | Meaning |
 |---|---|
 | `VERBOO_ROUTER_BASE_URL` | Loopback proxy for models. It adds the credential that this engine never holds. |
 | `VERBOO_PROJECTS` | Projects folder, mounted at the same path here and in the customer environment. |
+| `VERBOO_SCRATCH` | Folder for temporary files that both sides use, at the same path in each. This process must be able to delete what the customer environment creates in it. |
 | `VERBOO_HELPER`, `VERBOO_HELPER_HASH` | Remote helper and its SHA-256, readable in the customer environment. |
 | `VERBOO_PTC_BOOTSTRAP`, `VERBOO_PTC_BOOTSTRAP_HASH` | Bootstrap for programmatic tool calls and its SHA-256. |
 
@@ -44,11 +45,13 @@ The SSH host `vps` must reach the customer environment without a prompt.
 
 The [patch](cordis.patch.yml) replaces the local file, process and sandbox providers with the SSH ones, so commands and edits happen in the customer environment. The engine itself is treated as customer-controlled and holds no account.
 
+- Clients may call only the endpoints listed for `typert-gateway`, which are the ones the desktop application uses. A [test](../../api/verboo-product/tests/cloud-endpoints.spec.ts) keeps both lists equal.
+- Nothing here can change the composition: settings, the configuration editor, plugin management, reloading, and every extension that runs code or a program inside the engine are off. The profile may be read-only.
 - `verboo-account` runs in machine mode: a permanent session whose token is a placeholder.
 - Every account address points at the model proxy, which answers only for models. Product and analytics requests end there.
 - Integrations that need the customer's computer are disabled.
 - The desktop Host is the only client. It relays the calls of the conversations it gave away, and [moves their logs](../../api/session-controller/src/transfer.ts) and [project files](../../api/verboo-product/README.md).
-- `TMPDIR` is a folder that the customer environment also mounts, so tools can read the output that the engine stores.
+- `VERBOO_SCRATCH` holds the output that tools read back and the snapshots that git takes in the customer environment. `TMPDIR` must stay out of reach of that environment: this process loads native modules from there.
 
 </details>
 
@@ -81,6 +84,7 @@ The composition is fixed for a release, so the prefix stays stable.
 
 - Terminals end when their conversation moves. The application asks first when a command, a background job or a turn is still running.
 - File changes of turns made before a move keep their summary only on the side that made them.
+- The settings, plugins and MCP servers of the computer have no effect here, and nobody can change those of the server.
 - Schedules stay on the computer. One that targets a conversation working here waits until it returns.
 - Models paid with credits are not available here, and neither are the skills and plugins the customer installed for the user account of the computer. Those inside the project are.
 - Losing the connection to the customer environment ends the engine. The supervisor starts it again and conversations resume from storage.

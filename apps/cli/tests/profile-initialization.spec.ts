@@ -1,6 +1,6 @@
 /** Custom-profile replacement from shipped templates. */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +14,7 @@ import {
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { execa } from 'execa'
-import { initializeProfileFromDefault } from '../src/profile-boot.ts'
+import { initializeProfileFromDefault, prepareProfile, PROFILE_ROOT_FILENAME } from '../src/profile-boot.ts'
 
 /** Replaces one `renameSync` call when it returns true; the real rename runs otherwise. */
 const renameHook = vi.hoisted(() => ({ current: undefined as ((from: string, to: string) => boolean) | undefined }))
@@ -30,6 +30,7 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   renameHook.current = undefined
 })
 
@@ -60,6 +61,27 @@ function withHome(assertion: (home: string) => void): void {
     rmSync(home, { recursive: true, force: true })
   }
 }
+
+describe('prepareProfile', () => {
+  it('replaces a changed root config and does not write one that is already empty', () => {
+    withHome((home) => {
+      vi.stubEnv('DSH_HOME', home)
+      initializeProfileFromDefault('custom', 'headless', home)
+      const root = join(resolveProfileDir('custom', home), PROFILE_ROOT_FILENAME)
+      prepareProfile('custom')
+      const empty = readFileSync(root, 'utf8')
+
+      writeFileSync(root, '- name: written-back\n')
+      prepareProfile('custom')
+      expect(readFileSync(root, 'utf8')).toBe(empty)
+
+      const past = new Date(0)
+      utimesSync(root, past, past)
+      prepareProfile('custom')
+      expect(statSync(root).mtimeMs).toBe(0)
+    })
+  })
+})
 
 describe('initializeProfileFromDefault', () => {
   it.each(Object.entries(PROFILE_TEMPLATES))(

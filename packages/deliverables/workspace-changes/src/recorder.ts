@@ -1,6 +1,6 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
@@ -142,7 +142,10 @@ export class TurnRecorder {
           this.paths = undefined
           this.repository = null
         }
-        this.paths ??= { cwd: await realpath(project), home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
+        this.paths ??= {
+          cwd: await realpath(project), home: await canonicalPath(homedir()),
+          temporaryRoots: await temporaryRoots(['/tmp', tmpdir(), this.env.tempRoot]),
+        }
         const repository = await this.locate(this.paths.cwd, signal)
         if (repository === null) return
         const tree = await snapshotTree(repository.git, repository.workspace, signal)
@@ -246,14 +249,19 @@ export class TurnRecorder {
   }
 
   /**
-   * Abort queued work, forget every record, and remove the temporary directory.
-   * @returns once the temporary directory is gone.
+   * Abort queued work, forget every record, and remove the temporary directory. What cannot be removed is reported and stays.
+   * @returns once the temporary directory is gone or reported.
    */
   async dispose(): Promise<void> {
     this.lifetime.abort()
     this.records.clear()
     await this.chain
-    if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
+    if (this.scratch === undefined) return
+    try {
+      await rm(await this.scratch, { recursive: true, force: true })
+    } catch (error: unknown) {
+      this.env.warn(`workspace-changes: temporary files stay: ${String(error)}`)
+    }
   }
 
   private enqueue(task: (signal: AbortSignal) => Promise<void>): Promise<void> {

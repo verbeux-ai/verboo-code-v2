@@ -3,7 +3,7 @@ import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
@@ -84,6 +84,21 @@ describe('saveFileVerbatim', () => {
     expect(new Uint8Array(await readFile(path))).toEqual(data)
     if (process.platform !== 'win32') {
       expect((await stat(path)).mode & 0o777).toBe(0o400)
+    }
+  })
+
+  it('sets the mode of its own home and leaves one that belongs to another account', async () => {
+    const account = vi.fn<() => number>()
+    const known = Object.getOwnPropertyDescriptor(process, 'getuid')
+    onTestFinished(() => { Object.defineProperty(process, 'getuid', known ?? { value: undefined, configurable: true }) })
+    Object.defineProperty(process, 'getuid', { value: account, configurable: true })
+    for (const [own, mode] of [[true, 0o700], [false, 0o750]] as const) {
+      const root = await makeRoot(), home = join(root, '..', '..')
+      await chmod(home, 0o750)
+      account.mockReturnValue((await stat(home)).uid + (own ? 0 : 1))
+      const ref = await saveFileVerbatim(root, { data: Uint8Array.from([1]), name: 'one.bin' })
+      if (process.platform !== 'win32') expect((await stat(home)).mode & 0o777).toBe(mode)
+      expect(await readFile(storedFilePath(root, ref))).toEqual(Buffer.from([1]))
     }
   })
 
