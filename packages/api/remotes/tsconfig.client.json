@@ -139,6 +139,9 @@
     },
     {
       "path": "../../llm/llm-openai-account"
+    },
+    {
+      "path": "../../llm/llm-anthropic-console"
     }
   ]
 }

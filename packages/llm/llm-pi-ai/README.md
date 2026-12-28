@@ -169,7 +169,7 @@ Direct adapter consumers may classify a failed inference HTTP response through `
 | [`src/stream.ts`](src/stream.ts) | pi-ai event conversion into harness `StreamChunk` values |
 | [`src/replay.ts`](src/replay.ts) | Versioned `ReplayEnvelope` storage and validation |
 | [`src/discovery.ts`](src/discovery.ts) | Endpoint interrogation for configuration surfaces |
-| [`src/live-catalog.ts`](src/live-catalog.ts) | A provider's own model list for one route, read while the route is mounted; used by the ChatGPT route |
+| [`src/live-catalog.ts`](src/live-catalog.ts) | A provider's own model list for one route, read while the route is mounted; used by the ChatGPT and Claude routes |
 
 ### Registration and directory
 

@@ -46,6 +46,7 @@ it('turns off what could change the engine or run something inside it', () => {
   for (const id of off) expect(below).toMatch(new RegExp(`^ *- id: ${id}$`, 'm'))
   expect(off).toEqual(expect.arrayContaining([
     'config-editor', 'settings', 'plugin-manager', 'hmr', 'cordis-host-runner', 'preset-cordis', 'verboo-mcp',
+    'llm-anthropic-console',
   ]))
 })
 

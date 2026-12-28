@@ -76,7 +76,7 @@ function failureMessage(
   if (code === 'VERBOO_CONNECTION_INTERRUPTED') return t('message.failure.verbooConnectionInterrupted')
   if (code === 'TOOL_BATCH_INTERRUPTED') return t('message.failure.toolBatchInterrupted')
   if (code === 'TIMEOUT') return t('message.failure.timeout')
-  if (code === 'UNKNOWN_MODEL') return t('message.failure.modelUnavailable')
+  if (code === 'UNKNOWN_MODEL' || code === 'NO_ADAPTER') return t('message.failure.modelUnavailable')
   // A plan that does not serve the model is fixed by choosing another one, not
   // by waiting, so it gets its own sentence.
   if (code === 'UNSUPPORTED_MODEL') return t('message.failure.unsupportedModel')
@@ -199,7 +199,7 @@ function TurnErrorItem({ node, t, observeNotice, trialPaused, continueTrial }: {
       <span className={css.turnErrorMessage}>{t('message.failure.trialExhausted')}</span>
     </div>
   }
-  const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL'
+  const showCode = node.code !== undefined && node.code !== 'INTERRUPTED' && node.code !== 'UNKNOWN_MODEL' && node.code !== 'NO_ADAPTER'
     && !node.code.startsWith('VERBOO_TRIAL_') && !node.code.startsWith('VERBOO_CREDITS_')
   const title = trialPaused ? 'message.trialPaused.title'
     : code === 'ACCOUNT_SIGNED_OUT' || code === 'INTERRUPTED' ? 'message.taskStopped' : 'message.turnError'
