@@ -135,8 +135,10 @@ async function confirmedWrite(original = prompt()) {
   const result = createToolResultMessage({
     callId: rebuilt.id, isError: false, content: [{ type: 'text', text: 'Confirmed write receipt' }],
   })
-  const event = { type: 'tool/result', time: 0, seq: SessionSeq(11), surfaceOp: 'append', sourceEventSeqs: [callSeq],
-    data: { turn: 2, step: 1, message: result } } as const
+  const event: SessionEvent<'tool/result'> = {
+    type: 'tool/result', time: 0, seq: SessionSeq(11), surfaceOp: 'append', sourceEventSeqs: [callSeq],
+    data: { turn: 2, step: 1, message: result },
+  }
   f.emit(event)
   f.emit({ ...event, seq: SessionSeq(12) })
   const answer = createAssistantMessage({ source: route, content: [rebuilt] })
