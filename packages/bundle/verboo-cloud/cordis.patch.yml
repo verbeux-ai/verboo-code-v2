@@ -66,8 +66,10 @@
     routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
     allowLoopbackHttp: true
     surface: dashboard
+# Connected services answer through the proxy too. The rest of the account belongs to the computer.
 - id: verboo-connections
-  disabled: true
+  config:
+    accountTools: false
 - id: browser-use
   disabled: true
 - id: browser-use-verboo-extension

@@ -3,11 +3,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-verboo-product'
 import Schema from '@deepseek-ai/schemastery'
+import * as AccountTools from './account-tools.ts'
 import * as Tools from './tools.ts'
 export const name = 'verboo-connections'
 export const inject = ['agents', 'verbooProduct']
 /** Bounded execution time for a connected service tool and its discovery surface. */
 export interface Config {
+  /** Whether Agents also manage the account's MCP servers, plan and cloud servers, which needs `ctx.verbooMcp`. */
+  accountTools: boolean
   /** Maximum duration in milliseconds of one connected service tool execution. */
   timeoutMs: number
   /** Most provider tools one search makes callable. */
@@ -20,6 +23,7 @@ export interface Config {
   discoveryMaxDescriptionChars: number
 }
 export const Config = Schema.object({
+  accountTools: Schema.boolean().default(true),
   timeoutMs: Schema.number().min(1000).max(120000).default(120000),
   discoveryMaxTools: Schema.number().min(1).max(40).default(12),
   discoveryMaxTargets: Schema.number().min(1).max(24).default(8),
@@ -33,11 +37,12 @@ export const Config = Schema.object({
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const mounted = new Map<Agent, ReturnType<Context['plugin']>>()
+  const contribution = config.accountTools ? AccountTools : Tools
   const lifecycle = { disposed: false }
   const isDisposed = (): boolean => lifecycle.disposed
   const install = async (agent: Agent, signal?: AbortSignal) => {
     if (isDisposed() || signal?.aborted || mounted.has(agent)) return
-    const fork = agent.ctx.plugin(Tools, config)
+    const fork = agent.ctx.plugin(contribution, config)
     mounted.set(agent, fork)
     try {
       await fork.await()

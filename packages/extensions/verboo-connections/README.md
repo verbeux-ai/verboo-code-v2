@@ -25,7 +25,7 @@ Let an Agent discover and execute tools using the signed-in user’s connected a
 <a id="use-this-package"></a>
 ## Use this package
 
-The `verboo` profile mounts this extension. It attaches its [tool contribution](src/tools.ts) to each Agent through the existing lifecycle, including Agents already present when the plugin loads.
+The `verboo` profile mounts this extension. It attaches its [tool contribution](src/account-tools.ts) to each Agent through the existing lifecycle, including Agents already present when the plugin loads. With `accountTools: false`, Agents get only the [connection tools](src/tools.ts), and the Host needs no `ctx.verbooMcp`; the engine on a customer server uses this.
 
 `connections_list` returns owned accounts and public services that require no credentials. Public service IDs use `public_<toolkit>`; the backend checks the toolkit’s no-auth declaration and discovered tool version for each execution. OAuth and user-supplied credentials remain in Composio’s hosted authorization flow.
 
