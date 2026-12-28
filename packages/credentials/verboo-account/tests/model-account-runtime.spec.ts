@@ -8,6 +8,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import LlmRuntime, { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
 import '../src/output-recovery.ts'
@@ -736,6 +737,8 @@ it.each([
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
+  ['post tool settled shell', 3], ['post tool settled PowerShell', 3],
+  ['post tool settled shell trial', 2], ['post tool settled shell empty close', 3],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool compact closing', 4], ['post tool closing empty', 4], ['post tool truncated JSON', 3],
   ['post tool long result', 3], ['post tool oversized task', 2], ['post tool reasoning', 3],
   ['post tool empty result', 2], ['post tool long partial', 3],
@@ -755,11 +758,14 @@ it.each([
   const { default: Loop } = await import('@deepseek-ai/dsh-agent-loop')
   const { createUserMessage, ReasoningEffortId, ToolCallId } = await import('@deepseek-ai/dsh-llm')
   const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+  const { defineTool } = await import('@deepseek-ai/dsh-tools')
   const postTool = scenario.startsWith('post tool')
   const noModelDefault = scenario === 'wire no default budget'
   captures.omitDefaultMaxTokens = noModelDefault
   const reasoningWire = scenario.startsWith('wire reasoning')
-  const postToolReasoning = scenario === 'post tool reasoning'
+  const settledShell = scenario.startsWith('post tool settled')
+  const commandTool = scenario === 'post tool settled PowerShell' ? 'pwsh' : 'bash'
+  const postToolReasoning = scenario === 'post tool reasoning' || settledShell
   const repairAfterRead = scenario === 'post tool repair after read'
   const compactClosing = scenario === 'post tool compact closing' || scenario === 'post tool closing empty'
   const reasoning = reasoningWire || postToolReasoning
@@ -768,6 +774,7 @@ it.each([
   f.http.mockResolvedValue({ data: [{ id: model, context_window: 65536, max_output_tokens: 8192,
     ...reasoning ? { reasoning: { effort_levels: scenario === 'wire reasoning unsupported' ? ['high'] : ['high', 'none'] } } : {},
     ...scenario === 'no grant' ? {} : { output_recovery: scenario !== 'trial' && scenario !== 'post tool trial'
+      && scenario !== 'post tool settled shell trial'
       && scenario !== 'wire reasoning trial' } }] })
   const ctx = f.ctx
   await ctx.plugin(Sessions)
@@ -775,7 +782,7 @@ it.each([
   if (persisted) {
     const root = await mkdtemp(join(tmpdir(), 'verboo-recovery-'))
     onTestFinished(async () => { await rm(root, { force: true, recursive: true }) })
-    await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'), { root, compression: 'none' })
+    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
   }
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(Tools)
@@ -783,7 +790,18 @@ it.each([
   await ctx.plugin(Agents)
   await ctx.plugin(Loop, { agents: [] })
   const executed: string[] = []
-  for (const name of ['read', 'write', 'bash']) {
+  if (settledShell) ctx.tools.register(defineTool({
+    name: commandTool, description: 'Get the example report', parameters: { file_path: { type: 'string' } },
+    output: {
+      schema: { type: 'json' },
+      render: () => [{ type: 'text', text: 'file contents' }],
+    },
+    async execute() {
+      executed.push(commandTool)
+      return { kind: 'foreground', exitCode: 0, signal: null, timedOut: false, aborted: false }
+    },
+  }))
+  for (const name of settledShell ? ['read', 'write'] : ['read', 'write', 'bash']) {
     ctx.tools.register(defineContentToolFixture({
       name, description: name, parameters: { file_path: { type: 'string' } },
       async execute(args) {
@@ -819,7 +837,10 @@ it.each([
       headers.push(request.headers.get('X-Verboo-Output-Recovery'))
       bodies.push(await request.json())
       const toolCall = {
-        index: 0, id: 'once', type: 'function', function: { name: repairAfterRead ? 'read' : scenario === 'post tool shell' ? 'bash' : 'write', arguments: '{"file_path":"a.txt"}' },
+        index: 0, id: 'once', type: 'function', function: {
+          name: repairAfterRead ? 'read' : settledShell || scenario === 'post tool shell' ? commandTool : 'write',
+          arguments: '{"file_path":"a.txt"}',
+        },
       }
       const first = headers.length === 1
       const numberedClosing = compactClosing && headers.length >= 3
@@ -857,7 +878,9 @@ it.each([
                   : numberedClosing ? { role: 'assistant', content: headers.length === 3 ? 'New verified section'
                     : scenario === 'post tool closing empty' ? ' ' : 'Completed the remaining result.' }
                     : { role: 'assistant', content: scenario === 'post tool long partial' && headers.length === 2
-                      ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' },
+                      ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail'
+                      : scenario === 'post tool settled shell empty close' ? ' '
+                        : settledShell ? 'The command returned file contents.' : 'partial answer' },
           finish_reason: first || repeat || (repairAfterRead && headers.length === 3) ? 'tool_calls'
             : headers.length === 2 || scenario === 'post tool cut' || (compactClosing && headers.length === 3)
               ? 'length' : 'stop',
@@ -891,7 +914,7 @@ it.each([
       return
     }
     expect(executed).toEqual(scenario === 'post tool mixed results' ? ['write', 'write']
-      : [scenario === 'post tool shell' ? 'bash' : 'write'])
+      : [settledShell || scenario === 'post tool shell' ? commandTool : 'write'])
     if (expected === 3) {
       expect(bodies[2]).not.toHaveProperty('tools')
       if (postToolReasoning) {
@@ -903,7 +926,7 @@ it.each([
       expect(wire.match(/"role":"user"/g)).toHaveLength(1)
       expect(wire).toContain(task)
       expect(wire).toContain('Complete the remaining deliverable')
-      expect(wire).toContain('Confirmed file results')
+      expect(wire).toContain('Confirmed tool results')
       expect(wire).toContain('file contents')
       if (scenario === 'post tool truncated JSON' || postToolReasoning) expect(wire).not.toContain('Already visible answer')
       else expect(wire).toContain('Already visible answer')
@@ -916,13 +939,21 @@ it.each([
         expect(wire).toContain(JSON.stringify({ truncated: true }).slice(1, -1).replaceAll('"', '\\"'))
       }
     }
+    if (settledShell && expected === 3 && scenario !== 'post tool settled shell empty close') {
+      const final = agent.session.snapshotEvents().findLast(event => event.type === 'assistant/message')
+      expect(final?.data.message.content).toEqual([{ type: 'text', text: 'The command returned file contents.' }])
+    }
     const transcript = agent.session.snapshotEvents().flatMap((event) => {
       if (event.type === 'tool/call') return [event.type]
       if (event.type === 'tool/result') return [event.type]
       if (event.type === 'turn/end') return [event.data.reason.kind]
       return []
     })
-    if (scenario === 'post tool' || postToolReasoning || scenario === 'post tool truncated JSON'
+    if (scenario === 'post tool settled shell empty close') {
+      expect(transcript).toEqual(['tool/call', 'tool/result', 'max-tokens', 'error'])
+    } else if (scenario === 'post tool settled shell trial') {
+      expect(transcript).toEqual(['tool/call', 'tool/result', 'max-tokens'])
+    } else if (scenario === 'post tool' || postToolReasoning || scenario === 'post tool truncated JSON'
       || scenario === 'post tool long result' || scenario === 'post tool long partial') {
       expect(transcript).toMatchInlineSnapshot(`
         [

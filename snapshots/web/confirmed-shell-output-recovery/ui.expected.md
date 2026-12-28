@@ -1,0 +1,44 @@
+- banner:
+  - navigation "Session hierarchy": QA primeira resposta
+  - text: Standard mode
+  - button "More actions"
+  - button "Open right sidebar"
+  - tablist:
+    - tab "Chat" [selected]
+    - tab "Trajectory"
+  - button "More conversation views"
+- navigation "Turn navigation":
+  - button "Jump to turn 1"
+  - button "Jump to turn 2"
+  - button "Jump to turn 3"
+- text: Como você pode me ajudar com este projeto? 12/25 {{clock}}
+- button "Copy"
+- status: Completed
+- button "Completed in {{duration}}" [disabled]
+- paragraph: QA primeira resposta
+- button "Copy"
+- button "Good response"
+- button "Bad response"
+- button "Branch into a new conversation"
+- button "Usage 210 tok"
+- text: 12/25 {{clock}} Leia o resultado do comando local e resuma a execução. [QA-FG-EXIT] 12/25 {{clock}}
+- button "Copy"
+- status: Completed
+- button "Completed in {{duration}}"
+- status: Completed
+- button "Completed in {{duration}}" [disabled]
+- paragraph: O comando terminou e retornou o resultado esperado.
+- button "Copy"
+- button "Good response"
+- button "Bad response"
+- button "Branch into a new conversation"
+- button "Usage 210 tok"
+- text: 12/25 {{clock}}
+- textbox "Message or run a task, / commands, @ files or sessions"
+- button "Add files or run commands"
+- 'button "Access mode, current: Workspace Write"': Workspace Write
+- button "Select model"
+- button "Send message" [disabled]
+- button "3 turns 4 steps · {{throughput}} tok/s": 3 turns 4 steps{{throughput}} tok/s
+- button "838K tok · Cache hit 0%": 838K tokCache hit 0%
+- button "0% of context used": 0%

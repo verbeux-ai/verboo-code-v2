@@ -15,6 +15,7 @@
 - [原生浮层可见性](#verification-overlay)
 - [验证证据](#verification-evidence)
 - [手动演练](#verification-interactive)
+- [输出恢复](#verification-output-recovery)
 - [待验证事项](#verification-open)
 
 <a id="verification-diagnostics"></a>
@@ -99,6 +100,12 @@ Chromium headless shell revision 1228 已安装在忽略目录 `.desktop-build/p
 [签名下载运行器](../scripts/test-signed-updates.mjs) 连接真实 Electron HTTP、`NsisUpdater`、Windows Authenticode 和构建后的协调器。四个场景通过：哈希正确但发布者错误时拒绝、哈希正确但未签名时拒绝、传输损坏先于验签被拒绝，以及显式重试后签名文件就绪并单独交接安装。被拒绝的可执行文件缓存为空，自动检查不发送重试请求，已准备的下载保持可用，原始输入的 SHA-512 不变。合成清单和测试应用适配器不证明已安装版本兼容性；不会启动安装器或 Host。
 
 提供旧安装器和两个原始 blockmap 后，同一运行器还会验证单段 Range、多段 Range 重建、缺少旧 blockmap 时回退，以及 Range 被拒绝时回退。重建的可执行文件通过 SHA-512 和 Authenticode 检查。请求记录区分差分负载字节与全量下载；全量回退不能满足差分成功断言。这些回环结果不证明 CDN Range 支持或已安装应用的缓存可用。
+
+<a id="verification-output-recovery"></a>
+
+## 输出恢复
+
+从仓库根目录运行 `pnpm run build:artifacts`，然后运行 `VERBOO_QA_OUTPUT_RECOVERY=1 node apps/desktop/tauri/product-qa.mjs`。隔离的桌面 Host 使用回环服务返回账号与模型响应。测试执行一个前台 Shell 命令，使下一次模型响应达到推理 token 上限，并检查桌面版最终显示正文且没有输出上限提示。续答请求必须包含已记录的命令结果，且不提供工具。[会话录制场景](../../../snapshots/web/confirmed-shell-output-recovery/snapshot.yml)检查重新打开会话后是否仍然显示已完成的回答。
 
 <a id="verification-open"></a>
 

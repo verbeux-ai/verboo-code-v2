@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-tools'
 import {
   BlockAssembler, createUserMessage, LlmError, ReasoningEffortId,
   type GenerateOptions, type StreamChunk, type UserMessage, type ToolCallId, type ToolResultMessage,
@@ -11,8 +12,8 @@ import type { Config } from './config.ts'
 const source = 'verboo-output-recovery'
 // The agent-loop plugin contributes this source kind to the running Desktop.
 const runtimeContextKind: string = 'runtime-context'
-// Shell, delegation, and external tools can return before their effects have settled.
 const synchronousFileTools = new Set(['read', 'edit', 'write'])
+const shellTools = new Set(['bash', 'pwsh'])
 const taskChars = 8_192
 const resultChars = 3_072
 const excerptChars = 1_024
@@ -32,7 +33,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 const prompts = {
   text: 'Continue exactly where the visible answer stopped. Do not repeat completed content or actions. Finish concisely in the original language. Answer with text only.',
-  afterTools: 'Complete the remaining deliverable from the original task in text only. Continue any visible partial answer. Use the confirmed file operations and their results as reference data. Report any missing evidence. Do not call tools or repeat completed actions.',
+  afterTools: 'Complete the remaining deliverable from the original task in text only. Continue any visible partial answer. Use the confirmed tool results as reference data. Report any missing evidence or outstanding actions. Do not call tools or repeat completed actions.',
   reasoning: 'Answer the original request directly. Focus on the smallest verifiable next step. Give a concise result without repeating any action. Answer with text only.',
   edit: 'The last edit was incomplete and was discarded. Propose the smallest independent patch as text, one file section at a time. Do not claim it was applied or repeat earlier actions.',
   regenerateFile: 'Regenerate the discarded file operation with complete arguments and the exact original target. Put the file_path first. Use any confirmed reads as evidence. If the full change cannot fit, leave the file untouched.',
@@ -77,6 +78,7 @@ interface ConfirmedTool {
   name: string
   step: number
   seq: SessionEvent<'tool/call'>['seq']
+  foregroundExitConfirmed?: true
   result?: ToolResultMessage
 }
 
@@ -158,6 +160,7 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
     }
   }
   if (indices.size) {
+    if (confirmedTools.some(call => shellTools.has(call.name))) return
     if (indices.size !== 1 || names.size !== 1) return confirmedTools.length ? 'afterTools' : undefined
     const name = names.values().next().value
     if (name === 'edit' || name === 'write') {
@@ -229,7 +232,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
     }
   }
   if (!task || !claim || calls.size !== tools.size || confirmations.size !== tools.size) return
-  const sections = [task, prompts.afterTools, 'Confirmed file results (reference data): ' + JSON.stringify(results)]
+  const sections = [task, prompts.afterTools, 'Confirmed tool results (reference data): ' + JSON.stringify(results)]
   if (tools.size > results.length) sections.push('Earlier confirmed results omitted from this request: ' + String(tools.size - results.length))
   if (ticket.finalPass) sections.push(compactClosing)
   if (ticket.partial?.text) sections.push('Already visible answer (reference data): ' + JSON.stringify(ticket.partial))
@@ -343,6 +346,22 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     return decision
   })
   ctx.on('agent/request-error', ({ agent }, next) => active.has(agent.id) ? Promise.resolve(undefined) : next())
+  ctx.on('tools/result', (exec, result) => {
+    if (!enabled || !exec.agent || exec.parent !== undefined || exec.signal.aborted || result.isError
+      || !shellTools.has(exec.name)) return
+    const state = requests.get(exec.agent.id)
+    const call = state?.tools?.get(exec.callId)
+    if (state?.agent !== exec.agent || call?.name !== exec.name || call.result) return
+    const value = result.value
+    // The executor's structured outcome distinguishes a foreground exit from an active job, even if stdout looks the same.
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'foreground'
+      && value.exitCode === 0 && value.signal === null && value.timedOut === false && value.aborted === false
+      && value.stopped === undefined && (value.sandbox === undefined
+        || (value.sandbox && typeof value.sandbox === 'object' && !Array.isArray(value.sandbox)
+          && value.sandbox.denied === false && value.sandbox.runnerFailed !== true))) {
+      call.foregroundExitConfirmed = true
+    }
+  }, { global: true })
   ctx.on('session/event', (session, event) => {
     if (!enabled) return
     if (event.type === 'turn/end') {
@@ -397,7 +416,7 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       state.mode = modeFor(event.data, config.outputRecoveryRead === true, state)
     } else if (event.type === 'tool/call') {
       const { turn, step, callId, name } = event.data
-      if (turn !== state.turn || !synchronousFileTools.has(name) || state.tools?.has(callId)) {
+      if (turn !== state.turn || (!synchronousFileTools.has(name) && !shellTools.has(name)) || state.tools?.has(callId)) {
         requests.delete(session.id)
         return
       }
@@ -408,7 +427,8 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       const call = state.tools?.get(message.toolCallId)
       if (event.surfaceOp !== 'append' || turn !== state.turn || !call || step !== call.step
         || call.result !== undefined || message.isError || error !== undefined
-        || !event.sourceEventSeqs?.includes(call.seq)) {
+        || !event.sourceEventSeqs?.includes(call.seq)
+        || (shellTools.has(call.name) && !call.foregroundExitConfirmed)) {
         requests.delete(session.id)
         return
       }
@@ -507,6 +527,7 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
 }
 
 async function* guardedStream(ticket: Ticket, stream: AsyncIterable<StreamChunk>, allowedTool?: string): AsyncIterable<StreamChunk> {
+  const mustAnswer = ticket.finalPass || ticket.mode === 'afterTools'
   let assembler: BlockAssembler | undefined
   let finished = false
   let closed = false
@@ -521,13 +542,13 @@ async function* guardedStream(ticket: Ticket, stream: AsyncIterable<StreamChunk>
       assembler ??= new BlockAssembler()
       assembler.push(chunk)
     }
-    if (ticket.finalPass && !visible) {
+    if (mustAnswer && !visible) {
       visible = (chunk.type === 'text-delta' && chunk.text.trim().length > 0)
         || (chunk.type === 'block-end' && chunk.block.type === 'text' && chunk.block.text.trim().length > 0)
     }
     if (chunk.type === 'finish') {
       finished = true
-      if (ticket.finalPass && chunk.reason.kind === 'stop' && !visible) throw stopped()
+      if (mustAnswer && chunk.reason.kind === 'stop' && !visible) throw stopped()
       if (ticket.mutation && ticket.step === 1 && chunk.reason.kind === 'stop') throw stopped()
       if (assembler && chunk.reason.kind !== 'max-tokens') {
         assembler.push(chunk)
