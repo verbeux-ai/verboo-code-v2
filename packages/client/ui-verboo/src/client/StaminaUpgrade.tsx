@@ -92,7 +92,7 @@ function StaminaUpgrade(props: StaminaUpgradeProps) {
     <span className={styles.label}>{props.t('staminaUpgradeTitle')}</span>
     <Button size="sm" className={styles.action}
       onClick={() => { props.openStaminaUpgrade(address, presentation.key, presentation.id, offer) }}>
-      {props.t('staminaUpgradeAction', { plan: offer.plan.name })}
+      {props.t('staminaUpgradeAction')}
       <Glyph name="arrow-right" size={12} />
     </Button>
     <button type="button" className={styles.dismiss} aria-label={props.t('staminaUpgradeDismiss')}

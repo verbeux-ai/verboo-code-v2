@@ -220,6 +220,21 @@ it('does not open a pending payment after the account changes', async () => {
   expect(api.open).not.toHaveBeenCalled()
 })
 
+it('ignores a payment navigation failure after the account changes', async () => {
+  const { api, model, signIn, snapshot } = fixture()
+  const navigation = Promise.withResolvers<undefined>()
+  api.confirmChange.mockResolvedValueOnce(ok({ ...change, status: 'requires_action', url: checkoutUrl }))
+  api.open.mockReturnValueOnce(navigation.promise)
+  model.manage(subscription)
+  await model.preview(subscriptionId, year)
+  const confirming = model.confirmChange(true)
+  await vi.waitFor(() => { expect(api.open).toHaveBeenCalledExactlyOnceWith(checkoutUrl) })
+  signIn('second-owner')
+  navigation.reject(new Error('Browser blocked the old account payment'))
+  await confirming
+  expect(snapshot()).toMatchObject({ change: null, notice: null, busy: false })
+})
+
 it('drops abandoned changes, stale account responses and unavailable observers without affecting checkout', async () => {
   const { api, model, events, signIn } = fixture()
   model.manage(subscription)

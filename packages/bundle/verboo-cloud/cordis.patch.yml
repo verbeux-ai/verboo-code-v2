@@ -54,6 +54,9 @@
   config:
     machineBackendUrl: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href
     allowLoopbackHttp: true
+# The user's computer signs in to Claude with a program that would run in the customer environment here.
+- id: llm-anthropic-console
+  disabled: true
 # The proxy beside the engine answers for models only. Every other address of the
 # account service points at it too, so nothing here reaches that service.
 - id: verboo-account

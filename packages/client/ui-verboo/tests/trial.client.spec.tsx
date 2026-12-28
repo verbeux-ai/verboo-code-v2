@@ -111,6 +111,8 @@ function fixture(locale = 'pt') {
     useNavigation: <T,>(select: (s: readonly { id: MainPanelId; label: string }[]) => T): T =>
       select([]),
     useExternalStatus: <T,>(select: (s: OpenAiStatus) => T): T => select({ signedIn: false }),
+    useClaudeStatus: <T,>(select: (s: { connected: boolean; installed: boolean }) => T): T =>
+      select({ connected: false, installed: true }),
     usePreferences: <T,>(select: (s: PreferenceSnapshot) => T): T =>
       select({
         theme: 'system', locale, languages: [], fontSizes: { text: 14, code: 13, terminal: 13 },
@@ -149,6 +151,7 @@ function fixture(locale = 'pt') {
     refreshSubscriptionUsage: vi.fn(),
     openOpenAiDialog: vi.fn(),
     closeOpenAiDialog: vi.fn(),
+    openClaudeDialog: vi.fn(),
     refreshStamina: vi.fn(),
     connect: vi.fn(async () => true),
     reopenConnection: vi.fn(),
@@ -258,7 +261,7 @@ it('shows the upgrade only for a focused session with a confirmed reading and re
     visibility.mockReturnValue('visible')
     document.dispatchEvent(new Event('visibilitychange'))
     expect(observe).toHaveBeenCalledExactlyOnceWith(offer.id)
-    fireEvent.click(screen.getByRole('button', { name: /Max/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fazer upgrade' }))
     expect(open).toHaveBeenCalledWith('dsh-resource://verboo-stamina/fixture/owner', offer.key, offer.id, { subscription, plan })
     fireEvent.click(screen.getByRole('button', { name: pt.staminaUpgradeDismiss }))
     expect(dismiss).toHaveBeenCalledWith(offer.id)

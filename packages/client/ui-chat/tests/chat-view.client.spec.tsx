@@ -2826,11 +2826,11 @@ describe('ChatView', () => {
     expect(view.getByRole('status').textContent).toContain('ACCOUNT_REFRESH_FAILED')
   })
 
-  it('localizes a stored unknown-model failure without exposing the route or error code', () => {
-    const h = makeHarness({ nodes: [user(1, 'try'), {
-      ...turnError(2, 'UNKNOWN_MODEL'),
-      message: 'pi-ai provider "account" has no configured model "retired-plan/model"',
-    }] })
+  it.each([
+    ['UNKNOWN_MODEL', 'pi-ai provider "account" has no configured model "retired-plan/model"'],
+    ['NO_ADAPTER', 'no adapter registered for provider "anthropic"'],
+  ])('localizes a stored %s failure without exposing the route or error code', (code, message) => {
+    const h = makeHarness({ nodes: [user(1, 'try'), { ...turnError(2, code), message }] })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getByRole('status').textContent).toBe('本轮运行失败当时所选模型不可用。请选择其他模型以继续。')
   })

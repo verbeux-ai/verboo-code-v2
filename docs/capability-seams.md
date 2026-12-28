@@ -15,6 +15,8 @@ flowchart LR
   pkg_api_verboo_product["api-verboo-product"]
   pkg_llm_openai_account["llm-openai-account"]
   svc_llmOpenaiAccount["ctx.llmOpenaiAccount<br/>[OI] subscription routing"]
+  pkg_llm_anthropic_console["llm-anthropic-console"]
+  svc_llmAnthropicConsole["ctx.llmAnthropicConsole<br/>Claude routing"]
   pkg_api_verboo_mcp["api-verboo-mcp"]
   svc_verbooMcp["ctx.verbooMcp<br/>Verboo account MCP servers"]
   pkg_verboo_connections["verboo-connections"]
@@ -415,6 +417,7 @@ flowchart LR
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
   pkg_llm --> svc_llm
+  pkg_llm_anthropic_console --> svc_llmAnthropicConsole
   pkg_llm_deepseek --> svc_llm
   pkg_llm_openai_account --> svc_llmOpenaiAccount
   pkg_llm_pi_ai --> svc_llm
@@ -557,6 +560,7 @@ flowchart LR
   svc_jobs --> pkg_tool_terminal
   svc_llm --> pkg_agent_loop
   svc_llm --> pkg_compaction_basic
+  svc_llmAnthropicConsole --> pkg_client_ui_verboo
   svc_llmOpenaiAccount --> pkg_client_ui_verboo
   svc_lsp --> pkg_tool_lsp
   svc_mcpResources --> pkg_mcp_resources
@@ -682,6 +686,7 @@ flowchart LR
 | `ctx.verbooAnalytics` | `service` | [`host-verboo-analytics`](../packages/host/verboo-analytics) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | Owns product consent, metadata-only observations, and a durable receipt-checked delivery queue. |
 | `ctx.openaiAccount` | `service` | [`openai-account`](../packages/credentials/openai-account) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`api-verboo-product`](../packages/api/verboo-product) | - | Stores the [OI] subscription grant, reports the plan facts product surfaces show, and lends the access to the servers of the user. |
 | `ctx.llmOpenaiAccount` | `service` | [`llm-openai-account`](../packages/llm/llm-openai-account) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | Routes the subscription models and reports the usage and limit readings the composer shows. |
+| `ctx.llmAnthropicConsole` | `service` | [`llm-anthropic-console`](../packages/llm/llm-anthropic-console) | - | [`client-ui-verboo`](../packages/client/ui-verboo) | - | Routes the Claude models with a Claude Console sign-in that the ant program keeps. |
 | `ctx.verbooMcp` | `service` | [`api-verboo-mcp`](../packages/api/verboo-mcp) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`verboo-connections`](../packages/extensions/verboo-connections) | - | Stores account-owned server definitions and reconciles their credential-backed MCP registrations. |
 | `ctx.verbooProduct` | `service` | [`api-verboo-product`](../packages/api/verboo-product) | - | [`client-ui-verboo`](../packages/client/ui-verboo), [`verboo-connections`](../packages/extensions/verboo-connections) | - | Reads account-owned plans and connections and delegates connected tool actions to the central Verboo API. |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/experimental/action-cards) | - | [`creation-recommendations`](../packages/experimental/creation-recommendations), [`client-ui-action-cards`](../packages/experimental/client-ui-action-cards) | - | Owns the card tool, card state, user actions and status notices; card kinds register their actions and handlers. |

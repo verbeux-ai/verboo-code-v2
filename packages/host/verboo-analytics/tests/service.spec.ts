@@ -1128,6 +1128,7 @@ it('requires consent and sends only a completed root response through the real s
   cleanup.push(() => rm(home, { recursive: true, force: true }))
   const events: Record<string, unknown>[] = []
   const installationSecrets = new Set<string>()
+  const trialTelemetryProofs = new Set<string>()
   let rejectEvents = false
   let includeServerProof = true
   let supportsTurnErrorReason = false
@@ -1148,6 +1149,8 @@ it('requires consent and sends only a completed root response through the real s
         consent = { ...consent, decision, revision: consent.revision + 1, decisionOrder: String(++serverOrder) }
       }
       const issued = String(++serverOrder)
+      const trialTelemetrySupported = supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
+      if (trialTelemetrySupported && includeServerProof) trialTelemetryProofs.add(proof(issued))
       res.end(JSON.stringify({ data: { ...consent, region: 'outside_europe', desktopAcquisitionSupported: true,
         ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-turn-error-reason'] === '1'
           ? { desktopTurnErrorReasonSupported: true }
@@ -1155,8 +1158,7 @@ it('requires consent and sends only a completed root response through the real s
         ...(supportsTurnErrorReason && req.headers['x-verboo-analytics-detailed-usage'] === '1'
           ? { desktopDetailedUsageSupported: true }
           : {}),
-        ...(supportsTrialTelemetry && req.headers['x-verboo-analytics-desktop-trial-telemetry'] === '1'
-          ? { desktopTrialTelemetrySupported: true } : {}),
+        ...(trialTelemetrySupported ? { desktopTrialTelemetrySupported: true } : {}),
         ...(supportsResponseDiagnostics && req.headers['x-verboo-analytics-desktop-response-diagnostics'] === '1'
           ? { desktopResponseDiagnosticsSupported: true } : {}),
         ...(supportsTechnical && req.headers['x-verboo-analytics-desktop-technical'] === '1'
@@ -1392,7 +1394,11 @@ it('requires consent and sends only a completed root response through the real s
   ctx.emit('verboo-account/trial-retry-started', 'unknown-session' as typeof session.id)
   ctx.emit('verboo-account/trial-retry-started', session.id)
   supportsTrialTelemetry = true
-  await ctx.verbooAnalytics.status()
+  // A status read can join a refresh already in flight with the old capabilities.
+  await vi.waitFor(async () => {
+    const reference = (await ctx.verbooAnalytics.status()).consent?.referenceProof
+    expect(trialTelemetryProofs.has(reference ?? '')).toBe(true)
+  }, delivery)
   const pending = await observeFailure(15, 'VERBOO_TRIAL_ACCOUNTING_PENDING', 'SECRET HTTP BODY')
   expect(pending).toMatchObject({ errorCategory: 'service', errorReason: 'trial_accounting_pending', httpStatus: 503 })
   expect(await observeFailure(16, 'VERBOO_TRIAL_BALANCE', 'SECRET HTTP BODY')).toMatchObject({ errorCategory: 'quota', httpStatus: 422 })

@@ -50,6 +50,7 @@ SSH 主机 `vps` 必须能在无提示的情况下连接到客户环境。
 - `verboo-account` 以机器模式运行：一个永久会话，其令牌只是占位符。
 - 所有账号地址都指向模型代理，而该代理只响应模型请求。产品与分析请求到此为止。
 - `openai-account` 向该代理询问它为哪个 ChatGPT 账号签署请求，且不提供登录或退出登录的途径。项目在服务器上工作期间，电脑把访问令牌借给服务器，引擎从不读取它。
+- [Claude 路由](../../llm/llm-anthropic-console/README.zh.md)已关闭，因为它的登录属于用户的电脑，而它的程序会在客户环境中运行。使用 Claude 的对话在此处会要求选择其他模型，回到电脑后可以再次使用 Claude。
 - 需要客户电脑的集成已禁用。
 - 桌面端 Host 是唯一的客户端。它转发已交出对话的调用，并[移动对话日志](../../api/session-controller/src/transfer.ts)与[项目文件](../../api/verboo-product/README.zh.md)。
 - `VERBOO_SCRATCH` 存放工具会读回的输出，以及 git 在客户环境中生成的快照。`TMPDIR` 必须是该环境无法访问的位置：此进程会从中加载原生模块。
