@@ -106,7 +106,7 @@ Tauri 更新器在每次启动 Host 后检查一次更新源，并自动下载�
 
 [发布工作流](../../../.github/workflows/verboo-desktop-release.yml) 会在 GitHub release 发布时运行，也支持手动创建首次发布。标签必须为 `v` 加上已提交的桌面版本。它会原生构建 macOS Apple Silicon 和 Intel DMG，以及 Linux x64 AppImage、Debian 和 RPM 安装包，并保留已有的 Windows x64 安装包。Linux 构建机需要 `musl-tools`；工作流会在打包运行时前构建完整的主机原生文件，包括 Landlock launcher。
 
-`master` 上的发布和验证任务默认使用 GetMac 的 `getmac-sequoia` 镜像运行两个 macOS 任务。GetMac 项目需要有可用的计算分钟数，并且运行器组必须允许 `master` 上的发布工作流。GetMac 机器均为 Apple Silicon：Intel 任务通过 Rosetta 运行 x64 版 Node，因此打包的 Node、原生插件、辅助程序和应用均为 x86_64，签名后的应用会在发布前通过 Rosetta 启动。选择 GetMac 时，其他分支和标签使用 GitHub 的 `macos-26` 和 `macos-15-intel`。手动运行时可以通过 `macos_arm64_runner` 和 `macos_intel_runner` 选择 GitHub 托管镜像。
+`master` 上的发布和验证任务默认使用 GetMac 的 `getmac-sequoia` 镜像运行两个 macOS 任务。GetMac 项目需要有可用的计算分钟数，并且运行器组必须允许 `master` 上的发布工作流。GetMac 机器均为 Apple Silicon：Intel 任务通过 Rosetta 运行 x64 版 Node，因此打包的 Node、原生插件、辅助程序和应用均为 x86_64，签名后的应用会在发布前通过 Rosetta 启动。这些机器也能运行 arm64 代码，因此只要有原生文件不支持目标处理器，打包就会失败。选择 GetMac 时，其他分支和标签使用 GitHub 的 `macos-26` 和 `macos-15-intel`。手动运行时可以通过 `macos_arm64_runner` 和 `macos_intel_runner` 选择 GitHub 托管镜像。
 
 调度器每小时检查一次。距最近一次桌面发布满 72 小时后，它从 master 构建 Beta 版；源码树没有变化时跳过。每次构建使用独立 Git 引用预留 alpha 版本，master 仍可继续合并变更。手动发布 Beta 也遵循相同的最短间隔。稳定版推广和兼容更新源沿用原有流程。
 

@@ -3,11 +3,11 @@ import { execFile } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { apple, notarizeDiskImage, releaseIdentity, signApplicationResources, validateAppleCredentials, verifyApplication, waitForNotarization } from '../macos-signing.mjs'
+import { apple, notarizeDiskImage, releaseIdentity, signApplicationResources, validateAppleCredentials, verifyApplication, verifyArchitecture, waitForNotarization } from '../macos-signing.mjs'
 
 const desktop = fileURLToPath(new URL('../..', import.meta.url))
 const run = promisify(execFile)
@@ -90,6 +90,34 @@ test('signs Node, the browser bridge and native addons before the application se
   assert.equal(signed.find(call => call.args.includes('--entitlements')).args.at(-1), node)
   assert.equal(f.calls.filter(call => call.args.includes('--all-architectures')).length, 4)
   assert.ok(!signed.some(call => call.args.at(-1).endsWith('node-alias')))
+})
+
+test('requires every native file to support the target processor', async t => {
+  const root = await fixture(t)
+  const architectures = new Map([
+    ['Contents/MacOS/Verboo Code', 'x86_64'],
+    ['Contents/Resources/runtime/cua-driver', 'x86_64 arm64'],
+    ['Contents/Resources/runtime/prebuilds/darwin-x64/pty.node', 'x86_64'],
+    ['Contents/Resources/runtime/prebuilds/darwin-arm64/pty.node', 'arm64'],
+  ])
+  for (const path of architectures.keys()) await native(join(root, path))
+  const lipo = async (command, args) => {
+    assert.deepEqual([command, args[0]], ['/usr/bin/lipo', '-archs'])
+    return { stdout: `${architectures.get(relative(root, args[1]).replaceAll(sep, '/'))}\n`, stderr: '' }
+  }
+  assert.equal(await verifyArchitecture(root, 'x86_64', lipo), 3)
+  await assert.rejects(verifyArchitecture(root, 'arm64', lipo), /do not support arm64: Contents\/MacOS\/Verboo Code$/)
+  const helper = 'Contents/Resources/runtime/verboo-files'
+  const unpaired = 'Contents/Resources/runtime/addon/darwin-arm64/addon.node'
+  for (const path of [helper, unpaired]) {
+    architectures.set(path, 'arm64')
+    await native(join(root, path))
+  }
+  await assert.rejects(verifyArchitecture(root, 'x86_64', lipo), error => {
+    assert.ok(error.message.includes(helper) && error.message.includes(unpaired))
+    assert.ok(!error.message.includes('prebuilds'))
+    return true
+  })
 })
 
 test('stops native signing on the first failure and rejects a missing Node runtime', async t => {
