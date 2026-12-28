@@ -15,6 +15,11 @@ export interface Config {
   scopes?: string[]
   /** Allow cleartext loopback endpoints for local integration fixtures. */
   allowLoopbackHttp?: boolean
+  /**
+   * Where a proxy beside this Host describes the account it signs requests with. Nobody signs in on such a Host, and it
+   * never holds a token.
+   */
+  machineAccountUrl?: string
   /** Maximum duration in milliseconds of one account HTTP request. */
   requestTimeoutMs?: number
   /** Maximum duration in milliseconds of one browser login attempt. */
@@ -39,6 +44,7 @@ export const Config = Schema.object({
     'offline_access',
   ]),
   allowLoopbackHttp: Schema.boolean().default(false),
+  machineAccountUrl: Schema.string(),
   requestTimeoutMs: Schema.number().min(1).max(120_000).default(10_000),
   attemptTimeoutMs: Schema.number().min(1).max(900_000).default(300_000),
   refreshLeewayMs: Schema.number().min(0).max(600_000).default(60_000),
@@ -54,6 +60,8 @@ export interface Deployment {
   readonly requestTimeoutMs: number
   readonly attemptTimeoutMs: number
   readonly refreshLeewayMs: number
+  /** Absent on a computer where the user signs in. */
+  readonly machineAccountUrl?: string
 }
 
 /**
@@ -103,5 +111,6 @@ export function deploymentOf(config: Config = {}): Deployment {
     requestTimeoutMs: resolved.requestTimeoutMs,
     attemptTimeoutMs: resolved.attemptTimeoutMs,
     refreshLeewayMs: resolved.refreshLeewayMs,
+    ...config.machineAccountUrl === undefined ? {} : { machineAccountUrl: endpoint(config.machineAccountUrl, 'machineAccountUrl') },
   }
 }

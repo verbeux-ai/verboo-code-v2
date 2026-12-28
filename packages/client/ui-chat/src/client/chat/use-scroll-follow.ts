@@ -126,6 +126,15 @@ export class ScrollFollow {
   }
 
   /**
+   * Return to the last known position after the element moved in the document, which takes a scrollport back to its start.
+   * @param element - scrolling element.
+   */
+  restore(element: HTMLElement): void {
+    const metrics = scrollMetrics(element)
+    this.jump(element, metrics, this.following ? metrics.floor : this.sampledTop ?? metrics.top)
+  }
+
+  /**
    * Follow the measured floor, respecting reduced motion for smooth requests.
    * Smooth requests preserve an outstanding target; immediate follow updates
    * retarget active motion when content changes the floor.

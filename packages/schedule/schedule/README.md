@@ -76,6 +76,8 @@ The `session` target reuses an existing, unarchived, non-delegated Session; unlo
 
 `deleteInactive()` removes all ended tasks in one domain batch and preserves active and paused tasks. It returns the removed count; an empty ended set performs no write. A successful nonempty batch emits `schedule/changed` without Agent notices. A rejected batch also emits the event and rejects without a count; normal failure preserves all rows, while an `unknown-state` failure may have removed rows and quarantines the domain until reopening.
 
+Another Host can take over the delivery of a task. `registerElsewhere(check)` names the tasks that another Host delivers now: they stay listed and editable here, are neither timed nor run, and `recheck()` reads the answer again when it may have changed. `stored()` returns complete rows, `drop(task)` removes a row only while it still equals the given one, and `adopt(task)` stores a row under its own id once. None of them creates Agent notices. The caller drops a task on one Host before the other one adopts it, and keeps a durable copy in between.
+
 <a id="storage-format"></a>
 ### Storage format and upgrades
 
@@ -115,6 +117,7 @@ One current JSON task has this envelope; the table key must equal `record.id`:
 | `createdAt`, `updatedAt` | Optional known timestamps. Unknown historical values stay absent. |
 | `lastDelivery`, `deliveryHistory` | Optional receipt and history. A missing history exposes the latest receipt and marks earlier records unavailable; no prompt or destination is invented. [Saved deliveries](../../../docs/subsystems/schedule.md#saved-delivery-records) defines receipt fields and retention. |
 | `pendingDelivery` | Optional `{ targetSessionId }` reservation before creating a per-delivery Session. |
+| `defaults` | Optional `{ permissionPreset?, timeZone? }` of the computer that a task came from. Sessions that the task creates start with that preset, and its messages report that zone. |
 
 Current writers store explicit target, status, involvement, and history, omit top-level `sessionId`, and keep timestamps absent when unknown. Both versions decode into one task type using optional fields and defaults, without row-level versions. Existing timing kinds and committed occurrences are preserved. Custom text starting with `DTSTART` selects RRULE; other text selects Cron with the chosen zone, and the Host validates it. Model authoring tools expose RRULE only; user labels say Custom/Customize.
 

@@ -106,7 +106,8 @@ Console 令牌以 `sk-ant-oat` 开头，与 Claude 套餐令牌的前缀相同�
 - `ant` 需要单独下载，它的更新及其命令的变化都不受本包控制。
 - 在已登录时删除 `ant`，会将登录文件留在应用主目录中；断开连接需要 `ant` 来吊销并删除它。
 - 当 Apache Ant 在 `PATH` 中排在前面时，接下来只查找安装目录；位于其他位置的 `ant` 需要设置 `executable`。
-- Anthropic 的文档介绍了在开发者自己的电脑上使用 `ant`，但没有说明其他应用是否可以启动它的登录。
+- Anthropic [将](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication) `ant` 登录用于用户自己电脑上的本地开发和脚本，且没有说明其他应用是否可以启动它。
+- Claude 仅在用户的电脑上可用。[服务器组合](../../bundle/verboo-cloud/README.zh.md)会关闭此路由。
 
 <a id="dev-note"></a>
 ### 开发备注

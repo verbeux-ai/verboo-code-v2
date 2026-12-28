@@ -137,12 +137,17 @@ it('reads the account identifier from the token claim', () => {
 it('refuses configuration outside its documented range', () => {
   expect(resolveConfig()).toEqual({
     usageTimeoutMs: 10_000, modelListTimeoutMs: 10_000, modelListRefreshIntervalMs: 3_600_000, minimumCodexRelease: '0.180.0',
+    baseURL: 'https://chatgpt.com/backend-api',
   })
   expect(resolveConfig({ usageTimeoutMs: 25 })).toMatchObject({ usageTimeoutMs: 25 })
   for (const field of ['usageTimeoutMs', 'modelListTimeoutMs', 'modelListRefreshIntervalMs']) {
     for (const value of [0, Number.POSITIVE_INFINITY]) expect(() => resolveConfig({ [field]: value })).toThrow()
   }
   expect(() => resolveConfig({ minimumCodexRelease: '0.180.0-alpha.1' })).toThrow()
+  expect(resolveConfig({ machineBackendUrl: 'http://127.0.0.1:8077/chatgpt/', allowLoopbackHttp: true }).baseURL).toBe('http://127.0.0.1:8077/chatgpt')
+  for (const machineBackendUrl of ['http://127.0.0.1:8077', 'https://me@proxy.example', 'https://:x@proxy.example', 'https://proxy.example/?a', 'https://proxy.example/#a', 'proxy'])
+    expect(() => resolveConfig({ machineBackendUrl })).toThrow('machineBackendUrl')
+  expect(() => resolveConfig({ machineBackendUrl: 'http://proxy.example', allowLoopbackHttp: true })).toThrow('machineBackendUrl')
 })
 
 /** Keep the reading type referenced so the module's public surface stays checked. */

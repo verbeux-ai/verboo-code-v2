@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "Run the Verboo Code engine on the customer's own server, with every tool acting inside the customer environment."
+  }
+}

@@ -29,6 +29,12 @@ const subscription = (status = 'active', name = 'Pro'): Subscription => ({
   renewsAt: '2026-12-04T12:00:00Z', cancelAtEnd: false, canUpgrade: true,
   billing: { amountMinor: 24900, currency: 'BRL', interval: 'month' },
 })
+/** Answer the plan allowance only; the page also reads the account's credits. */
+function allowanceOnly(read: (address: string) => object): ComponentProps<typeof PlanPage>['useResource'] {
+  const answer = (address: string) => address.startsWith('dsh-resource://verboo-usage-windows/')
+    ? read(address) : { status: 'none', value: undefined, failure: undefined }
+  return answer as ComponentProps<typeof PlanPage>['useResource']
+}
 function fixture(locale = 'pt') {
   const state: ProductSnapshot = {
     view: null, profile: null, profilePreviouslyVerified: false, initialized: true, accountFailed: false, actionFailed: null,
@@ -55,6 +61,9 @@ function fixture(locale = 'pt') {
       fontSizes: { text: 14, code: 13, terminal: 13 }, conversationWidth: 'standard', canSetConversationWidth: true }),
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
     refreshUsageWindows: vi.fn(),
+    useCreditTopup: selector => selector({ phase: 'idle' }),
+    refreshCredits: vi.fn(), startCreditTopup: vi.fn(), reopenCreditTopup: vi.fn(), openCreditTerms: vi.fn(),
+    dismissCreditTopup: vi.fn(), acknowledgeCreditTopup: vi.fn(),
     useBillingPanel: selector => selector(billingState),
     selectBillingInterval: vi.fn(), choosePurchase: vi.fn(), manageSubscription: vi.fn(), confirmPurchase: vi.fn(), reopenPurchase: vi.fn(),
     retryPurchase: vi.fn(), abandonPurchase: vi.fn(), openBillingTerms: vi.fn(), closePurchase: vi.fn(), refreshBilling: vi.fn(),
@@ -263,8 +272,8 @@ describe('subscription comparison', () => {
     state.profile = { id: 'owner' as AccountUserId, name: 'Fixture', contact: null }
     const rows = [{ groupId: lite.planId, groupName: 'Lite', limited: true, blocked: false, accountingPending: false,
       availableAt: null, windows: [{ id: 'week', durationSeconds: 604800, usedPercent: 23.5, resetsAt: null }] }]
-    const read = vi.fn(() => ({ status: 'failed', value: rows, failure: undefined }))
-    props.useResource = read as typeof props.useResource
+    const read = vi.fn((_address: string) => ({ status: 'failed', value: rows, failure: undefined }))
+    props.useResource = allowanceOnly(read)
     render(<PlanPage {...props} />)
     const allowance = within(screen.getByRole('region', { name: pt.planUsageTitle }))
     expect(allowance.getByText('Janela de 7 dias')).toBeTruthy()
@@ -291,12 +300,12 @@ describe('subscription comparison', () => {
         { id: 'long', durationSeconds: 3600, usedPercent: 100, resetsAt: null },
       ],
     }
-    const read = vi.fn<() => {
+    const read = vi.fn<(address: string) => {
       status: 'none' | 'loading' | 'live' | 'failed'
       value: UsageWindowsStatus[] | undefined
       failure: undefined
     }>().mockReturnValue({ status: 'none', value: undefined, failure: undefined })
-    props.useResource = read as typeof props.useResource
+    props.useResource = allowanceOnly(read)
     const view = render(<PlanPage {...props} />)
     expect(screen.queryByRole('region', { name: pt.planUsageTitle })).toBeNull()
     read.mockReturnValue({ status: 'loading', value: undefined, failure: undefined })

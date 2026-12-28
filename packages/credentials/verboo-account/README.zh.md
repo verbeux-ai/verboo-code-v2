@@ -37,6 +37,10 @@ kind: "package-reference"
 
 在桌面端仅限试用的路线上，账户传输层仅将宿主提供的可选回合诊断 ID 随常规请求发送给 Verboo Router。每次发送仍使用独立的请求 ID。
 
+`verboo-credits` 提供方使用同一账户的按量计费余额。余额不为零时，它列出 `/api/me/token-wallet/token-models` 中的模型及其标价；账户没有余额或服务器不支持钱包时，列表为空。这些模型与方案内的模型相互独立：对话过程中，两条路由不会互相替换。网关只接受使用预付费 API 密钥的请求，因此首条付费消息会创建名为 “Verboo Code app” 的密钥。列出模型或读取余额不会创建密钥。密钥与登录凭据采用相同的加密方式，在 `creditsKeyLifetimeMs` 后过期（默认 30 天，最长一年），并在有效期的最后十分之一内更换。网关以 HTTP 401 拒绝密钥时，会更换一次密钥并重新发送消息。退出登录时，先在服务器上删除密钥，再撤销登录。服务器终止登录时，应用会丢弃密钥的机密内容，此安装的下一次登录会移除该密钥。
+
+付费消息被拒绝时会保留原文，并报告 `VERBOO_CREDITS_BALANCE`、`VERBOO_CREDITS_TERMS`、`VERBOO_CREDITS_KEY_LIMIT`、`VERBOO_CREDITS_KEY_REJECTED` 或 `VERBOO_CREDITS_UNAVAILABLE`。读取余额的使用方会发出 `verboo-account/credits-availability`，使选择器在余额变为可用或不可用时重新加载。
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 
@@ -46,6 +50,8 @@ kind: "package-reference"
 <summary>实现细节</summary>
 
 账号凭据在持久化前加密，绝不通过 Remote 返回。公开的凭据修订号标识一次登录，在令牌刷新期间保持不变，从而保留已验证的用户资料与 Client 状态。替换登录或凭据遭拒会使该身份失效；迟到的用户资料响应不会跨登录使用。刷新与退出操作捕获所属安装会话。模型发现保留服务器的完整模型 ID，并委托已有 pi-ai 适配器执行推理。新的原生登录观察使用 Revenue Journey v1；排队的观察在收到精确持久化回执前保留原始版本与字节。
+
+在客户服务器上，`machine: true` 用该服务器的访问权限代替登录。引擎把请求发送到环回代理，由代理添加凭据，因此本包既不存储也看不到凭据。账号始终处于已登录状态，拒绝登录和退出操作，模型来自同一目录。
 
 </details>
 
@@ -77,6 +83,8 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 操作系统凭据库必须可用。撤销失败会被报告，但不会恢复本地凭据；服务器会话在撤销成功前仍未确认。
+- 账户服务器的付费模型列表未提供 `vision`、`reasoning` 和 `maxOutputTokens` 时，`verboo-credits` 模型仅支持文本输入、默认推理强度和备用输出上限。
+- 退出登录时未能删除的余额密钥会保留在服务器上，直到此安装的下一次登录或密钥过期。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -1,5 +1,5 @@
 /** Ordered Chat rows, local echoes, and running status share the flow slot's parent. */
-import { memo, useEffect, useMemo, type ReactElement } from 'react'
+import { memo, useEffect, useMemo, useRef, type ReactElement } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
@@ -9,6 +9,7 @@ import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.ts
 import { chatRenderKey } from './render-entry.ts'
 import { RunningStatus } from './RunningStatus.tsx'
 import { RunningWhaleTail } from './RunningWhaleTail.tsx'
+import { SelectionKeeper } from './SelectionKeeper.tsx'
 import { FlowRowVirtualizer } from './flow-row-virtualizer.ts'
 
 /** A local submission echo, or a Host-pending steering item without a local submission. */
@@ -33,6 +34,8 @@ export const ChatFlow = memo(function ChatFlow({
 }: ChatFlowSlotProps) {
   const rowVirtualizer = useMemo(() => new FlowRowVirtualizer(), [])
   useEffect(() => () => { rowVirtualizer.dispose() }, [rowVirtualizer])
+  const opening = useRef(true)
+  useEffect(() => { if (entries.length > 0) opening.current = false }, [entries])
   const nodeStore = useChat(snapshot => snapshot.nodes)
   const running = useSession(snapshot => snapshot.running)
   const disconnected = useConnectionState(state => state === 'disconnected' || state === 'connecting')
@@ -51,7 +54,7 @@ export const ChatFlow = memo(function ChatFlow({
   const seatProps = useMemo(() => ({
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
-    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer,
+    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer, opening,
   }), [nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
     cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer])
@@ -67,6 +70,7 @@ export const ChatFlow = memo(function ChatFlow({
   const deferredRowCount = Math.max(0, entries.length - 100)
   const rows = useMemo(() => entries.map((entry, index) => {
     const deferOffscreenLayout = index < deferredRowCount
+    const above = entries[index - 1]
     switch (entry.kind) {
       case 'node':
         return <ChatNodeSeat {...seatProps} key={chatRenderKey(entry)} nodeKey={entry.key}
@@ -76,6 +80,7 @@ export const ChatFlow = memo(function ChatFlow({
           {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }} />
       case 'group':
         return <ChatGroupSeat {...seatProps} key={chatRenderKey(entry)} groupKey={entry.key}
+          place={above === undefined ? '' : chatRenderKey(above)}
           deferOffscreenLayout={deferOffscreenLayout}
           useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} />
       default:
@@ -112,6 +117,8 @@ export const ChatFlow = memo(function ChatFlow({
     ? [...rows.slice(0, -1), ...leadingRows, ...rows.slice(-1)]
     : rows
   const trailingLeadingRows = hasOpeningControl ? [] : leadingRows
+  // Rows change places only around the last group, which moves while its Turn runs and when it ends.
+  const above = entries[entries.findLastIndex(entry => entry.kind === 'group') - 1]
   // Rows enter before the keyed status and echoes after it, so React never moves its DOM node. The
   // running bit and the Turn's end arrive separately: after the bit clears, an open latest Turn keeps
   // the status slot (hidden) until its actions row takes the slot in the same commit.
@@ -122,5 +129,6 @@ export const ChatFlow = memo(function ChatFlow({
         fallback: <RunningWhaleTail />,
       })} t={t} />] : [],
     ...pendingRows,
+    <SelectionKeeper key="selection" place={above === undefined ? '' : chatRenderKey(above)} />,
   ]
 })

@@ -26,7 +26,7 @@ function endpoint(status: number, body: string, headers: Record<string, string> 
 
 it('reads the documented endpoint with the account credential', async () => {
   const requests = endpoint(200, JSON.stringify({ used_percent: 20 }))
-  const reading = await readUsage({ accessToken: tokenFor('acct-3'), timeoutMs: 1_000 })
+  const reading = await readUsage({ baseURL: BASE_URL, accessToken: tokenFor('acct-3'), timeoutMs: 1_000 })
   expect(requests[0]?.url).toBe(`${BASE_URL}${USAGE_PATH}`)
   expect(requests[0]?.headers.get('authorization')).toBe(`Bearer ${tokenFor('acct-3')}`)
   expect(requests[0]?.headers.get('chatgpt-account-id')).toBe('acct-3')
@@ -37,6 +37,7 @@ it('accepts an explicit account identifier and a caller signal', async () => {
   const requests = endpoint(200, JSON.stringify({ used_percent: 5 }))
   const controller = new AbortController()
   const reading = await readUsage({
+    baseURL: BASE_URL,
     accessToken: 'opaque-token',
     accountId: 'acct-4',
     timeoutMs: 1_000,
@@ -48,16 +49,16 @@ it('accepts an explicit account identifier and a caller signal', async () => {
 
 it('sends no account header when neither the token nor the caller names one', async () => {
   const requests = endpoint(200, JSON.stringify({ used_percent: 5 }))
-  await readUsage({ accessToken: 'opaque-token', timeoutMs: 1_000 })
+  await readUsage({ baseURL: BASE_URL, accessToken: 'opaque-token', timeoutMs: 1_000 })
   expect(requests[0]?.headers.get('chatgpt-account-id')).toBeNull()
 })
 
 it('reports no reading when the endpoint refuses, keeping only its headers', async () => {
   endpoint(429, 'refused', { 'x-codex-active-limit': 'workspace_member_usage_limit_reached' })
-  expect(await readUsage({ accessToken: tokenFor('acct-5'), timeoutMs: 1_000 })).toBeUndefined()
+  expect(await readUsage({ baseURL: BASE_URL, accessToken: tokenFor('acct-5'), timeoutMs: 1_000 })).toBeUndefined()
 
   endpoint(429, JSON.stringify({ used_percent: 99 }), { 'x-codex-credits-unlimited': 'true' })
-  expect(await readUsage({ accessToken: tokenFor('acct-5'), timeoutMs: 1_000 })).toMatchObject({
+  expect(await readUsage({ baseURL: BASE_URL, accessToken: tokenFor('acct-5'), timeoutMs: 1_000 })).toMatchObject({
     usedPercent: 99,
     unlimited: true,
   })
@@ -65,7 +66,7 @@ it('reports no reading when the endpoint refuses, keeping only its headers', asy
 
 it('reports no reading when the body is not JSON', async () => {
   endpoint(200, 'not json')
-  expect(await readUsage({ accessToken: tokenFor('acct-6'), timeoutMs: 1_000 })).toBeUndefined()
+  expect(await readUsage({ baseURL: BASE_URL, accessToken: tokenFor('acct-6'), timeoutMs: 1_000 })).toBeUndefined()
 })
 
 it('reads the credit balance from the header when the document omits it', () => {

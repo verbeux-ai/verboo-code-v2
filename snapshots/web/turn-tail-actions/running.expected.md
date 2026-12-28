@@ -10,8 +10,8 @@
 - text: Begin your reply with the plain sentence "Reading the workspace now." as text, and in that same message call the bash tool with the command "echo alpha". After the tool result, reply with the single word DONE and stop. {{clock}}
 - button "Copy"
 - tooltip "Copy"
-- button "Analyzing the request"
 - paragraph: Reading the workspace now.
+- button "Analyzing the request"
 - paragraph: partial
 - status: Deep diving
 - text: Deep diving for {{duration}} ···

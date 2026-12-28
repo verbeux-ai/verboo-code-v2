@@ -13,12 +13,14 @@ import type { SidebarProps } from '../src/client/contracts.ts'
 import { Leading, PanelIcon, ProjectGroup, Sidebar } from '../src/client/Sidebar.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
+import { placeOf, projectCloud, shop, snapshotOf } from './cloud-fixture.client.ts'
 
 const workspace: WorkspaceView = {
   workspaceId: 'project' as WorkspaceView['workspaceId'], path: '/projects/example',
   title: 'Exemplo', sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 }
-const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded'> = {
+const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded' | 'useProjectCloud' | 'toggleCloud' | 'openCloud'> = {
+  useProjectCloud: projectCloud(() => undefined), toggleCloud: vi.fn(), openCloud: vi.fn(),
   useProjectDisclosure: select => select({ status: 'ready', value: { collapsedProjectFolders: {} },
     base: undefined, user: undefined, revision: 0, writable: true }),
   setProjectExpanded: vi.fn().mockResolvedValue(true),
@@ -149,6 +151,35 @@ describe('project conversation disclosure', () => {
     expect(screen.getByText('Renomear projeto')).toBeTruthy()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('turns the cloud on or off in the menu of the project and offers the details when there is something to see', () => {
+    const change = { server: shop, waiting: false, copied: 0, started: false }
+    const other: WorkspaceView = { ...workspace, workspaceId: 'other' as WorkspaceView['workspaceId'], path: '/projects/other', title: 'Outro' }
+    for (const [cloud, marked, listed] of [
+      [undefined, false, []], [snapshotOf({ offered: false, place: placeOf() }), false, []],
+      [snapshotOf(), true, ['cloudTurnOn']], [snapshotOf({ place: placeOf() }), true, ['cloudTurnOn', 'cloudDetails']],
+      [snapshotOf({ place: placeOf({ away: true }) }), true, ['cloudTurnOff', 'cloudDetails']], [snapshotOf({ change }), true, ['cloudDetails']],
+    ] as const) {
+      const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
+      const own = { ...props, ...actions, useProjectCloud: projectCloud(path => path === workspace.path ? cloud : snapshotOf()) }
+      const view = render(<>{[workspace, other].map(one => <ProjectGroup key={one.workspaceId} workspace={one} sessions={[]}
+        current={undefined} props={own} query="" close={vi.fn()} />)}</>)
+      expect(view.container.querySelector(`[data-verboo-cloud][aria-label$=': ${workspace.title}']`) !== null).toBe(marked)
+      expect(screen.getByRole('button', { name: 'Exemplo' }).querySelector('svg') === null).toBe(marked)
+      const open = () => { fireEvent.click(screen.getByRole('button', { name: 'Ações do projeto: Exemplo' })) }
+      open()
+      expect(screen.getAllByRole('menuitem').map(one => one.textContent))
+        .toEqual([...listed.map(key => pt[key]), pt.renameProject, pt.removeProject])
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      for (const key of listed) {
+        open()
+        fireEvent.click(screen.getByRole('menuitem', { name: pt[key] }))
+        expect(actions[key === 'cloudDetails' ? 'openCloud' : 'toggleCloud']).toHaveBeenCalledExactlyOnceWith(workspace.path)
+        expect([screen.queryByRole('menu'), screen.queryByRole('dialog')]).toEqual([null, null])
+      }
+      view.unmount()
+    }
   })
 
   it('keeps a failed rename editable and submits the trimmed value once the user retries', async () => {

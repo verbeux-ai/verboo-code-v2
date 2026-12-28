@@ -23,7 +23,7 @@ import type {
 import type {
   ConversationGroupedView,
   ConversationSnapshot, ConversationViewSnapshotStore, GroupKey, GroupSnapshot,
-  MessageImagesOwnerProps, NodeKey, TurnLocation,
+  MessageImagesOwnerProps, NodeKey, RenderEntry, TurnLocation,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
@@ -108,6 +108,7 @@ function sessionSnapshot(overrides: Partial<TestSessionSnapshot> = {}): TestSess
     openError: null,
     hasMore: false,
     loadingOlder: false,
+    catchingUp: false,
     promptError: null,
     blank: false,
     subagent: null,
@@ -428,6 +429,7 @@ function makeHarness(
   const openFile = vi.fn<(path: string) => Promise<void>>().mockResolvedValue(undefined)
   const openUserFile = vi.fn<(path: string) => void>()
   const renderUserContent = createUserContentFixture({ openFile: openUserFile })
+  const openHistory = vi.fn()
   const loadOlder = vi.fn()
   const loadThrough = vi.fn<(seq: number) => Promise<void>>().mockResolvedValue(undefined)
   // Mutable outline holder: tests swap the value and drive a re-render via set().
@@ -555,6 +557,7 @@ function makeHarness(
     completeViewRequest: () => {},
     openFile,
     openExternalLink: vi.fn(),
+    openHistory,
     loadOlder,
     loadThrough,
     loadImage: vi.fn(() => Promise.reject(new Error('not used'))),
@@ -585,7 +588,7 @@ function makeHarness(
   return {
     set, setSession: session.set, setChat: chatSource.set, ChatView, props,
     setConnection: (state: ConnectionState) => { connection.set(state) },
-    openFile, openUserFile, loadOlder, loadThrough, openView,
+    openFile, openUserFile, openHistory, loadOlder, loadThrough, openView,
     setOutline: (value: unknown) => { outlineValue = value },
     chatScroll, forkAt, toolOwners,
     setPerformanceUsage: (mode: 'compact' | 'detailed') => { performanceUsage.set(mode) },
@@ -1166,6 +1169,61 @@ describe('ChatView', () => {
     fireEvent.click(header)
     expect(body.hasAttribute('hidden')).toBe(true)
     expect(uncapped(body)).toBe(false)
+  })
+
+  /** A running Turn whose group of one row can stand on either side of its reply. */
+  function movingGroup() {
+    const snapshot = chatSnapshotFixture({ nodes: [user(1, 'inside'), user(2, 'reply')] })
+    const h = makeHarness({}, { running: true }, snapshot)
+    const [inside, reply] = snapshot.order.map(key => ({ kind: 'node' as const, key: key as NodeKey }))
+    if (inside === undefined || reply === undefined) throw new Error('expected two Nodes')
+    const key = 'moving-process' as GroupKey
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const place = (entries: readonly RenderEntry[]) => {
+      groups.prepareAndInstall({
+        entries, groups: { kind: 'replace', snapshots: [{
+          key, members: [inside], data: { turn: 1, closed: false, summary: { counts: [], running: undefined, runningDetail: '' } },
+        }] },
+      }, id => snapshot.nodes.get(id))
+      h.setGrouped(groups)
+    }
+    return { h, group: { kind: 'group' as const, key }, reply, place }
+  }
+
+  it('keeps the place inside an open process group that moves below a new reply', () => {
+    const { h, group, reply, place } = movingGroup()
+    place([group, reply])
+    const view = render(<h.ChatView {...h.props} />)
+    const header = view.container.querySelector<HTMLButtonElement>('[data-process-activity]')!
+    const body = view.container.querySelector<HTMLElement>('[data-step-process-body]')!
+    Object.defineProperties(body, { clientHeight: { value: 200 }, scrollHeight: { value: 600 } })
+    fireEvent.click(header)
+    body.scrollTop = 120
+    fireEvent.scroll(body)
+    // A browser takes a scrollport back to its start when it moves in the document.
+    body.scrollTop = 0
+    act(() => { place([reply, group]) })
+    expect(body.scrollTop).toBe(120)
+    fireEvent.click(header)
+    body.scrollTop = 0
+    act(() => { place([group, reply]) })
+    expect(body.scrollTop).toBe(0)
+  })
+
+  it('keeps selected text when the process group moves, and reads no selection otherwise', () => {
+    const { h, group, reply, place } = movingGroup()
+    place([group, reply])
+    const view = render(<h.ChatView {...h.props} />)
+    const selection = document.getSelection()!
+    selection.selectAllChildren(view.getByText('reply'))
+    const read = vi.spyOn(document, 'getSelection')
+    act(() => { place([group, reply]) })
+    expect(read).not.toHaveBeenCalled()
+    act(() => { place([reply, group]) })
+    expect(read).toHaveBeenCalled()
+    expect(selection.toString()).toBe('reply')
+    selection.removeAllRanges()
+    read.mockRestore()
   })
 
   it.each([
@@ -2768,11 +2826,11 @@ describe('ChatView', () => {
     expect(view.getByRole('status').textContent).toContain('ACCOUNT_REFRESH_FAILED')
   })
 
-  it('localizes a stored unknown-model failure without exposing the route or error code', () => {
-    const h = makeHarness({ nodes: [user(1, 'try'), {
-      ...turnError(2, 'UNKNOWN_MODEL'),
-      message: 'pi-ai provider "account" has no configured model "retired-plan/model"',
-    }] })
+  it.each([
+    ['UNKNOWN_MODEL', 'pi-ai provider "account" has no configured model "retired-plan/model"'],
+    ['NO_ADAPTER', 'no adapter registered for provider "anthropic"'],
+  ])('localizes a stored %s failure without exposing the route or error code', (code, message) => {
+    const h = makeHarness({ nodes: [user(1, 'try'), { ...turnError(2, code), message }] })
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getByRole('status').textContent).toBe('本轮运行失败当时所选模型不可用。请选择其他模型以继续。')
   })
@@ -2782,7 +2840,12 @@ describe('ChatView', () => {
     ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'Este modelo ou conteúdo da conversa não está disponível no trial.'],
     ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'O acesso atual do trial não permitiu enviar esta mensagem.'],
     ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'No seletor, escolha o mesmo modelo no seu plano ativo'],
-  ])('shows Portuguese trial guidance for %s without the raw failure', (code, guidance) => {
+    ['VERBOO_CREDITS_BALANCE', 'Seus créditos acabaram. Adicione créditos para continuar.'],
+    ['VERBOO_CREDITS_TERMS', 'Aceite os termos vigentes do Verboo Code'],
+    ['VERBOO_CREDITS_KEY_LIMIT', 'Remova uma no painel e tente novamente.'],
+    ['VERBOO_CREDITS_KEY_REJECTED', 'Não foi possível usar seus créditos agora.'],
+    ['VERBOO_CREDITS_UNAVAILABLE', 'Não foi possível usar seus créditos agora.'],
+  ])('shows Portuguese account guidance for %s without the raw failure', (code, guidance) => {
     const rawFailure = '409: internal route details'
     const h = makeHarness({ nodes: [user(1, 'try'), {
       ...turnError(2, code),
@@ -3369,6 +3432,27 @@ describe('ChatView', () => {
     fireEvent.click(think)
     expect(think.getAttribute('aria-expanded')).toBe('true')
     expect(view.getByText(/Check the final decision/)).toBeTruthy()
+  })
+
+  it('mounts folded rows after the transcript opens, and complete when they page in', () => {
+    const turn = (seq: number, number: number) => [
+      user(seq, `question ${number}`), reasoningAssistant(seq + 1, `thought ${number}`, number, 1),
+      assistant(seq + 2, `answer ${number}`, number, 2),
+    ]
+    const ends = new Map([[1, 4], [2, 14]])
+    const h = makeHarness({ nodes: turn(11, 2), turnEnds: ends }, { hasMore: true })
+    const container = document.body.appendChild(document.createElement('div'))
+    const mutations = new MutationObserver(() => {})
+    mutations.observe(container, { childList: true, subtree: true })
+    const filledLater = () => mutations.takeRecords()
+      .filter(record => (record.target as Element).closest('[data-turn-process-member]') !== null).length
+    const view = render(<h.ChatView {...h.props} />, { container })
+    expect(filledLater()).toBeGreaterThan(0)
+
+    act(() => { h.set({ nodes: [...turn(1, 1), ...turn(11, 2)], turnEnds: ends }) })
+    expect(view.getByText('thought 1').closest('[hidden]')).not.toBeNull()
+    expect(filledLater()).toBe(0)
+    mutations.disconnect()
   })
 
   it('folds a completed Turn even while the reader is away from the tail', () => {
@@ -4885,10 +4969,42 @@ describe('ChatView', () => {
       openError: { code: 'gateway/internal', message: 'boom' } as never,
     })
     const view = render(<h.ChatView {...h.props} />)
-    expect(view.getByText(/历史加载失败：boom/)).toBeTruthy()
+    expect(view.getByRole('alert').textContent).toContain('历史加载失败：boom')
+    fireEvent.click(view.getByRole('button', { name: '重试' }))
+    expect(h.openHistory).toHaveBeenCalledOnce()
     const loading = makeHarness({}, { openState: 'loading' })
     const lv = render(<loading.ChatView {...loading.props} />)
     expect(lv.getByText('载入历史…')).toBeTruthy()
+  })
+
+  it('tells that new messages are on their way after the ones already here', () => {
+    const h = makeHarness({ nodes: [user(1, 'kept here')] }, { catchingUp: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const waiting = view.getByRole('status')
+    expect(waiting.textContent).toBe('正在加载新消息…')
+    expect(view.getByText('kept here').compareDocumentPosition(waiting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.queryByText('载入历史…')).toBeNull()
+    act(() => { h.setSession({ catchingUp: false }) })
+    expect(view.queryByText('正在加载新消息…')).toBeNull()
+  })
+
+  it('offers older messages again only after the new ones arrived', () => {
+    const h = makeHarness({ nodes: [user(1, 'kept here')] }, { catchingUp: true, hasMore: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const older = () => view.getByRole('button', { name: '加载更早' }).hasAttribute('disabled')
+    expect(older()).toBe(true)
+    act(() => { h.setSession({ catchingUp: false }) })
+    expect(older()).toBe(false)
+  })
+
+  it('offers another attempt after the messages already here', () => {
+    const h = makeHarness({ nodes: [user(1, 'kept here')] }, {
+      openState: 'error',
+      openError: { code: 'gateway/internal', message: 'boom' } as never,
+    })
+    const view = render(<h.ChatView {...h.props} />)
+    const failure = view.getByRole('alert')
+    expect(view.getByText('kept here').compareDocumentPosition(failure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('renders command nodes as durable rows: settled text, error state, executing spinner, run-less soft-fall', () => {

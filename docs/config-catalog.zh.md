@@ -226,7 +226,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:158`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:162`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -237,6 +237,11 @@ export interface Config {
   readonly streamInboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /**
+   * The only endpoints that Peers may call here. `$events` and `$events/result` count as endpoints.
+   * A call to any other one ends with `gateway/method-unavailable`. Absent, Peers may call every mounted method.
+   */
+  readonly endpoints?: string[] | undefined
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-gateway -->
@@ -266,7 +271,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:110`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:112`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -374,7 +379,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-product`
 
 - `inject`: `deepseekAccount`
-- `source`: [`packages/api/verboo-product/src/index.ts:61`](../packages/api/verboo-product/src/index.ts)
+- `source`: [`packages/api/verboo-product/src/index.ts:74`](../packages/api/verboo-product/src/index.ts)
 
 ```ts config-catalog
 /** Public product deployment configuration; provider credentials remain server-side. */
@@ -395,6 +400,12 @@ export interface Config {
   connectionSearchTimeoutMs?: number
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
+  /** Program of this computer that copies project files. Without it, projects do not move to owned servers. */
+  cloudFilesProgram?: string | undefined
+  /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
+  creditTopupPresetsUsd?: number[]
+  /** Credit top-up choice selected before the first click, in US dollars. */
+  creditTopupSuggestedUsd?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-verboo-product -->
@@ -558,7 +569,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:96`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:97`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -2107,11 +2118,15 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 ## `@deepseek-ai/dsh-llm-openai-account`
 
 - `inject`: `llm`
-- `source`: [`packages/llm/llm-openai-account/src/config.ts:34`](../packages/llm/llm-openai-account/src/config.ts)
+- `source`: [`packages/llm/llm-openai-account/src/config.ts:35`](../packages/llm/llm-openai-account/src/config.ts)
 
 ```ts config-catalog
 /** Configuration accepted by this plugin. */
 export interface Config {
+  /** Backend, or the proxy beside this Host that takes its place and signs the requests. */
+  machineBackendUrl?: string
+  /** Accept a cleartext proxy on this machine. */
+  allowLoopbackHttp?: boolean
   /** Deadline in milliseconds of one usage read; a read that exceeds it yields no reading. */
   usageTimeoutMs?: number
   /** Deadline in milliseconds of one model-list read, including the release lookup before it. */
@@ -2784,6 +2799,11 @@ export interface Config {
   scopes?: string[]
   /** Allow cleartext loopback endpoints for local integration fixtures. */
   allowLoopbackHttp?: boolean
+  /**
+   * Where a proxy beside this Host describes the account it signs requests with. Nobody signs in on such a Host, and it
+   * never holds a token.
+   */
+  machineAccountUrl?: string
   /** Maximum duration in milliseconds of one account HTTP request. */
   requestTimeoutMs?: number
   /** Maximum duration in milliseconds of one browser login attempt. */
@@ -4546,7 +4566,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-schedule`
 
 - `inject`: `tools` · `systemPrompt`
-- `source`: [`packages/schedule/tool-schedule/src/index.ts:42`](../packages/schedule/tool-schedule/src/index.ts)
+- `source`: [`packages/schedule/tool-schedule/src/index.ts:43`](../packages/schedule/tool-schedule/src/index.ts)
 
 ```ts config-catalog
 /** Select whether automation creation waits for a user-selected destination. */
@@ -4872,6 +4892,8 @@ export type ApprovalPolicy = 'ask' | 'never'
 ```ts config-catalog
 /** Public endpoints and bounded account request lifetimes. */
 export interface Config {
+  /** Run without a login: the router is a trusted local proxy that authenticates each request. */
+  machine?: boolean
   /** Admit one paid continuation for an interrupted Desktop answer. */
   outputRecovery?: boolean
   /** Permit one bounded, freshly validated read before the final answer. */
@@ -4908,6 +4930,8 @@ export interface Config {
   trialConflictGuidance?: boolean
   /** Hide trial-only model routes whenever the account has an active included plan. */
   hideTrialForSubscribers?: boolean
+  /** Lifetime in milliseconds of the key that pays with credits. A replacement is created during its last tenth. */
+  creditsKeyLifetimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-verboo-account -->
@@ -4918,11 +4942,13 @@ export interface Config {
 ## `@deepseek-ai/dsh-verboo-connections`
 
 - `inject`: `agents` · `verbooProduct`
-- `source`: [`packages/extensions/verboo-connections/src/index.ts:10`](../packages/extensions/verboo-connections/src/index.ts)
+- `source`: [`packages/extensions/verboo-connections/src/index.ts:11`](../packages/extensions/verboo-connections/src/index.ts)
 
 ```ts config-catalog
 /** Bounded execution time for a connected service tool and its discovery surface. */
 export interface Config {
+  /** Whether Agents also manage the account's MCP servers, plan and cloud servers, which needs `ctx.verbooMcp`. */
+  accountTools: boolean
   /** Maximum duration in milliseconds of one connected service tool execution. */
   timeoutMs: number
   /** Most provider tools one search makes callable. */
@@ -5166,7 +5192,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workspace-changes`
 
 - `inject`: `subprocess` · `fs`
-- `source`: [`packages/deliverables/workspace-changes/src/index.ts:34`](../packages/deliverables/workspace-changes/src/index.ts)
+- `source`: [`packages/deliverables/workspace-changes/src/index.ts:36`](../packages/deliverables/workspace-changes/src/index.ts)
 
 ```ts config-catalog
 /** Snapshot, capture, and comparison bounds. Invalid values fail plugin load. */
@@ -5184,6 +5210,8 @@ export interface Config {
   maxFileBytes: number
   /** Milliseconds a line comparison may run before it degrades to whole-file replacement. */
   diffTimeoutMs: number
+  /** Directory for the temporary files of each Session, which git must reach where it runs. Absent, the one of the system. */
+  tempRoot?: string | undefined
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
@@ -5313,6 +5341,7 @@ export interface Config {
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-verboo-app` | — | [`packages/bundle/verboo-app/src/index.ts`](../packages/bundle/verboo-app/src/index.ts) |
+| `@deepseek-ai/dsh-verboo-cloud` | — | [`packages/bundle/verboo-cloud/src/index.ts`](../packages/bundle/verboo-cloud/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@deepseek-ai/dsh-workspace` | `storageDomain` · `sessionPersistence` | [`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->

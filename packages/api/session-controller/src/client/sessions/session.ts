@@ -53,6 +53,15 @@ export const PAGE_MESSAGES = 50
 
 const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }
 
+/** Waits before each automatic attempt to open the history again. The failure after the last one is shown. */
+export const OPEN_RETRY_MS = [500, 2_000, 5_000] as const
+
+/** A history that stayed open this long starts the attempts over. */
+const OPEN_STABLE_MS = 30_000
+
+/** Failures of the connection or of the Host, which another attempt may not meet. */
+const PASSING_FAILURES: ReadonlySet<string> = new Set(['gateway/internal', 'session/host-unreachable'])
+
 /** Minimum messages per page while a turn jump loops backwards. */
 export const JUMP_PAGE_MESSAGES = 200
 
@@ -98,6 +107,14 @@ export class Session implements SessionFace {
   private openState: OpenState = 'cold'
   private openError: RemoteFailure | null = null
   private openPromise: Promise<void> | null = null
+  /** The window may lack the latest events, which are on their way. */
+  private catchingUp = false
+  /** A window was published, so an older stored copy must not replace it. */
+  private published = false
+  private openRetries = 0
+  private openedAt = 0
+  /** Ends the latest wait before another attempt; harmless once that is over. */
+  private stopWaiting: (() => void) | undefined
   /** Bumped by stream replacement to invalidate an in-flight doOpen. Stale
    *  passes drop all writes once the generation moves on. */
   private openGeneration = 0
@@ -407,17 +424,14 @@ export class Session implements SessionFace {
   open(): Promise<void> {
     if (this.openState === 'open') return Promise.resolve()
     if (this.openPromise !== null) return this.openPromise
-    const promise = this.doOpen(this.openGeneration).finally(() => {
-      // Identity-guarded: a superseded open must not null out the promise resync just started.
-      if (this.openPromise === promise) this.openPromise = null
-    })
-    this.openPromise = promise
-    return promise
+    this.openRetries = 0
+    return this.track(this.doOpen(this.openGeneration))
   }
 
   /** Prepend one Turn-aligned page: at least 50 messages and two Turn starts, capped at 500 messages. */
   async loadOlder(): Promise<void> {
-    if (this.openState !== 'open' || !this.hasMore || this.loadingOlder) return
+    // The window that is on its way may begin later, which would leave a gap below an older page.
+    if (this.openState !== 'open' || this.catchingUp || !this.hasMore || this.loadingOlder) return
     const events = this.events
     if (events === undefined) return
     this.loadingOlder = true
@@ -439,7 +453,7 @@ export class Session implements SessionFace {
 
   /** Jump loader: page backwards until the window covers seq (see ISession.loadThrough). */
   loadThrough(seq: SessionSeq): Promise<void> {
-    if (this.openState !== 'open' || !this.hasMore || this.baseSeq <= seq) return Promise.resolve()
+    if (this.openState !== 'open' || this.catchingUp || !this.hasMore || this.baseSeq <= seq) return Promise.resolve()
     if (this.jumpPromise !== null) {
       // Retarget the running loop to the lowest requested seq.
       this.jumpTargetSeq = SessionSeq(Math.min(this.jumpTargetSeq ?? seq, seq))
@@ -503,6 +517,7 @@ export class Session implements SessionFace {
     this.events = undefined
     await events?.dispose()
     this.openPromise = null
+    this.stopWaiting?.()
     this.openState = 'cold'
     this.openError = null
     this.baseSeq = SessionLogOffset(0)
@@ -606,6 +621,7 @@ export class Session implements SessionFace {
       else this.retireFailedSubmission(requestId)
     }
     this.openGeneration++
+    this.stopWaiting?.()
     const events = this.events
     this.events = undefined
     await events?.dispose()
@@ -613,12 +629,63 @@ export class Session implements SessionFace {
 
   // ---- Private ----
 
-  /** @param generation - openGeneration at launch; stale passes cannot publish after replacement. */
-  private async doOpen(generation: number): Promise<void> {
-    this.openState = 'loading'
+  /** Share one opening with every caller until it settles. */
+  private track(opening: Promise<void>): Promise<void> {
+    const promise = opening.finally(() => {
+      // Identity-guarded: a superseded open must not null out the promise resync just started.
+      if (this.openPromise === promise) this.openPromise = null
+    })
+    this.openPromise = promise
+    return promise
+  }
+
+  /**
+   * Open the history, again after a passing failure. A window that was already
+   * published stays readable meanwhile.
+   * @param generation - openGeneration at launch; stale passes cannot publish after replacement.
+   * @param lost - failure that ended the running stream.
+   */
+  private async doOpen(generation: number, lost?: RemoteFailure): Promise<void> {
+    this.catchingUp = this.published && this.openState !== 'cold'
+    this.openState = this.catchingUp ? 'open' : 'loading'
     this.openError = null
     this.notifier.markDirty()
+    for (let failure = lost ?? await this.follow(generation); ; failure = await this.follow(generation)) {
+      if (generation !== this.openGeneration) return
+      if (failure === undefined) {
+        this.openState = 'open'
+        break
+      }
+      const wait = PASSING_FAILURES.has(failure.code) ? OPEN_RETRY_MS[this.openRetries++] : undefined
+      if (wait === undefined) {
+        this.openState = 'error'
+        this.openError = failure
+        this.catchingUp = false
+        break
+      }
+      await this.pause(wait)
+      if (generation !== this.openGeneration) return
+    }
+    this.notifier.markDirty()
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms)
+      this.stopWaiting = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+  }
+
+  /**
+   * Start one event stream.
+   * @returns the failure that kept it from opening, or undefined once its first window is published.
+   */
+  private async follow(generation: number): Promise<RemoteFailure | undefined> {
     const events = new SessionEventStream(this.remote, this.sessionAddress(), {
+      copy: !this.published,
       publish: (change) => {
         if (generation !== this.openGeneration || this.events !== events) return
         this.acceptEventChange(change)
@@ -630,16 +697,13 @@ export class Session implements SessionFace {
     this.events = events
     try {
       await events.open(HISTORY_PAGE_OPTIONS)
-      if (generation !== this.openGeneration || this.events !== events) return
-      this.openState = 'open'
+      this.openedAt = Date.now()
+      return undefined
     } catch (error) {
-      if (generation !== this.openGeneration || this.events !== events) return
+      if (generation !== this.openGeneration || this.events !== events) return undefined
       if (!isRemoteFailure(error)) throw error
       this.events = undefined
-      this.openState = 'error'
-      this.openError = error
-    } finally {
-      if (generation === this.openGeneration) this.notifier.markDirty()
+      return error
     }
   }
 
@@ -647,6 +711,10 @@ export class Session implements SessionFace {
   private acceptEventChange(change: SessionJournalChange): void {
     switch (change.type) {
       case 'replace':
+        // Values of the longer log are not newer than what this one says.
+        if (change.rewound) this.projections.clear()
+        this.published = true
+        this.catchingUp = change.page.copy === true
         this.installWindow(
           change.entries,
           change.hasMore,
@@ -890,17 +958,15 @@ export class Session implements SessionFace {
     settlement.onRetire?.(retirement)
   }
 
-  /** Publish a terminal background failure only while this stream still owns the Session. */
+  /** Recover from a terminal background failure, or publish it, only while this stream still owns the Session. */
   private failEventStream(events: SessionEventStream, generation: number, error: unknown): void {
     if (generation !== this.openGeneration || this.events !== events) return
     if (!isRemoteFailure(error)) throw error
     this.openGeneration++
     this.events = undefined
-    this.openPromise = null
-    this.openState = 'error'
-    this.openError = error
     void events.dispose()
-    this.notifier.markDirty()
+    if (Date.now() - this.openedAt >= OPEN_STABLE_MS) this.openRetries = 0
+    void this.track(this.doOpen(this.openGeneration, error))
   }
 
   private buildSnapshot(): SessionSnapshot {
@@ -921,6 +987,7 @@ export class Session implements SessionFace {
       openError: this.openError,
       hasMore: this.hasMore,
       loadingOlder: this.loadingOlder,
+      catchingUp: this.catchingUp,
       promptError: this.promptError,
       blank: this.blankBit,
       lastAgentError: this.lastAgentError,

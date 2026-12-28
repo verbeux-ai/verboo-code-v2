@@ -1,12 +1,11 @@
 /** Account-bound OpenAI-compatible model discovery using the existing pi-ai transport. */
 import { randomUUID } from 'node:crypto'
-import { addAbortListener } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type {
   LlmModelInfo,
   LlmFailure,
@@ -22,6 +21,10 @@ import type {
   PiAiModelProfile,
   ResolvedPiAiProviderProfile,
 } from '@deepseek-ai/dsh-llm-pi-ai'
+import {
+  accountManagedAuth, accountRetryPolicy, classifyAccountFetchFailure, connectUnavailable, reasoningEffortsOf, resumeReplayCodes,
+  tokenResolutionFailure, waitUnlessAborted,
+} from './account-transport.ts'
 import { outputRecovery } from './output-recovery.ts'
 import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
@@ -37,18 +40,6 @@ export const inject = ['llm', 'deepseekAccount']
 
 // Preserve the account route of saved sessions while changing its provider and display identity.
 const PROVIDER = 'deepseek-account'
-const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
-const connectUnavailable = 'VERBOO_CONNECT_UNAVAILABLE'
-const connectionInterrupted = 'VERBOO_CONNECTION_INTERRUPTED'
-const retryableCodes = [...normalRetry.retryableCodes.filter(code => code !== 'TRANSPORT'), connectUnavailable, 'MALFORMED_RESPONSE']
-const resumeReplayCodes = new Set([...retryableCodes, 'TRANSPORT', connectionInterrupted, CONTEXT_WINDOW_EXCEEDED_CODE])
-const preConnectCodes = new Set(['EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])
-
-function failedBeforeConnecting(error: unknown): boolean {
-  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeConnecting)
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && preConnectCodes.has(error.code)
-}
-
 const number = z.number().positive().optional()
 const listing = z.object({
   capabilities: z.object({ included_access: z.boolean().optional() }).optional().catch(undefined),
@@ -82,47 +73,6 @@ const listing = z.object({
     )
     .max(2000),
 })
-
-/** The thinking levels the pi-ai adapter can name on the wire, in escalation order. */
-const DISPATCH_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-
-/** One level the pi-ai adapter can spell. */
-type DispatchLevel = typeof DISPATCH_LEVELS[number]
-
-/**
- * Translate the levels the router accepts into the map pi-ai dispatches through.
- *
- * The router names its levels in its own vocabulary and sends the level itself
- * as the wire value. The adapter reads a level absent from the map as
- * unsupported, so only the offered levels appear; pinning the rest to `null`
- * would instead mean "offered, sends nothing", which the adapter refuses for
- * every level but `off` and which fails the whole listing. `off` is the one
- * level that legitimately sends nothing, so it alone carries `null`.
- *
- * A listing offering nothing beyond `off` leaves the field absent: the adapter
- * refuses a declaration with no thinking level, and absence keeps whatever the
- * installed catalog says instead of naming a capability the route lacks.
- * @param reasoning - the listing's reasoning field, a bare flag or the level object.
- * @returns the offered levels keyed by name, or `undefined` when the router named none.
- */
-function reasoningEffortsOf(
-  reasoning: boolean | Record<string, unknown> | undefined,
-): Partial<Record<DispatchLevel, string | null>> | undefined {
-  if (typeof reasoning !== 'object') return undefined
-  const named = [reasoning['effort_levels'], reasoning['effortLevels']].find(Array.isArray)
-  if (named === undefined) return undefined
-  const offered = named
-    // Anything that is not a string names no level this adapter can spell.
-    .filter((level): level is string => typeof level === 'string')
-    .map(level => level.trim().toLowerCase())
-    // The Router names the disabled effort "none"; pi-ai calls it "off".
-    .map(level => level === 'none' ? 'off' : level)
-    .filter((level): level is DispatchLevel => DISPATCH_LEVELS.some(known => known === level))
-  if (!offered.some(level => level !== 'off')) return undefined
-  return Object.fromEntries(
-    offered.map(level => [level, level === 'off' ? null : level]),
-  )
-}
 
 /**
  * Keep exact server model IDs, including plan prefixes; capabilities never depend on a name guess.
@@ -209,52 +159,11 @@ interface CatalogSession {
 /** Suppress repeated failing refreshes across the model picker and chat. */
 const CATALOG_RETRY_INTERVAL_MS = 10_000
 
-/** Wait for shared discovery without passing one consumer's cancellation to the others. */
-async function waitForCatalog(work: Promise<boolean>, signal?: AbortSignal): Promise<boolean> {
-  if (signal === undefined) return work
-  const aborted = Promise.withResolvers<never>()
-  const listener = addAbortListener(signal, () => { aborted.reject(signal.reason) })
-  try {
-    return await Promise.race([work, aborted.promise])
-  } finally {
-    listener[Symbol.dispose]()
-  }
-}
-
 /** The same transient failures are eligible for last-known-good catalog recovery. */
 function isTransientCatalogFailure(error: AccountRequestError): boolean {
   return error.code === 'network_error' || error.code === 'request_timeout' ||
     error.status === 408 || error.status === 429 ||
     (error.status !== undefined && error.status >= 500)
-}
-
-/**
- * Classify a failure to resolve or renew the account grant.
- *
- * A grant the backend rejected definitively is a revoked sign-in, so the route
- * asks for a new login. Transport failures are temporary: the account store
- * keeps the stored sign-in and the route reports a renewable session failure
- * instead of the raw account code. Cancellation keeps its own code so the loop
- * records an interruption rather than an error.
- * @param error - failure raised while resolving the account token.
- * @returns the route failure to throw.
- */
-function tokenResolutionFailure(error: unknown): LlmError {
-  if (error instanceof AccountRequestError && error.code === 'request_cancelled') {
-    return new LlmError('Account token refresh was cancelled', 'ABORTED', { cause: error })
-  }
-  if (error instanceof AccountRequestError && error.code === 'authentication_invalid') {
-    return new LlmError(
-      'Your Verboo sign-in expired. Sign in again.',
-      'ACCOUNT_SIGN_IN_REQUIRED',
-      { cause: error, retainUnsentInput: true },
-    )
-  }
-  return new LlmError(
-    'Could not refresh the account session. Your sign-in was kept; try the request again.',
-    'ACCOUNT_REFRESH_FAILED',
-    { cause: error, retainUnsentInput: true },
-  )
 }
 
 /** The shared transport with discovery and each prepared request bound to one account credential. */
@@ -307,21 +216,7 @@ class VerbooAdapter extends PiAiAdapter {
           )
         return session.token
       },
-      auth: {
-        credentials: {
-          list: () => Promise.resolve([]),
-          read: () => Promise.resolve(undefined),
-          modify: () => Promise.reject(new LlmError(
-            'A sessão é gerenciada pelo Verboo Code.',
-            'ACCOUNT_SIGN_IN_REQUIRED',
-          )),
-          delete: () => Promise.resolve(undefined),
-        },
-        authContext: {
-          env: () => Promise.resolve(undefined),
-          fileExists: () => Promise.resolve(false),
-        },
-      },
+      auth: accountManagedAuth,
       requestImageLimits: (model, profile) => imageLimits.get(profile)?.get(model),
       resolveAttachments: () => ctx.get('attachments'),
       onMalformedResponse: ({ provider, model, category, responseId }) => {
@@ -356,14 +251,7 @@ class VerbooAdapter extends PiAiAdapter {
           return 'ACCOUNT_REQUEST_RETRY_STOPPED'
         }
       },
-      classifyFetchFailure: (error) => {
-        if (error instanceof Error && failedBeforeConnecting(error.cause)) {
-          return { code: connectUnavailable, message: 'Could not establish a connection to Verboo.' }
-        }
-        // A socket can close before the first response byte after the server
-        // has already received the request. Do not resend it automatically.
-        return { code: connectionInterrupted, message: 'The connection to Verboo was interrupted.' }
-      },
+      classifyFetchFailure: classifyAccountFetchFailure,
     })
     const replace = (models: PiAiModelProfile[], sessionId?: string, trialImageLimits?: ReadonlyMap<string, TrialImageLimits>) => {
       const profiles = resolveProfiles(
@@ -375,12 +263,7 @@ class VerbooAdapter extends PiAiAdapter {
             apiKeyEnv: 'VERBOO_ACCESS_TOKEN',
             models,
             compat: { thinkingFormat: 'deepseek' },
-            retryPolicy: {
-              mode: 'normal',
-              maxRetries: normalRetry.maxRetries,
-              retryableCodes,
-              maxRetriesByCode: { MALFORMED_RESPONSE: deployment.malformedResponseRetries },
-            },
+            retryPolicy: accountRetryPolicy(deployment.malformedResponseRetries),
           },
         },
         models.length === 0 ? 'deferred' : 'strict',
@@ -479,7 +362,7 @@ class VerbooAdapter extends PiAiAdapter {
       this.clearCatalog()
     }
     if (this.pending?.sessionId === sessionId && this.pending.generation === generation)
-      return waitForCatalog(this.pending.work, signal)
+      return waitUnlessAborted(this.pending.work, signal)
 
     const pending = {
       sessionId,
@@ -489,7 +372,7 @@ class VerbooAdapter extends PiAiAdapter {
       }),
     }
     this.pending = pending
-    return waitForCatalog(pending.work, signal)
+    return waitUnlessAborted(pending.work, signal)
   }
 
   private checkGeneration(generation: AbortSignal): void {

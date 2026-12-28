@@ -4,7 +4,7 @@
 
 ## 开发
 
-安装 Node.js、仓库锁定的 pnpm、Rust 1.97 或更高版本，以及 [Tauri 开发依赖](https://v2.tauri.app/start/prerequisites/)。在仓库根目录运行：
+安装 Node.js、仓库锁定的 pnpm、Rust 1.97 或更高版本，以及 [Tauri 开发依赖](https://v2.tauri.app/start/prerequisites/)。构建安装包还需要 [native/cloud-files](../../../native/cloud-files/go.mod) 所指定的 Go 版本；没有 Go 时，开发环境照常运行，但云端模式不可用。在仓库根目录运行：
 
 ```sh
 pnpm run dev:desktop

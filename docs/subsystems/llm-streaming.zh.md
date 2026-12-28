@@ -554,6 +554,16 @@ interface LlmModelBadge {
 ```
 
 ```ts type-equiv
+/** List prices of a route billed per token, in US dollars per million tokens, as exact decimal text. */
+interface LlmTokenPrices {
+  inputUsdPerMillion: string
+  /** Input read from the provider's prompt cache. */
+  cachedInputUsdPerMillion: string
+  outputUsdPerMillion: string
+}
+```
+
+```ts type-equiv
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
 interface LlmModelInfo {
   /** Provider route that owns this model entry. */
@@ -571,6 +581,8 @@ interface LlmModelInfo {
    * omits it, and no model request or Session event carries it.
    */
   badge?: LlmModelBadge
+  /** Prices a selector shows for a route billed per token; absent when the provider advertises none. */
+  tokenPrices?: LlmTokenPrices
 }
 ```
 

@@ -1,0 +1,5 @@
+{
+  "meta": {
+    "description": "Executa o motor do Verboo Code no servidor do próprio cliente, com todas as ferramentas dentro do ambiente dele."
+  }
+}

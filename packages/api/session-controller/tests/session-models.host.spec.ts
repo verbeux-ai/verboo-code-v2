@@ -994,6 +994,27 @@ describe('desktop startup model resolution', () => {
     expect(h.save).not.toHaveBeenCalled()
   })
 
+  it('starts an account without a plan on the models its credits pay for', async () => {
+    const h = await desktop()
+    const tokenPrices = { inputUsdPerMillion: '0.14', cachedInputUsdPerMillion: '0.0028', outputUsdPerMillion: '0.28' }
+    const plan = new CatalogAdapter('Account', [])
+    h.ctx.llm.registerAdapter([provider], plan)
+    h.ctx.llm.registerAdapter(['verboo-credits'], new CatalogAdapter('Credits', [
+      { provider: 'verboo-credits', id: 'other', name: 'Other', tokenPrices },
+      { provider: 'verboo-credits', id: 'deepseek-v4.1-flash', name: 'Flash', tokenPrices },
+    ]))
+    await h.controller.initializeDefaultModel()
+    const catalog = await h.controller.modelCatalog()
+    expect(catalog.default).toEqual({ provider: 'verboo-credits', model: 'deepseek-v4.1-flash' })
+    expect(catalog.groups.find(group => group.id === 'verboo-credits')?.models[0]?.tokenPrices).toEqual(tokenPrices)
+    expect(h.save).not.toHaveBeenCalled()
+
+    vi.spyOn(plan, 'listModels').mockResolvedValueOnce([latest])
+    expect((await h.controller.modelCatalog()).default).toEqual({ provider, model: latest.id })
+    vi.spyOn(plan, 'listModels').mockRejectedValueOnce(new Error('plan catalog offline'))
+    expect((await h.controller.modelCatalog()).default).toEqual(configured)
+  })
+
   it('leaves the current fallback intact when an older catalog finishes later', async () => {
     const h = await desktop()
     const pending = Promise.withResolvers<readonly LlmModelInfo[]>()

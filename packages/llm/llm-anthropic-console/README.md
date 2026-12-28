@@ -106,7 +106,8 @@ Nothing here changes the request prefix: the plugin adds no prompt section, tool
 - `ant` is a separate download, and neither an update nor a change in its commands is under this package's control.
 - Removing `ant` while signed in leaves the sign-in file in the application home; disconnecting needs `ant` to revoke and delete it.
 - When Apache Ant comes first on `PATH`, only the install directories are searched next; an `ant` in any other place needs `executable`.
-- Anthropic's documentation describes `ant` for a developer's own computer and does not say whether another application may start its sign-in.
+- Anthropic [intends](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/authentication) the `ant` sign-in for local development and scripting on the user's own machine, and does not say whether another application may start it.
+- Claude works only on the user's computer. The [server composition](../../bundle/verboo-cloud/README.md) turns this route off.
 
 <a id="dev-note"></a>
 ### Dev Note

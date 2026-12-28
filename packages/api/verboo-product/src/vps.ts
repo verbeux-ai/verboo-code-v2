@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { AccountRequestError } from '@deepseek-ai/dsh-verboo-account'
+import { serverConnection, type ServerConnection } from './vps-connection.ts'
 import type { CloudServer, CloudServerAction, CloudServerId, CloudServers } from './types.ts'
 
 /** How long one observation answers whether this account has servers. */
@@ -66,6 +67,7 @@ export function cloudServers(value: unknown): CloudServers {
 export class CloudServerAccess {
   private seen: { session: AccountSessionId; available: boolean; at: number } | undefined
   private refresh: Promise<unknown> | undefined
+  private readonly names = new Map<CloudServerId, string>()
   constructor(
     private readonly request: (
       path: string, session: AccountSessionId, method: 'GET' | 'POST', body?: unknown, signal?: AbortSignal,
@@ -83,7 +85,17 @@ export class CloudServerAccess {
     if (session === undefined) throw new AccountRequestError('authentication_invalid')
     const value = cloudServers(await this.request('/api/me/vps', session, 'GET', undefined, signal))
     this.seen = { session, available: value.enabled && value.servers.length > 0, at: Date.now() }
+    for (const { id, name } of value.servers) this.names.set(id, name)
     return value
+  }
+
+  /**
+   * Name a server without asking the network.
+   * @param id - server identity.
+   * @returns its latest known name, or undefined before the first list.
+   */
+  nameOf(id: CloudServerId): string | undefined {
+    return this.names.get(id)
   }
 
   /**
@@ -100,6 +112,18 @@ export class CloudServerAccess {
       kind: z.enum(['start', 'stop', 'restart', 'reinstall']).parse(action),
       ...(confirmName === undefined ? {} : { confirmName }),
     }, signal)
+  }
+
+  /**
+   * Authorize one direct request to an owned server.
+   * @param id - server from the latest list.
+   * @param signal - caller cancellation.
+   * @returns address, certificate hash and a ticket valid once, for about a minute.
+   */
+  async connection(id: CloudServerId, signal?: AbortSignal): Promise<ServerConnection> {
+    const session = await this.session()
+    if (session === undefined) throw new AccountRequestError('authentication_invalid')
+    return serverConnection.parse(await this.request(`/api/me/vps/${serverId.parse(id)}/connection`, session, 'POST', {}, signal))
   }
 
   /**

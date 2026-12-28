@@ -48,6 +48,9 @@
       "path": "../../storage/storage-domain"
     },
     {
+      "path": "../../interaction/permission-presets"
+    },
+    {
       "path": "../../typert/protocol"
     },
     {

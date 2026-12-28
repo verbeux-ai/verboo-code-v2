@@ -350,6 +350,21 @@ describe('SessionProjectionCache write policy', () => {
     })
   })
 
+  it('serves the rows of a complete log as soon as they are refreshed, and reports a refresh that was not stored', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const meta = headerOf(SessionId('refreshed'), 9)
+    const { ctx } = await harness({ root })
+    const cache = ctx.sessionProjectionCache
+    const mark = (seq: number, name: string): SessionEvent => ({ type: 'cache-test/mark', seq: SessionSeq(seq), time: seq, data: { marks: [name] } })
+    await cache.refresh(meta, SessionLogOffset(0), [mark(0, 'first')])
+    expect(cache.cachedSnapshot(meta)).toMatchObject({ asOfSeq: 0, values: { 'cache-test/marks': { marks: ['first'] } } })
+    await cache.refresh(meta, SessionLogOffset(0), [mark(0, 'first'), mark(1, 'second')])
+    expect(cache.cachedSnapshot(meta)?.asOfSeq).toBe(1)
+    await expect(cache.refresh(meta, SessionLogOffset(0), [mark(0, 'first'), mark(1, 'second'), mark(3, 'gap')])).rejects.toThrow('cannot restore across missing seq')
+    expect(cache.cachedSnapshot(meta)?.asOfSeq).toBe(1)
+  })
+
   it('never keeps a stored row of another lifecycle under the same Session id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
     roots.push(root)

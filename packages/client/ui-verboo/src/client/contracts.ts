@@ -9,12 +9,15 @@ import type {
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { CloudMode, CloudSnapshot } from './cloud.ts'
 import type { BillingState, CardSetupLabels, LifecycleAction } from './billing-model.ts'
 import type { ProductSnapshot } from './model.ts'
+import type { CreditsInjected } from './Credits.tsx'
 import type { DesktopUpdateState } from './update-source.ts'
 import type {
   BillingSubscriptionId,
   ConnectionId,
+  CreditWallet,
   Plan,
   PurchaseAttemptId,
   Subscription,
@@ -150,7 +153,7 @@ export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
 export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
-  & InjectFace<ExecutionInjected & {
+  & InjectFace<ExecutionInjected & CreditsInjected & {
     hooks: {
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
@@ -158,6 +161,9 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
       /** Last Verboo model accepted by a focused conversation; null before one resolves. */
       staminaModel: HostObservable<StaminaModelState>
     }
+    keyedHooks: { projectCloud: (path: string) => HostObservable<CloudSnapshot> }
+    toggleCloud: CloudMode['toggle']
+    openCloud: CloudMode['details']
     openSupport(url: string): void
     /** Live account speed and requests in progress; the stream lasts until the signal aborts. */
     usageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>
@@ -195,6 +201,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'verboo-stamina': StaminaStatus[]
     /** Public allowance windows for the account encoded in this address. */
     'verboo-usage-windows': UsageWindowsStatus[]
+    /** Pay-as-you-go balance of the account encoded in this address. */
+    'verboo-credits': CreditWallet
     /** Usage reading of the external subscription serving the account's ChatGPT route. */
     'verboo-subscription-usage': SubscriptionUsage
   }

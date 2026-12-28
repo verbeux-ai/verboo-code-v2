@@ -40,6 +40,7 @@ export class SessionCorpus {
   constructor(
     private readonly _ctx: Context,
     private readonly _persistedReadConcurrency: number,
+    private readonly _runsElsewhere: (sessionId: SessionId) => boolean,
   ) {
     this._optionalPersistenceFiber = _ctx.inject(['sessionPersistence'], (childCtx: Context) => {
       const service = childCtx.sessionPersistence
@@ -108,7 +109,7 @@ export class SessionCorpus {
     const listed = (await listPersisted(persistence, signal)).find(snapshot => snapshot.header.id === sessionId)
     signal?.throwIfAborted()
     if (listed === undefined) throw notFound(sessionId)
-    const loaded = await inspectPersisted(persistence, sessionId, signal)
+    const loaded = await inspectPersisted(persistence, sessionId, this._runsElsewhere(sessionId), signal)
     signal?.throwIfAborted()
     const attached = this._ctx.sessions.get(sessionId)
     if (attached !== undefined) {
@@ -186,7 +187,7 @@ export class SessionCorpus {
       }
       try {
         signal?.throwIfAborted()
-        const loaded = await inspectPersisted(persistence, sessionId, signal)
+        const loaded = await inspectPersisted(persistence, sessionId, this._runsElsewhere(sessionId), signal)
         signal?.throwIfAborted()
         const attached = this._ctx.sessions.get(sessionId)
         if (attached !== undefined) {
@@ -280,10 +281,11 @@ async function listPersisted(
 async function inspectPersisted(
   persistence: SessionPersistence,
   sessionId: SessionId,
+  runsElsewhere: boolean,
   signal?: AbortSignal,
 ): Promise<ColdSessionLog> {
   try {
-    return await readColdSessionLog(persistence, sessionId, signal)
+    return await readColdSessionLog(persistence, sessionId, signal, runsElsewhere)
   } catch (error: unknown) {
     if (signal?.aborted) signal.throwIfAborted()
     if (error instanceof Error && error.name === 'SessionPersistenceCorruptionError') {

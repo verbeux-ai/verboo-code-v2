@@ -12,6 +12,16 @@
     { "path": "../../skill/skill" },
     { "path": "../../skill/skill-filesystem" },
     { "path": "../../workspace/workspace" },
+    { "path": "../../schedule/schedule" },
+    { "path": "../../interaction/permission-presets" },
+    { "path": "../../util/time" },
+    { "path": "../../core/session" },
+    { "path": "../../session-query/session-query" },
+    { "path": "../../util/deque" },
+    { "path": "../../util/home-paths" },
+    { "path": "../../client/connection/tsconfig.host.json" },
+    { "path": "../gateway/tsconfig.host.json" },
+    { "path": "../session-controller/tsconfig.host.json" },
     {
       "path": "../../../vendor/cosmokit"
     },
@@ -23,6 +33,9 @@
     },
     {
       "path": "../../credentials/deepseek-account"
+    },
+    {
+      "path": "../../credentials/openai-account"
     },
     {
       "path": "../../typert/protocol"

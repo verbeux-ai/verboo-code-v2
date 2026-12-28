@@ -1,0 +1,136 @@
+# Peers of this engine may call these endpoints and no other. The desktop application needs nothing else.
+- id: typert-gateway
+  config:
+    endpoints: [
+      '$events', '$events/result', agentPresets/select, agentTeams/setEnabled, commands/execute, commands/list,
+      fileReferences/list, fileUploads/upload, goals/clear, goals/complete, goals/create, goals/edit, goals/get, goals/pause,
+      goals/resume, job/follow, job/kill, job/list, schedule/adopt, schedule/catalog, schedule/drop, schedule/edit,
+      schedule/history, schedule/run, schedule/stored, session/attachment, session/cancel, session/control, session/events,
+      session/follow, session/list, session/observeEvent, session/observeProjections, session/observeState, session/page,
+      session/projections, session/prompt, session/rename, session/selectModel, session/state, session/updateQueue,
+      session/wait, sessionTransfer/bytes, sessionTransfer/changes, sessionTransfer/describe, sessionTransfer/interrupt,
+      sessionTransfer/missing, sessionTransfer/open, sessionTransfer/read, sessionTransfer/release, sessionTransfer/store,
+      sessionTransfer/take, sessionTransfer/working, sessionTransfer/write, skills/list, subagents/interruptByUser,
+      subagents/prompt, terminal/attach, terminal/close, terminal/create, terminal/environment, terminal/list, terminal/rename,
+      terminal/retain, terminal/shells, toolResults/watch, userQuestions/answer, userQuestions/attachWait,
+      workspace/archiveSession, workspace/deleteSession, workspace/unarchiveSession, workspaceFiles/changes,
+      workspaceFiles/list, workspaceFiles/read, workspaceFiles/readBytes, workspaceFiles/stat,
+    ]
+# Nothing in this process can change what it is made of. The supervisor writes the profile, which this process only reads.
+- id: config-editor
+  disabled: true
+- id: settings
+  disabled: true
+- id: plugin-manager
+  disabled: true
+- id: hmr
+  disabled: true
+- id: client-hmr
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+# These run code or programs inside the engine instead of in the customer environment.
+- id: cordis-host-runner
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+- id: cordis-inspect-providers
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: verboo-mcp
+  disabled: true
+- id: directory-picker
+  disabled: true
+# The user signs in on the computer, which lends the account to the proxy beside the
+# engine. The proxy signs the requests, and the engine only learns whose account it is.
+- id: openai-account
+  config:
+    machineAccountUrl: !!js new URL('/chatgpt/account', process.env.VERBOO_ROUTER_BASE_URL).href
+    allowLoopbackHttp: true
+- id: llm-openai-account
+  config:
+    machineBackendUrl: !!js new URL('/chatgpt', process.env.VERBOO_ROUTER_BASE_URL).href
+    allowLoopbackHttp: true
+# The user's computer signs in to Claude with a program that would run in the customer environment here.
+- id: llm-anthropic-console
+  disabled: true
+# The proxy beside the engine answers for models only. Every other address of the
+# account service points at it too, so nothing here reaches that service.
+- id: verboo-account
+  config:
+    machine: true
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+- id: verboo-product
+  config:
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+- id: verboo-product-analytics
+  config:
+    apiOrigin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin
+    routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL
+    allowLoopbackHttp: true
+    surface: dashboard
+# Connected services answer through the proxy too. The rest of the account belongs to the computer.
+- id: verboo-connections
+  config:
+    accountTools: false
+- id: browser-use
+  disabled: true
+- id: browser-use-verboo-extension
+  disabled: true
+- id: open-in-app
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: office-to-pdf
+  disabled: true
+- id: fs-sandbox
+  disabled: true
+- id: subprocess
+  disabled: true
+- id: sandbox
+  disabled: true
+# The customer environment reads these files, so they are in a folder that both sides mount. All other temporary files of
+# this process stay out of there, because the environment could change them.
+- id: spill-local
+  config:
+    root: !!js process.env.VERBOO_SCRATCH && `${process.env.VERBOO_SCRATCH}/spill`
+- id: workspace-changes
+  config:
+    tempRoot: !!js process.env.VERBOO_SCRATCH
+- id: ptc-runtime
+  inject: [ssh]
+  config:
+    launch: !!js ctx.ssh.ptcLaunch
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.env.VERBOO_PROJECTS
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.env.VERBOO_PROJECTS
+- insert:
+    - id: guest-connection
+      name: '@deepseek-ai/dsh-ssh'
+      config:
+        host: vps
+        launch:
+          kind: node-script
+          node: !!js process.execPath
+          bootstrapPath: !!js process.env.VERBOO_PTC_BOOTSTRAP
+          bootstrapHash: !!js process.env.VERBOO_PTC_BOOTSTRAP_HASH
+        helper: !!js process.env.VERBOO_HELPER
+        helperHash: !!js process.env.VERBOO_HELPER_HASH
+        workspace: !!js process.env.VERBOO_PROJECTS
+    - id: guest-fs
+      name: '@deepseek-ai/dsh-fs-ssh'
+    - id: guest-subprocess
+      name: '@deepseek-ai/dsh-subprocess-ssh'
+    - id: guest-sandbox
+      name: '@deepseek-ai/dsh-sandbox-ssh'

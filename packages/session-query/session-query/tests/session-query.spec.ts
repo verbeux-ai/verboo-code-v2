@@ -499,6 +499,27 @@ describe('session-query exact reads', () => {
     await expect(ctx.sessionQuery.readSession(corrupt.id)).rejects.toThrow('seed event at index 0 has seq 1')
   })
 
+  it('closes an open turn as interrupted unless some check tells that another Host runs the Session', async () => {
+    const open = header('open-turn', 1)
+    TestPersistence.reset([{ meta: open, events: [{ type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } }] }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+    const events = async () => {
+      using observed = await ctx.sessionQuery.observeSession(open.id, { projectionMode: 'none' })
+      const { events: read } = await ctx.sessionQuery.readSession(open.id)
+      expect(read.map(event => event.type)).toEqual(observed.events.map(event => event.type))
+      return read.length
+    }
+
+    await expect(events()).resolves.toBe(2)
+    const forget = ctx.sessionQuery.registerRunningElsewhere(() => false)
+    const stop = ctx.sessionQuery.registerRunningElsewhere(id => id === open.id)
+    await expect(events()).resolves.toBe(1)
+    stop()
+    await expect(events()).resolves.toBe(2)
+    forget()
+  })
+
   it('prefers a live owner that attaches while its persisted prefix is inspected', async () => {
     const shared = header('attach-during-inspect', 2)
     TestPersistence.reset([{ meta: shared, events: eventLog('persisted') }])

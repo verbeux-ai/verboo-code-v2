@@ -186,6 +186,8 @@ export class OpenAiAccountAdapter extends LlmAdapter {
     this.inner = new LiveCatalogAdapter(options.catalog, {
       resolveApiKey: () => this.resolveAccessToken(),
       auth: { credentials: NO_CREDENTIALS, authContext: NO_AMBIENT_AUTH },
+      // The transport drops the status when the body does not repeat it.
+      classifyHttpFailure: status => status >= 500 ? 'SERVER' : undefined,
       ...options.resolveAttachments === undefined ? {} : { resolveAttachments: options.resolveAttachments },
       ...options.resolveImageAccess === undefined ? {} : { resolveImageAccess: options.resolveImageAccess },
       ...options.onReplayDegrade === undefined ? {} : { onReplayDegrade: options.onReplayDegrade },

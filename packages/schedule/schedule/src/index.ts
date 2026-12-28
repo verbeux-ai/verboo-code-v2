@@ -20,12 +20,12 @@ import {
 } from './domain.ts'
 import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
-  ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
+  ScheduleDeliveryHistoryResult, ScheduleDropResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
   ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
-  ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
+  ScheduleStoredTask, ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
 export type * from './client.ts'
-export { scheduleDomain } from './storage.ts'
+export { scheduleDomain, scheduleTaskSchema } from './storage.ts'
 export type { ScheduleTask } from './storage.ts'
 export type { RecurringOccurrence } from './domain.ts'
 export { formatScheduleLocalTime } from './domain.ts'
@@ -117,8 +117,13 @@ const SUBAGENT_SESSION_REFUSAL = 'This Session belongs to subagent routing, whic
 /** Management change announced to involved Sessions. */
 type ScheduleChangeKind = 'created' | 'updated' | 'deleted'
 
-/** Keep actionable schedules first and pagination stable across equal timestamps. */
-function compareEntries(left: ScheduleCatalogEntry, right: ScheduleCatalogEntry): number {
+/**
+ * Order catalog entries: active tasks by next occurrence, then the others by latest change.
+ * @param left - one entry.
+ * @param right - another entry.
+ * @returns a negative number when `left` comes first; equal timestamps compare by identity, which keeps pages stable.
+ */
+export function compareScheduleEntries(left: ScheduleCatalogEntry, right: ScheduleCatalogEntry): number {
   const status = Number(left.status !== 'active') - Number(right.status !== 'active')
   if (status !== 0) return status
   if (left.status === 'active' && right.status === 'active') {
@@ -127,6 +132,28 @@ function compareEntries(left: ScheduleCatalogEntry, right: ScheduleCatalogEntry)
   const leftRecent = left.lastDelivery?.deliveredAt ?? left.updatedAt ?? left.createdAt ?? left.scheduledAt
   const rightRecent = right.lastDelivery?.deliveredAt ?? right.updatedAt ?? right.createdAt ?? right.scheduledAt
   return rightRecent.localeCompare(leftRecent) || left.id.localeCompare(right.id)
+}
+
+/**
+ * Describe one stored task as a catalog does, without what only its running Host knows.
+ * @param task - stored task.
+ * @returns its entry, without `executionActive` and `deliveryFloorEndsAt`.
+ */
+export function scheduleEntry(task: ScheduleStoredTask): ScheduleCatalogEntry {
+  return {
+    ...task.record,
+    target: task.target,
+    involvedSessionIds: [...task.involvedSessionIds],
+    status: task.status,
+    ...(task.createdAt === undefined ? {} : { createdAt: task.createdAt }),
+    ...(task.updatedAt === undefined ? {} : { updatedAt: task.updatedAt }),
+    ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
+  }
+}
+
+/** The members of a stored task that survive a transfer, so that both ends compare the same value. */
+function transferable(task: ScheduleStoredTask): ScheduleStoredTask {
+  return JSON.parse(JSON.stringify(task)) as ScheduleStoredTask
 }
 
 /**
@@ -239,6 +266,7 @@ export class ScheduleService extends TypertRemoteService {
   private notifications: Promise<void> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
+  private readonly elsewhere = new Set<(task: ScheduleTask) => boolean>()
   private stopping = false
 
   /**
@@ -315,7 +343,8 @@ export class ScheduleService extends TypertRemoteService {
         (sessionId) => {
           if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
           return this.resolveWebAgent(sessionId)
-        })
+        },
+        task => [...this.elsewhere].some(check => check(task)))
       this.runtime.requestDrive()
       return cleanup
     })
@@ -346,6 +375,73 @@ export class ScheduleService extends TypertRemoteService {
 
   async [Service.init](): Promise<void> {
     await this.initialized
+  }
+
+  /**
+   * Recognize stored tasks that another Host delivers. This Host keeps them listed and editable, and neither times nor
+   * runs them.
+   * @param check - tells whether another Host delivers a task now.
+   * @returns disposer that forgets the check.
+   */
+  registerElsewhere(check: (task: ScheduleTask) => boolean): () => void {
+    this.elsewhere.add(check)
+    return () => {
+      this.elsewhere.delete(check)
+      this.recheck()
+    }
+  }
+
+  /** Time every task again, after a registered check changed its answer. */
+  recheck(): void {
+    this.runtime?.requestDrive()
+  }
+
+  /**
+   * Read every task as it is stored, for a Host that takes it over.
+   * @returns the stored tasks, whatever their status.
+   */
+  @Remote('stored')
+  async stored(): Promise<ScheduleStoredTask[]> {
+    return [...(await this.getDomain()).table('tasks').entries()].map(([, task]) => transferable(task))
+  }
+
+  /**
+   * Store a task that another Host let go of, with its identity and saved deliveries. A task that is already stored
+   * stays as it is, so repeating this changes nothing. No involved Session is told, because the task did not change.
+   * @param task - task as the other Host stored it.
+   */
+  @Remote('adopt')
+  async adopt(task: ScheduleStoredTask): Promise<void> {
+    const parsed = scheduleTaskSchema.safeParse(task)
+    if (!parsed.success) throw new RemoteError('gateway/bad-request', `the task cannot be stored: ${parsed.error.message}`, {})
+    await this.serialize(async () => {
+      const tasks = (await this.getDomain()).table('tasks')
+      const { id } = parsed.data.record
+      if (tasks.get(id) !== undefined) return
+      await tasks.put(id, parsed.data)
+      this.emitChanged()
+      this.runtime?.requestDrive()
+    })
+  }
+
+  /**
+   * Let go of a task that another Host takes over. An accepted delivery finishes first, and no involved Session is told.
+   * @param task - task as {@link ScheduleService.stored} returned it.
+   * @returns whether this Host still has the task, which it does when anything about it changed since then.
+   */
+  @Remote('drop')
+  async drop(task: ScheduleStoredTask): Promise<ScheduleDropResult> {
+    return this.serialize<ScheduleDropResult>(async () => {
+      const tasks = (await this.getDomain()).table('tasks')
+      const { id } = task.record
+      const current = tasks.get(id)
+      if (current === undefined) return 'missing'
+      if (!isDeepStrictEqual(transferable(current), transferable(task))) return 'changed'
+      await tasks.delete(id)
+      this.emitChanged()
+      this.runtime?.requestDrive()
+      return 'dropped'
+    })
   }
 
   /** Read effective delivery limits without loading or activating a task.
@@ -682,23 +778,17 @@ export class ScheduleService extends TypertRemoteService {
     }
   }
 
-  /** Every stored task as a catalog entry, in {@link compareEntries} order. */
+  /** Every stored task as a catalog entry, in {@link compareScheduleEntries} order. */
   private async entries(): Promise<ScheduleCatalogEntry[]> {
-    return [...(await this.getDomain()).table('tasks').entries()].map(([, task]) => this.entry(task)).sort(compareEntries)
+    return [...(await this.getDomain()).table('tasks').entries()].map(([, task]) => this.entry(task)).sort(compareScheduleEntries)
   }
 
   private entry(task: ScheduleTask): ScheduleCatalogEntry {
     const floorEnd = this.runtime?.deliveryFloorEnd(task)
     return {
-      ...task.record,
-      target: task.target,
-      involvedSessionIds: [...task.involvedSessionIds],
-      status: task.status,
-      ...(task.createdAt === undefined ? {} : { createdAt: task.createdAt }),
-      ...(task.updatedAt === undefined ? {} : { updatedAt: task.updatedAt }),
+      ...scheduleEntry(task),
       ...(this.runtime?.isExecutionActive(task.record.id) === true ? { executionActive: true as const } : {}),
       ...(floorEnd === undefined ? {} : { deliveryFloorEndsAt: new Date(floorEnd).toISOString() }),
-      ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
     }
   }
 

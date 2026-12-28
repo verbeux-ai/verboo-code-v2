@@ -319,6 +319,11 @@
 }
 
 .openError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
   color: var(--dsw-alias-state-error-primary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
@@ -346,7 +351,8 @@
 
 /* Floating controls sit outside the clipped transcript. A standalone Chat
    anchors them to its frame; the shared host supplies the sticky scrollport. */
-.toBottomSlot {
+.toBottomSlot,
+.catchingUpSlot {
   position: absolute;
   right: 0;
   bottom: 16px;
@@ -366,13 +372,46 @@
   pointer-events: none;
 }
 
-:global([data-conversation-scroll]) .toBottomSlot {
+:global([data-conversation-scroll]) :is(.toBottomSlot, .catchingUpSlot) {
   position: sticky;
   /* Clears the sticky composer stack (docks + input card + stats): the live
      height rides --dsh-composer-height (ConversationRoot's seat observer) so
      the control follows a growing textarea; the fallback covers the first
      paint before the observer fires. */
   bottom: calc(var(--dsh-composer-height, 152px) + 16px);
+}
+
+/* Both slots take no room, so neither control moves the transcript. */
+.catchingUpSlot {
+  justify-content: center;
+  padding-right: 0;
+}
+
+/* Waits before it appears, so a short wait does not flash it. */
+.catchingUp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 30px;
+  margin-top: -30px;
+  padding: 0 14px 0 10px;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  border-radius: 100px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-button-floating-fill);
+  box-shadow: var(--dsw-elevation-panel);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  animation: catching-up-appears 160ms ease 400ms backwards;
+}
+
+@keyframes catching-up-appears {
+  from {
+    opacity: 0;
+  }
 }
 
 .toBottom {

@@ -131,6 +131,10 @@ it.each([
   ['{"ok":false,"code":"account_changed"}', 'billingConversationAccountChanged'], ['{"ok":false,"code":"server_required"}', 'serverChoose'],
   ['{"ok":false,"code":"server_not_ready"}', 'serverNotReady'], ['{"ok":false,"code":"request_failed"}', 'serverCommandFailed'],
   ['{"ok":false,"code":"confirm_on_servers_page"}', 'serverReinstallOnPage'],
+  ['{"ok":true,"exitCode":0,"stdout":"<b>"}', 'serverCommandRan'], ['{"ok":true,"exitCode":1}', 'serverCommandExited'],
+  ['{"ok":true,"exitCode":0,"files":3}', 'serverFilesSent'], ['{"ok":true,"exitCode":2,"files":3}', 'serverCommandExited'],
+  ['{"ok":false,"code":"server_stopped"}', 'serverNotReady'], ['{"ok":false,"code":"server_unreachable"}', 'serverUnreachable'],
+  ['{"ok":false,"code":"server_unverified"}', 'serverUnreachable'], ['{"ok":false,"code":"connection_lost"}', 'serverConnectionLost'],
   ['null', 'serverCommandFailed'], ['not json', 'serverCommandFailed'], [undefined, 'serverCommandFailed'],
 ] as const)('summarizes the tool result %s', (text, key) => {
   const block: ToolResultNode = {
@@ -141,6 +145,21 @@ it.each([
   const props = { phase: 'result', callId: 'vps-result', toolName: 'vps', block, t } as ComponentProps<typeof ServerToolRow>
   const view = render(<ServerToolRow {...props} />)
   expect(view.container.textContent).toBe(pt.servers + pt[key])
+})
+
+it('shows the command that ran', () => {
+  const argsRaw = '{"action":"exec","command":"docker compose up -d"}'
+  const block: ToolResultNode = {
+    kind: 'tool-result', seq: 2, time: 2, callId: 'vps-result', name: 'vps', args: PartialArguments.fromText(argsRaw),
+    call: { name: 'vps', argsRaw }, callTime: 1, content: [{ type: 'text', text: '{"ok":true,"exitCode":0,"stdout":"raw output"}' }],
+    isError: false, subCalls: [],
+  }
+  const props = { phase: 'result', callId: 'vps-result', toolName: 'vps', block, t } as ComponentProps<typeof ServerToolRow>
+  const view = render(<ServerToolRow {...props} />)
+  expect(view.container.textContent).toBe(`${pt.servers}${pt.serverCommandRan}docker compose up -d`)
+  const unread = { ...props, block: { ...block, call: null } } as ComponentProps<typeof ServerToolRow>
+  view.rerender(<ServerToolRow {...unread} />)
+  expect(view.container.querySelector('code')).toBeNull()
 })
 
 it('shows a running tool call as loading', () => {

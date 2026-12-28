@@ -4,6 +4,8 @@ export interface FlowRowVirtualizationState {
   readonly suspended: boolean
   /** Last measured row height used to hold its scroll position while content is suspended. */
   readonly height: number | null
+  /** A selection keeps the plain text in place while it is near the viewport, so all of it must be readable. */
+  readonly shown: boolean
 }
 
 interface FlowRowRecord {
@@ -16,7 +18,7 @@ interface FlowRowRecord {
   readonly listeners: Set<() => void>
 }
 
-const ACTIVE: FlowRowVirtualizationState = Object.freeze({ suspended: false, height: null })
+const ACTIVE: FlowRowVirtualizationState = Object.freeze({ suspended: false, height: null, shown: false })
 const ROOT_MARGIN = '1200px 0px'
 const PROTECTED_DESCENDANTS = 'details[open], [aria-expanded="true"], [data-chat-virtualization-pin]'
 
@@ -144,6 +146,7 @@ export class FlowRowVirtualizer {
         // the viewport. selectionchange restores the rich body after release.
         if (row.state.suspended && this.selected(row.element)) {
           this.selectionProtectedKeys.add(row.key)
+          this.setState(row, Object.freeze({ ...row.state, shown: true }))
           continue
         }
         this.setState(row, ACTIVE)
@@ -232,7 +235,7 @@ export class FlowRowVirtualizer {
       return
     }
     const height = row.height ?? element.getBoundingClientRect().height
-    this.setState(row, Object.freeze({ suspended: true, height: height > 0 ? height : null }))
+    this.setState(row, Object.freeze({ suspended: true, height: height > 0 ? height : null, shown: false }))
   }
 
   private protected(element: HTMLElement): boolean {
@@ -249,7 +252,7 @@ export class FlowRowVirtualizer {
 
   private setState(row: FlowRowRecord, state: FlowRowVirtualizationState): void {
     if (row.state.suspended === state.suspended
-      && (!state.suspended || row.state.height === state.height)) return
+      && (!state.suspended || (row.state.height === state.height && row.state.shown === state.shown))) return
     row.state = state
     for (const listener of row.listeners) listener()
   }

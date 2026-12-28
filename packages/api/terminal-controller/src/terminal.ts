@@ -62,6 +62,20 @@ export class BrowserTerminal {
   }
 
   /**
+   * Tell whether a command is running in the shell.
+   * @returns false for a shell that waits for input, ended or does not report commands.
+   */
+  async busy(): Promise<boolean> {
+    if (this.info.state !== 'running') return false
+    try {
+      return (await this.handle.inspectActivity()).state === 'busy'
+    } catch (_activityUnavailable) {
+      // The provider that ran it is gone, and the command with it.
+      return false
+    }
+  }
+
+  /**
    * Retain this committed process independently of output attachment.
    * @param signal - physical window stream lifetime.
    * @returns its hold acknowledgement and lifetime.

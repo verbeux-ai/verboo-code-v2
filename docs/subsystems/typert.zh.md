@@ -457,6 +457,12 @@ interface TypertGateway {
     host: RemoteEventHostInfo,
   ): () => Promise<void>
   /**
+   * Let one relay answer calls of owner Peers before this Host resolves them.
+   * @param relay - the relay that sees every owner call.
+   * @returns disposer after which this Host answers every call again.
+   */
+  relay(relay: RemoteRelay): () => void
+  /**
    * Invoke one live Remote method without assuming a carrier or response envelope.
    * @param request - decoded endpoint and named wire arguments.
    * @returns the business result without output decoding.
@@ -679,6 +685,13 @@ getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]
  * @returns disposer removing this source and cancelling its active streams.
  */
 registerRemoteEvents( source: TypertRemoteEventSource, host: RemoteEventHostInfo, ): () => Promise<void>
+
+/**
+ * Let one relay answer calls of owner Peers before this Host resolves them.
+ * @param relay - the relay that sees every owner call.
+ * @returns disposer after which this Host answers every call again.
+ */
+relay(relay: RemoteRelay): () => void
 
 /**
  * Invoke one live Remote method through strict generated reflection or SRC markers.

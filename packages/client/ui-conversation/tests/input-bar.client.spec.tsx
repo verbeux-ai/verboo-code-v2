@@ -2198,6 +2198,16 @@ describe('strips and variants', () => {
     expect(send.view.getByRole('alert').textContent).toBe(dictionary['error.sessionInUse'])
   })
 
+  it.each([zh, en])('says that the server does not answer and keeps the message in the composer', (dictionary) => {
+    const send = bench({
+      draft: 'still here',
+      promptError: { op: 'send', error: new RemoteError('session/host-unreachable', 'internal carrier diagnostic', {}) },
+      t: makeTranslate(dictionary, commonZh),
+    })
+    expect(send.view.getByRole('alert').textContent).toBe(dictionary['error.hostUnreachable'])
+    expect(send.shell.snapshot.draft).toBe('still here')
+  })
+
   it('announces promptError as a fading toast (ordinary failure — no transaction UI, no Retry)', () => {
     vi.useFakeTimers()
     try {

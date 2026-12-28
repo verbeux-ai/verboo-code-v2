@@ -1,5 +1,5 @@
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { Glyph } from './Glyph.tsx'
 import product from './Product.module.css'
 import css from './WindowHeader.module.css'
@@ -22,7 +22,7 @@ export interface WindowHeaderInjected {
 export function WindowHeader({
   titlebar, sidebarCollapsed, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot, t,
 }: Pick<PropsRuntime<'shell.header'>, 'sidebarCollapsed' | 'usePanelInfo'> &
-  PropsRenderSlots<'shell.header.rightbar'> & PropsLocale<'verboo'> & InjectFace<WindowHeaderInjected>) {
+  PropsRenderSlots<'shell.header.rightbar'> & PropsLocale<'verboo'> & WindowHeaderInjected) {
   const inConversation = usePanelInfo(panel => panel.activePanelId === null)
   const sidebarLabel = t(sidebarCollapsed ? 'expand' : 'collapse')
   return (

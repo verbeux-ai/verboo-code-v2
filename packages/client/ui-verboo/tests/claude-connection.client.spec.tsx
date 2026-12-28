@@ -6,7 +6,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ClaudeConnectionStatus, ClaudeSignInFailure } from '@deepseek-ai/dsh-api-remotes/client'
+import type { CloudServerId } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { ClaudeConnectionOverlay, type ClaudeConnectionActions } from '../src/client/ClaudeConnection.tsx'
+import type { CloudQuestioned } from '../src/client/cloud.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(() => {
@@ -16,11 +18,14 @@ afterEach(() => {
 
 const PAGE = 'https://platform.claude.com/oauth/authorize?state=fixture'
 const COMMAND = 'curl -fsSL https://platform.claude.com/install/ant.sh | sh'
+const cloud: CloudQuestioned = {
+  offered: false, servers: [], place: null, next: null, state: 'connecting', change: null, asked: null,
+}
 const signedOut: ClaudeConnectionStatus = { connected: false, installed: true }
 const signedIn: ClaudeConnectionStatus = { connected: true, installed: true }
 const copy = ((key: string) => (en as Readonly<Record<string, string>>)[key] ?? key) as Parameters<typeof ClaudeConnectionOverlay>[0]['t']
 
-function dialog(initial: ClaudeConnectionStatus, overrides: Partial<ClaudeConnectionActions> = {}) {
+function dialog(initial: ClaudeConnectionStatus, overrides: Partial<ClaudeConnectionActions> = {}, servers: CloudQuestioned['servers'] = []) {
   const actions = {
     signIn: vi.fn<ClaudeConnectionActions['signIn']>(async () => null),
     signOut: vi.fn<ClaudeConnectionActions['signOut']>(async () => true),
@@ -28,7 +33,8 @@ function dialog(initial: ClaudeConnectionStatus, overrides: Partial<ClaudeConnec
     openPage: vi.fn(), close: vi.fn(), ...overrides,
   }
   const view = (status: ClaudeConnectionStatus, open = true) => <ClaudeConnectionOverlay t={copy} claudeConnection={actions}
-    useClaudeStatus={select => select(status)} useClaudeDialogOpen={select => select({ open })} />
+    useClaudeStatus={select => select(status)} useClaudeDialogOpen={select => select({ open })}
+    useCloud={select => select({ ...cloud, servers })} />
   const mounted = render(view(initial))
   return { actions, show: (status: ClaudeConnectionStatus, open?: boolean) => { mounted.rerender(view(status, open)) } }
 }
@@ -136,4 +142,12 @@ it('stays open when the sign-in could not be removed', async () => {
   fireEvent.click(button(en.disconnect))
   expect((await screen.findByRole('alert')).textContent).toBe(en.claudeDisconnectFailed)
   expect(actions.close).not.toHaveBeenCalled()
+})
+
+it('says that Claude stays on this computer only to an account with a server', () => {
+  dialog(signedIn)
+  expect(screen.queryByText(en.claudeCloud)).toBeNull()
+  cleanup()
+  dialog(signedOut, {}, [{ id: 'one' as CloudServerId, name: 'Loja', status: 'running' }])
+  expect(screen.getByText(en.claudeCloud)).toBeTruthy()
 })

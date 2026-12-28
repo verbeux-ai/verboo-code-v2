@@ -258,6 +258,12 @@ it('keeps a transient 429 retryable as RATE_LIMIT', async () => {
   await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
 })
 
+it('keeps a failing backend or proxy retryable, although its answer does not name the status', async () => {
+  backend(502, { error: 'chatgpt_unavailable' })
+  const ctx = await harness(session())
+  await expect(finishOf(ctx)).resolves.toMatchObject({ kind: 'error', failure: { code: 'SERVER', status: 502 } })
+})
+
 it('removes an account-refused model from the catalog after translating its failure', async () => {
   listing(() => [listed('gpt-6-sol'), listed('gpt-6-astra')])
   const ctx = await harness(session({ accountId: 'fixture-account' }))
@@ -369,4 +375,23 @@ it('reads usage without an account identifier when the session reports none', as
   const ctx = await harness(stored)
   await expect(readingOf(ctx)).resolves.toMatchObject({ usedPercent: 3 })
   expect(requests[0]?.get('chatgpt-account-id')).toBe('acct-token')
+})
+
+it('sends every request to the proxy that signs them, for listed and installed models alike', async () => {
+  const requests: string[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url === CODEX_RELEASE_URL) return Response.json({ version: '0.181.2' })
+    requests.push(url)
+    return url.includes('/codex/models') ? Response.json({ models: [listed('gpt-9-nova')] }) : new Response('{}', { status: 400 })
+  })
+  const ctx = await harness(session(), { machineBackendUrl: 'http://127.0.0.1:8077/chatgpt/', allowLoopbackHttp: true })
+  await expect(offered(ctx)).resolves.toEqual(['gpt-9-nova'])
+  for (const model of ['gpt-9-nova', 'gpt-6-sol']) await expect(finishOf(ctx, { model })).resolves.toMatchObject({ kind: 'error' })
+  await readingOf(ctx)
+  expect(requests).toEqual([
+    'http://127.0.0.1:8077/chatgpt/codex/models?client_version=0.181.2',
+    'http://127.0.0.1:8077/chatgpt/codex/responses', 'http://127.0.0.1:8077/chatgpt/codex/responses',
+    'http://127.0.0.1:8077/chatgpt/codex/usage',
+  ])
 })

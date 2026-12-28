@@ -421,6 +421,15 @@ async status(): Promise<OpenAiAccountStatus>
  */
 async accessToken(signal?: AbortSignal): Promise<string | undefined>
 
+/**
+ * Copy the stored access for another machine of the user. It is not renewed here.
+ * @returns the access, null when nobody is signed in, or undefined when that cannot be told or the access is about to end.
+ */
+async lend(): Promise<LentOpenAiAccess | null | undefined>
+
+/** Renew the stored access once more than half of its life is over, so that a copy of it lasts. The previous one still works. */
+async renewEarly(): Promise<void>
+
 /** Remove the stored grant and tell the tree no session remains. */
 async signOut(): Promise<void>
 ```
@@ -570,6 +579,28 @@ async executeAgentConnection( input: { connectionId: string slug: string version
  * @returns the public allowance, usage percentage, and renewal time.
  */
 @Remote getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>>
+
+/**
+ * Read the account's pay-as-you-go credits and publish whether its paid models are available.
+ * @param signal - cancellation of the owning Client read.
+ * @returns the balance, its last credited value and the top-up choices.
+ */
+@Remote getCredits(signal: AbortSignal): Promise<Result<CreditWallet>>
+
+/**
+ * Start a credit top-up, or return to the unpaid checkout of the same amount.
+ * @param amountUsd - US dollar amount with at most two decimals.
+ * @returns the attempt and its payment page.
+ */
+@Remote startCreditTopup(amountUsd: number): Promise<Result<CreditTopup>>
+
+/**
+ * Read whether a credit top-up was paid.
+ * @param id - attempt returned when the top-up started.
+ * @param signal - cancellation of the owning Client read.
+ * @returns the attempt's current status.
+ */
+@Remote getCreditTopup(id: CreditTopupId, signal: AbortSignal): Promise<Result<CreditTopup>>
 
 /**
  * Read server-decided trial attention; an unavailable API never means expired.
@@ -814,6 +845,72 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
 
 /**
+ * Make a project work on an owned server, or on this computer again.
+ * @param path - project path on this computer.
+ * @param sessionId - open conversation of the project, which moves at once, or null. The others move when they are used.
+ * @param server - owned server, or null for this computer.
+ * @param how - what the user already decided.
+ * @param signal - leaves while files are still being copied, which goes on until `abandonCloud`.
+ * @returns what happened. Anything but `done` leaves the project where it was.
+ */
+@Remote async switchCloud( path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>
+
+/**
+ * Give up taking a project to its server. What was already copied stays there, and the next request continues from it.
+ * @param path - project path on this computer.
+ */
+@Remote async abandonCloud(path: string): Promise<void>
+
+/**
+ * Decide one conflict between the files of this computer and of a server.
+ * @param path - project path on this computer.
+ * @param file - file in conflict.
+ * @param keep - version that stays.
+ * @returns the names given to the versions of the server when both stay, or null when nothing was decided.
+ */
+@Remote async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null>
+
+/**
+ * Fill again the side of a project that lost its files.
+ * @param path - project path on this computer.
+ * @returns whether the copy started.
+ */
+@Remote async restoreCloudFiles(path: string): Promise<boolean>
+
+/**
+ * Decide whether files with keys and passwords of a project go to its server.
+ * @param path - project path on this computer.
+ * @param secrets - the decision, which applies from now on.
+ * @returns whether it applies.
+ */
+@Remote async allowCloudSecrets(path: string, secrets: boolean): Promise<boolean>
+
+/**
+ * Follow where the projects of this computer work.
+ * @param signal - stream cancellation.
+ * @returns the current places, then every change.
+ */
+@Remote({ mode: 'stream' }) async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces>
+
+/**
+ * Run one command inside an owned server. Host-only: the caller asks the user first.
+ * @param id - server from the latest read.
+ * @param command - script, folder and time limit.
+ * @param signal - caller cancellation, which also ends the command.
+ * @returns exit code and output tails, or a fixed reason.
+ */
+runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult>
+
+/**
+ * Copy local files into an owned server. Host-only: the caller selects them and asks the user first.
+ * @param id - server from the latest read.
+ * @param upload - local folder, files and server folder.
+ * @param signal - caller cancellation.
+ * @returns result of the unpacking, or a fixed reason.
+ */
+uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Promise<ServerRunResult>
+
+/**
  * Build the official page where servers are bought and renewed.
  * @returns public URL without credentials.
  */
@@ -825,6 +922,8 @@ agentBilling(): Promise<Result<AgentBilling>>
  */
 hasServers(): Promise<boolean>
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/api/verboo-product/src/index.ts`](../../packages/api/verboo-product/src/index.ts)
 
@@ -984,9 +1083,43 @@ The stored session was removed locally, whether by sign-out or by a rejected ref
 
 Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/credentials/openai-account/src/types.ts)
 
+<a id="openai-accountstored--emit"></a>
+
+#### `openai-account/stored` — emit
+
+A session was stored, whether by a sign-in or by a renewal.
+
+```ts cordis-catalog
+/**
+ * A session was stored, whether by a sign-in or by a renewal.
+ * @mode emit
+ */
+'openai-account/stored'(): void
+```
+
+Source: [`packages/credentials/openai-account/src/types.ts`](../../packages/credentials/openai-account/src/types.ts)
+
 <a id="verboo-account-events"></a>
 
 ### `verboo-account/*` events
+
+<a id="verboo-accountcredits-availability--emit"></a>
+
+#### `verboo-account/credits-availability` — emit
+
+The account's credit balance was read.
+
+```ts cordis-catalog
+/**
+ * The account's credit balance was read.
+ * @param sessionId - local login identity.
+ * @param available - whether the balance differs from zero, so its pay-as-you-go models are offered.
+ * @mode emit
+ */
+'verboo-account/credits-availability'(sessionId: AccountSessionId, available: boolean): void
+```
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
 
 <a id="verboo-accountintegration-used--emit"></a>
 
@@ -1042,6 +1175,23 @@ A new local OAuth attempt is starting.
  * @mode emit
  */
 'verboo-account/login-started'(attemptId: SignInAttemptId): void
+```
+
+Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)
+
+<a id="verboo-accountsession-revoking--parallel"></a>
+
+#### `verboo-account/session-revoking` — parallel
+
+A signed-out login is about to be revoked. Its token still authorizes removing what the login created.
+
+```ts cordis-catalog
+/**
+ * A signed-out login is about to be revoked. Its token still authorizes removing what the login created.
+ * @param session - login that ended and its last account token.
+ * @mode parallel
+ */
+'verboo-account/session-revoking'(session: { sessionId: AccountSessionId; token: string }): Promise<void>
 ```
 
 Source: [`packages/credentials/verboo-account/src/index.ts`](../../packages/credentials/verboo-account/src/index.ts)

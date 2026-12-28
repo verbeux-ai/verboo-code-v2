@@ -9,6 +9,7 @@ import type { ClaudeConnectionStatus, ClaudeSignInFailure } from '@deepseek-ai/d
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import { Button, IconLoadingOutlineRegular, Modal, useClipboardCopy } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { CloudQuestioned } from './cloud.ts'
 import css from './ClaudeConnection.module.css'
 import type { Key } from './locales.ts'
 
@@ -36,17 +37,19 @@ const failureLabels: Record<Exclude<ClaudeSignInFailure, 'not-installed'>, Key> 
 
 /**
  * The frame-overlay entry of the Claude connection.
- * @param props - the stored status, the open flag, the actions, and the locale seat.
+ * @param props - the stored status, the open flag, the servers of the account, the actions, and the locale seat.
  * @returns the dialog while it is open, otherwise null.
  */
 export function ClaudeConnectionOverlay(props: PropsLocale<'verboo'> & {
   readonly useClaudeStatus: SnapshotSelectorHook<ClaudeConnectionStatus>
   readonly useClaudeDialogOpen: SnapshotSelectorHook<{ readonly open: boolean }>
+  readonly useCloud: SnapshotSelectorHook<CloudQuestioned>
   readonly claudeConnection: ClaudeConnectionActions
 }) {
   const status = props.useClaudeStatus(state => state)
   const open = props.useClaudeDialogOpen(state => state.open)
-  return open ? <ClaudeConnection status={status} actions={props.claudeConnection} t={props.t} /> : null
+  const cloud = props.useCloud(state => state.servers.length > 0)
+  return open ? <ClaudeConnection status={status} cloud={cloud} actions={props.claudeConnection} t={props.t} /> : null
 }
 
 interface ViewProps {
@@ -84,7 +87,7 @@ function InstallView({ command, actions, t }: ViewProps & { command: string | un
 }
 
 /** One opening of the dialog. */
-function ClaudeConnection({ status, actions, t }: ViewProps & { status: ClaudeConnectionStatus }) {
+function ClaudeConnection({ status, cloud, actions, t }: ViewProps & { status: ClaudeConnectionStatus; cloud: boolean }) {
   const [busy, setBusy] = useState(false)
   const [page, setPage] = useState<string | null>(null)
   const [failure, setFailure] = useState<Key | null>(null)
@@ -127,6 +130,7 @@ function ClaudeConnection({ status, actions, t }: ViewProps & { status: ClaudeCo
     if (!status.installed) return <InstallView command={status.installCommand} actions={actions} t={t} />
     return <>
       <p className={css.description}>{t(status.connected ? 'claudeConnectedDescription' : 'claudeConnectDescription')}</p>
+      {cloud && <p className={css.description}>{t('claudeCloud')}</p>}
       {failure !== null && <p className={css.failure} role="alert">{t(failure)}</p>}
       <div className={css.actions}>
         {status.connected && <Button variant="ghost" disabled={busy} onClick={() => { void signOut() }}>{t('disconnect')}</Button>}

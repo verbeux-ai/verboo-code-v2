@@ -3,11 +3,11 @@
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type { NativeFileApplication } from '@deepseek-ai/dsh-native-command/types'
 import type {
-  ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType,
+  FileAttachmentRef, ImageAttachmentLimits, ImageAttachmentRef, ImageMediaType,
 } from '@deepseek-ai/dsh-attachment'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { LlmAttemptId, MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { LlmModelBadge, TextBlock } from '@deepseek-ai/dsh-llm'
+import type { LlmModelBadge, LlmTokenPrices, TextBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { SessionProjectionMap, SessionProjectionSummaryExcluded, SessionProjectionSummaryValues } from '@deepseek-ai/dsh-session-projection/types'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
@@ -115,6 +115,8 @@ export interface ModelCatalogModel {
   readonly reasoning?: ModelReasoning
   /** Provider-authored label shown beside the name; display data only. */
   readonly badge?: LlmModelBadge
+  /** List prices of a route billed per token; display data only. */
+  readonly tokenPrices?: LlmTokenPrices
 }
 
 /** One provider and its successfully loaded model catalog. */
@@ -194,6 +196,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     }
     'session/projections-unavailable': Record<string, never>
     'session/writer-held': { readonly sessionId: SessionId }
+    /** The machine that runs the Session does not answer. */
+    'session/host-unreachable': Record<string, never>
     'session/agent-busy': { readonly reason: string }
     'session/invalid-time-zone': { readonly value: string }
     'session/workspace-attach-failed': { readonly sessionId: SessionId; readonly workspaceId: string }
@@ -493,6 +497,11 @@ export interface SessionFollowRequest extends Pick<SessionPageRequest, 'maxMessa
   readonly activate?: boolean
   /** Include process-local assistant presentation frames for the Web client. */
   readonly assistantStream?: true
+  /**
+   * Accept the opening of a stored copy when another Host runs the Session. The
+   * stream ends after it, and a request without this field follows the Session itself.
+   */
+  readonly copy?: true
 }
 
 /** One active assistant attempt in a reconnect opening snapshot. */
@@ -563,6 +572,8 @@ export type SessionFollowFrame =
     readonly hasMore: boolean
     readonly projections: SessionProjectionBaseline
     readonly assistantStream?: SessionAssistantStreamBaseline
+    /** This is a stored copy: the Host that runs the Session may have more, and the stream ends here. */
+    readonly copy?: true
   }
   | SessionEventEntry
   | { readonly type: 'assistant-stream'; readonly frame: SessionAssistantStreamFrame }
@@ -722,3 +733,45 @@ export type SessionProjectionValue = JsonValue
 
 /** Application metadata returned by the serving desktop for one file. */
 export type SessionWorkspacePathApplication = NativeFileApplication
+
+/** What one Host stores of a Session that another Host also stores. */
+export interface SessionTransferLog {
+  readonly count: number
+  /** SHA-256 over the events both Hosts have. */
+  readonly digest: string
+}
+
+/** One page of a stored log. */
+export interface SessionTransferPage {
+  readonly header: SessionWireHeader
+  readonly inheritedEventCount: number
+  readonly events: readonly SessionWireEvent[]
+  readonly more: boolean
+}
+
+/** One stored image or file that events of a moved Session name. */
+export type SessionTransferAttachment = ImageAttachmentRef | FileAttachmentRef
+
+/** Consecutive bytes of one attachment. */
+export interface SessionTransferBytes {
+  readonly offset: number
+  /** Base64. */
+  readonly data: string
+  readonly more: boolean
+}
+
+/** Events that continue a stored log. */
+export interface SessionTransferBatch {
+  readonly header: SessionWireHeader
+  readonly inheritedEventCount: number
+  /** Position of the first event. */
+  readonly offset: number
+  readonly events: readonly SessionWireEvent[]
+  /** Host that sends the log and keeps it until told otherwise. */
+  readonly place: string
+}
+
+/** Sessions whose logs grew. */
+export interface SessionTransferChanges {
+  readonly sessionIds: readonly SessionId[]
+}

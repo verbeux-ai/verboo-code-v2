@@ -39,11 +39,15 @@ A reader who already pays for a ChatGPT plan should be able to use those models 
 
 `ctx.openaiAccount` is the service; the `openaiAccountLogin` Remote surface is what a sign-in dialog addresses. Both stay dormant until a session is stored, so a build without a sign-in behaves exactly as before.
 
+A Host beside a proxy that signs the requests sets `machineAccountUrl` to where that proxy describes its account, and leaves the Remote surface out. Its service then reports the account as signed in while the proxy has one. The token it gives names the account and authorizes nothing. `allowLoopbackHttp` permits a cleartext address on the same machine.
+
 <a id="understand-the-implementation"></a>
 
 ## Understand the implementation
 
 `begin()` builds the authorization URL and returns the PKCE verifier for the callback. `complete(code)` exchanges the code and persists the grant before returning. `accessToken()` renews the bearer token using its own expiration and accepts calls with an optional cancellation signal. Concurrent callers share the renewal, and Hosts with the same account home serialize exchanges and sign-out through the grant file lock. The Host saves the replacement before returning the token even if a consumer cancels while renewal is in progress.
+
+`lend()` gives the current access to another machine of the user, with the account and its end and without the refresh grant. It never renews, answers `null` only when nobody is signed in, and `undefined` when it cannot tell. `renewEarly()` renews an access past half of its life, so that the lent copy lasts while this Host is closed. The `openai-account/stored` event tells that a sign-in or a renewal stored another access, and `openai-account/signed-out` that there is none anymore.
 
 A definitive refresh rejection clears the session. A failure with an unknown outcome keeps the existing grant. `accessToken()` reports `undefined` when the Host cannot supply a token. Status reports the presence of a stored grant. The grant is sealed with AES-256-GCM under a key held by the operating system's credential store, bound to the token endpoint, and replaced atomically with owner-only permissions. Errors use fixed codes and omit provider response bodies.
 

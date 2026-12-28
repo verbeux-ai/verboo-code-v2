@@ -140,11 +140,14 @@ class FakeSessions implements ISessions {
   readonly create: ReturnType<typeof vi.fn<ISessions['create']>>
   readonly fork = vi.fn<ISessions['fork']>(async () => sid('forked'))
   readonly retained: RetainedSession[] = []
+  /** What a Session says of itself, unless it is open. */
+  readonly states: Record<string, { readonly openState?: 'loading' | 'error'; readonly removed?: true }> = {}
   readonly refreshProjections = vi.fn<ISessions['refreshProjections']>(() => Promise.resolve())
   readonly retain = vi.fn<ISessions['retain']>((target) => {
     const release = vi.fn<() => void>()
     const sessionId = typeof target === 'string' ? target : target.childSessionId
-    const binding = { sessionId } as SessionReference['binding']
+    const session = { getSnapshot: () => ({ openState: 'open', removed: false, ...this.states[sessionId] }) }
+    const binding = { sessionId, session } as SessionReference['binding']
     const reference: SessionReference = {
       sessionId,
       binding,
@@ -301,6 +304,7 @@ class FakeDirectoryPicker {
 
 interface BenchOptions {
   readonly conversation?: boolean
+  readonly recentConversations?: number
   readonly configureWorkspaces?: (workspaces: FakeWorkspaces) => void
   readonly workspaces?: WorkspaceSnapshot
   readonly sessions?: SessionListState
@@ -339,6 +343,7 @@ function bench(options: BenchOptions = {}) {
     sessions,
     view.actions,
     notify,
+    options.recentConversations ?? 2,
   )
   return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, view, notify, requestDraftInitialization }
 }
@@ -458,6 +463,58 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenCalledWith(null)
     expect(b.sessions.retain).toHaveBeenCalledWith(sid('target'), { source: 'mainView' })
     expect(b.sessions.refreshProjections).not.toHaveBeenCalled()
+  })
+
+  describe('a Session that the main view left', () => {
+    const [a, c, d, e] = ['a', 'c', 'd', 'e'].map(sid) as [SessionId, SessionId, SessionId, SessionId]
+    const loaded = (b: ReturnType<typeof bench>) => b.sessions.retained
+      .flatMap(({ reference, release }) => release.mock.calls.length === 0 ? [String(reference.sessionId)] : []).sort()
+    const listed = (...ids: SessionId[]) => sessionState(ids.map(id => summary(id)))
+
+    it('stays loaded until enough others were left after it', () => {
+      const b = bench({ sessions: listed(a, c, d, e) })
+      for (const id of [a, c, a, d]) b.uiWorkspace.openSession(id)
+      expect(loaded(b)).toEqual(['a', 'c', 'd'])
+      expect(b.sessions.retain).toHaveBeenLastCalledWith(a, { source: 'recentView' })
+      b.uiWorkspace.openSession(e)
+      expect(loaded(b)).toEqual(['a', 'd', 'e'])
+    })
+
+    it('is retained before the main view releases it', () => {
+      const b = bench({ sessions: listed(a, c) })
+      b.uiWorkspace.openSession(a)
+      const kept = b.sessions.retained.length + 1
+      b.sessions.retained[0]!.release.mockImplementation(() => { expect(b.sessions.retained).toHaveLength(kept + 1) })
+      b.uiWorkspace.openSession(c)
+      expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
+    })
+
+    it('is not kept when it failed or was removed, or when none is', () => {
+      const b = bench({ sessions: listed(a, c, d) })
+      b.sessions.states[a] = { openState: 'error' }
+      b.sessions.states[c] = { removed: true }
+      for (const id of [a, c, d]) b.uiWorkspace.openSession(id)
+      expect(loaded(b)).toEqual(['d'])
+      const none = bench({ sessions: listed(a, c), recentConversations: 0 })
+      for (const id of [a, c]) none.uiWorkspace.openSession(id)
+      expect(loaded(none)).toEqual(['c'])
+    })
+
+    it('is released once it is archived or leaves the list', () => {
+      const b = bench({ sessions: listed(a, c, d) })
+      for (const id of [a, c, d]) b.uiWorkspace.openSession(id)
+      b.workspaces.list.set(workspaceState([], [a]))
+      expect(loaded(b)).toEqual(['c', 'd'])
+      b.sessions.list.set(listed(a, d))
+      expect(loaded(b)).toEqual(['d'])
+    })
+
+    it('is released with the service', async () => {
+      const b = bench({ sessions: listed(a, c) })
+      for (const id of [a, c]) b.uiWorkspace.openSession(id)
+      await b.ctx.fiber.dispose()
+      expect(loaded(b)).toEqual([])
+    })
   })
 
   it('keeps the current panel when retaining the target fails', () => {
@@ -794,7 +851,7 @@ describe('UiWorkspaceService', () => {
     b.uiWorkspace.openSession(current.id)
     b.uiWorkspace.startSession()
     await vi.waitFor(() => {
-      expect(b.sessions.retain).toHaveBeenLastCalledWith(sid('created-current-home'), { source: 'mainView' })
+      expect(b.sessions.retain).toHaveBeenCalledWith(sid('created-current-home'), { source: 'mainView' })
     })
     const recentOnly = bench({
       sessions: sessionState([current, recent]),

@@ -242,6 +242,8 @@ describe('web e2e: long Chat interaction contract', () => {
     ).toBe(1)
     const firstAssistant = page.locator('[data-chat-turn="1"][data-chat-flow-kind="assistant-step"]')
     await expect.poll(() => firstAssistant.count(), { timeout: 5_000 }).toBe(1)
+    const rowHeight = () => firstAssistant.evaluate(row => row.getBoundingClientRect().height)
+    const shownHeight = await rowHeight()
     await firstAssistant.evaluate((row) => {
       for (let parent = row.parentElement; parent !== null; parent = parent.parentElement) {
         const overflowY = getComputedStyle(parent).overflowY
@@ -254,10 +256,18 @@ describe('web e2e: long Chat interaction contract', () => {
     await nextPaint(page)
     await expect.poll(() => firstAssistant.getAttribute('data-chat-content-virtualized'), { timeout: 5_000 })
       .toBe('true')
+    expect(await rowHeight()).toBe(shownHeight)
     await firstLoaded.evaluate((button) => { button.blur() })
     expect(await firstAssistant.locator('[data-chat-virtualized-text]').textContent())
       .toContain(FIXTURE.markers.assistant(1))
+    // A selection keeps the plain text while the row is in view, so none of it may be cut.
+    await page.evaluate(() => { getSelection()!.selectAllChildren(document.querySelector('[data-chat-flow]')!) })
     await firstAssistant.evaluate((row) => { row.scrollIntoView({ block: 'center' }) })
+    await expect.poll(() => firstAssistant.evaluate(row => getComputedStyle(row).overflowY), { timeout: 5_000 })
+      .toBe('visible')
+    expect(await firstAssistant.getAttribute('data-chat-content-virtualized')).toBe('true')
+    expect(await firstAssistant.evaluate(row => row.scrollHeight - row.clientHeight)).toBe(0)
+    await page.evaluate(() => { getSelection()!.removeAllRanges() })
     await expect.poll(() => firstAssistant.getAttribute('data-chat-content-virtualized'), { timeout: 5_000 })
       .toBeNull()
     await expect.poll(() => firstAssistant.textContent(), { timeout: 5_000 })
