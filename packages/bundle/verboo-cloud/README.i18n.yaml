@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/bundle/verboo-cloud/README.md
+/:
+  en: e7dd5023832e931b
+  zh: 24abc3b0277f7a4b
+/deepseek-ai-dsh-verboo-cloud:
+  en: e97917614fc19116
+  zh: e0263f849f478108
+/deepseek-ai-dsh-verboo-cloud/summary:
+  en: 3a9cb8327f588ff4
+  zh: 6535e2985fbc222e
+/deepseek-ai-dsh-verboo-cloud/table-of-contents:
+  en: 23386452a66b2fbd
+  zh: c188905e2c80a74d
+/deepseek-ai-dsh-verboo-cloud/use-this-package:
+  en: 2a330bb8be10b9fb
+  zh: af15afd8fde42fe6
+/deepseek-ai-dsh-verboo-cloud/understand-the-implementation:
+  en: 21d91ad98052decd
+  zh: 97f5415dd1d259bf
+/deepseek-ai-dsh-verboo-cloud/further-exploration:
+  en: 3c5733793537accb
+  zh: 178a5a63f290ba29
+/deepseek-ai-dsh-verboo-cloud/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-verboo-cloud/model-experience/server-composition:
+  en: 8bd511cefa524ddc
+  zh: 7d572f68d37093ab
+/deepseek-ai-dsh-verboo-cloud/model-experience/server-composition/what-the-model-sees:
+  en: b4eeaa2eef993065
+  zh: e4778b2ad73500c9
+/deepseek-ai-dsh-verboo-cloud/model-experience/server-composition/token-effect:
+  en: 814b70a0776feb24
+  zh: fa404218f160acbb
+/deepseek-ai-dsh-verboo-cloud/model-experience/server-composition/kv-cache-effect:
+  en: 4f51de8dcecf8a2d
+  zh: b83551095d012682
+/deepseek-ai-dsh-verboo-cloud/known-limitations-and-deferred-work:
+  en: 183c2ad582ccfe40
+  zh: 18f27c05e27d18db
+/deepseek-ai-dsh-verboo-cloud/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

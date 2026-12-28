@@ -19,6 +19,15 @@ import { pluginCatalog } from './plugin-sources.ts'
 import type { InstalledPlugin, PluginCatalogEntry, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
+import { CreditWallets } from './credits.ts'
+import { CloudServerAccess } from './vps.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { CloudLink } from './cloud-link.ts'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { CloudProjects } from './cloud-projects.ts'
+import { CloudSessions } from './cloud-sessions.ts'
+import { aborted } from './cloud-streams.ts'
+import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
 import type { AgentBilling } from './agent-billing.ts'
 export type { AgentBilling, PreparedAgentPlanChange } from './agent-billing.ts'
 import {
@@ -40,10 +49,13 @@ import type {
   Plans,
   UsageWindowsStatus,
   Connections,
+  CreditTopup, CreditTopupId, CreditWallet,
   Result,
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
+  CloudConflictChoice, CloudPlaces, CloudServerAction, CloudServerId, CloudServers, CloudSwitch, CloudSwitchOptions,
+  ServerCommand, ServerRunResult, ServerUpload,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -54,6 +66,9 @@ export const Config = Schema.object({
   connectionListTimeoutMs: Schema.number().min(1000).max(120_000).default(40_000),
   connectionSearchTimeoutMs: Schema.number().min(1000).max(120_000).default(120_000),
   connectionExecutionTimeoutMs: Schema.number().min(1000).max(120_000).default(75_000),
+  cloudFilesProgram: Schema.string(),
+  creditTopupPresetsUsd: Schema.array(Schema.number().min(1)).default([10, 25, 50, 100]),
+  creditTopupSuggestedUsd: Schema.number().min(1).default(25),
 })
 /** Public product deployment configuration; provider credentials remain server-side. */
 export interface Config {
@@ -73,6 +88,12 @@ export interface Config {
   connectionSearchTimeoutMs?: number
   /** Deadline for one provider execution, including the backend's ownership checks. */
   connectionExecutionTimeoutMs?: number
+  /** Program of this computer that copies project files. Without it, projects do not move to owned servers. */
+  cloudFilesProgram?: string | undefined
+  /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
+  creditTopupPresetsUsd?: number[]
+  /** Credit top-up choice selected before the first click, in US dollars. */
+  creditTopupSuggestedUsd?: number
 }
 const SUPPORT_IDENTITY_PATH = '/api/quackback/identity'
 const supportIdentity = z.object({ ssoToken: z.string().min(1).max(4096) })
@@ -388,6 +409,10 @@ export class VerbooProduct extends TypertRemoteService {
   /** Deadline for one provider tool search, which answers past the general ceiling. */
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
+  private readonly cloudServers: CloudServerAccess
+  private cloudSessions?: CloudSessions
+  private readonly cloudReady = Promise.withResolvers<void>()
+  private readonly credits: CreditWallets
   private plugins?: VerbooSkillPlugins
   constructor(ctx: Context, config: Config) {
     super(ctx, 'verbooProduct', { namespace: 'verboo' })
@@ -412,6 +437,43 @@ export class VerbooProduct extends TypertRemoteService {
         return session.sessionId
       },
     )
+    const accountSession = async () => (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+    this.credits = new CreditWallets(
+      (path, session, method, body, correlationId, signal) => this.request(path, method, body, signal, undefined, undefined, session,
+        correlationId === undefined ? undefined
+          : { journeyId: correlationId, operationId: correlationId, requestId: correlationId }),
+      () => this.billingOwner(),
+      { presetsUsd: config.creditTopupPresetsUsd ?? [10, 25, 50, 100], suggestedUsd: config.creditTopupSuggestedUsd ?? 25 },
+      (session, available) => { this.ctx.emit('verboo-account/credits-availability', session, available) },
+    )
+    this.cloudServers = new CloudServerAccess(
+      (path, session, method, body, signal) => this.request(path, method, body, signal, undefined, undefined, session),
+      accountSession,
+    )
+    const { cloudFilesProgram } = config
+    if (cloudFilesProgram !== undefined) {
+      ctx.inject([
+        'connection', 'sessionController', 'sessionQuery', 'sessionTransfer', 'sessions', 'storageDomain', 'typertGateway', 'workspaceRegistry',
+      ], async (scope) => {
+        const projects = await CloudProjects.open(scope)
+        const cloud = new CloudSessions(scope, projects, {
+          connect: id => new CloudLink(signal => this.cloudServers.connection(id as CloudServerId, signal)),
+          nameOf: id => this.cloudServers.nameOf(id as CloudServerId),
+          filesProgram: cloudFilesProgram,
+          filesData: dshHomePath('cloud-files'),
+        })
+        this.cloudSessions = cloud
+        this.cloudReady.resolve()
+        scope.effect(() => {
+          const watching = new AbortController()
+          this.followLogin(accountSession, watching.signal, () => { cloud.reset() }).catch((error: unknown) => { cloud.warn(error) })
+          return () => {
+            watching.abort()
+            delete this.cloudSessions
+          }
+        }, 'Verboo cloud login')
+      })
+    }
     ctx.inject(['skills', 'profileContext', 'workspaceRegistry'], (scope) => {
       this.plugins = new VerbooSkillPlugins(scope)
       scope.effect(() => () => { delete this.plugins }, 'Verboo skill plugin storage')
@@ -813,9 +875,9 @@ export class VerbooProduct extends TypertRemoteService {
   }
 
   /**
-   * Stream account generation speed from the same service as the web dashboard.
+   * Stream account generation speed and requests in progress from the same service as the web dashboard.
    * @param signal - lifetime of the authenticated speed stream.
-   * @returns server measurements without private credentials or concurrency data.
+   * @returns server measurements without private credentials.
    */
   @Remote({ mode: 'stream' })
   async *watchUsageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame> {
@@ -900,6 +962,38 @@ export class VerbooProduct extends TypertRemoteService {
   getUsageWindows(signal: AbortSignal): Promise<Result<UsageWindowsStatus[]>> {
     return this.result(async () =>
       usageWindows.parse(await this.request('/api/me/usage-windows', 'GET', undefined, signal)).data)
+  }
+  /**
+   * Read the account's pay-as-you-go credits and publish whether its paid models are available.
+   * @param signal - cancellation of the owning Client read.
+   * @returns the balance, its last credited value and the top-up choices.
+   */
+  @Remote
+  getCredits(signal: AbortSignal): Promise<Result<CreditWallet>> {
+    return this.result(async () => {
+      const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
+      if (login === undefined) throw new AccountRequestError('authentication_invalid')
+      return this.credits.wallet(login, signal)
+    })
+  }
+  /**
+   * Start a credit top-up, or return to the unpaid checkout of the same amount.
+   * @param amountUsd - US dollar amount with at most two decimals.
+   * @returns the attempt and its payment page.
+   */
+  @Remote
+  startCreditTopup(amountUsd: number): Promise<Result<CreditTopup>> {
+    return this.result(() => this.credits.start(amountUsd))
+  }
+  /**
+   * Read whether a credit top-up was paid.
+   * @param id - attempt returned when the top-up started.
+   * @param signal - cancellation of the owning Client read.
+   * @returns the attempt's current status.
+   */
+  @Remote
+  getCreditTopup(id: CreditTopupId, signal: AbortSignal): Promise<Result<CreditTopup>> {
+    return this.result(() => this.credits.status(id, signal))
   }
   /**
    * Read server-decided trial attention; an unavailable API never means expired.
@@ -1924,6 +2018,166 @@ export class VerbooProduct extends TypertRemoteService {
       return url.href
     })
   }
+  /**
+   * Read the customer servers of the signed-in account.
+   * @param signal - caller cancellation.
+   * @returns servers, or a safe failure when the account or backend cannot answer.
+   */
+  @Remote
+  getServers(signal: AbortSignal): Promise<Result<CloudServers>> {
+    return this.result(() => this.cloudServers.list(signal))
+  }
+
+  /**
+   * Send one command to an owned server.
+   * @param id - server from the latest read.
+   * @param action - requested command.
+   * @param confirmName - exact server name, required to reinstall.
+   * @param signal - caller cancellation.
+   * @returns whether the backend queued the command.
+   */
+  @Remote
+  controlServer(
+    id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal,
+  ): Promise<Result<null>> {
+    return this.result(async () => {
+      await this.cloudServers.control(id, action, confirmName ?? undefined, signal)
+      return null
+    })
+  }
+
+  /**
+   * Make a project work on an owned server, or on this computer again.
+   * @param path - project path on this computer.
+   * @param sessionId - open conversation of the project, which moves at once, or null. The others move when they are used.
+   * @param server - owned server, or null for this computer.
+   * @param how - what the user already decided.
+   * @param signal - leaves while files are still being copied, which goes on until `abandonCloud`.
+   * @returns what happened. Anything but `done` leaves the project where it was.
+   */
+  @Remote
+  async switchCloud(
+    path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal,
+  ): Promise<CloudSwitch> {
+    return await this.cloudSessions?.switch(path, sessionId, server, how, signal) ?? { outcome: 'failed' }
+  }
+
+  /**
+   * Give up taking a project to its server. What was already copied stays there, and the next request continues from it.
+   * @param path - project path on this computer.
+   */
+  @Remote
+  async abandonCloud(path: string): Promise<void> {
+    await this.cloudSessions?.abandon(path)
+  }
+
+  /**
+   * Decide one conflict between the files of this computer and of a server.
+   * @param path - project path on this computer.
+   * @param file - file in conflict.
+   * @param keep - version that stays.
+   * @returns the names given to the versions of the server when both stay, or null when nothing was decided.
+   */
+  @Remote
+  async resolveCloudConflict(path: string, file: string, keep: CloudConflictChoice): Promise<readonly string[] | null> {
+    return await this.cloudSessions?.resolve(path, file, keep) ?? null
+  }
+
+  /**
+   * Fill again the side of a project that lost its files.
+   * @param path - project path on this computer.
+   * @returns whether the copy started.
+   */
+  @Remote
+  async restoreCloudFiles(path: string): Promise<boolean> {
+    return await this.cloudSessions?.restore(path) ?? false
+  }
+
+  /**
+   * Decide whether files with keys and passwords of a project go to its server.
+   * @param path - project path on this computer.
+   * @param secrets - the decision, which applies from now on.
+   * @returns whether it applies.
+   */
+  @Remote
+  async allowCloudSecrets(path: string, secrets: boolean): Promise<boolean> {
+    return await this.cloudSessions?.allowSecrets(path, secrets) ?? false
+  }
+
+  /**
+   * Follow where the projects of this computer work.
+   * @param signal - stream cancellation.
+   * @returns the current places, then every change.
+   */
+  @Remote({ mode: 'stream' })
+  async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces> {
+    if (this.cloudSessions === undefined) {
+      yield { available: false, projects: [], servers: [] }
+      await Promise.race([this.cloudReady.promise, aborted(signal)])
+    }
+    if (this.cloudSessions !== undefined) yield* this.cloudSessions.watch(signal)
+  }
+
+  private async followLogin(login: () => Promise<unknown>, signal: AbortSignal, changed: () => void): Promise<void> {
+    let last: unknown
+    const read = () => login().catch((error: unknown) => {
+      this.ctx.logger.warn(`Verboo cloud: the login could not be read: ${String(error)}`)
+      return last
+    })
+    last = await read()
+    for await (const _state of this.ctx.deepseekAccount.watch(signal, true)) {
+      const now = await read()
+      if (signal.aborted) return
+      if (now !== last) changed()
+      last = now
+    }
+  }
+
+  /**
+   * Run one command inside an owned server. Host-only: the caller asks the user first.
+   * @param id - server from the latest read.
+   * @param command - script, folder and time limit.
+   * @param signal - caller cancellation, which also ends the command.
+   * @returns exit code and output tails, or a fixed reason.
+   */
+  runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult> {
+    return this.onServer(id, signal, server => runCommand(server, command, signal))
+  }
+
+  /**
+   * Copy local files into an owned server. Host-only: the caller selects them and asks the user first.
+   * @param id - server from the latest read.
+   * @param upload - local folder, files and server folder.
+   * @param signal - caller cancellation.
+   * @returns result of the unpacking, or a fixed reason.
+   */
+  uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Promise<ServerRunResult> {
+    return this.onServer(id, signal, server => sendFiles(server, upload, signal))
+  }
+
+  private async onServer(
+    id: CloudServerId, signal: AbortSignal, work: (server: ServerConnection) => Promise<ServerRunResult>,
+  ): Promise<ServerRunResult> {
+    const server = await this.result(() => this.cloudServers.connection(id, signal))
+    return server.ok ? work(server.data) : server
+  }
+
+  /**
+   * Build the official page where servers are bought and renewed.
+   * @returns public URL without credentials.
+   */
+  @Remote
+  serversURL(): string {
+    return new URL('/dashboard/vps', this.deployment.apiOrigin).href
+  }
+
+  /**
+   * Whether the signed-in account is known to have a server. Never waits for the network.
+   * @returns the last observation for this login.
+   */
+  hasServers(): Promise<boolean> {
+    return this.cloudServers.available()
+  }
 }
 function lifecycleProgress(
   action: SubscriptionLifecycleProgress['action'],
@@ -1946,6 +2200,7 @@ function productRequestStage(path: string, method: string): Parameters<typeof ob
   if (method === 'POST' && /\/subscriptions\/[^/]+\/cancel$/.test(path)) return 'cancellation'
   if (method === 'POST' && path.endsWith('/reactivate')) return 'reactivation'
   if (method === 'GET' && path.endsWith('/cancellation')) return 'catalog'
+  if (path.startsWith('/api/me/token-wallet/topups')) return method === 'POST' ? 'checkout_request' : 'payment_return'
   if (path.includes('/purchase-attempts/')) return 'payment_return'
   if (method === 'POST' && (path.endsWith('/checkout') || path.endsWith('/checkout/quotes'))) return 'checkout_request'
   return null

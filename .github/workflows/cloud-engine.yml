@@ -1,0 +1,141 @@
+name: Cloud engine
+
+# Servers download the engine from a prerelease of its own tag, which no application
+# updater reads. A server only uses the one whose address and hash it was given.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/cloud-engine.yml'
+      - 'scripts/cloud-engine.mjs'
+      - 'scripts/cloud-engine-check.mjs'
+      - 'apps/desktop/tauri/pack-runtime.mjs'
+      - 'apps/desktop/tauri/prepare-cloud-files.mjs'
+      - 'apps/desktop/tauri/prepare-runtime.mjs'
+      - 'packages/bundle/verboo-cloud/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pack:
+    name: Pack the engine / Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 26.4.0
+          cache: pnpm
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: native/cloud-files/go.mod
+          cache-dependency-path: native/cloud-files/go.sum
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq musl-tools
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:artifacts
+      - run: pnpm --dir native/system run build:native
+      - run: node scripts/cloud-engine.mjs dist/cloud-engine
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: cloud-engine
+          path: dist/cloud-engine/*
+          retention-days: 5
+          compression-level: 0
+
+  start:
+    name: Start the engine / Linux x64
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/cloud-engine-check.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: cloud-engine
+          path: engine
+      # On a server this is another machine of the customer, reached as its root.
+      - name: Answer as the customer environment
+        run: |
+          command -v sshd || sudo apt-get install -yq openssh-server
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/vps
+          sudo install -m 700 -d /root/.ssh
+          sudo tee -a /root/.ssh/authorized_keys < ~/.ssh/vps.pub > /dev/null
+          printf 'Host vps\n  HostName 127.0.0.1\n  User root\n  IdentityFile ~/.ssh/vps\n  StrictHostKeyChecking accept-new\n' >> ~/.ssh/config
+          sudo systemctl start ssh
+          ssh -o BatchMode=yes vps true
+          sudo install -o "$USER" -d /projects
+      - name: Start the packed engine and work in it
+        run: |
+          mkdir runtime home
+          tar -xzf engine/*.tar.gz -C runtime
+          modules="$PWD/runtime/application/node_modules/@deepseek-ai"
+          helper="$modules/dsh-ssh/lib/helper.js"
+          bootstrap="$modules/dsh-ptc-runtime-node/lib/process.js"
+          node="$PWD/runtime/node/bin/node"
+          mkdir -p home/data/profiles/verboo-cloud home/tmp /projects/.verboo-tmp
+          echo '{"name":"verboo-cloud","private":true,"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-verboo-app","@deepseek-ai/dsh-verboo-cloud"]}}}' > home/data/profiles/verboo-cloud/package.json
+          engine() {
+            env -i LANG=C.UTF-8 PATH="$(dirname "$node"):/usr/bin:/bin" HOME="$PWD/home" DSH_HOME="$PWD/home/data" DSH_DISABLE_OS_KEYRING=1 \
+            TMPDIR="$PWD/home/tmp" VERBOO_SCRATCH=/projects/.verboo-tmp VERBOO_PROJECTS=/projects VERBOO_ALLOW_LOOPBACK_HTTP=1 VERBOO_ROUTER_BASE_URL=http://127.0.0.1:8077/v1 \
+            VERBOO_HELPER="$helper" VERBOO_HELPER_HASH="$(sha256sum "$helper" | cut -d' ' -f1)" \
+            VERBOO_PTC_BOOTSTRAP="$bootstrap" VERBOO_PTC_BOOTSTRAP_HASH="$(sha256sum "$bootstrap" | cut -d' ' -f1)" \
+            "$node" --disable-sigusr1 "$modules/dsh/lib/bin.js" --profile verboo-cloud "$@"
+          }
+          engine --dump-config > /dev/null
+          # A server keeps all that decides how the engine works, and lets it write only its data.
+          echo '[]' > home/data/cordis.patch.yml
+          touch home/data/.env
+          sudo chown -R root home/data
+          sudo chgrp "$(id -g)" home/data
+          sudo chmod 1770 home/data
+          engine --no-open --port 3080 > engine.log 2>&1 &
+          engine=$!
+          trap 'sed -E "s/token=[A-Za-z0-9_-]+/token=hidden/g" engine.log; pkill -f "profile verboo-cloud" || true' EXIT
+          for _ in $(seq 90); do
+            if token="$(grep -oEm1 '\?token=[A-Za-z0-9_-]+' engine.log)"; then break; fi
+            kill -0 "$engine"
+            sleep 1
+          done
+          curl -fsSL "http://127.0.0.1:3080/$token" -c cookies -b cookies | grep -qi '<div id="root"'
+          "$node" scripts/cloud-engine-check.mjs "http://127.0.0.1:3080/$token" /projects
+          # The tools of the engine act through this program, as root of the customer environment.
+          pgrep -u root -f "$helper"
+
+  publish:
+    name: Publish the engine
+    needs: [pack, start]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: cloud-engine
+          path: engine
+      - name: Attach the engine to a prerelease of its own
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: cloud-engine-${{ github.sha }}
+        run: |
+          (cd engine && sha256sum --check ./*.sha256)
+          gh release create "$TAG" engine/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Cloud engine ${GITHUB_SHA::12}" \
+            --notes "Engine for customer servers. This is not a version of the application."

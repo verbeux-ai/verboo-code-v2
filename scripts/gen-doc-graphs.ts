@@ -114,8 +114,8 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'openaiAccount', pkg: 'openai-account', title: '[OI] ChatGPT account', mode: 'service',
-    consumers: ['client-ui-verboo'],
-    note: 'Stores the [OI] subscription grant and reports the plan facts product surfaces show.',
+    consumers: ['client-ui-verboo', 'api-verboo-product'],
+    note: 'Stores the [OI] subscription grant, reports the plan facts product surfaces show, and lends the access to the servers of the user.',
   },
   {
     key: 'llmOpenaiAccount', pkg: 'llm-openai-account', title: '[OI] subscription routing', mode: 'service',
@@ -378,6 +378,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Host Session Remote controller',
     mode: 'core',
     note: 'Owns Session commands, cold reads, durable-event following, live control state, model catalogs, workspace opening, and Agent activation policy.',
+  },
+  {
+    key: 'sessionTransfer',
+    pkg: 'api-session-controller',
+    title: 'Session moves between Hosts',
+    mode: 'core',
+    note: 'Gives a stored Session to another Host and takes it back, keeping one writer.',
   },
   {
     key: 'sessionFileReferences',

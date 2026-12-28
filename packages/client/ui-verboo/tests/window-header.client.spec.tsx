@@ -10,7 +10,7 @@ afterEach(cleanup)
 const messages: Readonly<Record<string, string>> = en
 const t = (key: string) => messages[key] ?? key
 
-it('owns chat controls in the native header and closes the narrow drawer on new conversation', () => {
+it('owns chat controls in the native header and omits the sidebar toggle on global pages', () => {
   const toggleSidebar = vi.fn()
   const startSession = vi.fn()
   const openNavigationSearch = vi.fn()
@@ -18,7 +18,7 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   const panel: PanelInfo = { activePanelId: null }
   const usePanelInfo = <T,>(select: (state: PanelInfo) => T): T => select(panel)
   const props = { t, usePanelInfo, toggleSidebar, startSession, openNavigationSearch, setConversationHeader, renderSlot: vi.fn(() => null) }
-  const view = render(<WindowHeader {...props} titlebar="overlay" drawer={false} sidebarCollapsed={false} />)
+  const view = render(<WindowHeader {...props} titlebar="overlay" sidebarCollapsed={false} />)
   expect(setConversationHeader).toHaveBeenCalledWith(view.container.querySelector('[data-verboo-window-header-outlet]'))
   expect(props.renderSlot).toHaveBeenCalledWith('shell.header.rightbar', {})
   const collapse = screen.getByRole('button', { name: en.collapse })
@@ -28,7 +28,7 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   fireEvent.click(collapse)
   expect(toggleSidebar).toHaveBeenCalledOnce()
 
-  view.rerender(<WindowHeader {...props} titlebar="overlay" drawer={false} sidebarCollapsed />)
+  view.rerender(<WindowHeader {...props} titlebar="overlay" sidebarCollapsed />)
   expect(screen.getByRole('button', { name: en.expand })).toBe(collapse)
   fireEvent.click(screen.getByRole('button', { name: en.searchShort }))
   expect(openNavigationSearch).toHaveBeenCalledOnce()
@@ -36,19 +36,14 @@ it('owns chat controls in the native header and closes the narrow drawer on new 
   fireEvent.click(screen.getByRole('button', { name: en.newTask }))
   expect(startSession).toHaveBeenCalledOnce()
   const preferences: PanelInfo = { activePanelId: 'verboo.preferences' as MainPanelId }
-  view.rerender(<WindowHeader {...props} titlebar="native" drawer sidebarCollapsed
+  view.rerender(<WindowHeader {...props} titlebar="native" sidebarCollapsed
     usePanelInfo={select => select(preferences)} />)
   expect(setConversationHeader).toHaveBeenLastCalledWith(null)
-  expect(screen.getByRole('button', { name: en.expand }).getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('button', { name: en.expand })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: en.newTask }))
   expect(toggleSidebar).toHaveBeenCalledOnce()
   expect(startSession).toHaveBeenCalledTimes(2)
 
-  view.rerender(<WindowHeader {...props} titlebar="native" drawer sidebarCollapsed={false}
-    usePanelInfo={select => select(preferences)} />)
-  fireEvent.click(screen.getByRole('button', { name: en.newTask }))
-  expect(toggleSidebar).toHaveBeenCalledTimes(2)
-  expect(startSession).toHaveBeenCalledTimes(3)
-  view.rerender(<WindowHeader {...props} titlebar="native" drawer={false} sidebarCollapsed />)
+  view.rerender(<WindowHeader {...props} titlebar="native" sidebarCollapsed />)
   expect(screen.getByRole('button', { name: en.expand })).toBeDefined()
 })

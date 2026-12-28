@@ -20,6 +20,7 @@ import type {
   ConnectionAdmission,
   ConnectionIndexRequest,
   ConnectionIndexResponse,
+  ConnectionFetchRelay,
   ConnectionFetchRoute,
   ConnectionFetchHandler,
   HostConnectionFetch,
@@ -75,6 +76,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly fetchRoutes = new Map<string, RegisteredFetchRoute>()
+  private fetchRelay: ConnectionFetchRelay | undefined
 
   readonly allowsRemoteAuthorities: boolean
 
@@ -116,6 +118,11 @@ export class HostConnectionService extends Service implements HostConnectionHand
     const owner = this.ctx
     return {
       register: route => this.registerFetchRoute(owner, route),
+      relay: relay => owner.effect(() => {
+        if (this.fetchRelay !== undefined) throw new Error('connection: exact Fetch routes already have a relay')
+        this.fetchRelay = relay
+        return () => { this.fetchRelay = undefined }
+      }, 'client-connection: Fetch relay'),
     }
   }
 
@@ -219,7 +226,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
           // Exact routes bypass Gateway access checks, so only the owner reaches them.
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
           if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
-          return route.fetch(request)
+          return this.fetchRelay === undefined ? route.fetch(request)
+            : this.fetchRelay(request, (changed = request) => route.fetch(changed))
         }
         const endpoint = endpointFromPath(channel, pathname)
         const interceptor = this.interceptors.get(channel)

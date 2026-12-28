@@ -35,8 +35,8 @@ it('serves the usage reading at the endpoint the Client addresses', async () => 
   expect(binding).toMatchObject({ serviceKey: 'llmOpenaiAccount', namespace: 'llmOpenaiAccount' })
   const markers = remoteMethods(service)
   expect(markers.map(marker => `${binding.namespace}/${marker.exportName ?? marker.method}`))
-    // Two surfaces: the reading the composer shows, and the discovery a
-    // sign-in starts so the menu offers only what the account can use.
+    // Two surfaces: the reading the composer shows, and the model-list read a
+    // sign-in starts so the menu offers what the new account can use.
     .toEqual(['llmOpenaiAccount/discoverModels', 'llmOpenaiAccount/usage'])
 })
 

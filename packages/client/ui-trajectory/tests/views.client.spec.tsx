@@ -127,6 +127,7 @@ function sessionSnapshot(nodes: LegacyConversationSlice['nodes']): SessionSnapsh
     openError: null,
     hasMore: false,
     loadingOlder: false,
+    catchingUp: false,
     promptError: null,
     blank: nodes.length === 0,
     lastAgentError: null,

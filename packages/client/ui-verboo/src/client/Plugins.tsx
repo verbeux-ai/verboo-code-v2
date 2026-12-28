@@ -10,13 +10,14 @@ import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
 import { ConnectionsPage, type McpCatalogPreset } from './Connections.tsx'
 import { Busy, ConnectionsLayout, Notice } from './PageParts.tsx'
+import { ProvidersPage } from './Providers.tsx'
 import { Glyph } from './Glyph.tsx'
 import css from './Product.module.css'
 import layout from './Connections.module.css'
 import styles from './Plugins.module.css'
 
 export interface ConnectionsNavigation {
-  tab: 'accounts' | 'plugins'
+  tab: 'accounts' | 'providers' | 'plugins'
   projectId?: string
   importDraft?: PluginImportDraft
   mcpPreset?: McpCatalogPreset
@@ -48,6 +49,10 @@ export interface PluginsInjected {
   inspectPlugin(source: PluginSource, signal: AbortSignal): Promise<PluginResult<PluginPreview>>
   installPlugin(token: string, scope: PluginScope): Promise<PluginResult<InstalledPlugin>>
   removePlugin(id: string): Promise<PluginResult<boolean>>
+}
+
+const tabLabels: Record<ConnectionsNavigation['tab'], Key> = {
+  accounts: 'connectionsAccountsMcp', providers: 'connectionsProviders', plugins: 'plugins',
 }
 
 type PanelProps = PageProps & InjectFace<PluginsInjected>
@@ -107,7 +112,7 @@ export function ConnectionsPanel(props: PanelProps) {
   }, [tab])
   const sections = (
     <nav className={layout.tabs} aria-label={t('connections')}>
-      {(['accounts', 'plugins'] as const).map(id => (
+      {(['accounts', 'providers', 'plugins'] as const).map(id => (
         <button
           key={id} type="button" aria-current={tab === id ? 'page' : undefined}
           ref={tab === id ? selectedTab : undefined}
@@ -117,11 +122,12 @@ export function ConnectionsPanel(props: PanelProps) {
             props.showConnections({ tab: id, ...(projectId === undefined ? {} : { projectId }) })
           }}
         >
-          {t(id === 'accounts' ? 'connectionsAccountsMcp' : 'plugins')}
+          {t(tabLabels[id])}
         </button>
       ))}
     </nav>
   )
+  if (tab === 'providers') return <ProvidersPage {...props} sections={sections} />
   return tab === 'accounts'
     ? <ConnectionsPage {...props} sections={sections}
       {...(mcpPreset === undefined ? {} : { mcpPreset })}

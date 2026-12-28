@@ -56,7 +56,7 @@ function fixture(locale: 'pt' | 'en' | 'zh' = 'pt', overrides: Partial<ProductSn
     plans: null,
     connections,
     plansFailed: false,
-    connectionsFailed: false,
+    connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false,
     loadingConnections: false,
     busy: null,
@@ -103,10 +103,6 @@ function fixture(locale: 'pt' | 'en' | 'zh' = 'pt', overrides: Partial<ProductSn
     disconnect: vi.fn(async () => true),
     reopenConnection: vi.fn(),
     dismiss: vi.fn(),
-    // The external subscription section reads the stored session and opens its
-    // own dialog; these fixtures start signed out.
-    useExternalStatus: (selector: (snapshot: { signedIn: boolean }) => unknown) => selector({ signedIn: false }),
-    openOpenAiDialog: vi.fn(),
   } as ComponentProps<typeof ConnectionsPage>
   return { props, state }
 }

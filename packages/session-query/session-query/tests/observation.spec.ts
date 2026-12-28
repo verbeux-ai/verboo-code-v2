@@ -241,6 +241,25 @@ describe('SessionObservationReader cold path', () => {
     await ctx.fiber.dispose()
   })
 
+  it('leaves open the turn of a Session that another Host runs, and closes it once that Host no longer does', async () => {
+    const ctx = await readerContext()
+    const meta = header('elsewhere-cold')
+    const store = new Map([[meta.id, { header: meta, events: interruptedLog('still going'), revision: 'r1' }]])
+    ctx.provide('sessionPersistence', stubPersistence(store, { stat: 0, open: 0, read: 0 }))
+    const elsewhere = new Set([meta.id])
+    const reader = new SessionObservationReader(ctx, 4, id => elsewhere.has(id))
+    const types = async () => {
+      using observed = await reader.read(meta.id, { projectionMode: 'none' })
+      return [observed.cursor, ...observed.events.map(event => event.type)]
+    }
+
+    await expect(types()).resolves.toEqual([1, 'turn/start', 'user/message'])
+    // The log is the same, so only the Host that runs it tells the two readings apart.
+    elsewhere.clear()
+    await expect(types()).resolves.toEqual([2, 'turn/start', 'user/message', 'turn/end'])
+    await ctx.fiber.dispose()
+  })
+
   it('observes an empty stored log with a -1 cursor', async () => {
     const ctx = await readerContext()
     const meta = header('empty-cold')

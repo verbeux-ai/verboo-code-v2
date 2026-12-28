@@ -71,6 +71,64 @@ export function subscriptionUsageVisible(state: SubscriptionUsageState): boolean
   return state === 'warn' || state === 'exhausted' || state === 'unlimited'
 }
 
+/** Shortest span presented as the weekly limit. */
+const WEEKLY_SECONDS = 6 * 86_400
+
+/** One enforced window with what is left of it. */
+export interface SubscriptionWindow {
+  id: 'primary' | 'secondary'
+  /** Remaining share, in percent from 0 through 100. */
+  remaining: number
+  weekly: boolean
+  windowSeconds?: number | undefined
+  resetAfterSeconds?: number | undefined
+  /** Fraction of the window's time still ahead, when the provider disclosed both spans. */
+  timeLeft?: number
+}
+
+/**
+ * List the account-wide windows, longest first; per-model meters are not account limits.
+ * @param usage - the latest confirmed reading.
+ * @returns the short window, preceded by the long one when the provider reports it.
+ */
+export function subscriptionWindows(usage: SubscriptionUsage): readonly SubscriptionWindow[] {
+  const secondary = usage.additionalLimits?.find(limit => limit.id === 'secondary')
+  const window = (id: SubscriptionWindow['id'], limit: Pick<SubscriptionUsage, 'usedPercent' | 'windowSeconds' | 'resetAfterSeconds'>): SubscriptionWindow => {
+    const { usedPercent, windowSeconds, resetAfterSeconds } = limit
+    return {
+      id, remaining: 100 - usedPercent, windowSeconds, resetAfterSeconds,
+      weekly: windowSeconds !== undefined && windowSeconds >= WEEKLY_SECONDS,
+      ...windowSeconds === undefined || resetAfterSeconds === undefined ? {} : { timeLeft: Math.min(1, resetAfterSeconds / windowSeconds) },
+    }
+  }
+  return [...secondary === undefined ? [] : [window('secondary', secondary)], window('primary', usage)]
+}
+
+/**
+ * Format the reset countdown as a duration the reader can act on.
+ *
+ * The units come from the locale rather than from the source, so a language
+ * that spells hours and minutes differently is not left with English
+ * abbreviations.
+ * @param seconds - seconds until the window resets, or undefined when unknown.
+ * @param locale - BCP-47 tag of the interface language.
+ * @returns a short localized duration, or undefined when the provider stated none.
+ */
+export function resetText(seconds: number | undefined, locale: string): string | undefined {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined
+  const minutes = Math.ceil(seconds / 60)
+  const short = new Intl.NumberFormat(locale, { style: 'unit', unit: 'minute', unitDisplay: 'short' })
+  if (minutes < 60) return short.format(minutes)
+  const hours = new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'short' })
+  const whole = Math.floor(minutes / 60)
+  if (whole >= 24) {
+    const days = new Intl.NumberFormat(locale, { style: 'unit', unit: 'day', unitDisplay: 'short' }).format(Math.floor(whole / 24))
+    return whole % 24 === 0 ? days : `${days} ${hours.format(whole % 24)}`
+  }
+  const rest = minutes % 60
+  return rest === 0 ? hours.format(whole) : `${hours.format(whole)} ${short.format(rest)}`
+}
+
 /**
  * Build one provider for the product plugin lifetime. Hidden/offline windows stop reads;
  * account changes abort the old read, and the resource registry retains the last valid value after failures.

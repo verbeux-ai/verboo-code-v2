@@ -39,7 +39,7 @@ export interface ILayout {
    * @returns a signal aborted by the next navigation or layout disposal; check it before committing UI state.
    */
   beginNavigation(): AbortSignal
-  /** Toggle the sidebar panel (closed ⟷ contract default width). */
+  /** Toggle the sidebar panel (closed ⟷ contract default width). Has no effect while a global panel covers the desktop Conversation. */
   toggleSidebar(): void
   /**
    * Reserve the conversation workspace's width beside a docked right panel.

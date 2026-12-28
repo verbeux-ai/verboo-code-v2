@@ -16,12 +16,15 @@ import { hiddenOrCollapsing } from './flow-motion.ts'
 import { chatRenderKey } from './render-entry.ts'
 import { processTitle } from './step-process.ts'
 import { useDisclosure } from './use-disclosure.ts'
+import { useFoldedMount } from './use-folded-mount.ts'
 import { useProcessScroll } from './use-process-scroll.ts'
 import css from './ChatGroupSeat.module.css'
 
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey' | 'groupPart'>
 type ChatGroupSeatProps = SeatProps & {
   readonly groupKey: GroupKey
+  /** Row above this one. A running group moves below each new reply. */
+  readonly place: string
   readonly useChatGroup: ChatFlowSlotProps['useChatGroup']
   readonly useGroupHeaderAction: ChatFlowSlotProps['useGroupHeaderAction']
 }
@@ -147,7 +150,9 @@ const ProcessGroupHeader = memo(function ProcessGroupHeader({ groupKey, useChatG
 })
 
 /** Render a process group with local disclosure and the existing outer-Turn visibility. */
-export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGroup, useGroupHeaderAction, ...props }: ChatGroupSeatProps) {
+export const ChatGroupSeat = memo(function ChatGroupSeat({
+  groupKey, place, useChatGroup, useGroupHeaderAction, ...props
+}: ChatGroupSeatProps) {
   const members = useChatGroup(groupKey, group => group?.members)
   const turn = useChatGroup(groupKey, group => group?.data.turn)
   const closed = useChatGroup(groupKey, group => group?.data.closed)
@@ -187,9 +192,10 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
   }, [outerHidden, rootRef, setOpen])
   const reveal = useCallback(() => { setOpen(true) }, [setOpen])
   const bodyRef = props.useGroupAction(grouped && !open, reveal)
+  const membersMounted = useFoldedMount(outerHidden || (grouped && !open), props.opening)
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped)
+  const { edges, events, initialize } = useProcessScroll(bodyRef, contentRef, open, grouped, place)
   const toggle = useCallback(() => {
     if (!open) initialize(closed === false ? 'bottom' : 'top')
     setOpen(!open)
@@ -218,7 +224,7 @@ export const ChatGroupSeat = memo(function ChatGroupSeat({ groupKey, useChatGrou
         data-scroll-up={edges.canScrollUp || undefined} data-scroll-down={edges.canScrollDown || undefined}
         {...events}>
         <div ref={contentRef} className={css.content} data-step-process-content data-chat-flow="">
-          <GroupMembers {...props} members={members} />
+          {membersMounted && <GroupMembers {...props} members={members} />}
         </div>
       </div>
     </div>

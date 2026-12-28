@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 ## Development
 
-Install Node.js, the pinned pnpm version, Rust 1.97 or newer and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). From the repository root, run:
+Install Node.js, the pinned pnpm version, Rust 1.97 or newer and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Installers also need the Go version of [native/cloud-files](../../../native/cloud-files/go.mod); without Go, development runs with the cloud mode unavailable. From the repository root, run:
 
 ```sh
 pnpm run dev:desktop

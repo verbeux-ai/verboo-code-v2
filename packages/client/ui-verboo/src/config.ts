@@ -17,6 +17,12 @@ export interface Config {
   /** Global conversation appearance, shared by all existing and future panes. */
   minimalist: boolean
   conversationWidth: ConversationWidth
+  /** Account reads that run together. The page has six connections to the Host, and what the user does needs the others. */
+  backgroundReads: number
+  /** Wait in milliseconds between attempts to change the side of a project while its server prepares itself or work ends. */
+  cloudRetryMs: number
+  /** How long work in progress may hold a change of side before the user is asked about it, in milliseconds. */
+  cloudAskMs: number
   /** Serialized pane arrangement, persisted in the Host profile across local-origin changes. */
   paneLayout: string
   /** Project folders explicitly collapsed in this Host profile, keyed by Workspace ID. */
@@ -31,10 +37,14 @@ export interface Config {
   refreshIntervalMs: number
   /** Interval in milliseconds between visible Stamina reads. */
   staminaRefreshIntervalMs: number
+  /** Interval in milliseconds between visible reads of the external subscription's own limit service. */
+  subscriptionUsageRefreshIntervalMs: number
   /** Suppress repeated upgrade prompts across windows and Desktop launches. */
   staminaUpgradeHistory: Record<string, StaminaUpgradeHistory>
   /** Interval in milliseconds between visible Plans allowance reads. */
   usageWindowsRefreshIntervalMs: number
+  /** Interval in milliseconds between visible credit balance reads; each one locks the account's wallet on the server. */
+  creditsRefreshIntervalMs: number
   /** Opt-in raw stamina percentage and server timestamp; never generation rates. */
   staminaDebug?: boolean
   /** Maximum duration in milliseconds of a browser authorization or billing handoff. */
@@ -44,6 +54,9 @@ export interface Config {
 export const ConfigFields = {
   minimalist: Schema.boolean().default(true),
   conversationWidth: Schema.union(['narrow', 'standard', 'wide']).default('standard'),
+  backgroundReads: Schema.natural().min(1).max(5).default(3),
+  cloudRetryMs: Schema.number().min(500).max(60000).default(2000),
+  cloudAskMs: Schema.number().min(1000).max(3600000).default(30000),
   paneLayout: Schema.string().default(''),
   collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),
@@ -51,12 +64,14 @@ export const ConfigFields = {
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),
   staminaRefreshIntervalMs: Schema.number().min(1000).max(30000).default(2000),
+  subscriptionUsageRefreshIntervalMs: Schema.number().min(5000).max(300000).default(30000),
   staminaUpgradeHistory: Schema.dict(Schema.object({
     shownAt: Schema.number().min(0).required(),
     groupId: Schema.string().required(),
     recovered: Schema.boolean().required(),
   })).default({}),
   usageWindowsRefreshIntervalMs: Schema.number().min(1000).max(60000).default(15000),
+  creditsRefreshIntervalMs: Schema.number().min(5000).max(600000).default(60000),
   staminaDebug: Schema.boolean().default(false),
   handoffTimeoutMs: Schema.number().min(10000).max(600000).default(180000),
 }

@@ -153,6 +153,10 @@ export const InputBar = memo(function InputBar({
       showToast(t('error.sessionInUse'))
       return
     }
+    if (error.code === 'session/host-unreachable') {
+      showToast(t('error.hostUnreachable'))
+      return
+    }
     if (error.code === 'session/model-unavailable') {
       showToast(t('error.modelUnavailable'))
       return

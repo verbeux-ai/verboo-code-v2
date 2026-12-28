@@ -234,13 +234,13 @@
   gap: 10px;
   margin-top: 26px;
   border-radius: var(--dsw-radius-md);
-  background: color-mix(in srgb, var(--verboo-accent-solid) 88%, black);
+  background: var(--verboo-accent-solid);
   color: var(--verboo-on-accent);
   font-weight: 700;
 }
 @media (hover: hover) {
   .exhaustedModal .choosePlan:hover {
-    background: color-mix(in srgb, var(--verboo-accent-solid) 78%, black);
+    background: var(--verboo-accent-hover);
   }
 }
 .exhaustedModal .later {

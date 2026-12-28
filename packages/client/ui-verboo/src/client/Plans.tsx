@@ -6,6 +6,7 @@ import type { BillingInjected, PageProps, ProductProps } from './contracts.ts'
 import { initialBillingState, subscriptionPeriods, type BillingState } from './billing-model.ts'
 import { billingMotionMs, useBillingPresence } from './billing-motion.ts'
 import type { Key } from './locales.ts'
+import { CreditsCard, type CreditsInjected } from './Credits.tsx'
 import { Glyph } from './Glyph.tsx'
 import { Busy, Notice, ReadFailure } from './PageParts.tsx'
 import { PlanUsage, type PlanUsageActions } from './PlanUsage.tsx'
@@ -18,7 +19,7 @@ import type { TrialInjected } from './Trial.tsx'
 type PlanActions = Pick<ProductProps, 't'>
 type PricedPlan = Plan & { priceCents: number; currency: string }
 type PlanPageProps = Pick<PageProps, 'useProduct' | 'usePreferences' | 'useResource' | 't' | 'loadPlans' | 'billing' | 'start'>
-  & InjectFace<BillingInjected & Pick<TrialInjected, 'hooks'>> & PlanUsageActions
+  & InjectFace<BillingInjected & CreditsInjected & Pick<TrialInjected, 'hooks'>> & PlanUsageActions
 const money = (amount: number, currency: string, locale: string) =>
   new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount / 100)
 const currentStatuses = ['active', 'trialing', 'past_due', 'incomplete', 'paused']
@@ -258,6 +259,7 @@ export function PlanPage(props: PlanPageProps) {
           </select>} />
       </div>}
       {owned.length > 0 && <PlanUsage {...props} subscriptions={owned} />}
+      <CreditsCard {...props} />
       <section className={plansCss.catalog} aria-labelledby="verboo-plans-heading">
         <div className={plansCss.catalogHead}>
           <h2 id="verboo-plans-heading">{props.t('availablePlans')}</h2>

@@ -130,6 +130,12 @@ export interface ISession {
    */
   rename(title: string): Promise<RemoteResult<{ title: string; seq: SessionSeq }>>
   /**
+   * Open the history again after it failed. A passing failure is retried
+   * before it reaches `snapshot.openState`, and an open history stays as it is.
+   * @returns once the history opened or failed.
+   */
+  open(): Promise<void>
+  /**
    * Extend history by at least 50 messages and two Turn starts, including a
    * partial Turn at the window's beginning. Stop at 500 messages or history
    * exhaustion even when those minima cannot be met. Publish one prepend.

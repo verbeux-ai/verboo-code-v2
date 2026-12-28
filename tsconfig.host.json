@@ -12,8 +12,10 @@
     "apps/web/tests/verboo-monthly-campaign.e2e.ts",
     "apps/web/tests/verboo-product-analytics.e2e.ts",
     "apps/web/tests/verboo-trial.e2e.ts",
+    "apps/web/tests/verboo-sidebar-scroll.e2e.ts",
     "apps/web/tests/verboo-stamina.e2e.ts",
     "apps/web/tests/verboo-connections.e2e.ts",
+    "apps/web/tests/verboo-providers.e2e.ts",
     "apps/web/tests/sidebar-drawer.e2e.ts",
     "apps/web/tests/creation-recommendations.e2e.ts",
     "apps/web/tests/plugin-recommendations.e2e.ts",
@@ -285,6 +287,7 @@
   "references": [
     { "path": "./packages/host/verboo-analytics" },
     { "path": "./packages/bundle/verboo-app" },
+    { "path": "./packages/bundle/verboo-cloud" },
     { "path": "./packages/extensions/verboo-connections" },
     { "path": "./packages/api/verboo-mcp" },
     { "path": "./packages/api/verboo-product" },

@@ -28,8 +28,8 @@ import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelKey } from './locales.ts'
-import { orderModelProviders } from './provider-order.ts'
-import { compactMenuModels, modelRouteHints } from './catalog.ts'
+import { orderModelProviders, providerLabel } from './provider-order.ts'
+import { compactMenuModels, modelPrices, modelRouteHints } from './catalog.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { BeginModelSwitchObservation, ModelDirectoryState } from './directory.ts'
@@ -50,17 +50,19 @@ function rowId(providerId: string, modelId: string): string {
 }
 
 /** Flatten the directory into popup rows; failure rows are listed for visibility but never selectable. */
-function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>, compact: boolean): SelectOption[] {
+function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>, compact: boolean, locale: string): SelectOption[] {
   const rows: SelectOption[] = []
   for (const group of orderModelProviders(directory.groups)) {
-    const name = group.id === 'deepseek-account' ? t('provider.account') : group.name
+    const name = providerLabel(group, t)
     const entries = compact ? compactMenuModels(group, directory.current) : group.models
     const hints = modelRouteHints(compact ? { ...group, models: entries } : group)
     for (const model of entries) {
       const route = hints.get(model.id)
+      const prices = modelPrices(model, t, locale)
       rows.push({
         id: rowId(group.id, model.id),
         label: route === undefined ? model.name : `${model.name} · ${route}`,
+        ...(prices === undefined ? {} : { detail: prices }),
         ...(compact && group.id === 'deepseek-account' ? {} : { group: { name: group.id, label: name } }),
         ...(directory.current !== null
           && directory.current.provider === group.id
@@ -72,7 +74,7 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>, comp
   for (const failure of directory.failures) {
     rows.push({
       id: `failure/${failure.id}`,
-      label: failure.id === 'deepseek-account' ? t('provider.account') : failure.name,
+      label: providerLabel(failure, t),
       detail: t('option.loadError', { message: failure.message }),
     })
   }
@@ -149,7 +151,7 @@ export function apply(ctx: ClientContext): void {
             throw new Error('model selection is unavailable for addressed subagent sessions')
           }
           const directory = await models.directoryFor(session.sessionId).load()
-          return optionsOf(directory, t, models.menuPresentation.getSnapshot().compact)
+          return optionsOf(directory, t, models.menuPresentation.getSnapshot().compact, ctx.locale.getLocale().active)
         },
         onSelect: async (option, session) => {
           if (sessions.subagentAddress(session.sessionId) !== undefined) {
@@ -192,6 +194,7 @@ export function apply(ctx: ClientContext): void {
             if (available) directory.load(retry).catch(() => { /* surfaced on the store */ })
           },
           resolveText: text => ctx.locale.resolveText(text),
+          prices: model => modelPrices(model, t, ctx.locale.getLocale().active),
           select: (selection, intent) => available
             ? directory.select(selection, intent)
             : Promise.resolve(undefined),

@@ -31,7 +31,7 @@ function fixture(initial: Partial<ProductSnapshot> = {}) {
     plans: null,
     connections: null,
     plansFailed: false,
-    connectionsFailed: false,
+    connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false,
     loadingConnections: false,
     busy: null,

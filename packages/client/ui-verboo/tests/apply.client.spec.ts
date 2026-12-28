@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { RemoteStreamItem, RemoteStreamOptions } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, onTestFinished, vi } from 'vitest'
@@ -25,6 +25,9 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
+import type { CloudPlaces, CloudServer, CreditTopupId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudDialogInjected } from '../src/client/CloudDialog.tsx'
+import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
 import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
@@ -36,9 +39,12 @@ import type { DesktopUpdateBridge, DesktopUpdateState } from '../src/client/upda
 import { ExternalNavigationError } from '../src/client/navigation.ts'
 import { staminaAddress } from '../src/client/stamina-resource.ts'
 import { subscriptionUsageAddress } from '../src/client/subscription-usage-resource.ts'
+import type { CreditsInjected } from '../src/client/Credits.tsx'
+import { creditsAddress } from '../src/client/credits-resource.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
 import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
+import { filesOf, placeOf, server, shop, site } from './cloud-fixture.client.ts'
 
 const account: AccountView = {
   status: 'signed-out',
@@ -52,8 +58,14 @@ const assembly = {
     { get: (name: string) => name === 'profileContext' ? { name: 'verboo' } : undefined },
   ),
 }
-const test = createClientTest(assembly, { mount: true })
-const testBindings = createClientTest(assembly)
+const withCloud = (base: ReturnType<typeof createClientTest>) => base.extend<{ cloudPlaces: undefined }>({
+  cloudPlaces: [async ({ mock }, use) => {
+    mock.stream('verboo/watchCloud', openStream([{ available: false, projects: [], servers: [] }]))
+    await use(undefined)
+  }, { auto: true }],
+})
+const test = withCloud(createClientTest(assembly, { mount: true }))
+const testBindings = withCloud(createClientTest(assembly))
 
 const accountId = 'verified-fixture-account' as AccountUserId
 const profile = { id: accountId, name: 'Fixture owner', contact: null }
@@ -73,9 +85,11 @@ function authenticated(mock: RemoteMock, credentialRevision?: AccountCredentialR
     .unary('account/getProfile', ok({ status: 'ready', value: profile }))
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('openaiAccountLogin/status', ok({ signedIn: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [subscription], catalog: [plan] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: true, canBuy: false, waiting: 0, servers: [] } }))
     .unary('verbooMcp/list', ok({ ok: true, data: [] }))
     .unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: new Date().toISOString(), trials: [] } }))
     .unary('verboo/currentPurchase', ok({ ok: true, data: null }))
@@ -142,8 +156,10 @@ test('initializes the model after a Desktop sign-in and clears account data on s
     .unary('account/getProfile', ok(profile))
     .unary('account/signOut', ok(account))
     .unary('session/initializeDefaultModel', ok(undefined))
+    .unary('openaiAccountLogin/status', ok({ signedIn: false }))
     .unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
     .unary('verboo/getPlans', ok({ ok: true, data: { subscriptions: [], catalog: [] } }))
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } }))
     .unary('verboo/getConnections', ok({ ok: true, data: { available: true, toolkits: [], accounts: [] } }))
     .unary('verbooMcp/list', ok({ ok: true, data: [] }))
     .unary('verboo/currentPurchase', ok({ ok: true, data: null }))
@@ -234,7 +250,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   const sidebar = client.ctx.slots.entries('sidebar').find(seat => seat.locale === 'verboo')?.inject?.() as {
     hooks: { navigationSearch: { getSnapshot(): boolean } }
     setNavigationSearch(open: boolean): void
-    showConnectionTab(tab: 'accounts' | 'plugins'): void
   }
   const header = client.ctx.slots.entries('shell.header').find(seat => seat.locale === 'verboo')?.inject?.() as {
     openNavigationSearch(): void
@@ -243,8 +258,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(true)
   sidebar.setNavigationSearch(false)
   expect(sidebar.hooks.navigationSearch.getSnapshot()).toBe(false)
-  sidebar.showConnectionTab('plugins')
-  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'plugins' })
   const select = vi.spyOn(client.ctx.layout, 'selectPanel').mockImplementation(() => {})
   const directory = vi.spyOn(client.ctx.uiWorkspace, 'pickDirectory').mockResolvedValue(workspace.path)
   const openWorkspace = vi.spyOn(client.ctx.uiWorkspace, 'openWorkspace').mockResolvedValue(undefined)
@@ -287,8 +300,6 @@ test('uses registered controls to open a reviewed plugin source and manage a wor
   connections.showConnections({ tab: 'plugins', projectId: workspace.workspaceId, importDraft: { kind: 'npm', value: '@fixture/help' } })
   expect(connections.hooks.connectionsNavigation.getSnapshot()).toMatchObject({ tab: 'plugins', projectId: workspace.workspaceId })
   expect(select).toHaveBeenLastCalledWith('verboo.connections')
-  sidebar.showConnectionTab('accounts')
-  expect(connections.hooks.connectionsNavigation.getSnapshot()).toEqual({ tab: 'accounts', projectId: workspace.workspaceId })
   const source = { kind: 'folder', path: workspace.path } as const
   const signal = new AbortController().signal
   await expect(connections.readPluginCatalog()).resolves.toEqual([])
@@ -833,8 +844,8 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
   const catalog = (groups: typeof verboo[]) => ok({
     default: selected, groups, failures: [], routableProviders: groups.map(group => group.id),
   })
-  const verdict = ok({ supported: [supported.id], unsupported: [unavailable.id], skipped: [], stoppedAtLimit: false })
-  const discovery = Promise.withResolvers<typeof verdict>()
+  const read = ok(true)
+  const discovery = Promise.withResolvers<typeof read>()
   mock.load(sessionWorld)
     .unary('commands/list', ok([])).unary('skills/list', ok([]))
     .unary('session/list', ok({ items: [{ sessionId: id, updatedAt: 1, running: false, blank: true, agentAvailable: true }] }))
@@ -863,7 +874,7 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
 
     const discovered = { ...chatgpt, models: [supported] }
     mock.unary('session/modelCatalog', catalog([verboo, discovered]))
-    discovery.resolve(verdict)
+    discovery.resolve(read)
     await vi.waitFor(() => {
       expect(directory.store.getSnapshot().groups).toEqual([verboo, discovered])
     })
@@ -875,7 +886,7 @@ test('refreshes the model selector when the ChatGPT account changes', async ({ m
       expect(directory.store.getSnapshot()).toMatchObject({ groups: [verboo], current: selected, status: 'ready' })
     })
   } finally {
-    discovery.resolve(verdict)
+    discovery.resolve(read)
   }
 }, 60_000)
 
@@ -885,12 +896,15 @@ test('opens and completes an external account handoff without sending browser da
   const login = { handle: 'fixture-exchange', url: 'https://accounts.example.invalid/authorize' }
   mock.unary('openaiAccountLogin/beginLogin', ok(login)).unary('openaiAccountLogin/awaitLogin', ok(status))
     .unary('openaiAccountLogin/status', ok(status)).unary('openaiAccountLogin/signOut', ok(undefined))
-    .unary('llmOpenaiAccount/discoverModels', ok({ supported: [], unsupported: [], skipped: [], stoppedAtLimit: false }))
+    .unary('llmOpenaiAccount/discoverModels', ok(true))
   const client = await start()
   const product = await verified(client)
   const navigation = vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
-  product.openOpenAiDialog()
+  // The stored session is known before anyone opens the account dialog.
   await vi.waitFor(() => { expect(product.hooks.externalStatus.getSnapshot()).toEqual(status) })
+  const statusReads = mock.remote.openaiAccountLogin.status.mock.calls.length
+  product.openOpenAiDialog()
+  await vi.waitFor(() => { expect(mock.remote.openaiAccountLogin.status.mock.calls).toHaveLength(statusReads + 1) })
   product.closeOpenAiDialog()
   await expect(product.beginOpenAiSignIn()).resolves.toEqual(login)
   expect(mock.remote.openaiAccountLogin.beginLogin).toHaveBeenCalledWith(location.origin + '/auth/callback')
@@ -900,10 +914,12 @@ test('opens and completes an external account handoff without sending browser da
   await vi.waitFor(() => { expect(mock.remote.llmOpenaiAccount.discoverModels).toHaveBeenCalledOnce() })
   await client.flush()
   const reads = mock.remote.session.initializeDefaultModel.mock.calls.length
-  mock.unary('llmOpenaiAccount/discoverModels', missing)
-  await expect(product.completeOpenAiSignIn(login.handle)).resolves.toBe(true)
-  await client.flush()
-  expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(reads)
+  for (const unread of [ok(false), missing]) {
+    mock.unary('llmOpenaiAccount/discoverModels', unread)
+    await expect(product.completeOpenAiSignIn(login.handle)).resolves.toBe(true)
+    await client.flush()
+    expect(mock.remote.session.initializeDefaultModel.mock.calls).toHaveLength(reads)
+  }
   await expect(product.openAiStatus()).resolves.toEqual(status)
   await product.signOutOpenAi()
   product.refreshSubscriptionUsage()
@@ -1061,6 +1077,21 @@ test('saves and clears the collapsed preference for only the selected project', 
   ])
 })
 
+test('streams the account activity to the sidebar panel until its reader closes', async ({ mock, start }) => {
+  authenticated(mock)
+  const at = new Date().toISOString()
+  const frame: SpeedFrame = { at, stale: false, measurement: null, requests: 2 }
+  mock.stream('verboo/watchUsageSpeed', openStream([frame]))
+  const client = await start()
+  const seat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (seat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const controller = new AbortController()
+  const iterator = (seat.inject() as SidebarProps).usageSpeed(controller.signal)[Symbol.asyncIterator]()
+  await expect(iterator.next()).resolves.toEqual({ done: false, value: frame })
+  controller.abort()
+  await expect(iterator.next()).resolves.toMatchObject({ done: true })
+}, 60_000)
+
 test('hands the support link to external navigation and reports a refused handoff', async ({ mock, start }) => {
   authenticated(mock)
   const client = await start()
@@ -1075,7 +1106,7 @@ test('hands the support link to external navigation and reports a refused handof
   expect(sidebar.hooks.product.getSnapshot().actionFailed).toBeNull()
   sidebar.openSupport(url)
   await vi.waitFor(() => { expect(sidebar.hooks.product.getSnapshot().actionFailed).toBe('global') })
-})
+}, 60_000)
 
 test('measures the first desktop tour once and lets the same account replay it without telemetry', async ({ mock, start }) => {
   vi.stubGlobal('__VERBOO_DESKTOP__', {})
@@ -1259,7 +1290,7 @@ test('keeps analytics requests attached to the selected subscription, period and
   const at = new Date().toISOString()
   const summary: UsageSummary = { timezone: 'UTC', bucket: 'day', reqTotal: 12, tokensInTotal: 34,
     tokensOutTotal: 56, cachedTokens: 7, buckets: [] }
-  const speed: SpeedFrame = { at, stale: false, measurement: { at, value: 42, quality: 'measured', partial: false, previous: false } }
+  const speed: SpeedFrame = { at, stale: false, measurement: { at, value: 42, quality: 'measured', partial: false, previous: false }, requests: 2 }
   const activity = [{ date: at.slice(0, 10), count: 12 }]
   mock.unary('verboo/getUsageSubscriptions', ok({ ok: true, data: [subscription] }))
     .unary('verboo/getUsageSummary', ok({ ok: true, data: summary }))
@@ -1288,16 +1319,312 @@ test('keeps analytics requests attached to the selected subscription, period and
   }
 }, 60_000)
 
+test('commands servers, rereads them and opens the official page', async ({ mock, start }) => {
+  authenticated(mock)
+  mock.unary('verboo/controlServer', ok({ ok: true, data: null }))
+    .unary('verboo/serversURL', ok('https://code.verboo.ai/dashboard/vps'))
+  const client = await start()
+  const product = await verified(client)
+  const servers = page(client, 'verboo.servers') as ServersActions
+  const server = { id: '00000000-0000-4000-8000-000000000701', name: 'Loja' } as CloudServer
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().servers).toMatchObject({ enabled: true }) })
+  const reads = mock.log.calls('verboo/getServers').length
+  await expect(servers.controlServer(server, 'stop')).resolves.toBe(true)
+  await expect(servers.controlServer(server, 'reinstall')).resolves.toBe(true)
+  expect(mock.remote.verboo.controlServer.mock.calls.map(call => call.slice(0, 3)))
+    .toEqual([[server.id, 'stop', null], [server.id, 'reinstall', 'Loja']])
+  servers.loadServers()
+  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 3)
+  const links = client.ctx.get('externalLinks')!
+  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
+  servers.openServersSite()
+  await vi.waitFor(() => { expect(open).toHaveBeenCalledWith('https://code.verboo.ai/dashboard/vps', { notice: false }) })
+  mock.unary('verboo/controlServer', missing).unary('verboo/serversURL', missing).unary('verboo/getServers', missing)
+  await expect(servers.controlServer(server, 'start')).resolves.toBe(false)
+  expect(product.hooks.product.getSnapshot()).toMatchObject({ servers: { enabled: true }, serversFailed: true })
+  servers.openServersSite()
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().actionFailed).toBe('global') })
+}, 60_000)
+
+const talk = 'fixture-talk' as SessionId
+const helper = 'fixture-helper' as SessionId
+const loose = 'fixture-loose' as SessionId
+const works = (change: Partial<CloudPlaces> = {}): CloudPlaces =>
+  ({ available: true, projects: [], servers: [{ id: shop, state: 'ready' }], ...change })
+
+/** A desktop window with a project conversation, its subagent, a project and a conversation of their own, and one running server. */
+async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Promise<TestClient> }) {
+  if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+    Reflect.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+    onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  }
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  authenticated(mock)
+  const date = new Date().toISOString()
+  const project: WorkspaceView = { workspaceId: 'fixture-site' as WorkspaceId, title: 'Site', path: placeOf().path, sessionIds: [talk],
+    createdAt: date, updatedAt: date }
+  const empty: WorkspaceView = { ...project, workspaceId: 'fixture-empty' as WorkspaceId, title: 'Empty', path: '/work/empty', sessionIds: [] }
+  const row = { updatedAt: 1, running: false, blank: true, agentAvailable: true }
+  mock.load(sessionWorld)
+    .unary('verboo/getServers', ok({ ok: true, data: { enabled: true, canBuy: false, waiting: 0, servers: [server(shop, 'Shop')] } }))
+    .unary('session/list', ok({ items: [
+      { ...row, sessionId: talk }, { ...row, sessionId: helper, origin: 'subagent', parentSessionId: talk }, { ...row, sessionId: loose },
+    ] }))
+    .stream('session/follow', followScript(ok({ cursor: -1, records: [], hasMore: false,
+      projections: { asOfSeq: -1, values: { modelSelection: { next: null } } } })))
+    .stream('workspace/follow', openStream([{ type: 'baseline', value: { items: [project, empty],
+      archivedSessionIds: [], pinnedSessionIds: [] } }]))
+    .stream('verboo/watchCloud', openStream([works()]))
+    .unary('commands/list', ok([])).unary('skills/list', ok([])).stream('job/list', openStream([]))
+    .unary('session/create', ok({ sessionId: talk, reused: true })).unary('verboo/switchCloud', ok({ outcome: 'done' }))
+  const client = await start()
+  const product = await verified(client)
+  const panes = page(client, 'conversation') as PanesInjected
+  const show = (id: SessionId) => { panes.selectConversation(panes.hooks.panes.getSnapshot().layout.focused, id) }
+  const overlay = client.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'verboo.cloud')
+  if (overlay?.inject === undefined) throw new Error('The cloud dialog is missing')
+  const injected: object = overlay.inject()
+  const t = client.ctx.locale.bind('verboo')
+  const inside = (selector: string) => {
+    const found = document.querySelector<HTMLElement>(selector)
+    if (found === null) throw new Error(`Missing ${selector}`)
+    return within(found)
+  }
+  const button = (label: string, title = 'Site') => vi.waitFor(() =>
+    inside('#verboo-desktop-context').getByRole('button', { name: `${label}: ${title}` }), 5_000)
+  /** Open the menu of a project and choose its cloud action. */
+  const turn = async (label: string, title = 'Site') => {
+    const menu = await button(t('projectActions'), title)
+    await vi.waitFor(() => {
+      if (screen.queryByRole('menu') === null) fireEvent.click(menu)
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: label }))
+    }, 5_000)
+  }
+  show(talk)
+  fireEvent.click(await vi.waitFor(() => inside('[data-verboo-window-bar]').getByRole('button', { name: t('expand') }), 5_000))
+  await button(t('projectActions'))
+  return { client, product, show, t, button, turn, answers: () => inside('[role="dialog"]'), dialog: injected as CloudDialogInjected }
+}
+
+test('takes a project to the cloud with its focused conversation, and offers it while a server is active', async ({ mock, start }) => {
+  const { client, show, t, button, turn } = await cloudWindow({ mock, start })
+  const destinations = () => mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 4))
+  expect((await button(t('cloudTurnOn'))).dataset.verbooCloud).toBe('off')
+  await turn(t('cloudTurnOn'))
+  await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}]]) })
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })], servers: [{ id: shop, state: 'server_stopped' }] }))
+  expect((await button(t('cloudStopped'))).dataset.verbooCloud).toBe('lost')
+
+  show(helper)
+  await turn(t('cloudTurnOff'))
+  await vi.waitFor(() => { expect(destinations()).toEqual([[site.path, talk, shop, {}], [site.path, talk, null, {}]]) })
+  mock.streams.push('verboo/watchCloud', works())
+  show(loose)
+  fireEvent.click(await button(t('cloudTurnOn'), 'Empty'))
+  await turn(t('cloudTurnOn'))
+  await vi.waitFor(() => { expect(destinations().slice(2)).toEqual([['/work/empty', null, shop, {}], [site.path, null, shop, {}]]) })
+
+  mock.unary('verboo/getServers', ok({ ok: true, data: { enabled: false, canBuy: false, waiting: 0, servers: [server(shop, 'Shop')] } }))
+  ;(page(client, 'verboo.servers') as ServersActions).loadServers()
+  fireEvent.click(await button(t('projectActions')))
+  await vi.waitFor(() => { expect(screen.queryByRole('menuitem', { name: t('cloudTurnOn') })).toBeNull() })
+  expect(screen.getByRole('menuitem', { name: t('renameProject') })).toBeTruthy()
+}, 60_000)
+
+testBindings('stops following the cloud when the product is unloaded', async ({ mock, start }) => {
+  const client = await start()
+  const dialogs = () => client.ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'verboo.cloud')
+  await mock.streams.opened('verboo/watchCloud', 1)
+  expect(dialogs()).toHaveLength(1)
+  await client.unload('@deepseek-ai/dsh-client-ui-verboo')
+  await vi.waitFor(() => { expect(mock.log.streams('verboo/watchCloud').map(stream => stream.state)).toEqual(['cancelled']) })
+  expect(dialogs()).toEqual([])
+}, 60_000)
+
+test('keeps the window working when the cloud state can no longer be followed', async ({ mock, start }) => {
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => { report.mockRestore() })
+  const { product, t, button, turn } = await cloudWindow({ mock, start })
+  mock.unary('verboo/switchCloud', ok({ outcome: 'working' }))
+  mock.streams.end('verboo/watchCloud')
+  await vi.waitFor(() => {
+    expect(report).toHaveBeenCalledWith('Verboo: the cloud state could not be followed',
+      expect.objectContaining({ message: 'cloud_stream_ended' }))
+  })
+  await turn(t('cloudTurnOn'))
+  await button(t('cloudWaiting'))
+  await expect(product.signOut()).resolves.toBe(true)
+  await vi.waitFor(() => { expect(document.querySelector('[data-verboo-cloud]')).toBeNull() })
+}, 60_000)
+
+test('continues what an earlier window began, also in a project that this one does not list', async ({ mock, start }) => {
+  const { dialog } = await cloudWindow({ mock, start })
+  const asked = () => dialog.hooks.cloud.getSnapshot().asked?.project
+  mock.unary('verboo/switchCloud', ok({ outcome: 'files', reason: 'full' }))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ going: true }), placeOf({ path: '/work/elsewhere', going: true })] }))
+  await vi.waitFor(() => { expect(asked()).toEqual({ path: site.path, sessionId: null, title: 'Site' }) })
+  expect(mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 4))).toEqual([[site.path, null, shop, {}], ['/work/elsewhere', null, shop, {}]])
+  dialog.dismissCloud()
+  expect(asked()).toEqual({ path: '/work/elsewhere', sessionId: null, title: '/work/elsewhere' })
+}, 60_000)
+
+test('carries every cloud decision to the Host and reports the ones it could not carry out', async ({ mock, start }) => {
+  const { dialog, t, button, turn, answers } = await cloudWindow({ mock, start })
+  const cloud = dialog.hooks.cloud
+  const question = () => cloud.getSnapshot().asked?.question
+  const failed = { kind: 'failed', server: shop }
+  const lost = new Error('Fixture transport closed')
+
+  mock.unary('verboo/switchCloud', missing)
+  await turn(t('cloudTurnOn'))
+  await vi.waitFor(() => { expect(question()).toEqual(failed) })
+  mock.remote.verboo.switchCloud.mockRejectedValueOnce(lost)
+  dialog.decideCloud(shop, { take: true })
+  await vi.waitFor(() => { expect(question()).toEqual(failed) })
+  expect(mock.remote.verboo.switchCloud).toHaveBeenLastCalledWith(site.path, talk, shop, { take: true })
+
+  mock.unary('verboo/switchCloud', ok({ outcome: 'unreachable', server: shop, state: 'server_stopped' }))
+    .unary('verboo/controlServer', ok({ ok: false, code: 'request_failed' }))
+  for (const refuse of [
+    () => {},
+    () => { mock.unary('verboo/controlServer', missing) },
+    () => { mock.remote.verboo.controlServer.mockRejectedValueOnce(lost) },
+  ]) {
+    refuse()
+    mock.remote.verboo.controlServer.mockClear()
+    dialog.decideCloud(shop)
+    await vi.waitFor(() => { expect(question()).toEqual(failed) })
+    expect(mock.remote.verboo.controlServer).toHaveBeenCalledExactlyOnceWith(shop, 'start', null)
+  }
+  mock.unary('verboo/controlServer', ok({ ok: true, data: null }))
+  dialog.decideCloud(shop)
+  await vi.waitFor(() => { expect(mock.remote.verboo.controlServer).toHaveBeenCalledTimes(2) })
+  mock.unary('verboo/switchCloud', ok({ outcome: 'working' })).unary('verboo/abandonCloud', ok(undefined))
+  fireEvent.click(await button(t('cloudWaiting')))
+  fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudCancel') })))
+  await button(t('cloudTurnOn'))
+  expect(mock.remote.verboo.abandonCloud).toHaveBeenCalledExactlyOnceWith(placeOf().path)
+  expect(cloud.getSnapshot()).toMatchObject({ change: null, asked: null })
+
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ files: filesOf({ state: 'emptied',
+    conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
+  fireEvent.click(await button(t('cloudAttention', { count: 2 })))
+  mock.unary('verboo/restoreCloudFiles', ok(true)).unary('verboo/allowCloudSecrets', ok(true)).unary('verboo/resolveCloudConflict', missing)
+  fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudRestore') })))
+  await vi.waitFor(() => { expect(mock.remote.verboo.restoreCloudFiles).toHaveBeenCalledExactlyOnceWith(placeOf().path) })
+  fireEvent.click(answers().getByRole('switch', { name: t('cloudSecrets') }))
+  await vi.waitFor(() => { expect(mock.remote.verboo.allowCloudSecrets).toHaveBeenCalledExactlyOnceWith(placeOf().path, true) })
+  expect(question()).toEqual({ kind: 'details' })
+  mock.unary('verboo/restoreCloudFiles', missing).unary('verboo/allowCloudSecrets', missing)
+  for (const command of [
+    () => dialog.resolveCloudConflict('a.ts', 'both'), () => dialog.restoreCloudFiles(), () => dialog.allowCloudSecrets(false),
+  ]) {
+    dialog.dismissCloud()
+    fireEvent.click(await button(t('cloudAttention', { count: 2 })))
+    await command()
+    expect(question()).toEqual({ kind: 'details', failed: true })
+  }
+  expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed'))
+}, 60_000)
+
+test('writes the request to join a conflict in the project conversation, also from its subagent', async ({ mock, start }) => {
+  const { client, show, t, button, answers, dialog } = await cloudWindow({ mock, start })
+  const { sessions, uiWorkspace } = client.ctx
+  mock.unary('verboo/resolveCloudConflict', ok(['a (1).ts', 'a (2).ts']))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({
+    files: filesOf({ conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
+  show(helper)
+  const join = async () => {
+    fireEvent.click(await button(t('cloudAttention', { count: 1 })))
+    fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudJoin') })))
+  }
+  const refused = () => vi.waitFor(() => { expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed')) })
+  const closed = vi.spyOn(uiWorkspace, 'openSession')
+    .mockImplementationOnce(() => { vi.spyOn(sessions, 'scope').mockReturnValueOnce(undefined) })
+  await join()
+  await refused()
+  expect(closed).toHaveBeenCalledExactlyOnceWith(talk)
+  dialog.dismissCloud()
+
+  await join()
+  await vi.waitFor(() => { expect(document.querySelector('[role="dialog"]')).toBeNull() })
+  const scope = sessions.scope(talk)
+  if (scope === undefined) throw new Error('The project conversation was not opened')
+  const conversations = client.ctx.get('conversation')!
+  const input = conversations.input.for(scope)
+  const request = t('cloudJoinPrompt', { file: 'a.ts', copy: 'a (1).ts, a (2).ts' })
+  expect(input.state.getSnapshot().draft).toBe(request)
+  expect(mock.remote.verboo.resolveCloudConflict).toHaveBeenLastCalledWith(placeOf().path, 'a.ts', 'both')
+
+  const focus = vi.spyOn(input, 'focus').mockImplementation(() => {})
+  vi.spyOn(conversations.input, 'requestDraftInitialization').mockReturnValueOnce('blocked')
+  await join()
+  await refused()
+  expect(focus).not.toHaveBeenCalled()
+  dialog.dismissCloud()
+  await join()
+  await vi.waitFor(() => { expect(focus).toHaveBeenCalledOnce() })
+  expect(input.state.getSnapshot().draft).toContain(`${request}\n`)
+  expect(mock.remote.session.prompt).not.toHaveBeenCalled()
+  await client.unload('@deepseek-ai/dsh-client-ui-conversation')
+}, 60_000)
+
+test('writes the request to join a conflict in a new conversation when none of the project is open', async ({ mock, start }) => {
+  const { client, show, t, button, answers, dialog } = await cloudWindow({ mock, start })
+  const { sessions, uiWorkspace } = client.ctx
+  const conflicts = [{ path: 'b.ts', computer: 'changed', server: 'changed' }] as const
+  mock.unary('verboo/resolveCloudConflict', ok(['b (1).ts']))
+  mock.streams.push('verboo/watchCloud', works({ projects: [
+    placeOf({ files: filesOf({ conflicts }) }), placeOf({ path: '/work/elsewhere', files: filesOf({ conflicts }) }),
+  ] }))
+  show(loose)
+  const join = async () => { fireEvent.click(await vi.waitFor(() => answers().getByRole('button', { name: t('cloudJoin') }))) }
+  const refused = () => vi.waitFor(() => { expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed')) })
+  const attention = t('cloudAttention', { count: 1 })
+  const opened = vi.spyOn(uiWorkspace, 'openWorkspace').mockRejectedValueOnce(new Error('Fixture creation refused')).mockResolvedValueOnce()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fireEvent.click(await button(attention))
+    await join()
+    await refused()
+    dialog.dismissCloud()
+  }
+  fireEvent.click(await button(attention))
+  await join()
+  await vi.waitFor(() => { expect(document.querySelector('[role="dialog"]')).toBeNull() })
+  expect(opened.mock.calls.map(([id]) => id)).toEqual(Array(3).fill('fixture-site'))
+  const scope = sessions.scope(talk)
+  if (scope === undefined) throw new Error('No conversation of the project was opened')
+  expect(client.ctx.get('conversation')!.input.for(scope).state.getSnapshot().draft)
+    .toContain(t('cloudJoinPrompt', { file: 'b.ts', copy: 'b (1).ts' }))
+  await client.unload('@deepseek-ai/dsh-client-ui-conversation')
+}, 60_000)
+
+test('reports a conflict of a project that left the list while its details were open', async ({ mock, start }) => {
+  const { client, t, button, answers } = await cloudWindow({ mock, start })
+  mock.unary('verboo/resolveCloudConflict', ok(['a (1).ts']))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ path: '/work/empty',
+    files: filesOf({ conflicts: [{ path: 'a.ts', computer: 'changed', server: 'changed' }] }) })] }))
+  fireEvent.click(await button(t('cloudAttention', { count: 1 }), 'Empty'))
+  const joining = await vi.waitFor(() => answers().getByRole('button', { name: t('cloudJoin') }))
+  mock.streams.push('workspace/follow', { type: 'remove', workspaceId: 'fixture-empty' as WorkspaceId })
+  await vi.waitFor(() => { expect(client.ctx.workspaces.list.getSnapshot().items).toHaveLength(1) })
+  fireEvent.click(joining)
+  await vi.waitFor(() => { expect(answers().getByRole('alert').textContent).toBe(t('cloudCommandFailed')) })
+}, 60_000)
+
 test('publishes allowance and usage refresh only to the current account resource readers', async ({ mock, start }) => {
   authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
   mock.unary('verboo/getStamina', missing).unary('verboo/getUsageWindows', missing).unary('llmOpenaiAccount/usage', missing)
+    .unary('verboo/getCredits', missing)
   const client = await start()
   const product = await verified(client)
   const state = product.hooks.product.getSnapshot()
-  const plans = page(client, 'verboo.plan') as PlanUsageActions
+  const plans = page(client, 'verboo.plan') as PlanUsageActions & CreditsInjected
   const resources = [
     { address: staminaAddress(state), refresh: () => { product.refreshStamina() }, request: 'verboo/getStamina' },
     { address: usageWindowsAddress(state), refresh: () => { plans.refreshUsageWindows() }, request: 'verboo/getUsageWindows' },
+    { address: creditsAddress(state), refresh: () => { plans.refreshCredits() }, request: 'verboo/getCredits' },
     { address: subscriptionUsageAddress(state), refresh: () => { product.refreshSubscriptionUsage() }, request: 'llmOpenaiAccount/usage' },
   ]
   const lifetime = new AbortController()
@@ -1328,6 +1655,86 @@ test('publishes allowance and usage refresh only to the current account resource
   } finally {
     lifetime.abort()
   }
+}, 60_000)
+
+test('adds credits from the product and refreshes the balance after the payment and when a paid turn stops', async ({ mock, start }) => {
+  authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
+  const id = '00000000-0000-4000-8000-000000000801' as CreditTopupId
+  const url = 'https://checkout.stripe.com/c/pay/fixture'
+  const wallet = { balanceUsd: '0.000000000', topup: { presetsUsd: [10, 25], suggestedUsd: 25 } }
+  mock.unary('verboo/getCredits', ok({ ok: true, data: wallet }))
+    .unary('verboo/startCreditTopup', ok({ ok: false, code: 'terms_required' }))
+    .unary('verboo/getCreditTopup', ok({ ok: true, data: { id, status: 'pending' } }))
+    .unary('verboo/billingTermsURL', ok({ ok: true, data: 'https://code.verboo.ai/terms' }))
+    .unary('verboo/getStamina', missing).unary('verboo/getUsageWindows', missing).unary('llmOpenaiAccount/usage', missing)
+  const client = await start()
+  const product = await verified(client)
+  const links = client.ctx.get('externalLinks')!
+  const open = vi.spyOn(links, 'open').mockResolvedValue('window')
+  const plans = page(client, 'verboo.plan') as CreditsInjected
+  const phase = () => plans.hooks.creditTopup.getSnapshot().phase
+  const reads = () => mock.log.calls('verboo/getCredits').length
+  const lifetime = new AbortController()
+  onTestFinished(() => { lifetime.abort() })
+  const address = creditsAddress(product.hooks.product.getSnapshot())
+  client.ctx.resources.pin(address, lifetime.signal)
+  await vi.waitFor(() => { expect(client.ctx.resources.source(address).getSnapshot()).toMatchObject({ value: wallet }) })
+
+  plans.startCreditTopup(25)
+  await vi.waitFor(() => { expect(phase()).toBe('terms') })
+  plans.openCreditTerms()
+  await vi.waitFor(() => { expect(open).toHaveBeenLastCalledWith('https://code.verboo.ai/terms', { notice: false }) })
+  plans.acknowledgeCreditTopup()
+  expect(phase()).toBe('terms')
+  plans.dismissCreditTopup()
+  expect(phase()).toBe('idle')
+
+  mock.unary('verboo/startCreditTopup', ok({ ok: true, data: { id, status: 'pending', url } }))
+  open.mockRejectedValueOnce(new Error('Fixture browser is unavailable'))
+  plans.startCreditTopup(25)
+  await vi.waitFor(() => { expect(phase()).toBe('waiting') })
+  await vi.waitFor(() => { expect(product.hooks.product.getSnapshot().navigationFailed).toBe(true) })
+  plans.reopenCreditTopup()
+  await vi.waitFor(() => { expect(open).toHaveBeenLastCalledWith(url, { notice: false }) })
+  expect(mock.remote.verboo.startCreditTopup).toHaveBeenLastCalledWith(25)
+
+  // Returning from the payment page reads the top-up without waiting for the next interval.
+  const before = reads()
+  const initialized = mock.log.calls('session/initializeDefaultModel').length
+  mock.unary('verboo/getCreditTopup', ok({ ok: true, data: { id, status: 'paid' } }))
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  window.dispatchEvent(new Event('focus'))
+  expect(mock.log.calls('verboo/getCreditTopup')).toHaveLength(0)
+  visibility.mockRestore()
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => { expect(phase()).toBe('paid') })
+  await vi.waitFor(() => { expect(reads()).toBeGreaterThan(before) })
+  expect(mock.log.calls('session/initializeDefaultModel').length).toBeGreaterThan(initialized)
+  const manual = reads()
+  plans.refreshCredits()
+  await vi.waitFor(() => { expect(reads()).toBeGreaterThan(manual) })
+
+  const id2 = 'fixture-paid-conversation' as SessionId
+  const current = { provider: 'deepseek-account', model: 'max/flash' }
+  const directory = { store: { getSnapshot: () => ({ current }) } } as ReturnType<typeof client.ctx.modelDirectories.directoryFor>
+  vi.spyOn(client.ctx.modelDirectories, 'directoryFor').mockReturnValue(directory)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const status = async (running: boolean) => {
+    mock.streams.push('$events', { type: 'emit', event: 'api-session/status', args: [id2, running] })
+    await mock.streams.drained('$events')
+    await vi.advanceTimersByTimeAsync(30_000)
+  }
+  const readsDuring = async (running: boolean) => {
+    const before = reads()
+    await status(running)
+    return reads() - before
+  }
+  // The wallet poller may also read in the same interval; a paid turn that stops adds two reads of its own.
+  const polled = await readsDuring(false)
+  current.provider = 'verboo-credits'
+  expect(await readsDuring(true)).toBe(polled)
+  expect(await readsDuring(false)).toBe(polled + 2)
 }, 60_000)
 
 test('routes the first desktop draft, plugin command and model selection through their owning conversation', async ({ mock, start }) => {
@@ -1413,8 +1820,8 @@ test('routes the first desktop draft, plugin command and model selection through
     }
   }
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
-  const staminaFill = sessionHooks('conversation.input.primary.background')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
+  const creditsDock = sessionHooks('conversation.composer.dock', 'verboo.credits-notice')
   const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
     entry.options.key === 'model-retry' && entry.options.priority === -100)
   if (silentRetry === undefined) throw new Error('Expected the Desktop retry renderer')
@@ -1435,10 +1842,23 @@ test('routes the first desktop draft, plugin command and model selection through
     ['desktop_trial_composer_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
     ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
   ])
-  for (const view of [trialDock, staminaFill, usageDock]) {
+  expect(client.ctx.slots.entries('conversation.input.primary.background').filter(entry => entry.locale === 'verboo')).toEqual([])
+  for (const view of [trialDock, usageDock, creditsDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
   }
+  const paid = creditsDock(id) as object as CreditsInjected
+  const topup = { id: '00000000-0000-4000-8000-000000000802' as CreditTopupId, status: 'pending' as const, url: 'https://checkout.stripe.com/c/pay/fixture' }
+  vi.spyOn(client.ctx.get('externalLinks')!, 'open').mockResolvedValue('window')
+  for (const [response, phase, outcome] of [
+    [{ ok: false, code: 'unavailable' }, 'failed', 'failed'], [{ ok: true, data: topup }, 'waiting', 'completed'],
+  ] as const) {
+    mock.unary('verboo/startCreditTopup', ok(response))
+    paid.startCreditTopup(25)
+    await vi.waitFor(() => { expect(paid.hooks.creditTopup.getSnapshot().phase).toBe(phase) })
+    expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('checkout', outcome, subject, 3, proof, undefined, undefined)
+  }
+  paid.dismissCreditTopup()
   expect(sessionHooks('conversation.composer.dock', 'verboo.execution')().hooks.executionConnection?.getSnapshot()).toBe('connected')
   const suppressed = client.ctx.slots.entriesOfSlot('conversation.composer.dock').find(row =>
     row.options.id === 'activity' && row.options.priority === -100)
@@ -1457,6 +1877,21 @@ test('routes the first desktop draft, plugin command and model selection through
     { provider: 'verboo', model: chosen.model, effort: 'default' }, undefined,
   )
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('model_switch', 'completed', subject, 3, proof, undefined, undefined)
+  // The sidebar meter follows the focused pane and keeps its last group beside an external model or a route without one.
+  const sidebarSeat = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (sidebarSeat?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const { staminaModel } = (sidebarSeat.inject() as { hooks: { staminaModel: typeof directory.store } }).hooks
+  panes.focusPane(focused)
+  expect(staminaModel.getSnapshot()).toEqual({ current: chosen })
+  const accepted = directory.store.getSnapshot()
+  const modelRead = vi.spyOn(directory.store, 'getSnapshot')
+  for (const current of [{ provider: 'openai-codex', model: 'fixture' }, { provider, model: 'retired/model' }]) {
+    modelRead.mockReturnValue({ ...accepted, current })
+    product.dismiss()
+    expect(staminaModel.getSnapshot()).toEqual({ current: chosen })
+  }
+  modelRead.mockRestore()
+  product.dismiss()
   client.ctx.commandUi.beginFeatureObservation('goal', id)('failed')
   expect(mock.remote.verbooAnalytics.feature).toHaveBeenCalledWith('goal', 'failed', subject, 3, proof, undefined, undefined)
   const trigger = client.ctx.inputTriggers.sessionOf(scope)
@@ -1531,6 +1966,8 @@ test('routes the first desktop draft, plugin command and model selection through
 
   const originalCta = trial.beginTrialComposerCta()
   const renewedBalance = { ...trialBalance, subscriptionId: 'new-fixture-trial' as TrialId }
+  // A refresh joins a read still in flight, which would answer with the previous trial.
+  await vi.waitFor(() => { expect(trial.hooks.trial.getSnapshot().loading).toBe(false) })
   mock.unary('verboo/getTrialStatus', ok({ ok: true, data: { asOf: date, trials: trialNotices, freeTokenBalance: renewedBalance } }))
   trial.refreshTrial()
   await vi.waitFor(() => {
@@ -1579,6 +2016,15 @@ test('routes the first desktop draft, plugin command and model selection through
   client.ctx.uiConversation.beginProductAction('attachment_folder')('failed')
   expect(choices()).toHaveLength(previousChoices)
   expect(mock.remote.verbooAnalytics.feature.mock.calls.some(([feature]) => feature === 'attachment_folder')).toBe(false)
+  // Another account never inherits the previous owner's group.
+  expect(staminaModel.getSnapshot().current).not.toBeNull()
+  const signedOut = product.hooks.product.getSnapshot()
+  const nextOwner = vi.spyOn(product.hooks.product, 'getSnapshot')
+    .mockReturnValue({ ...signedOut, profile: { ...profile, id: 'another-fixture-account' as AccountUserId },
+      plans: { subscriptions: [{ ...subscription, planId: plan.id, slug: 'fixture' }], catalog: [] } })
+  product.dismiss()
+  expect(staminaModel.getSnapshot()).toEqual({ current: null })
+  nextOwner.mockRestore()
   await client.unload('@deepseek-ai/dsh-client-ui-conversation')
   suggestionAction.fillFirstMessage('A retired composer cannot accept a suggested draft')
   expect(input.state.getSnapshot().draft).toBe(text)

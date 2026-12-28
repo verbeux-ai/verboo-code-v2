@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PlanId, Result, Subscription, UsageActivityDay, UsagePeriod, UsageSummary, SpeedFrame, SpeedMeasurement } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { PlanId, Result, Subscription, UsageActivityDay, UsagePeriod, UsageSummary, SpeedFrame } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TrialInjected } from './Trial.tsx'
 import { Notice, PageHead, ReadFailure } from './PageParts.tsx'
 import { StaminaPanel } from './Stamina.tsx'
 import { staminaAddress } from './stamina-resource.ts'
+import { speedHint, speedText, useLiveSpeed, type LiveSpeed } from './live-speed.ts'
 import type { Key } from './locales.ts'
 import base from './Product.module.css'
 import css from './Analytics.module.css'
@@ -55,7 +56,6 @@ export function AnalyticsPage(props: Props) {
   const [groupUsage, setGroupUsage] = useState<GroupRead | null>(null)
   const [subscriptionRead, setSubscriptionRead] = useState<SubscriptionRead | null>(null)
   const [activity, setActivity] = useState<ActivityRead | null>(null)
-  const [speed, setSpeed] = useState<{ owner: string; online: boolean; measurement: SpeedMeasurement | null } | null>(null)
   const actions = useRef(props)
   actions.current = props
   const subscriptionResult = subscriptionRead?.owner === owner ? subscriptionRead.value : null
@@ -103,32 +103,7 @@ export function AnalyticsPage(props: Props) {
       .then((value) => { if (!controller.signal.aborted) setActivity({ owner, value }) })
     return () => { controller.abort() }
   }, [owner, revision])
-  useEffect(() => {
-    if (!owner) return
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let wake: (() => void) | undefined
-    const stopped = () => controller.signal.aborted
-    const run = async () => {
-      let retry = 0
-      while (!stopped()) {
-        try {
-          for await (const frame of actions.current.speed(controller.signal)) {
-            if (stopped()) return
-            retry = 0
-            setSpeed(previous => ({ owner, online: !frame.stale, measurement: frame.stale ? null : frame.measurement ??
-              (previous?.owner === owner && previous.online && previous.measurement
-                ? { ...previous.measurement, previous: true } : null) }))
-          }
-        } catch { /* A disconnected stream is retried without exposing transport details. */ }
-        if (stopped()) return
-        setSpeed({ owner, online: false, measurement: null })
-        await new Promise<void>((resolve) => { wake = resolve; timer = setTimeout(resolve, Math.min(1000 * 2 ** retry++, 30000)) })
-      }
-    }
-    void run()
-    return () => { controller.abort(); clearTimeout(timer); wake?.() }
-  }, [owner])
+  const speed = useLiveSpeed(owner, signal => actions.current.speed(signal))
   const current = usage?.owner === owner && usage.period === period ? usage : null
   const groups = groupUsage?.owner === owner && groupUsage.period === period ? groupUsage.groups : {}
   const history = activity?.owner === owner ? activity.value : null
@@ -144,7 +119,7 @@ export function AnalyticsPage(props: Props) {
   return <main className={`${base.page} ${css.page}`} data-verboo-page="analytics">
     <PageHead title={props.t('analytics')} description={props.t('analyticsSubtitle')} t={props.t} onRefresh={retry} />
     <StaminaPanel {...props} analytics />
-    <SpeedCard value={speed?.owner === owner ? speed : null} locale={locale} t={props.t} />
+    <SpeedCard value={speed} locale={locale} t={props.t} />
     <section className={css.card} aria-label={props.t('analyticsActivity')}>
       <h2>{props.t('analyticsActivity')}</h2><p>{props.t('analyticsActivityDesc')}</p>
       {history === null ? <p role="status">{props.t('analyticsLoading')}</p> : !history.ok
@@ -184,15 +159,12 @@ export function AnalyticsPage(props: Props) {
   </main>
 }
 
-function SpeedCard({ value, locale, t }: { value: { online: boolean; measurement: SpeedMeasurement | null } | null; locale: string; t: PageProps['t'] }) {
-  const measurement = value?.online ? value.measurement : null
-  const time = measurement ? new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(measurement.at)) : ''
-  const hint = !value?.online ? t('analyticsSpeedOffline') : !measurement ? t('analyticsSpeedWaiting') : measurement.previous
-    ? t('analyticsSpeedPrevious', { time }) : measurement.partial ? t('analyticsSpeedPartial') : measurement.quality === 'estimated' ? t('analyticsSpeedEstimated') : t('analyticsSpeedLive')
+function SpeedCard({ value, locale, t }: { value: LiveSpeed | null; locale: string; t: PageProps['t'] }) {
+  const measurement = value?.measurement
   return <section className={`${css.card} ${css.speed}`} aria-label={t('analyticsSpeed')}>
     <div><h2>{t('analyticsSpeed')}</h2><p>{t('analyticsSpeedDescription')}</p>
-      <div className={css.speedValue}><strong>{measurement ? new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(measurement.value) : '—'}</strong><span>{t('analyticsSpeedUnit')}</span></div>
-      <p role="status">{hint}</p>
+      <div className={css.speedValue}><strong>{speedText(value, locale)}</strong><span>{t('analyticsSpeedUnit')}</span></div>
+      <p role="status">{speedHint(value, locale, t)}</p>
     </div><div className={css.speedArt} data-active={Boolean(measurement && !measurement.previous)} aria-hidden="true"><span /><span /><span /><i>➜</i></div>
   </section>
 }

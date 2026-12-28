@@ -25,7 +25,7 @@ Let an Agent discover and execute tools using the signed-in user’s connected a
 <a id="use-this-package"></a>
 ## Use this package
 
-The `verboo` profile mounts this extension. It attaches its [tool contribution](src/tools.ts) to each Agent through the existing lifecycle, including Agents already present when the plugin loads.
+The `verboo` profile mounts this extension. It attaches its [tool contribution](src/account-tools.ts) to each Agent through the existing lifecycle, including Agents already present when the plugin loads. With `accountTools: false`, Agents get only the [connection tools](src/tools.ts), and the Host needs no `ctx.verbooMcp`; the engine on a customer server uses this.
 
 `connections_list` returns owned accounts and public services that require no credentials. Public service IDs use `public_<toolkit>`; the backend checks the toolkit’s no-auth declaration and discovered tool version for each execution. OAuth and user-supplied credentials remain in Composio’s hosted authorization flow.
 
@@ -40,6 +40,10 @@ Provider search results may be imperfect. The Agent is instructed to inspect eac
 The same contribution installs the [MCP server tools](src/mcp-tools.ts) over `ctx.verbooMcp`. `mcp_servers_list` reads the account’s own servers with the tools each exposes and what blocks one that cannot connect. `mcp_server_save` and `mcp_server_remove` change that set, and both ask the human through `ctx.approval` first: a stdio server runs a command on the Host, and a removal withdraws tools mid-conversation. With no composed answerer, or with a session that answers anything but `allowed-once`, the write is refused and reports why so the Agent stops rather than retrying.
 
 The first-party [plan tools](src/plan-tools.ts) let a user check their subscriptions, review an exact server quote, confirm a plan change, cancel renewal, and check the original operation in the conversation. The approval names the target billing cycle, including when only the cycle changes. The Host binds each approval to the login that prepared it. A plan change uses its signed, expiring quote once. Cancellation checks the displayed period and current permission again before submission. The tools share the Plans page's canonical API, recovery records and Revenue Journey identity. Payment authorization, when required, continues from Plans.
+
+The [`vps` tool](src/server-tools.ts) reads the status of the user's own servers, runs commands on one, copies a local project to it, and starts, stops, restarts or reinstalls it. It is declared only while the Host knows that the account has a server; that check answers from memory and never delays a step. Everything except reading and starting requires the user's confirmation in the app, and the prompt names the server and the command, files or consequence. A conversation with full access cannot show prompts: these actions then run directly, while reinstalling, which erases the server, is refused and left to the Servers page, and sending credentials is refused until the user can confirm. With several servers, the tool returns the list and asks for an exact ID. Buying and renewing stay on the website.
+
+[Project selection](src/server-files.ts) for a copy follows `.gitignore` even without a repository or an installed git, and leaves out version history and dependency folders. Files that look like credentials, such as `.env` and private keys, stay behind and are named in the result; the user confirms their list before they are ever sent.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -70,7 +74,7 @@ Each discovered tool validates its arguments against the projected schema before
 
 #### Token effect
 
-The stable schemas cover connection discovery, MCP server management and the five product plan actions. Each search adds the declarations it registered — at most twelve, each bounded by its description and schema budgets — and those declarations stay for the rest of the conversation. Discovered results append to the transcript. Each enabled MCP server adds the tool schemas it advertises.
+The stable schemas cover connection discovery, MCP server management and the five product plan actions. An account with servers adds the `vps` schema, so gaining the first server or losing the last one changes the declared tools once. Each search adds the declarations it registered — at most twelve, each bounded by its description and schema budgets — and those declarations stay for the rest of the conversation. Discovered results append to the transcript. Each enabled MCP server adds the tool schemas it advertises.
 
 #### KV Cache effect
 
@@ -83,6 +87,7 @@ The base tools and prompt prefixes remain unchanged. A search that registers new
 - OAuth providers without managed authorization need a product auth config on the server. A provider action can commit before a network failure; writes are never retried automatically.
 - Discovered tools are scoped to the conversation that searched for them, so a provider action the model needs later costs another search step.
 - A provider tool whose compacted arguments exceed `discoveryMaxSchemaBytes` cannot be registered until its definition fits the configured budget.
+- A copy to a server adds and replaces files but never deletes one, and nothing is copied back. Credentials are recognized by file name, so a password written in ordinary source code is not detected.
 - An MCP server added from a conversation is stored for the Host, not for that conversation, and stays enabled until the user switches it off or removes it.
 
 <a id="dev-note"></a>

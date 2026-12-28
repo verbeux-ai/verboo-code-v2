@@ -696,6 +696,30 @@ describe('CI workflow', () => {
     })
   })
 
+  it('adds the Apple Silicon addon job only when native code changed, on manual dispatch, or without a readable diff', () => {
+    const matrix = workflowJob(loadWorkflow('.github/workflows/node-addon-system.yml'), 'matrix')
+    // The diff needs the first parent of the checked-out merge commit.
+    expect(matrix.steps).toContainEqual(expect.objectContaining({ with: { 'fetch-depth': 2 } }))
+    const source = nodeStepSource(matrix, 'matrix')
+    const platforms = (event: string, diffStatus: number | null): unknown => {
+      let output = ''
+      runInNewContext(source, {
+        process: { env: { GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: 'output' } },
+        execFileSync: () => JSON.stringify({ include: [{ platform: 'darwin-arm64' }, { platform: 'darwin-x64' }, { platform: 'linux-x64' }] }),
+        spawnSync: () => ({ status: diffStatus }),
+        appendFileSync: (_path: string, text: string) => { output += text },
+      }, { timeout: 1000 })
+      const { include } = JSON.parse(output.slice('ci='.length)) as { include: { platform: string }[] }
+      return include.map(({ platform }) => platform)
+    }
+    const everywhere = ['darwin-arm64', 'darwin-x64', 'linux-x64']
+    for (const event of ['pull_request', 'push']) {
+      expect(platforms(event, 0)).toEqual(['darwin-x64', 'linux-x64'])
+      for (const status of [1, 128, null]) expect(platforms(event, status)).toEqual(everywhere)
+    }
+    expect(platforms('workflow_dispatch', 0)).toEqual(everywhere)
+  })
+
   it('gates standalone keyless blacksmith jobs and benchmark tiers on the failover variables', () => {
     const expectedFilenames = workflowJob(loadWorkflow('.github/workflows/expected-filenames.yml'), 'expected-filenames')
     const sandbox = workflowJob(loadWorkflow('.github/workflows/sandbox.yml'), 'sandbox-e2e')

@@ -3,6 +3,8 @@ import Schema from '@deepseek-ai/schemastery'
 
 /** Public endpoints and bounded account request lifetimes. */
 export interface Config {
+  /** Run without a login: the router is a trusted local proxy that authenticates each request. */
+  machine?: boolean
   /** Admit one paid continuation for an interrupted Desktop answer. */
   outputRecovery?: boolean
   /** Permit one bounded, freshly validated read before the final answer. */
@@ -39,10 +41,13 @@ export interface Config {
   trialConflictGuidance?: boolean
   /** Hide trial-only model routes whenever the account has an active included plan. */
   hideTrialForSubscribers?: boolean
+  /** Lifetime in milliseconds of the key that pays with credits. A replacement is created during its last tenth. */
+  creditsKeyLifetimeMs?: number
 }
 
 /** Validated defaults for the production Verboo deployment. */
 export const Config = Schema.object({
+  machine: Schema.boolean().default(false),
   outputRecovery: Schema.boolean().default(false),
   outputRecoveryRead: Schema.boolean().default(false),
   outputRecoveryTokens: Schema.number().step(1).min(2).max(8192).default(8192),
@@ -69,6 +74,7 @@ export const Config = Schema.object({
   trialAccountingResumeWindowMs: Schema.number().step(1).min(0).max(60_000).default(0),
   trialConflictGuidance: Schema.boolean().default(false),
   hideTrialForSubscribers: Schema.boolean().default(false),
+  creditsKeyLifetimeMs: Schema.number().step(1).min(3_600_000).max(31_536_000_000).default(2_592_000_000),
 })
 
 /** Resolved endpoints; no secret is configuration. */
@@ -87,6 +93,7 @@ export interface Deployment {
   trialAccountingResumeWindowMs: number
   trialConflictGuidance: boolean
   hideTrialForSubscribers: boolean
+  creditsKeyLifetimeMs: number
 }
 
 /**
@@ -117,4 +124,21 @@ export function deploymentOf(config: Config): Deployment {
     apiOrigin: check(resolved.apiOrigin, true),
     routerBaseURL: check(resolved.routerBaseURL, false),
   }
+}
+
+/**
+ * Whether one URL belongs to this deployment's router, which is the only
+ * destination an account hands a token to.
+ * @param deployment - resolved endpoints.
+ * @param url - the requesting URL.
+ * @returns true when the router owns the origin and path prefix.
+ */
+export function routesToRouter(deployment: Deployment, url: string): boolean {
+  const target = new URL(url)
+  const router = new URL(deployment.routerBaseURL)
+  const prefix = router.pathname.replace(/\/$/, '')
+  return target.origin === router.origin
+    && !target.username
+    && !target.password
+    && (target.pathname === prefix || target.pathname.startsWith(`${prefix}/`))
 }

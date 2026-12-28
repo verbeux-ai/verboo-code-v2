@@ -25,6 +25,7 @@ import langBash from '@shikijs/langs/shellscript'
 import langJson from '@shikijs/langs/json'
 import type { GrammarState, HighlighterCore, ThemedToken } from 'shiki/core'
 import type { CSSProperties } from 'react'
+import { RecentHtml } from './recent-html.ts'
 
 /** A shiki grammar module's default export (a `LanguageRegistration[]`), taken
  *  from a boot grammar so no direct `@shikijs/types` dependency is needed. */
@@ -320,6 +321,9 @@ const TOKENIZE_MAX_LINE_LENGTH = 1000
 
 let singleton: HighlighterCore | undefined
 
+/** HTML that the document's one highlighter made recently, kept as long as it: a conversation opened again mounts the same blocks. */
+const recentHtml = new RecentHtml(2_000_000)
+
 /** Representative paths through every boot grammar, compiled before user content is timed. */
 const BOOT_GRAMMAR_WARMUPS = [
   { lang: 'typescript', code: 'const answer: number = 42' },
@@ -429,9 +433,9 @@ export function highlightToHtml(code: string, lang: string | undefined): string 
   const resolved = grammarForHint(lang)
   if (resolved === undefined) return undefined
   if (!ensureGrammar(resolved)) return undefined
-  return highlighter().codeToHtml(code, {
+  return recentHtml.read(`${resolved}\n${code}`, () => highlighter().codeToHtml(code, {
     lang: resolved, theme: 'css-variables', tokenizeMaxLineLength: TOKENIZE_MAX_LINE_LENGTH,
-  })
+  }))
 }
 
 /**

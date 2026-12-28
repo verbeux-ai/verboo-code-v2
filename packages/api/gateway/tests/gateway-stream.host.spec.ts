@@ -28,11 +28,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'fixture/rejected': { readonly retryable: boolean }
     'fixture/broken': { readonly count: bigint }
   }
+
+  interface PrincipalMap {
+    /** Test-only non-owner caller shared by the access specs. */
+    'test-guest': { readonly kind: 'test-guest'; readonly guest: string }
+  }
 }
 import { browserCookie, provideBrowserCredentials } from './browser-credentials.ts'
 import TypertGatewayService, {
   TypertGatewayError,
   type Config as GatewayConfig,
+  type RemoteRelayCall,
   type TypertRemoteEventDispatch,
   type TypertRemoteEventInvocation,
   type TypertRemoteEventOutcome,
@@ -481,6 +487,63 @@ describe('Typert Remote streams', () => {
       new AbortController().signal,
     )
     await expect(collect(echoed)).resolves.toEqual(['wire:a', 'wire:b'])
+  })
+
+  it('lets a relay answer, pass on, change, or refuse the streams of owner Peers', async () => {
+    const { ctx, service } = await setup(false)
+    const own = new AbortController()
+    const calls: RemoteRelayCall[] = []
+    const dispose = ctx.typertGateway.relay({
+      invoke: () => Promise.reject(new Error('streams are not invoked')),
+      open: async (call, uplink, next) => {
+        calls.push(call)
+        const text = JSON.stringify(call.payload)
+        if (text.includes('elsewhere')) return uplink
+        if (text.includes('refused')) throw new RemoteError('fixture/rejected', 'fixture host is away', { retryable: true })
+        if (text.includes('changed')) return next({ payload: { args: { label: 'other' } } })
+        return text.includes('own') ? next({ signal: own.signal }) : next()
+      },
+    })
+    const { signal } = new AbortController()
+    const open = (endpoint: string, args: object, peer = ownerPeer(ctx)) =>
+      ctx.typertGateway.wireStream.open(endpoint, { args }, toAsync(['up', 'link']), peer, signal)
+
+    await expect(collect(await open('feed/echo', { prefix: 'elsewhere' }))).resolves.toEqual(['up', 'link'])
+    await expect(open('feed/sync', { label: 'refused' })).rejects.toMatchObject({ code: 'fixture/rejected' })
+    await expect(collect(await open('feed/echo', { prefix: 'here:' }))).resolves.toEqual(['here:up', 'here:link'])
+    await expect(collect(await open('feed/sync', { label: 'changed' }))).resolves.toEqual(['other:one', 'other:two'])
+    const followed = (await open('feed/follow', { label: 'own' }))[Symbol.asyncIterator]()
+    await expect(followed.next()).resolves.toEqual({ done: false, value: 'own:ready' })
+    own.abort()
+    await expect(followed.next()).rejects.toMatchObject({ code: 'gateway/cancelled' })
+    expect(service.returns).toBe(2)
+    expect(calls[0]).toEqual({
+      endpoint: 'feed/echo', payload: { args: { prefix: 'elsewhere' } }, signal, resources: [{ kind: 'global' }],
+    })
+
+    calls.length = 0
+    await expect(open('$events', {}).then(collect)).rejects.toThrow('source is unavailable')
+    expect(calls).toMatchObject([{ endpoint: '$events', resources: [] }])
+    await expect(open('feed/sync', { label: 'elsewhere' }, peerFor(ctx, { kind: 'test-guest', guest: 'relay' })))
+      .rejects.toMatchObject({ code: 'remote-access/denied' })
+    expect(calls).toHaveLength(1)
+    dispose()
+    await expect(collect(await open('feed/sync', { label: 'elsewhere' }))).resolves.toEqual(['elsewhere:one', 'elsewhere:two'])
+  })
+
+  it('opens only the streams that the deployment offers and releases the uplink of a refused one', async () => {
+    const { ctx, service } = await setup(false, { endpoints: ['feed/echo'] })
+    const released = vi.fn(async (): Promise<IteratorResult<string>> => ({ done: true, value: undefined }))
+    const open = (endpoint: string, args: object, uplink = toAsync(['up'])) =>
+      ctx.typertGateway.wireStream.open(endpoint, { args }, uplink, ownerPeer(ctx), new AbortController().signal)
+    await expect(collect(await open('feed/echo', { prefix: '> ' }))).resolves.toEqual(['> up'])
+    const unread: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}), return: released }),
+    }
+    await expect(open('feed/sync', { label: 'x' }, unread)).rejects.toMatchObject({ code: 'gateway/method-unavailable' })
+    await expect(open('$events', {})).rejects.toMatchObject({ code: 'gateway/method-unavailable' })
+    expect(released).toHaveBeenCalledOnce()
+    expect(service.returns).toBe(1)
   })
 
   it('delivers uplink items through the in-process carrier and ends on half-close', async () => {

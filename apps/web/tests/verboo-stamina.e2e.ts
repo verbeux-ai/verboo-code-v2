@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Locator, type Page } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { WebSocketServer } from 'ws'
 import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, seedSession,
   selectedSessionFixture, webSnapshotMode, type WebScaffold,
@@ -26,6 +27,7 @@ async function platformFixture() {
   const state = {
     enrolled: true, down: false, holdNext: false, reads: 0, includeOther: false, omitSelected: false,
     level: undefined as number | undefined, held: undefined as (() => void) | undefined,
+    speed: 92.5, requests: 3, subscriptions: [] as unknown[],
   }
   const respond = (res: ServerResponse, status: number, body: unknown) => {
     if (res.destroyed) return
@@ -71,31 +73,49 @@ async function platformFixture() {
       respond(res, 200, { data: { available: false, toolkits: [], accounts: [] } })
       return
     }
+    if (req.url === '/api/me/usage/live-ticket' && req.method === 'POST') {
+      respond(res, 200, { data: { ticket: 'live-fixture' } })
+      return
+    }
     if (req.url === '/api/me/usage-windows') {
       respond(res, 200, { data: [] })
       return
     }
     respond(res, 404, { error: 'not_found' })
   })
+  const live = new WebSocketServer({ server, path: '/ws/me/usage' })
+  live.on('connection', (socket) => {
+    const send = () => {
+      socket.send(JSON.stringify({ type: 'snapshot', generatedAt: new Date().toISOString(), generationRateContract: 2, points: [],
+        generationTokensPerSecond: state.speed, generationRateQuality: 'measured', activeConcurrent: state.requests, concurrent: 1 }))
+    }
+    let timer: ReturnType<typeof setInterval> | undefined
+    socket.once('message', (data: Buffer) => {
+      state.subscriptions.push(JSON.parse(data.toString('utf8')))
+      send()
+      timer = setInterval(send, 200)
+    })
+    socket.on('close', () => { clearInterval(timer) })
+  })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('Loopback API did not start')
   return {
-    state, origin: `http://127.0.0.1:${address.port}`,
+    state, liveReaders: () => live.clients.size, origin: `http://127.0.0.1:${address.port}`,
     close: () => new Promise<void>((resolve, reject) => {
       state.held?.()
+      for (const socket of live.clients) socket.terminate()
+      live.close()
       server.close((error) => { if (error) reject(error); else resolve() })
       server.closeAllConnections()
     }),
   }
 }
 
-async function liquidFraction(liquid: Locator): Promise<number> {
-  return liquid.evaluate((node) => {
-    const water = node.querySelector('[data-stamina-water]')
-    const height = node.getBoundingClientRect().height
-    return water === null || height === 0 ? NaN : water.getBoundingClientRect().height / height
-  })
+/** Share drawn by a ball's ring; NaN while the ball itself is absent. */
+async function ringShare(ball: Locator): Promise<number> {
+  if (await ball.count() === 0) return NaN
+  return ball.evaluate(node => Number(node.querySelector('[data-usage-arc]')?.getAttribute('data-usage-arc') ?? 0) / 100)
 }
 
 function contrastRatio(foreground: string, background: string): number {
@@ -187,6 +207,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         id: 'deepseek-account', name: 'Verboo Code fixture', models: [
           { id: 'unlimited/deepseek-v4-flash', name: 'Fixture model', contextWindow: 128000 },
           { id: 'testes/deepseek-v4-flash', name: 'Testes model', contextWindow: 128000 },
+          { id: 'retired/deepseek-v4-flash', name: 'Retired model', contextWindow: 128000 },
         ],
       }, {
         id: 'deepseek-official', name: 'Recorded fixture provider',
@@ -360,6 +381,10 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       const selector = toolbar.locator('[data-conversation-selector]')
       const newConversation = bar.getByRole('button', { name: 'New conversation', exact: true })
       const toolbarSeparator = () => bar.evaluate(element => getComputedStyle(element, '::before').content)
+      const topCorners = (selector: string) => frame.locator(selector).evaluate((element) => {
+        const { borderStartStartRadius, borderStartEndRadius } = getComputedStyle(element)
+        return [borderStartStartRadius, borderStartEndRadius]
+      })
       await desktop.setViewportSize({ width: 980, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBe('true')
       await frame.evaluate((element) => {
@@ -383,6 +408,19 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await desktop.setViewportSize({ width: 1366, height: 900 })
       await expect.poll(() => frame.getAttribute('data-sidebar-collapsed')).toBeNull()
       expect(await toolbarSeparator()).toBe('none')
+
+      await selector.click()
+      const singleMenu = desktop.getByRole('menu').filter({ has: desktop.locator('[data-conversation-choices]') })
+      const singlePanel = desktop.locator('[data-verboo-panes]')
+      // The menu clears the panel's rounded corner by the same distance on both sides.
+      await expect.poll(async () => {
+        const [menu, panel] = await Promise.all([singleMenu.boundingBox(), singlePanel.boundingBox()])
+        return menu === null || panel === null ? null : [Math.round(menu.x - panel.x), Math.round(menu.y - panel.y)]
+      }).toEqual([14, 14])
+      await desktop.screenshot({ path: join(ARTIFACTS, 'pane-chooser-window-toolbar.png'), animations: 'disabled' })
+      await desktop.keyboard.press('Escape')
+      await singleMenu.waitFor({ state: 'hidden' })
+      expect(await topCorners('[data-center-col]')).toEqual(['16px', '16px'])
 
       const splitRight = toolbar.getByRole('button', { name: 'Split to the right', exact: true })
       const splitDown = toolbar.getByRole('button', { name: 'Split below', exact: true })
@@ -415,6 +453,9 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       })).toBe(true)
       await closeRightbar.waitFor()
       expect(await closeRightbar.getAttribute('aria-expanded')).toBe('true')
+      // The docked panel meets the window edge, so it draws the corner in place of the conversation.
+      expect(await topCorners('[data-center-col]')).toEqual(['16px', '0px'])
+      expect(await topCorners('[data-sidebar-right-panel][data-sidebar-right-open]:visible')).toEqual(['0px', '16px'])
       expect(await desktop.locator('[data-sidebar-right-toggle]:visible').count()).toBe(0)
       const openSidebarChrome = await captureStableAria(desktop, '[data-verboo-window-conversation]', scaffold.workspaceCwd)
       await desktop.screenshot({ path: join(ARTIFACTS, 'split-sidebar-docked.png'), animations: 'disabled' })
@@ -528,7 +569,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       const region = page.locator('[data-verboo-page="plan"]')
       await region.waitFor()
       expect(await region.textContent()).not.toMatch(/Stamina|tok\/s/)
-      expect(await page.locator('[data-verboo-stamina-liquid]:visible').count()).toBe(0)
+      expect(await region.locator('[data-usage-meter]').count()).toBe(0)
       await compareOrRefreshGolden(join(EXPECTED, `plan-${locale}.expected.md`), await captureStableAria(page, '[data-verboo-page="plan"]', scaffold.workspaceCwd), MODE)
       const details = region.getByRole('region', { name: 'Unlimited', exact: true })
       const readOnly = locale === 'pt'
@@ -557,13 +598,14 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       }
       for (const [name, id] of [[/^(Connections|Conexões)$/, 'connections'], [/^(Preferences|Preferências)$/, 'preferences']] as const) {
         await navigate(name, id === 'preferences')
-        await page.locator(`[data-verboo-page="${id}"]`).waitFor()
-        expect(await page.locator('[data-verboo-stamina-liquid]:visible').count()).toBe(0)
+        const content = page.locator(`[data-verboo-page="${id}"]`)
+        await content.waitFor()
+        expect(await content.locator('[data-usage-meter]').count()).toBe(0)
         expect(await page.getByText('Stamina', { exact: true }).count()).toBe(0)
       }
     }
   })
-  it('surrounds Send with a purple ring while retaining the water inside', async () => {
+  it('keeps Send free of readings on desktop and compact widths', async () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await navigate(/^(Preferences|Preferências)$/, true)
     await page.getByRole('button', { name: /^(General|Geral)$/ }).click()
@@ -571,20 +613,18 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await openConversation()
     await chooseModel('Fixture model')
     const primary = page.locator('[data-composer-primary]')
-    const liquid = primary.locator('[data-verboo-stamina-liquid]')
-    const ring = primary.locator('[data-stamina-ring]')
     const model = page.locator('[data-model-selection-trigger]').first()
     const editor = page.locator('[data-composer-card]').getByRole('textbox')
-    await liquid.waitFor()
     await editor.focus()
-    expect(await editor.evaluate(node => getComputedStyle(node).caretColor)).toBe('rgb(192, 120, 255)')
+    expect(await editor.evaluate(node => getComputedStyle(node).caretColor)).toBe('rgb(173, 52, 254)')
     expect(await page.locator('[data-composer-card]').evaluate((node) => {
       const style = getComputedStyle(node)
       return style.getPropertyValue('--dsw-elevation-stroke-color') === style.getPropertyValue('--dsw-alias-border-l2')
     })).toBe(true)
     expect(await primary.getAttribute('aria-label')).toBe('Send message')
+    expect(await primary.getAttribute('aria-describedby')).toBeNull()
     expect(await primary.isDisabled()).toBe(true)
-    expect(await page.locator('[data-slot="conversation.input.right"] [data-verboo-stamina]').count()).toBe(0)
+    expect(await page.locator('[data-composer-card] [data-usage-meter], [data-composer-primary-visual]').count()).toBe(0)
     expect(await primary.textContent()).toBe('')
     expect(await page.locator('[data-verboo-stamina-debug]').count()).toBe(DEBUG ? 1 : 0)
     await compareOrRefreshGolden(join(EXPECTED, 'composer.expected.md'), await captureStableAria(page, '[data-composer-primary]', scaffold.workspaceCwd), MODE)
@@ -600,79 +640,307 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       }
       await expect.poll(async () => {
         const button = await primary.boundingBox()
-        const water = await liquid.boundingBox()
-        const outline = await ring.boundingBox()
         const selector = await model.boundingBox()
-        return button !== null && water !== null && outline !== null && selector !== null
-          && button.width === 42 && button.height === 42
-          && water.width === 36 && water.height === 36
-          && outline.width === 42 && outline.height === 42
+        return button !== null && selector !== null && button.width === 36 && button.height === 36
           && selector.x + selector.width <= button.x
           && button.x + button.width <= width && button.y + button.height <= 960
       }).toBe(true)
-      expect(await ring.evaluate((node) => {
-        const card = node.closest('[data-composer-card]')
-        if (card === null) throw new Error('The Send ring must belong to a composer card')
-        const bounds = card.getBoundingClientRect()
-        const outline = node.getBoundingClientRect()
-        return { right: bounds.right - outline.right, bottom: bounds.bottom - outline.bottom }
-      })).toEqual({ right: 4, bottom: 4 })
-      expect(await ring.evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth))).toBeGreaterThanOrEqual(1)
+      // Each round control shares its center with a bottom corner of the card, so the gap follows the curve.
+      expect(await page.locator('[data-composer-card]').evaluate((card) => {
+        const box = card.getBoundingClientRect()
+        const { borderBottomLeftRadius: left, borderBottomRightRadius: right } = getComputedStyle(card)
+        const add = card.querySelector('[data-composer-tools] button')!.getBoundingClientRect()
+        const send = card.querySelector('[data-composer-primary]')!.getBoundingClientRect()
+        return {
+          radius: [left, right],
+          add: [add.x + add.width / 2 - box.x, box.bottom - add.y - add.height / 2],
+          send: [box.right - send.x - send.width / 2, box.bottom - send.y - send.height / 2],
+        }
+      })).toEqual({ radius: ['22px', '22px'], add: [22, 22], send: [22, 22] })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      expect(await liquid.locator('[data-stamina-water]').evaluate(node => (node as HTMLElement).style.height)).toBe('50%')
-      await editor.fill('Unsent ring fixture draft')
+      await editor.fill('Unsent fixture draft')
       expect(await primary.isEnabled()).toBe(true)
-      expect(await primary.evaluate((node) => {
-        const box = node.getBoundingClientRect()
-        return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-      })).toBe(true)
       await page.keyboard.press('Tab')
       await primary.focus()
       expect(await primary.evaluate(node => node.matches(':focus-visible'))).toBe(true)
+      await page.locator('[data-composer-card]').screenshot({ path: join(ARTIFACTS, `composer-ready-${width}.png`), animations: 'disabled' })
       await editor.fill('')
-      await primary.screenshot({ path: join(ARTIFACTS, `send-ring-${width}.png`), animations: 'disabled' })
-      await page.locator('[data-composer-card]').screenshot({ path: join(ARTIFACTS, `composer-ring-${width}.png`), animations: 'disabled' })
+      await page.locator('[data-composer-card]').screenshot({ path: join(ARTIFACTS, `composer-empty-${width}.png`), animations: 'disabled' })
     }
     await navigate(/^(My plan|Meu plano)$/, true)
   })
-  it('shows empty and full liquid without preventing an otherwise valid send', async () => {
+  it('shows the percentage inside the rail ball on hover and focus, and opens the account menu inside the panel', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: 'en-US', deviceScaleFactor: 2, reducedMotion: 'reduce' })
+    desktop.setDefaultTimeout(10000)
+    try {
+      await desktop.addInitScript(() => {
+        Object.defineProperty(window, '__VERBOO_DESKTOP__', {
+          value: { framework: 'tauri', protocolVersion: 1, titlebar: 'overlay', deviceInfo: async () => undefined },
+        })
+      })
+      await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
+      const ball = desktop.locator('[data-usage-meter="stamina"]')
+      const number = ball.locator('[data-usage-value]')
+      const account = desktop.getByRole('button', { name: 'Verboo account' })
+      await ball.waitFor()
+      expect(await ball.count()).toBe(1)
+      expect(await desktop.locator('[data-usage-meter="codex"]').count()).toBe(0)
+      expect(await desktop.getByRole('link', { name: 'Support' }).count()).toBe(0)
+      const shown = () => number.evaluate(node => getComputedStyle(node).opacity)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await desktop.emulateMedia({ colorScheme })
+        for (const level of [0, 50, 100]) {
+          platform.state.level = level
+          await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(level / 100, 2)
+          await desktop.mouse.move(640, 300)
+          await expect.poll(shown).toBe('0')
+          const rest = await ball.evaluate((node) => {
+            const arc = node.querySelector('[data-usage-arc]')
+            const mark = node.querySelector('[data-verboo-mark]')!
+            const style = getComputedStyle(mark)
+            return { arc: arc && getComputedStyle(arc).stroke, surface: getComputedStyle(node).backgroundColor,
+              mark: style.backgroundColor, artwork: style.maskImage, size: mark.getBoundingClientRect().width }
+          })
+          // The mark and the ring share one neutral color; the official artwork supplies the outline.
+          expect(rest.arc).toBe(level === 0 ? null : rest.mark)
+          expect(contrastRatio(rest.mark, rest.surface)).toBeGreaterThanOrEqual(3)
+          expect(rest.artwork).toContain('verboo-mascot')
+          expect(rest.size).toBe(14)
+          await desktop.screenshot({ path: join(ARTIFACTS, `rail-rest-${colorScheme}-${level}.png`), animations: 'disabled', clip: { x: 0, y: 480, width: 340, height: 240 } })
+          await ball.hover()
+          await expect.poll(shown).toBe('1')
+          expect(await number.textContent()).toBe(`${level}%`)
+          expect(await desktop.getByRole('tooltip').count()).toBe(0)
+          const fit = await ball.evaluate((node) => {
+            const value = node.querySelector('[data-usage-value]')!
+            const range = document.createRange()
+            range.selectNodeContents(value)
+            const text = range.getBoundingClientRect()
+            const circle = node.getBoundingClientRect()
+            return { inside: text.left >= circle.left && text.right <= circle.right, color: getComputedStyle(value).color,
+              surface: getComputedStyle(node).backgroundColor }
+          })
+          expect(fit.inside).toBe(true)
+          expect(contrastRatio(fit.color, fit.surface)).toBeGreaterThanOrEqual(4.5)
+          await expect.poll(() => ball.locator('[data-usage-mark]').evaluate(node => getComputedStyle(node).opacity)).toBe('0')
+          const box = (await ball.boundingBox())!
+          const avatar = (await account.boundingBox())!
+          expect(Math.abs(box.x + box.width / 2 - avatar.x - avatar.width / 2)).toBeLessThanOrEqual(1)
+          expect(box.y + box.height).toBeLessThanOrEqual(avatar.y)
+          await desktop.screenshot({ path: join(ARTIFACTS, `rail-${colorScheme}-${level}.png`), animations: 'disabled', clip: { x: 0, y: 480, width: 340, height: 240 } })
+        }
+        const avatar = await account.locator('span').first().evaluate((node) => {
+          const style = getComputedStyle(node)
+          return { background: style.backgroundColor, color: style.color }
+        })
+        const [red, green, blue] = avatar.background.match(/\d+/g)!.map(Number)
+        expect(Math.max(red!, green!, blue!) - Math.min(red!, green!, blue!)).toBeLessThanOrEqual(12)
+        expect(contrastRatio(avatar.color, avatar.background)).toBeGreaterThanOrEqual(4.5)
+      }
+      await desktop.mouse.move(640, 300)
+      await expect.poll(shown).toBe('0')
+      await account.focus()
+      await desktop.keyboard.press('Shift+Tab')
+      expect(await ball.evaluate(node => node.matches(':focus-visible'))).toBe(true)
+      await expect.poll(shown).toBe('1')
+      expect(await ball.getAttribute('aria-label')).toBe('Stamina (Unlimited) · 100% remaining')
+      await account.click()
+      const menu = desktop.getByRole('menu')
+      const icons = await menu.getByRole('menuitem').locator('svg').evaluateAll(glyphs => glyphs.map((glyph) => {
+        const box = glyph.getBoundingClientRect()
+        return `${box.width}x${box.height} ${getComputedStyle(glyph).color}`
+      }))
+      expect(icons.length).toBeGreaterThanOrEqual(5)
+      expect(new Set(icons).size).toBe(1)
+      await menu.getByRole('menuitem', { name: 'Support', exact: true }).waitFor()
+      await desktop.screenshot({ path: join(ARTIFACTS, 'account-menu.png'), animations: 'disabled' })
+      await desktop.keyboard.press('Escape')
+      await desktop.getByRole('button', { name: 'Connections', exact: true }).click()
+      await account.click()
+      const panel = (await desktop.locator('[class*="centerCol"]').boundingBox())!
+      await expect.poll(async () => {
+        const box = (await menu.boundingBox())!
+        return Math.max(Math.abs(box.x - panel.x - 12), Math.abs(panel.y + panel.height - box.y - box.height - 12))
+      }).toBeLessThanOrEqual(1)
+      await desktop.screenshot({ path: join(ARTIFACTS, 'account-menu-panel.png'), animations: 'disabled' })
+      // With the conversation list open, the menu stays over that column instead of crossing into the panel.
+      await desktop.keyboard.press('Escape')
+      await desktop.locator('[data-verboo-rail] nav button').first().click()
+      await desktop.locator('[data-sidebar-toggle]').click()
+      await desktop.locator('#verboo-desktop-context').waitFor()
+      await account.click()
+      await expect.poll(async () => {
+        const conversation = (await desktop.locator('[class*="centerCol"]').boundingBox())!
+        const box = (await menu.boundingBox())!
+        return conversation.x - box.x - box.width
+      }).toBeGreaterThanOrEqual(8)
+      await desktop.screenshot({ path: join(ARTIFACTS, 'account-menu-list.png'), animations: 'disabled' })
+    } finally {
+      platform.state.level = undefined
+      await desktop.close()
+    }
+  })
+  it('stacks the connected ChatGPT weekly reading above stamina and drops it after a disconnect', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: 'en-US', deviceScaleFactor: 2, reducedMotion: 'reduce' })
+    desktop.setDefaultTimeout(10000)
+    let connected = true
+    let usage: Record<string, unknown> = {
+      usedPercent: 18, windowSeconds: 18_000, resetAfterSeconds: 9_000, unlimited: false, planType: 'team', asOf: new Date().toISOString(),
+      additionalLimits: [{ id: 'secondary', usedPercent: 97, windowSeconds: 604_800, resetAfterSeconds: 108_000 }],
+    }
+    const usageReads: number[] = []
+    // The provider and its stored session are the external boundary; the product reads both over its real transport.
+    const answer = (endpoint: string, value: () => unknown) => desktop.route(`**/api/${endpoint}`, async (route) => {
+      const { rpcId } = route.request().postDataJSON() as { rpcId: string }
+      await route.fulfill({ json: { type: 'server-response', rpcId, result: { ok: true, value: value() } } })
+    })
+    try {
+      await desktop.addInitScript(() => {
+        Object.defineProperty(window, '__VERBOO_DESKTOP__', {
+          value: { framework: 'tauri', protocolVersion: 1, titlebar: 'overlay', deviceInfo: async () => undefined },
+        })
+      })
+      await answer('openaiAccountLogin/status', () => connected ? { signedIn: true, planType: 'team' } : { signedIn: false })
+      await answer('llmOpenaiAccount/usage', () => { usageReads.push(Date.now()); return usage })
+      await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
+      const codex = desktop.locator('[data-usage-meter="codex"]')
+      const stamina = desktop.locator('[data-usage-meter="stamina"]')
+      await Promise.all([codex.waitFor(), stamina.waitFor()])
+      const above = (await codex.boundingBox())!
+      const below = (await stamina.boundingBox())!
+      expect(above.x).toBe(below.x)
+      expect(above.y + above.height).toBeLessThan(below.y)
+      expect([above.width, above.height]).toEqual([below.width, below.height])
+      expect(await codex.getAttribute('aria-label')).toBe('ChatGPT team · Weekly limit · 3% remaining')
+      const number = codex.locator('[data-usage-value]')
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await desktop.emulateMedia({ colorScheme })
+        await codex.hover()
+        await expect.poll(() => number.evaluate(node => getComputedStyle(node).opacity)).toBe('1')
+        expect(await number.textContent()).toBe('3%')
+        const colors = await codex.evaluate(node => ({
+          text: getComputedStyle(node.querySelector('[data-usage-value]')!).color, surface: getComputedStyle(node).backgroundColor,
+        }))
+        expect(contrastRatio(colors.text, colors.surface)).toBeGreaterThanOrEqual(4.5)
+        expect(await desktop.getByRole('tooltip').count()).toBe(0)
+        await desktop.mouse.move(640, 300)
+        await expect.poll(() => codex.locator('[data-usage-mark]').evaluate(node => getComputedStyle(node).opacity)).toBe('1')
+        const marks = await Promise.all([codex, stamina].map(ball => ball.locator('[data-usage-mark]').evaluate(node => getComputedStyle(node).color)))
+        expect(marks[0]).toBe(marks[1])
+        await desktop.screenshot({ path: join(ARTIFACTS, `rail-codex-rest-${colorScheme}.png`), animations: 'disabled', clip: { x: 0, y: 440, width: 340, height: 280 } })
+        await codex.click()
+        const detail = desktop.getByRole('dialog', { name: 'ChatGPT team' })
+        await detail.getByText('82% remaining').waitFor()
+        const center = (await desktop.locator('[class*="centerCol"]').boundingBox())!
+        const panel = (await detail.boundingBox())!
+        expect(Math.abs(center.y + center.height - panel.y - panel.height - 12)).toBeLessThanOrEqual(1)
+        expect(await detail.getByText(/remaining$/).allTextContents()).toEqual(['3% remaining', '82% remaining'])
+        await detail.getByText('1 day 6 hr').waitFor()
+        await desktop.screenshot({ path: join(ARTIFACTS, `rail-codex-${colorScheme}.png`), animations: 'disabled', clip: { x: 0, y: 440, width: 340, height: 280 } })
+        await desktop.keyboard.press('Escape')
+        await detail.waitFor({ state: 'detached' })
+        // Escape returns the keyboard to the ball, which keeps its number until focus leaves.
+        expect(await codex.evaluate(node => node === document.activeElement)).toBe(true)
+        await codex.blur()
+      }
+      // The external limit service keeps its own cadence instead of the stamina one.
+      const staminaReads = platform.state.reads
+      const settled = usageReads.length
+      await expect.poll(() => platform.state.reads, { timeout: 10000 }).toBeGreaterThan(staminaReads + 1)
+      expect(usageReads.length).toBe(settled)
+      usage = { ...usage, usedPercent: 100 }
+      await desktop.reload({ waitUntil: 'load' })
+      await expect.poll(() => codex.getAttribute('aria-label'), { timeout: 10000 }).toBe('ChatGPT team · limit reached')
+      connected = false
+      await desktop.reload({ waitUntil: 'load' })
+      await stamina.waitFor()
+      expect(await codex.count()).toBe(0)
+    } finally {
+      await desktop.close()
+    }
+  })
+  it('opens the account speed and parallel requests from the stamina ball, reading them only while open', async () => {
+    const desktop = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: 'en-US', deviceScaleFactor: 2, reducedMotion: 'reduce' })
+    desktop.setDefaultTimeout(10000)
+    try {
+      await desktop.addInitScript(() => {
+        Object.defineProperty(window, '__VERBOO_DESKTOP__', {
+          value: { framework: 'tauri', protocolVersion: 1, titlebar: 'overlay', deviceInfo: async () => undefined },
+        })
+      })
+      await desktop.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+      await desktop.locator('[data-verboo-onboarding]').waitFor({ state: 'hidden' })
+      const ball = desktop.locator('[data-usage-meter="stamina"]')
+      await ball.waitFor()
+      expect(platform.liveReaders()).toBe(0)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await desktop.emulateMedia({ colorScheme })
+        platform.state.speed = 92.5
+        platform.state.requests = 3
+        await ball.click()
+        const panel = desktop.getByRole('dialog', { name: 'Stamina', exact: true })
+        const live = panel.locator('[data-usage-live]')
+        await live.getByText('92.5 tok/s', { exact: true }).waitFor()
+        await live.getByText('3', { exact: true }).waitFor()
+        expect(await panel.locator('[data-usage-window]').textContent()).toBe('Unlimited50% remaining')
+        const center = (await desktop.locator('[class*="centerCol"]').boundingBox())!
+        const box = (await panel.boundingBox())!
+        expect(Math.abs(box.x - center.x - 12)).toBeLessThanOrEqual(1)
+        expect(Math.abs(center.y + center.height - box.y - box.height - 12)).toBeLessThanOrEqual(1)
+        await desktop.screenshot({ path: join(ARTIFACTS, `rail-activity-${colorScheme}.png`), animations: 'disabled', clip: { x: 0, y: 440, width: 340, height: 280 } })
+        platform.state.speed = 0
+        platform.state.requests = 0
+        await live.getByText('0', { exact: true }).waitFor()
+        expect(await live.getByRole('status').textContent()).toMatch(/^Last reading at /)
+        await desktop.keyboard.press('Escape')
+        await panel.waitFor({ state: 'detached' })
+        await expect.poll(() => platform.liveReaders(), { timeout: 10000 }).toBe(0)
+      }
+      expect(platform.state.subscriptions).toEqual(Array(2).fill({ type: 'subscribe', ticket: 'live-fixture', billingMode: 'subscription' }))
+    } finally {
+      await desktop.close()
+    }
+  })
+  it('shows an empty and a full ring without preventing an otherwise valid send', async () => {
     await openConversation()
     const primary = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/ })
-    const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
+    const ball = page.locator('[data-usage-meter="stamina"]')
     const editor = page.locator('[data-composer-input]')
-    await editor.fill('Unsent liquid fixture draft')
+    await editor.fill('Unsent ring fixture draft')
     await page.emulateMedia({ reducedMotion: 'reduce' })
     try {
       for (const level of [0, 100]) {
         platform.state.level = level
-        await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(level / 100, 2)
+        await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(level / 100, 2)
         expect(await primary.isEnabled()).toBe(true)
         expect(await primary.getAttribute('aria-label')).toMatch(/^(Send|Enviar)/)
         expect(await primary.textContent()).toBe('')
-        await primary.screenshot({ path: join(ARTIFACTS, `liquid-${level === 0 ? 'empty' : 'full'}.png`), animations: 'disabled' })
+        await ball.screenshot({ path: join(ARTIFACTS, `ring-${level === 0 ? 'empty' : 'full'}.png`), animations: 'disabled' })
       }
     } finally {
       platform.state.level = undefined
       await editor.fill('')
       await page.emulateMedia({ reducedMotion: 'no-preference' })
     }
-    await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
     await navigate(/^(My plan|Meu plano)$/, true)
   })
-  it('preserves confirmed liquid during failure, automatically recovers, and hides an unselected account', async () => {
+  it('preserves the confirmed ring during failure, automatically recovers, and hides an unselected account', async () => {
     await openConversation()
-    const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
-    await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    const ball = page.locator('[data-usage-meter="stamina"]')
+    await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
     try {
       platform.state.down = true
-      await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
-      expect(await liquidFraction(liquid)).toBeCloseTo(0.5, 2)
+      await expect.poll(() => ball.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
+      expect(await ringShare(ball)).toBeCloseTo(0.5, 2)
       platform.state.down = false
-      await expect.poll(() => liquid.getAttribute('data-stale'), { timeout: 10000 }).toBeNull()
+      await expect.poll(() => ball.getAttribute('data-stale'), { timeout: 10000 }).toBeNull()
       platform.state.enrolled = false
-      await liquid.waitFor({ state: 'hidden' })
+      await ball.waitFor({ state: 'hidden' })
       platform.state.enrolled = true
-      await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+      await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
     } finally {
       platform.state.down = false
       platform.state.enrolled = true
@@ -685,10 +953,10 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     const account = scaffold.ctx.deepseekAccount
     if (!('setFixtureAccount' in account) || typeof account.setFixtureAccount !== 'function') throw new Error('Fixture account control is unavailable')
     Reflect.apply(account.setFixtureAccount, account, [ACCOUNT_B])
-    const liquid = page.locator('[data-verboo-stamina] [data-verboo-stamina-liquid]')
-    await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(1, 2)
+    const ball = page.locator('[data-usage-meter="stamina"]')
+    await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(1, 2)
     platform.state.held!()
-    await expect.poll(() => liquidFraction(liquid), { timeout: 10000 }).toBeCloseTo(1, 2)
+    await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(1, 2)
   })
   it('keeps answered questions readable on neutral message bubbles in both themes', async () => {
     const fixture = await selectedSessionFixture(join(ROOT, 'snapshots/web/question-composer/session.v3.jsonl'))
@@ -736,12 +1004,8 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       platform.state.level = 25.125
       await expect.poll(() => debug.textContent(), { timeout: 10000 }).toContain('25.125%')
       expect(await debug.textContent()).not.toMatch(/tok\/s|tokens\/s|\bTPS\b/)
-      const liquid = page.locator('[data-verboo-stamina-liquid]')
-      await expect.poll(async () => {
-        const water = await liquid.locator('[data-stamina-water]').boundingBox()
-        const circle = await liquid.boundingBox()
-        return water!.height / circle!.height
-      }).toBeCloseTo(0.25125, 2)
+      const ball = page.locator('[data-usage-meter="stamina"]')
+      await expect.poll(() => ringShare(ball)).toBeCloseTo(0.25125, 2)
       await page.screenshot({ path: join(ARTIFACTS, 'debug-server-reading.png'), animations: 'disabled' })
       await page.setViewportSize({ width: 390, height: 960 })
       await page.locator('[data-sidebar-drawer][data-sidebar-collapsed]').waitFor({ state: 'attached' })
@@ -768,7 +1032,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await openConversation()
     await chooseModel('Fixture model')
     const debug = page.locator('[data-verboo-stamina-debug]')
-    const liquid = page.locator('[data-verboo-stamina-liquid]')
+    const ball = page.locator('[data-usage-meter="stamina"]')
     const previousLevel = platform.state.level
     try {
       platform.state.level = 50
@@ -779,7 +1043,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await chooseModel('Testes model')
       await expect.poll(() => debug.textContent(), { timeout: 10000 }).toContain('Testes: 7.75%')
       expect(await debug.textContent()).not.toContain('Unlimited')
-      await expect.poll(() => liquid.locator('[data-stamina-water]').evaluate(node => (node as HTMLElement).style.height)).toBe('7.75%')
+      await expect.poll(() => ringShare(ball)).toBeCloseTo(0.0775, 4)
       await chooseModel('Fixture model')
       await expect.poll(() => debug.textContent(), { timeout: 10000 }).toContain('Unlimited: 50%')
       platform.state.omitSelected = true
@@ -787,7 +1051,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await expect.poll(() => debug.textContent(), { timeout: 10000 }).toContain('Unlimited: no stamina reading for this group')
       expect(await debug.textContent()).not.toContain('Testes')
       expect(await debug.textContent()).not.toContain('%')
-      expect(await liquid.count()).toBe(0)
+      expect(await ball.count()).toBe(0)
       await page.screenshot({ path: join(ARTIFACTS, 'selected-group-unavailable.png'), animations: 'disabled' })
     } finally {
       platform.state.includeOther = false
@@ -796,4 +1060,26 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     }
   })
 
+  it.each([
+    ['an external model', 'Recorded fixture model', false],
+    ['a route without a plan', 'Retired model', false],
+    ['a plan without stamina', 'Fixture model', true],
+  ] as const)('keeps the last group with stamina from conversation history beside %s', async (_case, focused, omitSelected) => {
+    const ball = page.locator('[data-usage-meter="stamina"]')
+    try {
+      platform.state.includeOther = true
+      platform.state.omitSelected = omitSelected
+      await openConversation('switch-history')
+      await chooseModel('Testes model')
+      await openConversation('stamina-history')
+      await chooseModel(focused)
+      await page.reload({ waitUntil: 'load' })
+      await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
+      await expect.poll(() => ball.getAttribute('aria-label'), { timeout: 10000 }).toBe('Stamina (Testes) · 7.75% remaining')
+      expect(await ringShare(ball)).toBeCloseTo(0.0775, 4)
+    } finally {
+      platform.state.includeOther = false
+      platform.state.omitSelected = false
+    }
+  })
 })

@@ -48,6 +48,18 @@ export interface OpenAiAccountStatus {
   readonly activeUntil?: string
 }
 
+/** What another machine of the user needs to call the models for a while. The means to renew it stay here. */
+export interface LentOpenAiAccess {
+  /** Bearer token. */
+  readonly accessToken: string
+  /** ChatGPT account that the token belongs to. */
+  readonly accountId: string
+  /** ChatGPT plan, when known. */
+  readonly planType?: string
+  /** Epoch milliseconds at which the token stops being accepted. */
+  readonly expiresAt: number
+}
+
 /** What a started sign-in tells the dialog. */
 export interface SignInStart {
   /** Authorization URL to open in the browser. */
@@ -58,6 +70,11 @@ export interface SignInStart {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * A session was stored, whether by a sign-in or by a renewal.
+     * @mode emit
+     */
+    'openai-account/stored'(): void
     /**
      * The stored session was removed locally, whether by sign-out or by a rejected refresh grant.
      * @mode emit

@@ -15,7 +15,7 @@
  */
 
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -24,7 +24,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { AccountHttp, AccountRequestError, type JsonResponse } from './http.ts'
 import { Config, deploymentOf, type Deployment } from './config.ts'
-import type { OpenAiAccountStatus } from './types.ts'
+import type { LentOpenAiAccess, OpenAiAccountStatus } from './types.ts'
 import { GrantVault } from './vault.ts'
 
 /** Cordis service key the route and the Client both address. */
@@ -45,7 +45,7 @@ const EXTRA_AUTHORIZE_PARAMS: Readonly<Record<string, string>> = {
 }
 
 /** Claims namespace the ChatGPT plan facts live under. */
-const AUTH_CLAIMS = 'https://api.openai.com/auth'
+export const AUTH_CLAIMS = 'https://api.openai.com/auth'
 
 /** Token endpoint codes that prove the current refresh grant cannot be used again. */
 const REJECTED_REFRESH_CODES = new Set([
@@ -69,16 +69,26 @@ interface IdTokenClaims {
   readonly planType?: string
   readonly activeUntil?: string
   readonly expiresAt?: number
+  readonly issuedAt?: number
 }
 
-/** Read a string field from an unknown record without asserting a shape. */
-function stringField(record: Record<string, unknown>, key: string): string | undefined {
+/**
+ * Read a string field from an unknown record without asserting a shape.
+ * @param record - record to read.
+ * @param key - field name.
+ * @returns the value, or undefined when it is absent, empty or not a string.
+ */
+export function stringField(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-/** Narrow an unknown value to a record so fields can be read from it. */
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+/**
+ * Narrow an unknown value to a record so fields can be read from it.
+ * @param value - value to narrow.
+ * @returns the record, or undefined for anything else.
+ */
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
 }
 
@@ -113,8 +123,9 @@ export function claimsOf(token: string): IdTokenClaims {
   const root = asRecord(payload)
   if (root === undefined) return {}
   const auth = asRecord(root[AUTH_CLAIMS])
-  const expiration = typeof root.exp === 'number' ? root.exp * 1000 : NaN
-  const expiresAt = Number.isFinite(expiration) ? expiration : undefined
+  const instant = (value: unknown) => typeof value === 'number' && Number.isFinite(value * 1000) ? value * 1000 : undefined
+  const expiresAt = instant(root.exp)
+  const issuedAt = instant(root.iat)
   const accountId = auth === undefined ? undefined : stringField(auth, 'chatgpt_account_id')
   const planType = auth === undefined ? undefined : stringField(auth, 'chatgpt_plan_type')
   const activeUntil = auth === undefined ? undefined : stringField(auth, 'chatgpt_subscription_active_until')
@@ -123,6 +134,7 @@ export function claimsOf(token: string): IdTokenClaims {
     ...planType === undefined ? {} : { planType },
     ...activeUntil === undefined ? {} : { activeUntil },
     ...expiresAt === undefined ? {} : { expiresAt },
+    ...issuedAt === undefined ? {} : { issuedAt },
   }
 }
 
@@ -307,18 +319,47 @@ export class OpenAiAccount extends Service {
   async accessToken(signal?: AbortSignal): Promise<string | undefined> {
     if (!this.vaultUsable) return undefined
     if (signal?.aborted) throw new AccountRequestError('request_cancelled')
-    const grant = await this.readGrant()
+    const grant = await this.current(one => this.needsRenewal(one))
     if (signal?.aborted) throw new AccountRequestError('request_cancelled')
-    if (grant === undefined) return undefined
-    if (!this.needsRenewal(grant)) return grant.accessToken
+    return grant?.accessToken
+  }
+
+  /**
+   * Copy the stored access for another machine of the user. It is not renewed here.
+   * @returns the access, null when nobody is signed in, or undefined when that cannot be told or the access is about to end.
+   */
+  async lend(): Promise<LentOpenAiAccess | null | undefined> {
+    if (!this.vaultUsable) return undefined
+    const grant = await this.readGrant()
+    if (grant === undefined) {
+      return access(this.grantFile).then(() => undefined, (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined)
+    }
+    if (grant.accountId === undefined || this.needsRenewal(grant)) return undefined
+    return {
+      accessToken: grant.accessToken, accountId: grant.accountId, expiresAt: this.endOf(grant),
+      ...grant.planType === undefined ? {} : { planType: grant.planType },
+    }
+  }
+
+  /** Renew the stored access once more than half of its life is over, so that a copy of it lasts. The previous one still works. */
+  async renewEarly(): Promise<void> {
+    if (!this.vaultUsable) return
+    await this.current((grant) => {
+      const { issuedAt = Infinity, expiresAt = Infinity } = claimsOf(grant.accessToken)
+      return this.needsRenewal(grant) || Date.now() - issuedAt > (expiresAt - issuedAt) / 2
+    })
+  }
+
+  /** Read the stored grant, renewed when it is due. Undefined when there is none or it could not be renewed. */
+  private async current(due: (grant: StoredGrant) => boolean): Promise<StoredGrant | undefined> {
+    const grant = await this.readGrant()
+    if (grant === undefined || !due(grant)) return grant
     this.renewal ??= this.withGrantLock(async () => {
       const current = await this.readGrant()
-      if (current === undefined || !this.needsRenewal(current)) return current
+      if (current === undefined || !due(current)) return current
       return this.renew(current)
     }).finally(() => { this.renewal = undefined })
-    const renewed = await this.renewal
-    if (signal?.aborted) throw new AccountRequestError('request_cancelled')
-    return renewed?.accessToken
+    return this.renewal
   }
 
   /** Remove the stored grant and tell the tree no session remains. */
@@ -335,8 +376,11 @@ export class OpenAiAccount extends Service {
 
   /** Check the access token deadline against the provider refresh leeway. */
   private needsRenewal(grant: StoredGrant): boolean {
-    const accessExpiry = claimsOf(grant.accessToken).expiresAt ?? Infinity
-    return Math.min(grant.expiresAt, accessExpiry) - this.deployment.refreshLeewayMs <= Date.now()
+    return this.endOf(grant) - this.deployment.refreshLeewayMs <= Date.now()
+  }
+
+  private endOf(grant: StoredGrant): number {
+    return Math.min(grant.expiresAt, claimsOf(grant.accessToken).expiresAt ?? Infinity)
   }
 
   /** The status one grant reports; absent fields stay absent rather than defaulted. */
@@ -376,6 +420,7 @@ export class OpenAiAccount extends Service {
       ...claims.activeUntil === undefined ? {} : { activeUntil: claims.activeUntil },
     }
     await this.writeGrant(grant)
+    this.ctx.emit('openai-account/stored')
     return grant
   }
 

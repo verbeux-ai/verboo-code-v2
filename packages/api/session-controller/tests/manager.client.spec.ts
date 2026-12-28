@@ -884,7 +884,7 @@ describe('subagent catalogs', () => {
           childSessionId: S2,
           mode: 'continuable',
         },
-        activate: true, assistantStream: true,
+        activate: true, assistantStream: true, copy: true,
         maxMessages: 500,
         turnWindow: { minMessages: 50, minTurns: 2 },
       },

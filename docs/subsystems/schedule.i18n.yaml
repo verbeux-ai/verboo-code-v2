@@ -42,8 +42,11 @@
   en: 968ae643ca6533a9
   zh: ec47298b370b2b05
 /host-wide-schedule/host-delivery:
-  en: 362e9b4c26f90b5a
-  zh: 37a9882fcf5bafc1
+  en: f31435376ab74740
+  zh: b86d8335a4883bf7
+/host-wide-schedule/host-delivery/delivery-by-another-host:
+  en: f47648e814254173
+  zh: f84ab870b04c2c72
 /host-wide-schedule/historical-session-changes:
   en: 0df44daf6df88577
   zh: 178d9dc601ac2843

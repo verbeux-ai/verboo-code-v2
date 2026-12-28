@@ -13,12 +13,14 @@ import type { SidebarProps } from '../src/client/contracts.ts'
 import { Leading, PanelIcon, ProjectGroup, Sidebar } from '../src/client/Sidebar.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
+import { placeOf, projectCloud, shop, snapshotOf } from './cloud-fixture.client.ts'
 
 const workspace: WorkspaceView = {
   workspaceId: 'project' as WorkspaceView['workspaceId'], path: '/projects/example',
   title: 'Exemplo', sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 }
-const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded'> = {
+const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded' | 'useProjectCloud' | 'toggleCloud' | 'openCloud'> = {
+  useProjectCloud: projectCloud(() => undefined), toggleCloud: vi.fn(), openCloud: vi.fn(),
   useProjectDisclosure: select => select({ status: 'ready', value: { collapsedProjectFolders: {} },
     base: undefined, user: undefined, revision: 0, writable: true }),
   setProjectExpanded: vi.fn().mockResolvedValue(true),
@@ -68,13 +70,18 @@ function navigation() {
   | 'usePanelInfo' | 'useWorkspaces' | 'useSessions' | 'useSessionStatus' | 'useExecutionConnection' | 'useWorkspaceAccess'
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
   | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate' | 'openSupport'
-  | 'useNavigationSearch' | 'setNavigationSearch' | 'useConnectionsNavigation' | 'showConnectionTab'
+  | 'useNavigationSearch' | 'setNavigationSearch' | 'usePreferences' | 'useResource' | 'useStaminaModel' | 'useExternalStatus'
   | 'useProjectDisclosure' | 'setProjectExpanded'> = {
     ...disclosure,
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
     useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),
-    useConnectionsNavigation: select => select({ tab: 'accounts' }), showConnectionTab: vi.fn(),
+    usePreferences: select => select({
+      locale: 'pt-BR', theme: 'system', languages: [], conversationWidth: 'standard', canSetConversationWidth: true,
+      fontSizes: { text: 14, code: 11, terminal: 13 },
+    }),
+    useResource: () => ({ status: 'loading', value: undefined, failure: undefined }),
+    useStaminaModel: select => select({ current: null }), useExternalStatus: select => select({ signedIn: false }),
     useNavigation: select => select([
       { id: 'schedules' as MainPanelId, label: 'Agenda' }, { id: 'jobs' as MainPanelId, label: 'Trabalhos' },
       { id: 'fixture-pane' as MainPanelId, label: 'Painel extra' },
@@ -146,6 +153,35 @@ describe('project conversation disclosure', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('turns the cloud on or off in the menu of the project and offers the details when there is something to see', () => {
+    const change = { server: shop, waiting: false, copied: 0, started: false }
+    const other: WorkspaceView = { ...workspace, workspaceId: 'other' as WorkspaceView['workspaceId'], path: '/projects/other', title: 'Outro' }
+    for (const [cloud, marked, listed] of [
+      [undefined, false, []], [snapshotOf({ offered: false, place: placeOf() }), false, []],
+      [snapshotOf(), true, ['cloudTurnOn']], [snapshotOf({ place: placeOf() }), true, ['cloudTurnOn', 'cloudDetails']],
+      [snapshotOf({ place: placeOf({ away: true }) }), true, ['cloudTurnOff', 'cloudDetails']], [snapshotOf({ change }), true, ['cloudDetails']],
+    ] as const) {
+      const actions = { toggleCloud: vi.fn(), openCloud: vi.fn() }
+      const own = { ...props, ...actions, useProjectCloud: projectCloud(path => path === workspace.path ? cloud : snapshotOf()) }
+      const view = render(<>{[workspace, other].map(one => <ProjectGroup key={one.workspaceId} workspace={one} sessions={[]}
+        current={undefined} props={own} query="" close={vi.fn()} />)}</>)
+      expect(view.container.querySelector(`[data-verboo-cloud][aria-label$=': ${workspace.title}']`) !== null).toBe(marked)
+      expect(screen.getByRole('button', { name: 'Exemplo' }).querySelector('svg') === null).toBe(marked)
+      const open = () => { fireEvent.click(screen.getByRole('button', { name: 'Ações do projeto: Exemplo' })) }
+      open()
+      expect(screen.getAllByRole('menuitem').map(one => one.textContent))
+        .toEqual([...listed.map(key => pt[key]), pt.renameProject, pt.removeProject])
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      for (const key of listed) {
+        open()
+        fireEvent.click(screen.getByRole('menuitem', { name: pt[key] }))
+        expect(actions[key === 'cloudDetails' ? 'openCloud' : 'toggleCloud']).toHaveBeenCalledExactlyOnceWith(workspace.path)
+        expect([screen.queryByRole('menu'), screen.queryByRole('dialog')]).toEqual([null, null])
+      }
+      view.unmount()
+    }
+  })
+
   it('keeps a failed rename editable and submits the trimmed value once the user retries', async () => {
     const save = Promise.withResolvers<undefined>()
     const renameProject = vi.fn<SidebarProps['renameProject']>().mockReturnValueOnce(save.promise).mockResolvedValue(undefined)
@@ -196,6 +232,23 @@ describe('project conversation disclosure', () => {
 })
 
 describe('compact product sidebar', () => {
+  it.each(['compact', 'desktop'])('lists servers in the %s navigation only for accounts that may use them', (layout) => {
+    if (layout === 'desktop') vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+    const { sidebar, product, state } = navigation()
+    const view = render(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('button', { name: pt.servers })).toBeNull()
+    product.servers = { enabled: false, canBuy: false, waiting: 0, servers: [] }
+    view.rerender(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('button', { name: pt.servers })).toBeNull()
+    product.servers = { ...product.servers, enabled: true }
+    view.rerender(<Sidebar {...sidebar} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.servers }))
+    expect(sidebar.selectPanel).toHaveBeenLastCalledWith('verboo.servers')
+    state.selected = 'verboo.servers' as MainPanelId
+    view.rerender(<Sidebar {...sidebar} collapsed={layout === 'compact'} />)
+    expect(screen.getByRole('button', { name: pt.servers }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('shows only the current running indicator while preserving a separate conversation menu', () => {
     const { sidebar, active, other, state } = navigation()
     const view = render(<Sidebar {...sidebar} />)
@@ -363,20 +416,18 @@ describe('compact product sidebar', () => {
     expect(signOut).toHaveBeenCalledOnce()
   })
 
-  it('opens support as an external rail link without opening a chat in the desktop', () => {
+  it('opens support from the account menu, leaving usage readings beside the account in the rail', () => {
     vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
     const { sidebar } = navigation()
     const { container } = render(<Sidebar {...sidebar} />)
     const footer = container.querySelector('footer')!
-    const link = within(footer).getByRole('link', { name: pt.support })
-    const destination = 'https://verboo.quackback.io/support'
-
-    expect(link.getAttribute('href')).toBe(destination)
-    expect(link.getAttribute('target')).toBe('_blank')
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(sidebar.openSupport).not.toHaveBeenCalled()
-    expect(fireEvent.click(link)).toBe(false)
-    expect(sidebar.openSupport).toHaveBeenCalledExactlyOnceWith(destination)
+    expect(within(footer).queryByRole('link')).toBeNull()
+    expect(within(footer).getAllByRole('button')).toHaveLength(1)
+    expect(footer.querySelector('[data-usage-meters]')?.nextElementSibling)
+      .toBe(within(footer).getByRole('button', { name: pt.account }).closest('footer > *'))
+    fireEvent.click(within(footer).getByRole('button', { name: pt.account }))
+    fireEvent.click(screen.getByRole('menuitem', { name: pt.support }))
+    expect(sidebar.openSupport).toHaveBeenCalledExactlyOnceWith('https://verboo.quackback.io/support')
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
@@ -411,12 +462,10 @@ it('keeps the desktop rail mounted and restores Home disclosures after switching
   fireEvent.click(connections)
   expect(sidebar.selectPanel).toHaveBeenCalledWith('verboo.connections')
   state.selected = 'verboo.connections' as MainPanelId
-  view.rerender(<Sidebar {...sidebar} />)
+  view.rerender(<Sidebar {...sidebar} collapsed />)
+  expect(connections.getAttribute('aria-current')).toBe('page')
   expect(screen.queryByRole('button', { name: pt.navRecent })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: pt.connectionsAccountsMcp }))
-  expect(sidebar.showConnectionTab).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: pt.plugins }))
-  expect(sidebar.showConnectionTab).toHaveBeenCalledWith('plugins')
+  expect(screen.queryByRole('button', { name: pt.plugins })).toBeNull()
 
   fireEvent.click(home)
   state.selected = null
@@ -506,14 +555,78 @@ it('prioritizes open overlays before closing the native navigation drawer', () =
   expect(sidebar.toggleSidebar).toHaveBeenCalledTimes(2)
 })
 
-it('handles desktop projects, archived recents and scheduler context without moving the rail', async () => {
-  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
-  const { sidebar, sessions, state, other } = navigation()
-  for (let count = 0; count < 11; count++) {
+it('closes the drawer before navigating so the new page does not reopen it', () => {
+  const { sidebar } = navigation()
+  render(<Sidebar {...sidebar} drawer />)
+  fireEvent.click(screen.getByRole('button', { name: pt.connections }))
+  expect(sidebar.toggleSidebar).toHaveBeenCalledOnce()
+  expect(sidebar.selectPanel).toHaveBeenCalledExactlyOnceWith('verboo.connections')
+  expect(vi.mocked(sidebar.toggleSidebar).mock.invocationCallOrder[0])
+    .toBeLessThan(vi.mocked(sidebar.selectPanel).mock.invocationCallOrder[0]!)
+})
+
+function addRecents(sessions: SessionListState, total: number) {
+  for (let count = 0; count < total; count++) {
     const entry = session(`Recent ${count}`, { updatedAt: count + 1 })
     sessions.ids = [...sessions.ids, entry.id]
     sessions.byId[entry.id] = entry
   }
+}
+
+it('loads recent conversations as scrolling approaches the end of the list', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  const observers: {
+    target: Element | null
+    options: IntersectionObserverInit | undefined
+    report: (isIntersecting: boolean) => void
+  }[] = []
+  const disconnect = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    private readonly entry: typeof observers[number]
+    constructor(callback: (entries: Pick<IntersectionObserverEntry, 'isIntersecting'>[]) => void, options?: IntersectionObserverInit) {
+      this.entry = { target: null, options, report: (isIntersecting) => { act(() => { callback([{ isIntersecting }]) }) } }
+      observers.push(this.entry)
+    }
+
+    observe(target: Element) { this.entry.target = target }
+    disconnect = disconnect
+  })
+  const { sidebar, sessions } = navigation()
+  addRecents(sessions, 45)
+  const view = render(<Sidebar {...sidebar} />)
+  const list = document.getElementById(screen.getByRole('button', { name: pt.navRecent }).getAttribute('aria-controls')!)!
+  const rows = () => list.querySelectorAll('[data-verboo-session]').length
+  expect(within(list).queryByRole('button', { name: pt.showMore })).toBeNull()
+  expect(rows()).toBe(20)
+  expect(observers).toHaveLength(1)
+  expect(observers[0]!.options?.root).toBe(document.querySelector('[data-verboo-navigation-scroll]'))
+  expect(list.contains(observers[0]!.target)).toBe(true)
+  observers[0]!.report(false)
+  expect(rows()).toBe(20)
+  observers[0]!.report(true)
+  expect(rows()).toBe(40)
+  expect(disconnect).toHaveBeenCalledTimes(1)
+  observers[1]!.report(true)
+  // Active and other conversations join the 45 added here.
+  expect(rows()).toBe(47)
+  expect(observers).toHaveLength(2)
+  view.unmount()
+  expect(disconnect).toHaveBeenCalledTimes(2)
+})
+
+it('shows every recent conversation when the browser cannot observe scrolling', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const { sidebar, sessions } = navigation()
+  addRecents(sessions, 45)
+  render(<Sidebar {...sidebar} />)
+  expect(screen.getByRole('button', { name: 'Recent 0' })).toBeTruthy()
+})
+
+it('handles desktop projects, archived recents and a missing scheduler without moving the rail', async () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'native' })
+  const { sidebar, sessions, state, other } = navigation()
+  addRecents(sessions, 3)
   const addProject = vi.fn<SidebarProps['addProject']>().mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(undefined)
   const view = render(<Sidebar {...sidebar} addProject={addProject} />)
   const projectToggle = screen.getByRole('button', { name: pt.projects })
@@ -522,8 +635,6 @@ it('handles desktop projects, archived recents and scheduler context without mov
   fireEvent.click(projectToggle)
   const recents = screen.getByRole('button', { name: pt.navRecent })
   const list = document.getElementById(recents.getAttribute('aria-controls')!)!
-  expect(within(list).queryByRole('button', { name: 'Recent 0' })).toBeNull()
-  fireEvent.click(within(list).getByRole('button', { name: pt.showMore }))
   expect(within(list).getByRole('button', { name: 'Recent 0' })).toBeTruthy()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.addProject })) })
   expect(screen.getByRole('alert').textContent).toBe(pt.actionFailed)
@@ -541,11 +652,8 @@ it('handles desktop projects, archived recents and scheduler context without mov
   expect(screen.getByText(pt.projectsEmpty)).toBeTruthy()
 
   state.selected = 'schedules' as MainPanelId
-  view.rerender(<Sidebar {...sidebar} drawer />)
-  const contextual = vi.mocked(sidebar.renderSlot).mock.calls.find(([slot]) => slot === 'sidebar.context')
-  expect(contextual?.[1]).toHaveProperty('afterNavigate')
-  expect(contextual?.[2]).toEqual({ entryKey: 'schedules' })
-  expect(screen.getByRole('button', { name: pt.automations })).toBeTruthy()
+  view.rerender(<Sidebar {...sidebar} collapsed />)
+  expect(screen.getByRole('button', { name: pt.automations }).getAttribute('aria-current')).toBe('page')
   view.rerender(<Sidebar {...sidebar} useNavigation={select => select([])} />)
   expect(screen.queryByRole('button', { name: pt.automations })).toBeNull()
 })

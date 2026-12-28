@@ -47,7 +47,8 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.event_name != 'release' || github.event.action == 'published'
+    # Engines of customer servers have prereleases of their own in this repository.
+    if: github.event_name != 'release' || (github.event.action == 'published' && !startsWith(github.event.release.tag_name, 'cloud-engine-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -142,6 +143,10 @@ jobs:
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: node apps/desktop/tauri/macos-release.mjs --check
       - uses: pnpm/action-setup@v4
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: native/cloud-files/go.mod
+          cache: false
       - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: ${{ matrix.target }}

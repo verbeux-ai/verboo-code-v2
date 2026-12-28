@@ -229,7 +229,7 @@ describe('account-scoped plan allowance', () => {
     releases.push(source.subscribe(() => {}))
     await vi.advanceTimersByTimeAsync(0)
     expect(source.getSnapshot()).toMatchObject({ status: 'live', value: [] })
-    const connection = new RemoteError('verboo/usage-windows-unavailable', 'Disconnected', { reason: 'offline' })
+    const connection = new RemoteError('verboo/account-read-unavailable', 'Disconnected', { reason: 'offline' })
     for (const [next, reason] of [
       [{ ok: true, value: { ok: false, code: 'unavailable' } }, 'unavailable'],
       [{ ok: false, error: connection }, 'offline'],

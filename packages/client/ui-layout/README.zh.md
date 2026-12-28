@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-桌面 Mod+B 通过与控件共用的布局操作切换左侧栏。此快捷键在导航抽屉内仍可用，在其他模态弹窗打开时不可用；终端输入优先。
+桌面 Mod+B 通过与控件共用的布局操作切换左侧栏。此快捷键在导航抽屉内仍可用，在其他模态弹窗打开时不可用；终端输入优先。桌面图标栏布局中，全局面板旁只显示图标栏。此时 `toggleSidebar` 和快捷键不起作用，返回会话界面后恢复已保存的侧栏状态。
 
 本插件在 root slot 中组合侧边栏、主内容和右栏。侧边栏宽度为 264～420px，默认为 280px，在宽度不低于 768px 时，收起后保留 56px 控制栏。低于 768px 且没有原生 Windows 顶栏时，采用模态抽屉，不占据列宽；标题区域保留重新打开的控件，导航后关闭抽屉。窗口宽度低于 1024px 时自动收起，打开右侧面板也会收起手动展开的侧边栏。右侧面板首次打开时使用视口宽度的 45%，之后保留用户的像素宽度偏好，上限为 70%。框架为中栏保留至少 400px，右侧面板停靠时最小宽度为 300px。对话工作区可通过 `ctx.layout.setConversationMinimumWidth(px)` 申请更多空间。需要额外空间且无法停靠时，框架请求自动全屏。拖动没有过渡延迟；右侧手柄在关闭或全屏时不显示。
 
@@ -40,7 +40,7 @@ root 作用域的单一 `shell.bottom` slot 横跨三列下方的整行。占用
 <a id="window-chrome-seat"></a>
 ### 窗口 chrome 座
 
-可选的根作用域 `shell.header` 座位于三列上方并横跨整个框架。列宽拖拽手柄从其下方开始。空顶栏不占空间。工具栏可以声明 `shell.header.rightbar` 来承载右侧栏切换按钮。框架通过 `--dsh-frame-sidebar-width` 发布侧栏轨道宽度，供顶栏对齐。桌面图标栏布局中，中央列靠侧栏的上下两角采用圆角。Tauri 页面保持固定，各面板在自己的视口内滚动。主题可通过 `--dsh-frame-chrome-background` 设置圆角露出的背景，并通过 `--dsh-frame-sidebar-divider` 设置分隔线颜色。
+可选的根作用域 `shell.header` 座位于三列上方并横跨整个框架。列宽拖拽手柄从其下方开始。空顶栏不占空间。工具栏可以声明 `shell.header.rightbar` 来承载右侧栏切换按钮。框架通过 `--dsh-frame-sidebar-width` 发布侧栏轨道宽度，供顶栏对齐。桌面图标栏布局中，中央列靠侧栏的上下两角以及靠窗口边缘的上角采用圆角。框架通过 `--dsh-frame-content-end-radius` 发布最后这个圆角的半径，供停靠的右侧栏绘制该角。Tauri 页面保持固定，各面板在自己的视口内滚动。主题可通过 `--dsh-frame-chrome-background` 设置圆角露出的背景，并通过 `--dsh-frame-sidebar-divider` 设置分隔线颜色。
 
 在 macOS 桌面（`html[data-platform='darwin']`，仅由桌面 preload 设置）下，收起的侧边栏整列隐藏而非保留控制栏，框架在左上角挂载 root 作用域的单一 `shell.leading` 座——位于 hiddenInset 红绿灯旁，覆盖所有主面板；ui-sidebar 以重新打开与 New Session 控件占据该座。座挂载期间框架发布 `--dsh-frame-leading-clearance`：窗口 chrome 占据的行内带宽，自框架左边缘起量；内容抵达左上角的主面板以它做内边距，避免落在红绿灯或控件之下。框架还始终在根元素上发布 `--dsh-frame-top-clearance`（48px）：窗口顶带之下的固定下沉量；主面板中的入口型页面（插件管理器等类似页面，非对话）以它做顶部内边距。框架自己不声明任何 darwin drag：每个 chrome 行给自身打上 `data-window-drag`，ui-web base.css 把该标记变成唯一那条 darwin drag 规则，于是行自己的盒子就是窗口的可拖几何——行的空白段可拖，控件保持可点。框架仅剩的那条 drag 规则属于 Windows 标题栏行。
 

@@ -5,6 +5,10 @@ import {
   createHash,
   randomBytes,
 } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { z } from 'zod'
 
 const envelope = z.object({
@@ -138,4 +142,14 @@ export class GrantVault {
     const parsed = envelope.safeParse(payload)
     return parsed.success && parsed.data.issuer === this.issuer
   }
+}
+
+/**
+ * Open the vault of this installation; every account credential of one home shares its OS key.
+ * @param ctx - context carrying the launch environment.
+ * @param issuer - exact OAuth issuer.
+ * @returns the installation's vault; the OS store is first touched when a grant is read or written.
+ */
+export function accountVault(ctx: Context, issuer: string): GrantVault {
+  return new GrantVault(issuer, launchEnvironmentOf(ctx).get('DSH_HOME')?.value ?? join(homedir(), '.verboo-code'))
 }

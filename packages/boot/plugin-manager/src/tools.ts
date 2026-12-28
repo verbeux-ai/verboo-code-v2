@@ -77,12 +77,20 @@ function withNextStep(result: ChangeResult): ChangeResult & { nextStep?: string 
 }
 
 /** Required services for the management tool. */
-export const inject = ['tools', 'pluginManager', 'sandboxPolicy']
+export const inject = ['tools', 'sandboxPolicy']
 
-/** Register one management tool for discovery and the four persistent actions.
+/** Register one management tool for discovery and the four persistent actions. A deployment without the manager has no such tool.
  * @param ctx Agent-scoped tool registration context.
  */
 export function apply(ctx: Context): void {
+  ctx.inject(['pluginManager'], registerManagerTool)
+}
+
+/**
+ * Register the tool in the scope that resolved the manager.
+ * @param ctx - Scope whose `pluginManager` service the tool acts through.
+ */
+function registerManagerTool(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'plugin_manager',
     description: 'List plugins or bundles in the current profile, enable or disable them, install a bundle, or remove an installed bundle. Every action requires danger-full-access permission or approval for this call. Approval does not change the session permission mode. Changes affect every session in this profile. List first to obtain exact identifiers. Package installation can execute allowed build scripts. Live profiles apply changes immediately, including upgrades of installed packages; a change result that is not applied carries nextStep, which says what to do or tell the user. Unmet DSH version requirements (engines.dsh, else DSH peer dependencies) block installation and activation. Version exemptions risk crashes and data loss: warn the user and obtain explicit permission for the exact plugin and runtime versions before granting one.',

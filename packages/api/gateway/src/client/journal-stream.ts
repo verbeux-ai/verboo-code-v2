@@ -28,6 +28,8 @@ export type RemoteJournalChange<Page, Entry, Notification = never> =
     readonly page: Page
     readonly entries: readonly Entry[]
     readonly hasMore: boolean
+    /** The journal ends before the window it replaces. */
+    readonly rewound?: true
   }
   | {
     readonly type: 'prepend'
@@ -72,6 +74,8 @@ export interface RemoteJournalStreamOptions<Page, Entry, Cursor, Notification = 
   readonly compare: (left: Cursor, right: Cursor) => number
   /** Test whether the right cursor immediately follows the left cursor. */
   readonly follows: (left: Cursor, right: Cursor) => boolean
+  /** Accept a resumed journal that ends before the last applied entry; otherwise that is a protocol failure. */
+  readonly rewinds?: boolean
   /** Apply one complete journal-window change or cursorless notification. */
   readonly publish: (change: RemoteJournalChange<Page, Entry, Notification>) => void
   /** Observe a retryable carrier loss before reconnection. */
@@ -262,31 +266,31 @@ export abstract class RemoteJournalStream<
     initial: JournalStreamItem<Page, Entry, Cursor, Notification>,
     resumed: boolean,
   ): void {
-    const opening = this.opening(initial, resumed)
-    this.replaceFromOpening(opening.page, opening.cursor)
+    const { page, cursor, rewound } = this.opening(initial, resumed)
+    this.replaceFromOpening(page, cursor, rewound)
   }
 
   private opening(
     item: RemoteStreamItem<RemoteJournalFrame<Entry, Cursor, Page, Notification>>,
     resumed: boolean,
-  ): { readonly cursor: Cursor; readonly page: Page } {
+  ): { readonly cursor: Cursor; readonly page: Page; readonly rewound: boolean } {
     if (item.value.type !== 'opened') {
       throw protocolViolation(`${resumed ? 'resumed ' : ''}${this.options.name} emitted an entry before its opening cursor`)
     }
     const cursor = item.value.cursor
-    if (resumed && this.lastCursor !== undefined
-      && this.options.compare(cursor, this.lastCursor) < 0) {
+    const rewound = resumed && this.lastCursor !== undefined && this.options.compare(cursor, this.lastCursor) < 0
+    if (rewound && this.options.rewinds !== true) {
       throw protocolViolation(
         `${this.options.name} resumed at a cursor behind the last applied entry`,
       )
     }
     this.generation = item.generation
     item.accept()
-    return { cursor, page: item.value.page }
+    return { cursor, page: item.value.page, rewound }
   }
 
   /** Publish a generation's opening page without issuing a second Remote call. */
-  private replaceFromOpening(page: Page, cursor: Cursor): void {
+  private replaceFromOpening(page: Page, cursor: Cursor, rewound: boolean): void {
     this.assertPageThrough(page, cursor)
     const entries = [...this.options.entries(page)]
     this.assertPage(entries)
@@ -299,6 +303,7 @@ export abstract class RemoteJournalStream<
       page,
       entries,
       hasMore: this.options.hasMore(page),
+      ...(rewound ? { rewound } : {}),
     })
   }
 

@@ -4,13 +4,16 @@ import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from './index.ts'
 
+/** Model routes served with the signed-in account: its plan, and its pay-as-you-go credits. */
+const ACCOUNT_ROUTES: ReadonlySet<string | undefined> = new Set(['deepseek-account', 'verboo-credits'])
+
 /**
- * Identify running work whose latest bound request used the account route.
+ * Identify running work whose latest bound request used an account route.
  * @param agent - live Agent with its durable request context.
  * @returns whether account sign-out should interrupt this task.
  */
 export function isRunningAccountTask(agent: Pick<Agent, 'status' | 'session'>): boolean {
-  return agent.status === 'running' && agent.session.requestContext()?.provider === 'deepseek-account'
+  return agent.status === 'running' && ACCOUNT_ROUTES.has(agent.session.requestContext()?.provider)
 }
 
 /**

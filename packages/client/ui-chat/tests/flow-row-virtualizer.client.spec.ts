@@ -62,7 +62,7 @@ it('suspends only safe offscreen rows and preserves their measured shell height'
   virtualizer.register('assistant-1', row, true)
   expect(virtualizer.getSnapshot('assistant-1').suspended).toBe(false)
   notify(false)
-  expect(virtualizer.getSnapshot('assistant-1')).toEqual({ suspended: true, height: 84 })
+  expect(virtualizer.getSnapshot('assistant-1')).toEqual({ suspended: true, height: 84, shown: false })
 
   row.innerHTML = '<button aria-expanded="true">Expanded content</button>'
   notify(false)
@@ -85,7 +85,7 @@ it('suspends only safe offscreen rows and preserves their measured shell height'
   range.selectNodeContents(text)
   selection.addRange(range)
   notify(true)
-  expect(virtualizer.getSnapshot('assistant-1').suspended).toBe(true)
+  expect(virtualizer.getSnapshot('assistant-1')).toEqual({ suspended: true, height: 84, shown: true })
   selection.removeAllRanges()
   document.dispatchEvent(new Event('selectionchange'))
   expect(virtualizer.getSnapshot('assistant-1').suspended).toBe(false)

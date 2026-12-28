@@ -10,7 +10,7 @@
  * @module @deepseek-ai/dsh/profile-boot
  */
 
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
@@ -177,8 +177,9 @@ export function initializeProfileFromDefault(
 }
 
 /**
- * Load a resolved profile for `name` and (re)write the empty root config. The
- * root is always rewritten: the whole composition is patch layers, and the
+ * Load a resolved profile for `name` and restore the empty root config. A root
+ * that is already empty is not written, so a deployment can keep the profile
+ * read-only. Any other root is replaced: the whole composition is patch layers, and the
  * vendored Loader's tree write-back (a plugin self-disposing persists the
  * current tree) can bake composed rows into this file — which would duplicate
  * every bundle insert on the next boot. The file exists on disk only because
@@ -195,7 +196,8 @@ export function prepareProfile(name: string, userLayer = true, fromDefaultProfil
   if (fromDefaultProfile !== undefined) initializeProfileFromDefault(name, fromDefaultProfile)
   const profile = loadProfile(NAME, name, INSTALL_ANCHOR, undefined, { userLayer })
   reportSkippedBundles(NAME, profile)
-  writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG)
+  const root = join(profile.dir, PROFILE_ROOT_FILENAME)
+  if (!existsSync(root) || readFileSync(root, 'utf8') !== PROFILE_ROOT_CONFIG) writeFileSync(root, PROFILE_ROOT_CONFIG)
   return profile
 }
 

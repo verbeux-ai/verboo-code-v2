@@ -90,6 +90,29 @@ export interface StaminaStatus {
   accountingPending: boolean
   asOf: string
 }
+/** Opaque identity of one credit top-up. */
+export type CreditTopupId = Branded<'VerbooCreditTopupId'>
+/** Top-up amounts offered to the account, in US dollars. */
+export interface CreditTopupAmounts {
+  /** Choices in display order. */
+  presetsUsd: readonly number[]
+  /** Choice selected before the first click. */
+  suggestedUsd: number
+}
+/** Pay-as-you-go credits of the signed-in account, as exact US dollar text. */
+export interface CreditWallet {
+  /** Negative after a request that cost more than was left. */
+  balanceUsd: string
+  /** Balance right after credits were last added; absent when no such entry is known. */
+  fullUsd?: string
+  topup: CreditTopupAmounts
+}
+/** One top-up; `url` is the payment page while the payment is pending. */
+export interface CreditTopup {
+  id: CreditTopupId
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded' | 'chargeback'
+  url?: string
+}
 /** Server-defined historical usage periods available in the account dashboard. */
 export type UsagePeriod = '24h' | '7d' | '30d' | 'current_month' | 'previous_month'
 /** One server-grouped usage bucket. */
@@ -218,8 +241,14 @@ export interface TrialPayment {
 }
 /** A server measurement of generation speed, scoped to the signed-in account. */
 export interface SpeedMeasurement { value: number; quality: 'measured' | 'estimated'; partial: boolean; at: string; previous: boolean }
-/** A safe live speed projection; account credentials and concurrency stay on the Host. */
-export interface SpeedFrame { at: string; stale: boolean; measurement: SpeedMeasurement | null }
+/** A safe live usage projection of the signed-in account; tickets and credentials stay on the Host. */
+export interface SpeedFrame {
+  at: string
+  stale: boolean
+  measurement: SpeedMeasurement | null
+  /** Requests in progress across the account, or null when the service did not report a fresh count. */
+  requests: number | null
+}
 
 /** Billing period accepted by the commerce API. */
 export type BillingInterval = 'month' | 'quarter' | 'year'
@@ -331,3 +360,159 @@ export interface PlanChangeProgress {
   effectiveAt: string | null
   url: string | null
 }
+/** Opaque identity of one customer server. */
+export type CloudServerId = Branded<'CloudServerId'>
+/** Commands a customer or the Agent may send to a server. */
+export type CloudServerAction = 'start' | 'stop' | 'restart' | 'reinstall'
+/** One customer server without any provider detail. */
+export interface CloudServer {
+  id: CloudServerId
+  name: string
+  plan: { name: string; vcpu: number; memoryGb: number; diskGb: number } | null
+  status: 'creating' | 'running' | 'stopped' | 'reinstalling' | 'suspended' | 'terminating' | 'terminated' | 'unknown'
+  address: string | null
+  /** End of the paid period, when the server and its files are erased. */
+  expiresAt: string
+  renewable: boolean
+}
+/** Servers of the account and what it may do next. */
+export interface CloudServers {
+  enabled: boolean
+  canBuy: boolean
+  /** Paid servers not created yet. */
+  waiting: number
+  servers: CloudServer[]
+}
+/** What the Verboo Code engine of a customer server is doing, as this computer sees it. */
+export type CloudEngineState =
+  | 'ready'
+  | 'starting'
+  /** The server is installing the engine for the first time. */
+  | 'preparing'
+  | 'reinstalling'
+  | 'server_stopped'
+  | 'server_suspended'
+  | 'server_unreachable'
+  | 'server_unverified'
+  /** The server does not offer an engine yet. */
+  | 'unavailable'
+/** One command for a customer server. */
+export interface ServerCommand {
+  /** Bash script text. */
+  command: string
+  /** Absolute folder on the server. */
+  directory: string
+  timeoutSeconds: number
+}
+/** Local files to place on a customer server. */
+export interface ServerUpload {
+  /** Absolute local folder. */
+  root: string
+  /** Files relative to `root`, with forward slashes. */
+  files: readonly string[]
+  /** Absolute folder on the server, created when missing. */
+  directory: string
+}
+/** Settled command on a customer server. Each stream keeps only its last 64 KiB. */
+export interface ServerRun {
+  exitCode: number
+  stdout: string
+  stderr: string
+  truncated: boolean
+  timedOut: boolean
+}
+/** Why a server gave no result. Only `connection_lost` and `files_unreadable` may have had an effect. */
+export type ServerRunError =
+  | ProductError
+  | 'server_busy'
+  | 'server_suspended'
+  | 'server_stopped'
+  | 'server_unreachable'
+  | 'server_unverified'
+  | 'invalid_request'
+  | 'command_not_run'
+  | 'connection_lost'
+  | 'files_unreadable'
+  | 'cancelled'
+/** Result of work on a customer server, without its address or ticket on failure. */
+export type ServerRunResult =
+  | { ok: true; data: ServerRun }
+  | { ok: false; code: ServerRunError }
+
+/** How the files of one project are doing between this computer and its server. */
+export interface CloudFilesState {
+  /** `emptied` and `missing` stop the copies, so that losing a folder on one side never erases the other. */
+  readonly state: 'connecting' | 'working' | 'same' | 'emptied' | 'missing'
+  /** Side where the folder was emptied or is missing. */
+  readonly side?: 'computer' | 'server' | undefined
+  /** What is being done while it is `working`. */
+  readonly step?: 'checking' | 'sending' | 'receiving' | 'saving' | undefined
+  /** Files that one side already has of `allFiles`, the whole project, whose bytes are `size`. All are zero while nothing is copied. */
+  readonly files: number
+  readonly allFiles: number
+  readonly size: number
+  /** Bytes of every file copied in this step. */
+  readonly copied: number
+  /** File being copied, with `received` of its `expected` bytes. */
+  readonly path?: string | undefined
+  readonly received: number
+  readonly expected: number
+  /** Files that both sides changed. Both versions stay where they are until one is chosen. */
+  readonly conflicts: readonly { readonly path: string; readonly computer: 'changed' | 'deleted'; readonly server: 'changed' | 'deleted' }[]
+  /** Files that could not be copied. */
+  readonly problems: readonly {
+    readonly path: string
+    readonly side: 'computer' | 'server'
+    readonly reason: 'full' | 'permission' | 'link' | 'unsupported' | 'failed'
+  }[]
+  /** Conflicts and problems left out of the lists. */
+  readonly more: number
+}
+
+/** Version of a file that stays after both sides changed it. With `both`, the one of the server gets another name. */
+export type CloudConflictChoice = 'computer' | 'server' | 'both'
+
+/** A project of this computer that was used in the cloud. */
+export interface CloudPlace {
+  /** Its path on this computer. */
+  readonly path: string
+  readonly server: CloudServerId
+  /** Whether it works there now, instead of on this computer. */
+  readonly away: boolean
+  /** Whether files with keys and passwords go too. */
+  readonly secrets: boolean
+  readonly files: CloudFilesState | null
+  /** Whether it goes there once the copy in progress ends. The change outlives the page that asked for it. */
+  readonly going: boolean
+}
+
+/** Where projects of this computer work, and what their servers are doing. */
+export interface CloudPlaces {
+  /** Whether this application can use the cloud at all. */
+  readonly available: boolean
+  readonly projects: readonly CloudPlace[]
+  readonly servers: readonly { readonly id: CloudServerId; readonly state: CloudEngineState | 'connecting' }[]
+}
+
+/** What the user already decided about changing the side where a project works. */
+export interface CloudSwitchOptions {
+  /** Stop what still works on the side being left. */
+  readonly take?: boolean
+  /** Continue here from what was copied when the server does not answer. */
+  readonly copied?: boolean
+  /** Whether files with keys and passwords go too. */
+  readonly secrets?: boolean
+}
+
+/** What became of a request to change the side where a project works. */
+export type CloudSwitch =
+  | { readonly outcome: 'done' }
+  /** The side being left is still working. */
+  | { readonly outcome: 'working' }
+  /** The project has files with keys and passwords, and nobody decided about them. */
+  | { readonly outcome: 'secrets'; readonly files: readonly string[] }
+  /** The files could not be made the same. */
+  | { readonly outcome: 'files'; readonly reason: 'folder' | 'full' | 'emptied' | 'missing' | 'failed' }
+  /** `server` does not answer: the one of the request, or the one that the project has to leave first. */
+  | { readonly outcome: 'unreachable'; readonly server: CloudServerId; readonly state: CloudEngineState }
+  | { readonly outcome: 'failed' }

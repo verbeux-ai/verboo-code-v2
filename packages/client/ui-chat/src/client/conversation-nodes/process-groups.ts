@@ -84,8 +84,19 @@ class TurnGroups {
   private groups = new Map<GroupKey, ProcessGroup>()
   private membership = new Map<NodeKey, GroupKey>()
   private roots = new Map<NodeKey, readonly RenderEntry[]>()
+  /** The running group stands after a reply that came later than its first member. */
+  private following = false
 
   constructor(readonly turn: number) {}
+
+  /**
+   * Tell whether the end of the Turn takes its group back to where its work began.
+   * @param input - current Turn lifecycle.
+   * @returns whether the entries have to be built again.
+   */
+  settles(input: ProcessInput): boolean {
+    return this.following && input.timeline.turns.get(this.turn)?.status === 'closed'
+  }
 
   references(key: NodeKey): readonly RenderEntry[] {
     return this.roots.get(key) ?? []
@@ -122,7 +133,16 @@ class TurnGroups {
     const groups = new Map<GroupKey, ProcessGroup>()
     const membership = new Map<NodeKey, GroupKey>()
     let pending: NodeReference[] = []
+    let replied = false
+    // First member after the latest reply. A running group stands there, so that its activity stays beside the newest content.
+    let newest: NodeKey | undefined
+    this.following = false
     const upserts: GroupSnapshot<ProcessGroupData>[] = []
+    const join = (member: NodeReference): void => {
+      if (pending.length === 0 || replied) newest = member.key
+      replied = false
+      pending.push(member)
+    }
     const emit = (key: NodeKey, entry: RenderEntry): void => {
       roots.set(key, [...roots.get(key) ?? [], entry])
     }
@@ -135,9 +155,12 @@ class TurnGroups {
       const before = previous?.snapshot
       const group = previous !== undefined && sameMembers(previous.members, pending)
         ? previous : new ProcessGroup(key, this.turn, pending)
-      group.refresh(input, closed || input.timeline.turns.get(this.turn)?.status === 'closed')
+      const settled = closed || input.timeline.turns.get(this.turn)?.status === 'closed'
+      group.refresh(input, settled)
       groups.set(group.key, group)
-      emit(first.key, { kind: 'group', key: group.key })
+      const place = settled ? first.key : newest as NodeKey
+      this.following = place !== first.key
+      emit(place, { kind: 'group', key: group.key })
       for (const member of pending) membership.set(member.key, group.key)
       if (group.snapshot !== before) upserts.push(group.snapshot)
       pending = []
@@ -155,14 +178,15 @@ class TurnGroups {
         emit(key, { kind: 'node', key })
       } else if (node.kind === 'assistant-step') {
         // One Node, two rows: reasoning joins the step run, a reply stands outside it.
-        if (reasoning(node)) pending.push({ kind: 'node', key, groupPart: 'reasoning' })
+        if (reasoning(node)) join({ kind: 'node', key, groupPart: 'reasoning' })
         if (reply(node)) {
           // A reply renders outside the run but no longer ends it: the Turn keeps
           // accumulating into one group, so a Turn with several replies shows a
           // single process title instead of one per reply.
           emit(key, { kind: 'node', key, groupPart: 'response' })
+          replied = true
         }
-      } else pending.push({ kind: 'node', key })
+      } else join({ kind: 'node', key })
     }
     flush(followed)
     const removes = [...this.groups.keys()].filter(key => !groups.has(key))
@@ -252,7 +276,10 @@ export class ProcessState {
       }
       if (turn !== undefined) touch(turn).add(after.key as NodeKey)
     }
-    for (const turn of input.changedTurns) touch(turn)
+    for (const turn of input.changedTurns) {
+      touch(turn)
+      if (this.turns.get(turn)?.settles(input) === true) regroup.add(turn)
+    }
 
     const upserts: GroupSnapshot<ProcessGroupData>[] = []
     const removes: GroupKey[] = []

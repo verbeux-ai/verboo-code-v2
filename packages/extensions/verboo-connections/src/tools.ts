@@ -1,15 +1,12 @@
-/** Tools installed in one Agent scope by the product Host extension. */
+/** Connected service tools installed in one Agent scope by the product Host extension. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-verboo-product'
-import type {} from '@deepseek-ai/dsh-api-verboo-mcp'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { ConnectionToolRegistry, discoverConnectionTools } from './discovery.ts'
 import type { DiscoveryBudgets } from './discovery.ts'
-import { installMcpTools } from './mcp-tools.ts'
-import * as PlanTools from './plan-tools.ts'
 import type { Config } from './index.ts'
-export const inject = ['tools', 'verbooProduct', 'verbooMcp']
+export const inject = ['tools', 'verbooProduct']
 const output = {
   schema: { type: 'json' } as const,
   render: (_args: unknown, value: JsonValue) => [
@@ -37,7 +34,7 @@ const CONNECTIONS_GUIDANCE = [
  * @param ctx - Agent scope.
  * @param config - validated request and discovery budgets.
  */
-export async function apply(ctx: Context, config: Config): Promise<void> {
+export function apply(ctx: Context, config: Config): void {
   const budgets: DiscoveryBudgets = {
     maxTools: config.discoveryMaxTools,
     maxTargets: config.discoveryMaxTargets,
@@ -110,6 +107,4 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     )
   }, 'Verboo: connected service tools')
   ctx.effect(() => () => { registry.dispose() }, 'Verboo: discovered connection tools')
-  installMcpTools(ctx, config.timeoutMs)
-  await ctx.plugin(PlanTools, config.timeoutMs).await()
 }

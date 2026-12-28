@@ -290,22 +290,37 @@ export class SessionProjectionCache extends Service {
     inheritedEventCount: SessionLogOffset,
     events: readonly SessionEvent[],
   ): ProjectionSnapshot {
-    const identity = identityOf(meta, inheritedEventCount)
-    const restored = this.ctx.sessionProjections.restore(
-      this.recordFor(meta.id, identity)?.rows ?? {},
-      events,
-      SessionLogOffset(0),
-      meta,
-      inheritedEventCount,
-    )
+    const { identity, snapshot, checkpoint } = this.restored(meta, inheritedEventCount, events)
     // Refresh the row so the next cold read seeds from it; fail-soft and
     // fire-and-forget — a failed write-back only costs a longer tail replay.
-    void this.put(meta.id, identity, restored.checkpoint).catch((error: unknown) => {
+    void this.put(meta.id, identity, checkpoint).catch((error: unknown) => {
       this.ctx.logger.warn(`session projection cache: cold-read write-back for "${meta.id}" failed (cache stays stale): ${String(error)}`)
     })
-    return restored.snapshot
+    return snapshot
   }
 
+  /**
+   * Bring the stored rows of one session up to its complete log, for a log that grows without a live session. NOT
+   * fail-soft — the caller decides what a stale row means.
+   * @param meta - the stored session header (identity witness).
+   * @param inheritedEventCount - exact inherited prefix length for projection initialization and identity.
+   * @param events - the session's complete stored log, in seq order, without events synthesized for viewing.
+   * @returns resolution once {@link cachedSnapshot} serves the refreshed rows.
+   */
+  async refresh(meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]): Promise<void> {
+    const { identity, checkpoint } = this.restored(meta, inheritedEventCount, events)
+    await this.put(meta.id, identity, checkpoint)
+  }
+
+  private restored(meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]) {
+    const identity = identityOf(meta, inheritedEventCount)
+    return {
+      identity,
+      ...this.ctx.sessionProjections.restore(
+        this.recordFor(meta.id, identity)?.rows ?? {}, events, SessionLogOffset(0), meta, inheritedEventCount,
+      ),
+    }
+  }
 
   // --- write-behind (throttle + mandatory points) ---
 

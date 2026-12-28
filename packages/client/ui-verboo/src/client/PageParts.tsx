@@ -30,12 +30,12 @@ export function PageHead({ title, description, t, onRefresh, onClose }: {
   )
 }
 
-/** The shared page frame for the accounts and plugins views. */
+/** The shared page frame for the accounts, providers and plugins views. */
 export function ConnectionsLayout({ title, section, tabs, actions, children }: {
   title: string
-  section?: 'plugins'
+  section?: 'providers' | 'plugins'
   tabs?: ReactNode
-  actions: ReactNode
+  actions?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -43,7 +43,7 @@ export function ConnectionsLayout({ title, section, tabs, actions, children }: {
       <div className={connectionsCss.content}>
         <header className={connectionsCss.heading}>
           <h1>{title}</h1>
-          <div className={connectionsCss.actions}>{actions}</div>
+          {actions !== undefined && <div className={connectionsCss.actions}>{actions}</div>}
         </header>
         {tabs}
         {children}
@@ -53,15 +53,16 @@ export function ConnectionsLayout({ title, section, tabs, actions, children }: {
 }
 
 /** Account feedback retains its owning action and retry. */
-export function Notice({ text, retry, label, error = false }: {
+export function Notice({ text, retry, label, error = false, icon = 'triangle-alert' }: {
   text: string
+  icon?: 'triangle-alert' | 'circle-check'
   retry?: () => void
   label?: string
   error?: boolean
 }) {
   return (
     <div className={error ? css.noticeError : css.notice} role={error ? 'alert' : 'status'}>
-      {error ? <div className={css.noticeMascot} aria-hidden="true"><img src={thinkingBoo} alt="" /></div> : <Glyph name="triangle-alert" size={18} />}
+      {error ? <div className={css.noticeMascot} aria-hidden="true"><img src={thinkingBoo} alt="" /></div> : <Glyph name={icon} size={18} />}
       <div className={error ? css.noticeCard : css.noticeBody}>
         <p>{text}</p>
         {retry && <button className={css.textButton} onClick={retry}>{label}</button>}

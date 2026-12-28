@@ -91,6 +91,58 @@ describe('Connection exact Fetch routes', () => {
     await disposeFiber()
   })
 
+  it('lets one relay answer, pass on, or change the requests of exact routes until it is disposed', async () => {
+    const { connection, dispose: disposeFiber } = await mounted()
+    const route = vi.fn(async (request: Request) => new Response(`route ${new URL(request.url).search}`))
+    connection.fetch.register({ path: '/api/session.export', methods: ['GET'], requestBody: 'buffered', fetch: route })
+    const shared = connection.createSharedFetchHandler('/api')
+    const answer = async (search: string): Promise<string> =>
+      (await shared.fetch(new Request(`http://host/api/session.export${search}`), connection.browserPeer)).text()
+    const relay = vi.fn(async (request: Request, next: (request?: Request) => Promise<Response>) => {
+      const { search } = new URL(request.url)
+      if (search === '?elsewhere') return new Response('relay')
+      return search === '?changed' ? next(new Request('http://host/api/session.export?other')) : next()
+    })
+
+    const dispose = connection.fetch.relay(relay)
+    expect(() => connection.fetch.relay(relay)).toThrow('already have a relay')
+    expect(await answer('?elsewhere')).toBe('relay')
+    expect(route).not.toHaveBeenCalled()
+    expect(await answer('?here')).toBe('route ?here')
+    expect(await answer('?changed')).toBe('route ?other')
+    expect(relay).toHaveBeenCalledTimes(3)
+
+    const guest = connection.createPeer({ principal: GUEST })
+    expect((await shared.fetch(new Request('http://host/api/session.export?elsewhere'), guest)).status).toBe(403)
+    expect((await shared.fetch(new Request('http://host/api/unknown'), connection.browserPeer)).status).toBe(404)
+    expect(relay).toHaveBeenCalledTimes(3)
+
+    await dispose()
+    expect(await answer('?elsewhere')).toBe('route ?elsewhere')
+    await disposeFiber()
+  })
+
+  it('withdraws a relay with the plugin that registered it', async () => {
+    const ctx = new Context()
+    const provider = ctx.plugin((pluginCtx) => { new HostConnectionService(pluginCtx, [], {} as BrowserAuth) })
+    await provider.await()
+    const connection = ctx.get('connection') as HostConnectionService
+    connection.fetch.register({
+      path: '/api/session.export', methods: ['GET'], requestBody: 'buffered', fetch: () => Promise.resolve(new Response('route')),
+    })
+    const shared = connection.createSharedFetchHandler('/api')
+    const answer = async () => (await shared.fetch(new Request('http://host/api/session.export'), connection.browserPeer)).text()
+    const consumer = ctx.plugin({
+      inject: ['connection'],
+      apply: (consumerCtx: Context) => { consumerCtx.connection.fetch.relay(() => Promise.resolve(new Response('relay'))) },
+    })
+    await consumer.await()
+    expect(await answer()).toBe('relay')
+    await consumer.dispose()
+    expect(await answer()).toBe('route')
+    await provider.dispose()
+  })
+
   it('refuses exact routes to non-owner Peers while the RPC interceptor still receives them', async () => {
     const { connection, dispose: disposeFiber } = await mounted()
     const route = vi.fn(async () => new Response('route'))

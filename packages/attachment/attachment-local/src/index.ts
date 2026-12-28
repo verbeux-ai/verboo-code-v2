@@ -229,6 +229,10 @@ export class LocalAttachmentStore extends AttachmentStore {
     return readImageFile(this.root, ref, signal)
   }
 
+  override async importImage(ref: ImageAttachmentRef, data: Uint8Array): Promise<void> {
+    await commitPreparedImageFile(this.root, { data, ref })
+  }
+
   override imageHostPath(ref: ImageAttachmentRef): string {
     return normalizedImagePath(this.root, ref)
   }

@@ -54,9 +54,7 @@
   min-height: 34px;
   padding: 6px 12px;
   border-radius: var(--dsw-radius-sm);
-  background: linear-gradient(130deg,
-    color-mix(in srgb, var(--verboo-accent-solid) 87%, #441465),
-    color-mix(in srgb, var(--verboo-accent-solid) 64%, #441465));
+  background: var(--verboo-accent-solid);
   box-shadow: inset 0 1px 0 #ffffff28;
   color: var(--verboo-on-accent);
   font-size: 13px;
@@ -83,7 +81,7 @@
 
 @media (hover: hover) {
   .card .action:hover {
-    background: color-mix(in srgb, var(--verboo-accent-hover) 86%, #441465);
+    background: var(--verboo-accent-hover);
   }
 
   .dismiss:hover {

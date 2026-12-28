@@ -36,6 +36,8 @@ import { captureFeatureConsent, type FeatureConsent } from './feature-consent.ts
 export { Config } from '../config.ts'
 import { ExternalNavigation, ExternalNavigationError } from './navigation.ts'
 import { AnalyticsPage, type AnalyticsActions } from './Analytics.tsx'
+import { ServersPage, type ServersActions } from './Servers.tsx'
+import { ServerToolRow } from './ServerToolRow.tsx'
 import { DesktopQuitHold } from './QuitHold.tsx'
 import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
@@ -46,8 +48,10 @@ import { createUpdateAnalytics } from './update-analytics.ts'
 import { createConnectionAnalytics } from './connection-analytics.ts'
 import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
+import { CreditTopups } from './credit-topup.ts'
+import { CreditsDock, type CreditsInjected } from './Credits.tsx'
+import { createCreditsResource } from './credits-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
-import { StaminaButtonFill } from './StaminaLiquid.tsx'
 import { DesktopComposerNotice, type StaminaUpgradeInjected, type StaminaUpgradePresentation } from './StaminaUpgrade.tsx'
 import { advanceStaminaUpgradeHistory, selectStaminaUpgrade } from './stamina-upgrade.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -67,16 +71,20 @@ import { FirstMessageSuggestion, Hero, RunningIndicator } from './Hero.tsx'
 import { FirstUseTour } from './FirstUseTour.tsx'
 import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
+import { BackgroundReads } from './background-reads.ts'
 import { BillingModel, type BillingApi } from './billing-model.ts'
 import { BillingToolRow, billingToolNames } from './BillingToolRow.tsx'
 import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './ConnectionSuggestion.tsx'
 import { observeConnectionSuggestions } from './connection-suggestions.ts'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { BillingInjected } from './contracts.ts'
-import type { BillingSubscriptionId, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingSubscriptionId, CloudPlaces, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
 import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type PluginsInjected } from './Plugins.tsx'
 import { installPanes } from './panes/install.ts'
+import { leaves } from './panes/layout.ts'
+import { CloudMode } from './cloud.ts'
+import { CloudDialog, type CloudDialogInjected } from './CloudDialog.tsx'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
 /** Product replacement for optional diagnostic readouts. */
@@ -133,10 +141,87 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     connectionsNavigation.set(target)
     ctx.layout.selectPanel('verboo.connections' as MainPanelId)
   }
+  const background = new BackgroundReads(config.backgroundReads)
+  const cloud = new CloudMode({
+    switch: async (path, session, server, how, signal) => {
+      const result = await ctx.remote.verboo.switchCloud(path, session, server, how, signal)
+      return result.ok ? result.value : { outcome: 'failed' }
+    },
+    start: async (server) => {
+      const result = await ctx.remote.verboo.controlServer(server, 'start', null)
+      return result.ok && result.value.ok
+    },
+    resolve: async (path, file, keep) => {
+      const result = await ctx.remote.verboo.resolveCloudConflict(path, file, keep)
+      return result.ok ? result.value : null
+    },
+    restore: async (path) => {
+      const result = await ctx.remote.verboo.restoreCloudFiles(path)
+      return result.ok && result.value
+    },
+    allowSecrets: async (path, secrets) => {
+      const result = await ctx.remote.verboo.allowCloudSecrets(path, secrets)
+      return result.ok && result.value
+    },
+    abandon: async (path) => { await ctx.remote.verboo.abandonCloud(path) },
+    titleOf: path => ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)?.title ?? path,
+    join: async ({ path, sessionId }, file, copies) => {
+      let open = sessionId
+      if (open === null) {
+        const workspace = ctx.workspaces.list.getSnapshot().items.find(item => item.path === path)
+        if (workspace === undefined) return false
+        try {
+          await ctx.uiWorkspace.openWorkspace(workspace.workspaceId, (id) => { open = id })
+        } catch (_error) {
+          // The Workspace notice already tells why the conversation was not created.
+          return false
+        }
+      } else {
+        // The project may be known through a subagent, whose parent conversation is not open.
+        ctx.layout.beginNavigation()
+        ctx.uiWorkspace.openSession(open)
+      }
+      const binding = open === null ? undefined : ctx.sessions.binding(open)
+      const scope = open === null ? undefined : ctx.sessions.scope(open)
+      if (!binding || !scope) return false
+      const written = ctx.conversation.input.requestDraftInitialization(binding, {
+        prompt: ctx.locale.bind('verboo')('cloudJoinPrompt', { file, copy: copies.join(', ') }), whenDraftExists: 'append',
+      }) === 'applied'
+      if (written) ctx.conversation.input.for(scope).focus()
+      return written
+    },
+  }, config.cloudRetryMs, config.cloudAskMs)
+  ctx.effect(() => () => { cloud.dispose() }, 'Verboo: cloud mode')
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
   }, () => { navigationSearch.set(true) })
+  ctx.effect(() => {
+    const follow = () => {
+      const { layout } = panes.getSnapshot()
+      let sessionId = leaves(layout.root).find(pane => pane.id === layout.focused)?.sessionId ?? null
+      // A subagent works where the conversation that started it does.
+      for (let from = sessionId; from !== null; from = ctx.sessions.subagentAddress(from)?.parentSessionId ?? null) sessionId = from
+      const workspace = sessionId === null ? undefined
+        : ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
+      cloud.focus(sessionId === null || workspace === undefined ? null : { path: workspace.path, sessionId })
+    }
+    const stops = [panes.subscribe(follow), ctx.sessions.list.subscribe(follow), ctx.workspaces.list.subscribe(follow)]
+    follow()
+    return () => { for (const stop of stops) stop() }
+  }, 'Verboo: project of the focused conversation')
+  ctx.remoteAccess.whenAccess('verboo/watchCloud', () => {
+    const stream = ctx.remote.$stream<CloudPlaces>({
+      name: 'verboo-cloud', open: signal => ctx.remote.verboo.watchCloud(signal), ended: () => new Error('cloud_stream_ended'),
+    })
+    void (async () => {
+      for await (const frame of stream) {
+        cloud.place(frame.value)
+        frame.accept()
+      }
+    })().catch((error: unknown) => { console.error('Verboo: the cloud state could not be followed', error) })
+    return () => { void stream.dispose() }
+  })
   const navigationEntries = createSnapshotStore<
     readonly { id: MainPanelId; label: string }[]
   >([])
@@ -278,11 +363,15 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         return r.value
       },
       plans: async () => {
-        const r = await ctx.remote.verboo.getPlans()
+        const r = await background.run(() => ctx.remote.verboo.getPlans())
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       connections: async () => {
-        const r = await ctx.remote.verboo.getConnections()
+        const r = await background.run(() => ctx.remote.verboo.getConnections())
+        return r.ok ? r.value : { ok: false, code: 'request_failed' }
+      },
+      servers: async () => {
+        const r = await background.run(() => ctx.remote.verboo.getServers())
         return r.ok ? r.value : { ok: false, code: 'request_failed' }
       },
       connect: async (slug, label) => {
@@ -360,7 +449,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   let trialStorage: Storage | undefined
   try { trialStorage = globalThis.localStorage } catch { /* Reading remains available when storage is blocked. */ }
   const trial = new TrialModel({
-    status: async (signal) => { const r = await ctx.remote.verboo.getTrialStatus(signal); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
+    status: async (signal) => { const r = await background.run(() => ctx.remote.verboo.getTrialStatus(signal), signal); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     offer: async (id, plan, method) => { const r = await ctx.remote.verboo.trialOffer(id, plan, method); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     confirm: async (id, method, request) => { const r = await ctx.remote.verboo.confirmTrialOffer(id, method, request); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
     resume: async (id, trialId) => { const r = await ctx.remote.verboo.resumeTrialPayment(id, trialId); return r.ok ? r.value : { ok: false, code: 'request_failed' } },
@@ -390,6 +479,18 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       window.removeEventListener('online', refresh); window.removeEventListener('offline', refresh); window.removeEventListener('focus', refresh)
     }
   }, 'Verboo: trial attention')
+  // The sidebar meter outlives every conversation, so it keeps the last Verboo group while the focused
+  // pane is empty or its route names no known group.
+  const focusedStaminaModel = createSnapshotStore<StaminaModelState>({ current: null })
+  let staminaOwner: string | null = null
+  const followStaminaModel = (grouped: StaminaModelState['current']) => {
+    const owner = model.state.getSnapshot().profile?.id ?? null
+    const switched = owner !== null && owner !== staminaOwner
+    if (switched) staminaOwner = owner
+    const kept = switched ? null : focusedStaminaModel.getSnapshot().current
+    const current = grouped ?? kept
+    if (current !== focusedStaminaModel.getSnapshot().current) focusedStaminaModel.set({ current })
+  }
   ctx.effect(() => {
     let selectedBinding: unknown
     let stopModel: (() => void) | undefined
@@ -438,6 +539,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         : ctx.modelDirectories.directoryFor(session).store.getSnapshot().current
       const group = selectStaminaForModel(model.state.getSnapshot().plans, selected, undefined).group
       trial.selectGroup(group?.id ?? null, group?.slug ?? null)
+      followStaminaModel(group === null || group.id === null ? null : selected)
     }
     const stopPanes = panes.subscribe(sync)
     const stopAccount = model.state.subscribe(sync)
@@ -485,7 +587,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       ? ctx.remote.verboo.quoteCampaignPurchase(id, interval, campaign)
       : ctx.remote.verboo.quotePurchase(id, interval)),
     confirm: id => billingResult(ctx.remote.verboo.confirmPurchase(id)),
-    current: signal => billingResult(ctx.remote.verboo.currentPurchase(signal)),
+    current: signal => billingResult(background.run(() => ctx.remote.verboo.currentPurchase(signal), signal)),
     reopen: id => billingResult(ctx.remote.verboo.resumePurchase(id)),
     retry: id => billingResult(ctx.remote.verboo.retryPurchase(id)),
     abandon: id => billingResult(ctx.remote.verboo.abandonPurchase(id)),
@@ -493,14 +595,15 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     dismiss: id => billingResult(ctx.remote.verboo.dismissPurchase(id)),
     quoteChange: (id, plan, interval, removeTier) => billingResult(ctx.remote.verboo.quotePlanChange(id, plan, interval, removeTier)),
     confirmChange: id => billingResult(ctx.remote.verboo.confirmPlanChange(id)),
-    currentChange: (id, signal) => billingResult(ctx.remote.verboo.currentBillingChange(id, signal)),
+    currentChange: (id, signal) => billingResult(background.run(() => ctx.remote.verboo.currentBillingChange(id, signal), signal)),
     changeStatus: (id, signal) => billingResult(ctx.remote.verboo.billingChangeStatus(id, signal)),
     update: (id, action) => billingResult(ctx.remote.verboo.updateSubscription(id, action, ctx.locale.getLocale().active)),
-    currentLifecycle: (id, signal, check) => billingResult(ctx.remote.verboo.currentSubscriptionLifecycle(id, check, signal)),
+    currentLifecycle: (id, signal, check) => billingResult(
+      background.run(() => ctx.remote.verboo.currentSubscriptionLifecycle(id, check, signal), signal)),
     invoices: id => billingResult(ctx.remote.verboo.billingInvoices(id)),
     portal: id => billingResult(ctx.remote.verboo.billingPortal(id)),
     startCardUpdate: (id, request, embedded) => billingResult(ctx.remote.verboo.startBillingCardUpdate(id, request, embedded)),
-    currentCardUpdate: (id, signal) => billingResult(ctx.remote.verboo.currentBillingCardUpdate(id, signal)),
+    currentCardUpdate: (id, signal) => billingResult(background.run(() => ctx.remote.verboo.currentBillingCardUpdate(id, signal), signal)),
     ...(openCardSetup && { openCardSetup }),
     open, refreshPlans: async () => { await model.loadPlans() },
   }, model.state)
@@ -540,19 +643,67 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   }
   const desktopUpdate = createUpdateSource()
   const stamina = createStaminaResource(
-    signal => ctx.remote.verboo.getStamina(signal),
+    signal => background.run(() => ctx.remote.verboo.getStamina(signal), signal),
     model.state,
     config.staminaRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(stamina.provider), 'Verboo: account stamina')
   const allowance = createUsageWindowsResource(
-    signal => ctx.remote.verboo.getUsageWindows(signal), model.state, config.usageWindowsRefreshIntervalMs,
+    signal => background.run(() => ctx.remote.verboo.getUsageWindows(signal), signal), model.state, config.usageWindowsRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(allowance.provider), 'Verboo: account allowance')
+  const credits = createCreditsResource(
+    signal => background.run(() => ctx.remote.verboo.getCredits(signal), signal), model.state, config.creditsRefreshIntervalMs,
+  )
+  ctx.effect(() => ctx.resources.register(credits.provider), 'Verboo: account credits')
+  const creditTopups = new CreditTopups({
+    start: amount => trackFeatureOperation('checkout', () => billingResult(ctx.remote.verboo.startCreditTopup(amount)), result => result.ok),
+    status: (id, signal) => billingResult(ctx.remote.verboo.getCreditTopup(id, signal)),
+    terms: () => billingResult(ctx.remote.verboo.billingTermsURL()),
+    open: url => open(url).catch(() => { model.reportNavigationFailure(true) }),
+    paid: () => {
+      credits.refresh()
+      // An account without a plan gets its first available models from these credits.
+      void model.initializeModel()
+    },
+  }, model.state)
+  ctx.effect(() => {
+    const check = () => { if (document.visibilityState === 'visible') void creditTopups.check() }
+    const timer = setInterval(check, config.refreshIntervalMs)
+    const stop = model.state.subscribe(() => { creditTopups.adopt() })
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      stop()
+      window.removeEventListener('focus', check)
+      creditTopups.dismiss()
+    }
+  }, 'Verboo: credit top-up')
+  ctx.effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A refused or interrupted turn changes the balance too, so every stop reads it. The gateway settles
+    // a paid request shortly after its response ends, which the second read picks up.
+    const stop = ctx.remote.$on('api-session/status', (sessionId, running) => {
+      if (running || ctx.modelDirectories.directoryFor(sessionId).store.getSnapshot().current?.provider !== 'verboo-credits') return
+      credits.refresh()
+      clearTimeout(timer)
+      timer = setTimeout(() => { credits.refresh() }, config.refreshIntervalMs)
+    })
+    return () => { clearTimeout(timer); stop() }
+  }, 'Verboo: credits when a paid turn stops')
+  const creditsFace = (): CreditsInjected => ({
+    hooks: { creditTopup: creditTopups.state },
+    refreshCredits: () => { credits.refresh() },
+    startCreditTopup: (amount) => { inBrowser(() => creditTopups.start(amount)) },
+    reopenCreditTopup: () => { inBrowser(() => creditTopups.reopen()) },
+    openCreditTerms: () => { inBrowser(() => creditTopups.openTerms()) },
+    dismissCreditTopup: () => { creditTopups.dismiss() },
+    acknowledgeCreditTopup: () => { creditTopups.acknowledge() },
+  })
   const subscriptionUsage = createSubscriptionUsageResource(
     signal => ctx.remote.llmOpenaiAccount.usage(signal),
     model.state,
-    config.staminaRefreshIntervalMs,
+    config.subscriptionUsageRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(subscriptionUsage.provider), 'Verboo: subscription usage')
   // The Host serves the callback on its own loopback origin, so the reader never
@@ -574,17 +725,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       externalStatus.set(finished.value)
       subscriptionUsage.refresh()
       ctx.modelDirectories.refreshCatalog()
-      // Which models this account serves is the provider's answer, not the
-      // catalog's. The sweep spends one small request per model, so it runs in
-      // the background and never holds the dialog open.
+      // The provider lists the models of this account. The read runs in the
+      // background and never holds the dialog open.
       void (async () => {
         try {
           const discovered = await ctx.remote.llmOpenaiAccount.discoverModels()
-          if (discovered.ok) {
+          if (discovered.ok && discovered.value) {
             ctx.modelDirectories.refreshCatalog()
             await ctx.remote.session.initializeDefaultModel()
           }
-        } catch (_error) { /* Discovery failures leave the existing catalog available. */ }
+        } catch (_error) { /* A failed read leaves the previous model list available. */ }
       })()
       return true
     } catch (_error) { return false } // The dialog reports an unsuccessful exchange inline.
@@ -699,7 +849,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     analyticsReading = true
     let status: ProductAnalyticsStatus | null = null
     try {
-      const result = await ctx.remote.verbooAnalytics.status()
+      const result = await background.run(() => ctx.remote.verbooAnalytics.status())
       if (result.ok) status = result.value
     } catch (_error) { /* A failed read leaves analytics unavailable. */ }
     finally {
@@ -1202,6 +1352,16 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
     return { ...product, hooks: { ...product.hooks, staminaModel } }
   }
+  ctx.slots.inject('conversation.composer.dock', () =>
+    ctx.slots.register({
+      name: 'conversation.composer.dock', id: 'verboo.credits-notice', order: -10, locale: 'verboo',
+      inject: (sessionId?: SessionId) => {
+        const product = staminaFace(sessionId)
+        const paid = creditsFace()
+        return { ...product, ...paid, hooks: { ...product.hooks, ...paid.hooks } }
+      },
+    }, CreditsDock),
+  )
   const upgradeSettings = ctx.configForms.get<Pick<Config, 'staminaUpgradeHistory'>>('ui-verboo')
   const upgradePresentation = createSnapshotStore<StaminaUpgradePresentation | null>(null)
   const upgradeWrites = new Set<string>()
@@ -1332,6 +1492,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         const was = model.state.getSnapshot().view
         model.adopt(frame.value)
         frame.accept()
+        // A stored external session predates this window; its usage reading needs the connection facts.
+        if (frame.value.status === 'credential-stored' && was?.status !== 'credential-stored') {
+          void reloadExternalStatus()
+        }
         if (
           frame.value.attempt &&
           ['cancelled', 'expired', 'failed', 'succeeded'].includes(
@@ -1358,27 +1522,27 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         // sit above the plan shortcut.
         children: {
           'sidebar.footer.row': { kind: 'single', scope: 'root' },
-          'sidebar.context': { kind: 'keyed', scope: 'root' },
         },
         inject: () => {
           const product = face()
+          const paid = creditsFace()
           return {
             ...product,
+            ...paid,
+            keyedHooks: { projectCloud: cloud.of }, toggleCloud: cloud.toggle, openCloud: cloud.details,
             openSupport: (url: string) => { void open(url).catch(() => { model.reportActionFailure() }) },
+            usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
               const path = ['collapsedProjectFolders', workspaceId]
               return projectDisclosure.mutate(expanded ? [{ op: 'unset', path }] : [{ op: 'set', path, value: true }])
             },
             setNavigationSearch: (open: boolean) => { navigationSearch.set(open) },
-            showConnectionTab: (tab: ConnectionsNavigation['tab']) => {
-              const { projectId } = connectionsNavigation.getSnapshot()
-              showConnections(projectId === undefined ? { tab } : { tab, projectId })
-            },
             installDesktopUpdate: (confirmed: boolean) => desktopUpdate.install(confirmed),
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, connectionsNavigation, projectDisclosure, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
+            hooks: { ...product.hooks, ...paid.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure,
+              staminaModel: focusedStaminaModel, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
       Sidebar,
@@ -1402,6 +1566,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       Leading,
     ),
   )
+  const cloudFace: CloudDialogInjected = {
+    hooks: { cloud: cloud.state, preferences }, dismissCloud: cloud.dismiss, decideCloud: cloud.decide, abandonCloud: cloud.abandon,
+    resolveCloudConflict: cloud.resolve, restoreCloudFiles: cloud.restore, allowCloudSecrets: cloud.allowSecrets,
+  }
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register(
+    { name: 'shell.overlay', id: 'verboo.cloud', locale: 'verboo', inject: () => cloudFace }, CloudDialog))
+  ctx.effect(() => {
+    const own = () => {
+      const { view, servers } = model.state.getSnapshot()
+      const left = view?.status === 'signed-out'
+      if (left) cloud.leave()
+      cloud.own(left || servers?.enabled === false ? [] : servers?.servers ?? null)
+    }
+    own()
+    return model.state.subscribe(own)
+  }, 'Verboo: servers for the cloud mode')
   ctx.slots.inject('shell.overlay', function* () {
     yield ctx.slots.register(
       {
@@ -1410,7 +1590,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           const product = face()
           return {
             ...product,
-            hooks: { ...product.hooks, externalDialogOpen },
+            hooks: { ...product.hooks, externalDialogOpen, cloud: cloud.state },
             openAiSignIn: {
               begin: product.beginOpenAiSignIn.bind(product),
               complete: product.completeOpenAiSignIn.bind(product),
@@ -1486,8 +1666,8 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register({ name: 'conversation.chat.assistant.mark' }, AssistantMark),
   )
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of billingToolNames) {
-      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, BillingToolRow)
+    for (const key of [...billingToolNames, 'vps']) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, key === 'vps' ? ServerToolRow : BillingToolRow)
     }
   })
   const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
@@ -1548,12 +1728,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register(
       { name: 'conversation.composer.dock', id: 'verboo.execution', order: -10, locale: 'verboo', inject: () => ({ hooks: { executionConnection: (ctx.get('connection') as ConnectionHandle).state } }) },
       ExecutionStatus,
-    ),
-  )
-  ctx.slots.inject('conversation.input.primary.background', () =>
-    ctx.slots.register(
-      { name: 'conversation.input.primary.background', locale: 'verboo', inject: staminaFace },
-      StaminaButtonFill,
     ),
   )
   // The external subscription's reading stays absent until it has something to
@@ -1638,6 +1812,27 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
     )
+    const serversFace = (): ProductInjected & ServersActions => ({
+      ...face(),
+      loadServers: () => { void model.loadServers() },
+      controlServer: async (server, action) => {
+        const sent = await ctx.remote.verboo.controlServer(server.id, action, action === 'reinstall' ? server.name : null)
+        await model.loadServers()
+        return sent.ok && sent.value.ok
+      },
+      openServersSite: () => {
+        navigation.reserve()
+        void (async () => {
+          const url = await ctx.remote.verboo.serversURL()
+          if (!url.ok) throw new Error('servers_url_unavailable')
+          await open(url.value)
+        })().catch(() => { model.reportActionFailure() }).finally(() => { navigation.release() })
+      },
+    })
+    yield ctx.slots.register(
+      { name: 'main', key: 'verboo.servers', locale: 'verboo', inject: serversFace },
+      ServersPage,
+    )
     yield ctx.slots.register(
       {
         name: 'main',
@@ -1654,7 +1849,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.plan', locale: 'verboo',
         inject: () => {
           const base = billingFace()
-          return { ...base, hooks: { ...base.hooks, trial: trial.state }, refreshUsageWindows: () => { allowance.refresh() } }
+          const paid = creditsFace()
+          return { ...base, ...paid, hooks: { ...base.hooks, ...paid.hooks, trial: trial.state },
+            refreshUsageWindows: () => { allowance.refresh() } }
         } },
       PlanPage,
     )
@@ -1727,6 +1924,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
         if (state.profile) {
           void model.loadPlans()
           void model.loadConnections()
+          void model.loadServers(true)
         }
       }
     }

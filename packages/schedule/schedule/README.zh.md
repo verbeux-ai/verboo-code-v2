@@ -76,6 +76,8 @@ RRULE 时间规则使用 `{ kind: "rrule", rrule: "DTSTART:…\nRRULE:…" }`。
 
 `deleteInactive()` 通过一次领域批量写入移除全部已结束任务，保留活动和已暂停任务。它返回删除数量；没有已结束任务时不执行写入。非空批量写入成功后发出 `schedule/changed`，不通知 Agent。批量写入被拒绝时也发出该事件，且不返回数量；正常失败保留全部行，`unknown-state` 失败则可能已移除行，并隔离领域直到重新打开。
 
+另一台 Host 可以接管任务的投递。`registerElsewhere(check)` 指出当前由另一台 Host 投递的任务：它们在此仍会列出并可编辑，但不计时也不运行；答案可能改变时，`recheck()` 会重新读取。`stored()` 返回完整的行；`drop(task)` 仅在行仍与给定内容相同时将其移除；`adopt(task)` 以任务自身的 id 存储一次。三者都不会产生 Agent 通知。调用方先在一台 Host 上移除任务，再由另一台接收，并在此期间保留持久副本。
+
 <a id="storage-format"></a>
 ### 存储格式与升级
 
@@ -115,6 +117,7 @@ Schedule 在 Host 打开时将全部任务载入内存并校验。任务查找�
 | `createdAt`、`updatedAt` | 可选的已知时间戳。未知历史值保持缺失。 |
 | `lastDelivery`、`deliveryHistory` | 可选的回执和历史。缺失历史时暴露最新回执，并标记更早记录不可用；不编造指令或目的地。[已保存投递](../../../docs/subsystems/schedule.zh.md#saved-delivery-records)定义回执字段和保留规则。 |
 | `pendingDelivery` | 为逐次新建 Session 的投递，在创建前保存的可选 `{ targetSessionId }` 预留。 |
+| `defaults` | 任务来源电脑的可选 `{ permissionPreset?, timeZone? }`。任务创建的 Session 以该 preset 开始，其消息报告该时区。 |
 
 当前写入器保存显式目标、状态、涉及 Session 和历史，省略顶层 `sessionId`，并在时间戳未知时保持缺失。两个版本通过可选字段与默认值解码为同一任务类型，无需行级版本。已有时间类型和已提交发生时点保持不变。以 `DTSTART` 开始的自定义文本选择 RRULE；其他文本选择带所选时区的 Cron，由 Host 校验。模型创建和编辑工具只暴露 RRULE；用户标签仅显示自定义。
 

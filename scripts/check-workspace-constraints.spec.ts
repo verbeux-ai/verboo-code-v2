@@ -428,6 +428,7 @@ describe('package payload constraints', () => {
     'packages/api/verboo-mcp',
     'packages/api/verboo-product',
     'packages/bundle/verboo-app',
+    'packages/bundle/verboo-cloud',
     'packages/client/ui-verboo',
     'packages/credentials/openai-account',
     'packages/credentials/verboo-account',

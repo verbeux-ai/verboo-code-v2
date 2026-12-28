@@ -89,7 +89,7 @@ const categoryKeys: Record<CategoryId, Key> = {
 }
 
 /** One status word with a colored dot; the tone carries the meaning, not color alone. */
-function StatusPill({ tone, text }: { tone: Tone; text: string }) {
+export function StatusPill({ tone, text }: { tone: Tone; text: string }) {
   return (
     <span className={css.statusPill} data-tone={tone}>
       <i />
@@ -416,7 +416,6 @@ export function ConnectionsPage(props: PageProps & {
   mcpPreset?: McpCatalogPreset
   suggestedToolkit?: string
 }) {
-  const externalStatus = props.useExternalStatus(state => state)
   const state = props.useProduct(s => s)
   const { suggestedToolkit } = props
   const [query, setQuery] = useState(suggestedToolkit ?? '')
@@ -801,32 +800,6 @@ export function ConnectionsPage(props: PageProps & {
           </div>
         </section>
       )}
-
-
-      {/* The [OI] subscription belongs with the connected accounts, because that
-          is what it is; the catalog below lists services, not accounts. */}
-      <section className={css.connectedSection} data-verboo-external-account hidden={searching}>
-        <div className={css.sectionHead}>
-          <h2>{t('openAiExternalTitle')}</h2>
-          <span className={css.sectionMeta}>{t('openAiSubscriptionMeta')}</span>
-        </div>
-        <div className={css.connectedRow}>
-          <Glyph name="wand-sparkles" size={18} />
-          <div className={css.connectionIdentity}>
-            <span>{externalStatus.signedIn && externalStatus.planType !== undefined
-              ? t('openAiPlanNamed').replace('{plan}', externalStatus.planType)
-              : t('openAiPlan')}</span>
-            <span className={css.connectionService}>{t('openAiSubscriptionDescription')}</span>
-            <StatusPill
-              tone={externalStatus.signedIn ? 'success' : 'muted'}
-              text={externalStatus.signedIn ? t('openAiConnected') : t('openAiDisconnected')}
-            />
-          </div>
-          <button className={css.textButton} onClick={props.openOpenAiDialog}>
-            {t(externalStatus.signedIn ? 'openAiManage' : 'openAiConnect')}
-          </button>
-        </div>
-      </section>
 
       {/* MCP servers are this page's own inventory, so they follow the account
           lists without a second heading: the section shortcut and the page action

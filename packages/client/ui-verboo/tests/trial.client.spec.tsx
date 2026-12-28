@@ -51,7 +51,7 @@ function fixture(locale = 'pt') {
     starting: false,
     connections: null,
     plansFailed: false,
-    connectionsFailed: false,
+    connectionsFailed: false, servers: null, serversFailed: false,
     loadingPlans: false,
     loadingConnections: false,
     busy: null,

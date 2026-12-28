@@ -19,12 +19,13 @@ import {
   type TypertContext,
   type TypertLookup,
   type TypertLookupProvider,
+  type TypertResource,
 } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry, { type TypertContribution } from '@deepseek-ai/dsh-typert-registry'
-import TypertGatewayService, { TypertGatewayError } from '@deepseek-ai/dsh-api-gateway'
+import TypertGatewayService, { TypertGatewayError, type RemoteRelay, type RemoteRelayCall } from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import { provideBrowserCredentials } from './browser-credentials.ts'
-import { ownerPeer } from './peer.ts'
+import { ownerPeer, peerFor } from './peer.ts'
 
 interface FixtureAgent {
   readonly id: string
@@ -42,6 +43,16 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
   interface TypertContextMap {
     gatewayFixture: TypertContext<string>
+  }
+
+  interface TypertResourceMap {
+    /** Test-only resource kind named by the `agentId` argument. */
+    'gateway-fixture': TypertResource<string>
+  }
+
+  interface PrincipalMap {
+    /** Test-only non-owner caller shared by the access specs. */
+    'test-guest': { readonly kind: 'test-guest'; readonly guest: string }
   }
 
   interface RemoteErrorDetailsMap {
@@ -111,7 +122,7 @@ class GoalService extends Service {
 }
 
 type FakeRpcResult = Awaited<ReturnType<ConnectionRpcHandler>>
-type FakeRpcHandler = (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<FakeRpcResult>
+type FakeRpcHandler = (endpoint: string, payload: unknown, signal: AbortSignal, peer?: PeerScope) => Promise<FakeRpcResult>
 
 class FakeConnectionService extends Service {
   channel: string | undefined
@@ -136,7 +147,7 @@ class FakeConnectionService extends Service {
         owner.effect(() => {
           this.channel = channel
           this.matches = matches
-          this.handler = (endpoint, payload, signal) => handler(endpoint, payload, signal, this.browserPeer)
+          this.handler = (endpoint, payload, signal, peer = this.browserPeer) => handler(endpoint, payload, signal, peer)
           return () => {
             this.channel = undefined
             this.matches = undefined
@@ -1312,6 +1323,95 @@ describe('TypertGatewayService', () => {
 
     await events.return?.(undefined)
     await unregister()
+    await ctx.fiber.dispose()
+  })
+
+  it('lets one relay answer, pass on, change, or refuse owner calls and names the resources they touch', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(RemoteAccessService)
+    await ctx.plugin(FakeConnectionService)
+    await ctx.plugin(TypertGatewayService)
+    await ctx.plugin(GoalService)
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    ctx.typert.resources.register('gateway-fixture', { field: 'agentId' })
+    const service = rawGoalService(ctx)
+    const handler = rawConnection(ctx).handler
+    if (handler === undefined) throw new Error('fixture Connection did not retain the /api interceptor')
+    const { signal } = new AbortController()
+    const create = (agentId: string, title: string, peer?: PeerScope) =>
+      handler('goals/create', { args: { agentId, request: { title } } }, signal, peer)
+
+    const calls: RemoteRelayCall[] = []
+    const relay: RemoteRelay = {
+      invoke: async (call, next) => {
+        calls.push(call)
+        const text = JSON.stringify(call.payload)
+        if (text.includes('elsewhere')) return { ok: true, value: 'relay' }
+        if (text.includes('refused')) throw new RemoteError('session/agent-busy', 'fixture host is busy', { reason: 'relay' })
+        return text.includes('changed') ? next({ args: { agentId: 'agent-1', request: { title: 'other' } } }) : next()
+      },
+      open: () => Promise.reject(new Error('unary calls open no stream')),
+    }
+    const dispose = ctx.typertGateway.relay(relay)
+    expect(() => ctx.typertGateway.relay(relay)).toThrow('already registered')
+
+    await expect(create('agent-1', 'elsewhere')).resolves.toEqual({ ok: true, value: 'relay' })
+    await expect(create('agent-1', 'refused')).resolves.toEqual({
+      ok: false, error: { code: 'session/agent-busy', message: 'fixture host is busy', details: { reason: 'relay' } },
+    })
+    expect(service.calls).toEqual([])
+    await expect(create('agent-1', 'here')).resolves.toMatchObject({ ok: true, value: { title: 'here' } })
+    await expect(create('agent-1', 'changed')).resolves.toMatchObject({ ok: true, value: { title: 'other' } })
+    expect(calls[0]).toEqual({
+      endpoint: 'goals/create', payload: { args: { agentId: 'agent-1', request: { title: 'elsewhere' } } }, signal,
+      resources: [{ kind: 'gateway-fixture', id: 'agent-1' }],
+    })
+
+    calls.length = 0
+    await expect(create('', 'malformed identity')).resolves.toMatchObject({ ok: false })
+    await expect(handler('goals/create', { args: { agentId: 'agent-1' } }, signal)).resolves.toMatchObject({ ok: false })
+    await expect(handler('$events/result', { args: {} }, signal)).resolves.toMatchObject({ ok: false })
+    await expect(handler('goals/passthrough', { args: { value: 1 } }, signal)).resolves.toMatchObject({ ok: true, value: 1 })
+    expect(calls.map(({ resources }) => resources)).toEqual([[], [], [], [{ kind: 'global' }]])
+
+    calls.length = 0
+    await expect(create('agent-1', 'elsewhere', peerFor(ctx, { kind: 'test-guest', guest: 'relay' })))
+      .resolves.toMatchObject({ ok: false, error: { code: 'remote-access/denied' } })
+    expect(calls).toEqual([])
+
+    dispose()
+    await expect(create('agent-1', 'elsewhere')).resolves.toMatchObject({ ok: true, value: { title: 'elsewhere' } })
+    ctx.typertGateway.relay({ ...relay })
+    dispose()
+    await expect(create('agent-1', 'elsewhere')).resolves.toEqual({ ok: true, value: 'relay' })
+    await ctx.fiber.dispose()
+  })
+
+  it('refuses every call that the deployment does not offer, whoever makes it and whatever a relay would do', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(RemoteAccessService)
+    await ctx.plugin(FakeConnectionService)
+    await ctx.plugin(TypertGatewayService, { endpoints: ['goals/passthrough'] })
+    await ctx.plugin(GoalService)
+    registerAgentLookup(ctx, { id: 'agent-1' })
+    registerStrict(ctx, [createDescriptor()])
+    const handler = rawConnection(ctx).handler!
+    const { signal } = new AbortController()
+    const refused = (endpoint: string) => ({ ok: false, error: { code: 'gateway/method-unavailable', details: { endpoint } } })
+    const create = (peer?: PeerScope) =>
+      handler('goals/create', { args: { agentId: 'agent-1', request: { title: 'x' } } }, signal, peer)
+
+    await expect(handler('goals/passthrough', { args: { value: 1 } }, signal)).resolves.toMatchObject({ ok: true, value: 1 })
+    for (const peer of [undefined, peerFor(ctx, { kind: 'test-guest', guest: 'closed' })]) {
+      await expect(create(peer)).resolves.toMatchObject(refused('goals/create'))
+    }
+    await expect(handler('$events/result', { args: {} }, signal)).resolves.toMatchObject(refused('$events/result'))
+    ctx.typertGateway.relay({ invoke: (_call, next) => next(), open: (_call, _uplink, next) => next() })
+    await expect(create()).resolves.toMatchObject(refused('goals/create'))
+    expect(rawGoalService(ctx).calls).toEqual(['passthrough'])
     await ctx.fiber.dispose()
   })
 

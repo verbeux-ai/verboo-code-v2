@@ -805,6 +805,35 @@ describe('sidebar drawer', () => {
   })
 })
 
+it('shows only the desktop rail beside global panels and restores the sidebar on return', () => {
+  vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+  const { frame, instance, sidebarOwner } = mountFrame()
+  act(() => { instance.actions.selectPanel('connections' as MainPanelId) })
+  expect(tracks(frame)[0]).toBe(52)
+  expect(sidebarOwner()).toEqual({ collapsed: true, drawer: false, width: 52 })
+  expect(frame.querySelector('[data-side="sidebar"]')).toBeNull()
+  expect(frame.hasAttribute('data-animating')).toBe(false)
+  act(() => { instance.actions.toggleSidebar() })
+  expect(tracks(frame)[0]).toBe(52)
+  act(() => { instance.actions.selectPanel(null) })
+  expect(tracks(frame)[0]).toBe(304)
+  expect(sidebarOwner()).toEqual({ collapsed: false, drawer: false, width: 304 })
+  expect(frame.hasAttribute('data-animating')).toBe(false)
+
+  act(() => { instance.actions.toggleSidebar() })
+  act(() => { instance.actions.selectPanel('connections' as MainPanelId) })
+  act(() => { instance.actions.selectPanel(null) })
+  expect(tracks(frame)[0]).toBe(52)
+})
+
+it('keeps the browser sidebar open beside global panels', () => {
+  const { frame, instance } = mountFrame()
+  act(() => { instance.actions.selectPanel('connections' as MainPanelId) })
+  expect(tracks(frame)[0]).toBe(280)
+  act(() => { instance.actions.toggleSidebar() })
+  expect(tracks(frame)[0]).toBe(56)
+})
+
 it('retains a 52 px desktop rail when collapsed and when context becomes a drawer', () => {
   vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
   const { frame, instance, sidebarOwner } = mountFrame()

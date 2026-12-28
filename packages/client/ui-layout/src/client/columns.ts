@@ -31,6 +31,15 @@ export const RIGHTBAR_MAX_RATIO = 0.7
 export const RIGHTBAR_DEFAULT_RATIO = 0.45
 
 /**
+ * Whether the native desktop toolbar is present. It keeps the navigation rail at every width
+ * and reserves the expanded sidebar for the Conversation.
+ * @returns true under the desktop toolbar, false in browsers and other native windows.
+ */
+export function hasDesktopRail(): boolean {
+  return (globalThis as { __VERBOO_DESKTOP__?: { titlebar?: string } }).__VERBOO_DESKTOP__?.titlebar !== undefined
+}
+
+/**
  * Clamp a panel width into its contract range.
  * @param px - requested width.
  * @param min - range lower bound.

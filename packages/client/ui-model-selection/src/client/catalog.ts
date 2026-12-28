@@ -3,6 +3,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ModelCatalog, ModelCatalogModel, ModelSelection, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 
 const CATALOG_TTL_MS = 10 * 60_000
 
@@ -48,6 +49,21 @@ export function compactMenuModels(group: ModelProviderGroup, current: ModelSelec
     if (!byPlanAndName.has(key) || model.id === selected) byPlanAndName.set(key, model)
   }
   return [...byPlanAndName.values()]
+}
+
+/**
+ * Describe what a route billed per token costs.
+ * @param model - catalog entry.
+ * @param t - translate bound to the `model` namespace.
+ * @param locale - BCP-47 tag that formats the amounts.
+ * @returns input and output prices per million tokens, or undefined for a route without list prices.
+ */
+export function modelPrices(model: Pick<ModelCatalogModel, 'tokenPrices'>, t: TranslateNS<'model'>, locale: string): string | undefined {
+  if (model.tokenPrices === undefined) return undefined
+  // Prices below one cent are common, so amounts keep up to four decimals.
+  const money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })
+  const { inputUsdPerMillion, outputUsdPerMillion } = model.tokenPrices
+  return t('option.prices', { input: money.format(Number(inputUsdPerMillion)), output: money.format(Number(outputUsdPerMillion)) })
 }
 
 /** Observable lifecycle of the shared model catalog. */

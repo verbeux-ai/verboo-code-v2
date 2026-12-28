@@ -176,20 +176,20 @@ describe('TurnRecorder', () => {
     const gate = new Promise<GitRunner | null>((resolve) => { release = resolve })
     const tempRoot = await scratchDir('dsh-git-store-', cleanups)
     const env = { git: gate, tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100, warn: (m: string) => { warnings.push(m) } }
-    const disposed = new TurnRecorder(session, cwd, env)
-    disposed.start(1)
+    const disposed = new TurnRecorder(session, env)
+    disposed.start(1, cwd)
     await new Promise(resolve => setTimeout(resolve, 5))
     const disposal = disposed.dispose()
     release(runnerGit)
     await disposal
-    disposed.start(2)
+    disposed.start(2, cwd)
     await disposed.settled()
     expect(warnings).toEqual([])
     expect(disposed.summary(1)).toBeUndefined()
 
     const { git: missing } = await runner(undefined, '/nonexistent/git-binary')
-    const failing = new TurnRecorder(session, cwd, { ...env, git: Promise.resolve(missing) })
-    failing.start(1)
+    const failing = new TurnRecorder(session, { ...env, git: Promise.resolve(missing) })
+    failing.start(1, cwd)
     await failing.settled()
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('workspace-changes:')
@@ -202,20 +202,35 @@ describe('TurnRecorder', () => {
       git: Promise.resolve(runnerGit), tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
       warn: (m: string) => { throw new Error(m) },
     }
-    const plain = new TurnRecorder(ctx.sessions.create(SessionId('plain'), { meta: { cwd: tempRoot } }), tempRoot, env)
-    plain.start(1)
+    const plain = new TurnRecorder(ctx.sessions.create(SessionId('plain'), { meta: { cwd: tempRoot } }), env)
+    plain.start(1, tempRoot)
     await plain.settled()
     await plain.dispose()
     const cwd = await scratchDir('dsh-recorder-repo-', cleanups)
     git(cwd, 'init', '-q', '-b', 'main')
-    const repo = new TurnRecorder(ctx.sessions.create(SessionId('repo'), { meta: { cwd } }), cwd, env)
-    repo.start(1)
+    const repo = new TurnRecorder(ctx.sessions.create(SessionId('repo'), { meta: { cwd } }), env)
+    repo.start(1, cwd)
     await repo.settled()
     const [objects, ...others] = (await readdir(tempRoot)).filter(entry => entry.startsWith('dsh-workspace-changes-'))
     expect(others).toEqual([])
     expect(objects).toBeDefined()
     await repo.dispose()
     expect(await readdir(tempRoot)).toEqual([])
+  })
+
+  it('reports temporary files that it cannot remove and still ends', async () => {
+    const cwd = await scratchDir('dsh-recorder-', cleanups)
+    git(cwd, 'init', '-q', '-b', 'main')
+    const { ctx, git: runnerGit } = await runner()
+    const warnings: string[] = []
+    const recorder = new TurnRecorder(ctx.sessions.create(SessionId('unremovable'), { meta: { cwd } }), {
+      git: Promise.resolve(runnerGit), tempRoot: join(cwd, 'missing'), maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
+      warn: (message) => { warnings.push(message) },
+    })
+    recorder.start(1, cwd)
+    await recorder.settled()
+    await recorder.dispose()
+    expect(warnings).toEqual([expect.stringContaining('ENOENT'), expect.stringContaining('temporary files stay')])
   })
 
   it('keeps its own directory out of the snapshots when the temporary root lies inside the work tree', async () => {
@@ -231,9 +246,9 @@ describe('TurnRecorder', () => {
       git: Promise.resolve(runnerGit), tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
       warn: (m: string) => { throw new Error(m) },
     }
-    const recorder = new TurnRecorder(session, cwd, env)
+    const recorder = new TurnRecorder(session, env)
     startTurn(session, 1)
-    recorder.start(1)
+    recorder.start(1, cwd)
     await recorder.settled()
     await writeFile(join(cwd, 'tracked.txt'), 'one\ntwo\n')
     recorder.observe(toolCall(session, 1, 'bash', { command: 'x' }))

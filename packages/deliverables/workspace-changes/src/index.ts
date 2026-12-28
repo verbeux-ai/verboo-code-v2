@@ -16,6 +16,8 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
+// Type-only: the `ctx.workspaceRegistry` service merge, read optionally below.
+import type {} from '@deepseek-ai/dsh-workspace'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
@@ -45,6 +47,8 @@ export interface Config {
   maxFileBytes: number
   /** Milliseconds a line comparison may run before it degrades to whole-file replacement. */
   diffTimeoutMs: number
+  /** Directory for the temporary files of each Session, which git must reach where it runs. Absent, the one of the system. */
+  tempRoot?: string | undefined
 }
 
 /** Schemastery validation for {@link Config}. */
@@ -54,11 +58,14 @@ export const Config: z<Config> = z.object({
   maxFiles: z.number().default(500),
   maxFileBytes: z.number().default(2 * 1024 * 1024),
   diffTimeoutMs: z.number().default(100),
+  tempRoot: z.union([z.string(), z.const(undefined)]),
 })
 
-function eligible(session: Session): string | undefined {
+/** The project directory of a recorded Session; its header keeps the directory it was created in after a move. */
+function projectOf(ctx: Context, session: Session): string | undefined {
   const { cwd, origin, delegationDepth } = session.header
-  return origin === 'subagent' || (delegationDepth ?? 0) > 0 ? undefined : cwd
+  if (origin === 'subagent' || (delegationDepth ?? 0) > 0) return undefined
+  return ctx.get('workspaceRegistry')?.projectPathOf(session.id) ?? cwd
 }
 
 /**
@@ -129,11 +136,11 @@ export function apply(ctx: Context, config: Config): void {
     })
     return runner
   }
-  const recorderFor = (session: Session, cwd: string): TurnRecorder => {
+  const recorderFor = (session: Session): TurnRecorder => {
     let recorder = recorders.get(session)
     if (recorder === undefined) {
-      recorder = new TurnRecorder(session, cwd, {
-        git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
+      recorder = new TurnRecorder(session, {
+        git: gitRunner(), tempRoot: config.tempRoot ?? tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
       })
@@ -144,8 +151,8 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
-      const cwd = eligible(session)
-      if (cwd !== undefined) recorderFor(session, cwd).start(event.data.turn)
+      const project = projectOf(ctx, session)
+      if (project !== undefined) recorderFor(session).start(event.data.turn, project)
       return
     }
     if (event.type === 'tool/result') recorders.get(session)?.observe(event)

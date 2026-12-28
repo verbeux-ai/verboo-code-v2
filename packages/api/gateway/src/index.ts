@@ -37,6 +37,8 @@ import {
 import type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteRelay,
+  RemoteRelayCall,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -72,6 +74,8 @@ import {
 export type {
   InvokeRemoteRequest,
   PendingRemoteEventInfo,
+  RemoteRelay,
+  RemoteRelayCall,
   TypertGateway,
   TypertGatewayErrorCode,
   TypertGatewayWireStream,
@@ -162,6 +166,11 @@ export interface Config {
   readonly streamInboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /**
+   * The only endpoints that Peers may call here. `$events` and `$events/result` count as endpoints.
+   * A call to any other one ends with `gateway/method-unavailable`. Absent, Peers may call every mounted method.
+   */
+  readonly endpoints?: string[] | undefined
 }
 
 interface ResolvedConfig extends Config {
@@ -218,6 +227,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
       .default(DEFAULT_WEBSOCKET_HEARTBEAT_INTERVAL_MS),
     streamInboxBytes: z.number().step(1).min(1).default(DEFAULT_STREAM_INBOX_BYTES),
     websocketCompression: z.union([z.const('none'), z.const('deflate')]).default('deflate'),
+    endpoints: z.union([z.array(z.string()), z.const(undefined)]),
   })
 
   /** Carrier adapter shared by the WebSocket mux and local Host transports. */
@@ -228,6 +238,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
   }
 
   private srcClaims: ReadonlySet<string> | undefined
+  private activeRelay: RemoteRelay | undefined
+  private readonly offered: ReadonlySet<string> | undefined
   private remoteEvents: RegisteredRemoteEventSource | undefined
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
@@ -242,6 +254,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'typertGateway')
     const resolved = config as ResolvedConfig
+    this.offered = resolved.endpoints === undefined ? undefined : new Set(resolved.endpoints)
     ctx.on('internal/service', () => {
       this.srcClaims = undefined
     })
@@ -377,6 +390,49 @@ export class TypertGatewayService extends Service implements TypertGateway {
     }
   }
 
+  /**
+   * Let one relay answer calls of owner Peers before this Host resolves them.
+   * @param relay - the relay that sees every owner call.
+   * @returns disposer after which this Host answers every call again.
+   */
+  relay(relay: RemoteRelay): () => void {
+    if (this.activeRelay !== undefined) throw new Error('typert gateway: a Remote relay is already registered')
+    this.activeRelay = relay
+    return () => { if (this.activeRelay === relay) this.activeRelay = undefined }
+  }
+
+  /** Why Peers may not call an endpoint that this deployment does not offer. */
+  private refusal(endpoint: string): TypertGatewayError | undefined {
+    return this.offered?.has(endpoint) === false
+      ? new TypertGatewayError('gateway/method-unavailable', endpoint, 'this Host does not offer the method')
+      : undefined
+  }
+
+  private relayFor(peer: PeerScope): RemoteRelay | undefined {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    return peer.principal.kind === 'owner' ? this.activeRelay : undefined
+  }
+
+  private relayCall(endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope): RemoteRelayCall {
+    return { endpoint, payload, signal, resources: this.relayResources(endpoint, payload, signal, peer) }
+  }
+
+  private relayResources(
+    endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope,
+  ): readonly RemoteAccessResource[] {
+    if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT || endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return []
+    try {
+      const request = remoteRequest(endpoint, payload, signal, peer)
+      const descriptor = this.resolveDescriptor(request.namespace, request.method, endpoint)
+      assertExactArguments(request.args, descriptor, endpoint)
+      const args = validateArguments(descriptor, request.args, endpoint)
+      return callResources(this.ctx.typert, this.resourceReaders(descriptor), descriptor, args, signal) ?? []
+    } catch {
+      // The same failure reaches the caller when this Host runs the call.
+      return []
+    }
+  }
+
   private claimsEndpoint(endpoint: string): boolean {
     if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) return true
     const segments = endpoint.split('/')
@@ -494,6 +550,26 @@ export class TypertGatewayService extends Service implements TypertGateway {
     signal: AbortSignal,
     peer: PeerScope,
   ): Promise<ConnectionRpcResult> {
+    const relay = this.relayFor(peer)
+    if (relay === undefined) return this.dispatchHere(endpoint, payload, signal, peer)
+    try {
+      return await relay.invoke(
+        this.relayCall(endpoint, payload, signal, peer),
+        (own = payload) => this.dispatchHere(endpoint, own, signal, peer),
+      )
+    } catch (error) {
+      return rpcFailure(error)
+    }
+  }
+
+  private async dispatchHere(
+    endpoint: string,
+    payload: unknown,
+    signal: AbortSignal,
+    peer: PeerScope,
+  ): Promise<ConnectionRpcResult> {
+    const refusal = this.refusal(endpoint)
+    if (refusal !== undefined) return rpcFailure(refusal)
     if (endpoint === REMOTE_EVENT_RESULT_ENDPOINT) {
       try {
         assertPeerLive(peer, endpoint)
@@ -531,6 +607,27 @@ export class TypertGatewayService extends Service implements TypertGateway {
     control: AbortController,
     uplinkWindow?: RemoteInvocation['uplinkWindow'],
   ): Promise<AsyncIterable<unknown>> {
+    const relay = this.relayFor(peer)
+    if (relay === undefined) return this.openStreamHere(endpoint, payload, uplink, peer, signal, control, uplinkWindow)
+    return relay.open(this.relayCall(endpoint, payload, signal, peer), uplink, (own = {}) => this.openStreamHere(
+      endpoint, own.payload ?? payload, uplink, peer, own.signal ?? signal, control, uplinkWindow,
+    ))
+  }
+
+  private async openStreamHere(
+    endpoint: string,
+    payload: unknown,
+    uplink: AsyncIterable<unknown>,
+    peer: PeerScope,
+    signal: AbortSignal,
+    control: AbortController,
+    uplinkWindow?: RemoteInvocation['uplinkWindow'],
+  ): Promise<AsyncIterable<unknown>> {
+    const refusal = this.refusal(endpoint)
+    if (refusal !== undefined) {
+      releaseUplink(uplink)
+      throw refusal
+    }
     if (endpoint === REMOTE_EVENT_STREAM_ENDPOINT) {
       // A Gateway-owned stream reads no uplink: releasing it now keeps its items out of the bounded inbox.
       releaseUplink(uplink)

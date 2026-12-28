@@ -115,6 +115,7 @@ async function harness(
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
   ctx.provide('verbooProduct', {
+    hasServers: async () => false,
     listAgentConnections: async () => product.catalog ?? catalog,
     searchAgentConnections: product.search ?? (async (id: string) => JSON.stringify(id === 'ca_work' ? [searchEmail, sendEmail] : [])),
     executeAgentConnection: execute,

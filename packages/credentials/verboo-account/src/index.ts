@@ -1,6 +1,8 @@
 /** Verboo Code accounts and the account-authorized inference gateway. */
 import type { Context } from '@deepseek-ai/cordis'
 import { VerbooAccount } from './account.ts'
+import { MachineAccount } from './machine.ts'
+import * as CreditsModels from './credits-models.ts'
 import * as Models from './models.ts'
 import type { Config } from './config.ts'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
@@ -38,6 +40,19 @@ declare module '@deepseek-ai/cordis' {
      */
     'verboo-account/trial-plan-status'(sessionId: AccountSessionId, hasPlan: boolean): void
     /**
+     * A signed-out login is about to be revoked. Its token still authorizes removing what the login created.
+     * @param session - login that ended and its last account token.
+     * @mode parallel
+     */
+    'verboo-account/session-revoking'(session: { sessionId: AccountSessionId; token: string }): Promise<void>
+    /**
+     * The account's credit balance was read.
+     * @param sessionId - local login identity.
+     * @param available - whether the balance differs from zero, so its pay-as-you-go models are offered.
+     * @mode emit
+     */
+    'verboo-account/credits-availability'(sessionId: AccountSessionId, available: boolean): void
+    /**
      * A new local OAuth attempt is starting.
      * @param attemptId - opaque local attempt identity.
      * @mode emit
@@ -65,10 +80,13 @@ export const inject = ['credentials', 'authorization', 'llm']
  * @param config - public account and gateway deployment configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  ctx.plugin(VerbooAccount, config)
+  ctx.plugin(config.machine === true ? MachineAccount : VerbooAccount, config)
   ctx.plugin(Models, config)
+  // The access of a server covers the plan of its owner, never the credits.
+  if (config.machine !== true) ctx.plugin(CreditsModels, config)
 }
 
 export { VerbooHttp, AccountRequestError, operation, observe } from './http.ts'
 export { deploymentOf } from './config.ts'
+export { CREDITS_PROVIDER } from './credits-models.ts'
 export type { TrialInferenceBlock } from './trial-inference.ts'

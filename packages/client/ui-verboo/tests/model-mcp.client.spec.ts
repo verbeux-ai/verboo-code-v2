@@ -75,6 +75,7 @@ function fixture(overrides: Partial<ProductApi> = {}) {
     cancel: vi.fn(async () => view('a')),
     signOut: vi.fn(async () => view('a')),
     plans: vi.fn(async () => ({ ok: true as const, data: { subscriptions: [], catalog: [] } })),
+    servers: vi.fn(async () => ({ ok: true as const, data: { enabled: false, canBuy: false, waiting: 0, servers: [] } })),
     connections: vi.fn(async () => ({ ok: true as const, data: connections })),
     connect: vi.fn(async () => ({
       ok: true as const,

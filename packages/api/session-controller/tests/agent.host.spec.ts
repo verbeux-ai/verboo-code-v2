@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
@@ -112,6 +112,36 @@ describe('ApiSession Agent lookup and recovery', () => {
     await expect(agents.resolveObservedAgent(invalid)).resolves.toMatchObject({
       error: { code: 'session/not-found' },
     })
+  })
+
+  it('releases a Session after its resume in flight, through the Agent that owns it now', async () => {
+    const { ctx, agents } = await harness()
+    const meta = header('released')
+    providePersistence(ctx, { list: () => Promise.resolve([meta]), inspect: () => Promise.resolve({ meta, events: [] }) })
+    const resume = Promise.withResolvers<AgentHandle>()
+    const resuming = vi.spyOn(ctx.agents, 'resume').mockReturnValueOnce(resume.promise)
+    const resolved = agents.resolveAgent(meta.id)
+    const settled = vi.fn()
+    const released = agents.release(meta.id).then(settled)
+    await vi.waitFor(() => { expect(resuming).toHaveBeenCalledOnce() })
+    expect(settled).not.toHaveBeenCalled()
+    resume.reject(new Error('resume failed'))
+    await expect(resolved).resolves.toMatchObject({ error: { code: 'gateway/internal' } })
+    await released
+
+    const disposed: string[] = []
+    const handle = async (name: string): Promise<AgentHandle> => {
+      const fiber = ctx.plugin(() => {})
+      await fiber
+      return { agent: unpublishedAgent(fiber.ctx, meta), dispose: () => { disposed.push(name); return fiber.dispose() } }
+    }
+    const [earlier, current] = [await handle('earlier'), await handle('current')]
+    expect(agents.own(earlier)).toBe(earlier.agent)
+    agents.own(current)
+    await earlier.dispose()
+    await agents.release(meta.id)
+    await agents.release(meta.id)
+    expect(disposed).toEqual(['earlier', 'current'])
   })
 
   it('projects live Agent contexts and maps missing cold identities through Typert lookup failures', async () => {

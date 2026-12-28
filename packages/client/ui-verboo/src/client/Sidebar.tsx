@@ -1,5 +1,5 @@
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   Menu,
   MenuItemButton,
@@ -15,8 +15,11 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarProps, ProductProps } from './contracts.ts'
 import { Brand, BrandMark } from './Brand.tsx'
+import { CloudMark, CloudPercent } from './CloudStatus.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
+import { railPopupRect } from './rail-popup.ts'
+import { UsageMeters } from './UsageMeters.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { sidebarConversationOrder, sidebarConversationRows } from './panes/ConversationSwitcher.tsx'
 import { NavigationSearch, type NavigationResult } from './NavigationSearch.tsx'
@@ -24,23 +27,28 @@ import css from './Product.module.css'
 const panels = {
   analytics: 'verboo.analytics' as MainPanelId,
   connections: 'verboo.connections' as MainPanelId,
+  servers: 'verboo.servers' as MainPanelId,
   plan: 'verboo.plan' as MainPanelId,
   preferences: 'verboo.preferences' as MainPanelId,
 }
 
 const supportUrl = 'https://verboo.quackback.io/support'
 
+/** Recent conversations revealed each time scrolling approaches the end of the list. */
+const RECENT_PAGE = 20
+
 /**
  * Open account navigation above the sidebar control in expanded and collapsed layouts.
  * @param options - profile identity, sidebar layout and navigation actions.
  * @returns the account control and its navigation menu.
  */
-export function AccountMenu({ name, wide, selected, go, help, signOut, busy = false, signOutFailed = false, t }: {
+export function AccountMenu({ name, wide, selected, go, support, help, signOut, busy = false, signOutFailed = false, t }: {
   name: string | null | undefined
   wide: boolean
   selected: MainPanelId | null
   go: (id: MainPanelId) => void
-  help?: (() => void) | undefined
+  support: () => void
+  help: () => void
   signOut?: (() => Promise<boolean>) | undefined
   busy?: boolean
   signOutFailed?: boolean
@@ -48,6 +56,8 @@ export function AccountMenu({ name, wide, selected, go, help, signOut, busy = fa
 }) {
   const [open, setOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const getMenuRect = useCallback(() => railPopupRect(trigger), [])
   const displayName = name?.trim() || t('account')
   const words = name?.trim().split(/\s+/u) ?? []
   const initials = [words[0], words.length > 1 ? words.at(-1) : undefined]
@@ -61,10 +71,10 @@ export function AccountMenu({ name, wide, selected, go, help, signOut, busy = fa
   const active = entries.some(({ id }) => panels[id] === selected)
   return <>
     <Menu open={open} onClose={() => { setOpen(false) }} side={wide ? 'top' : 'right'}
-      portal align={wide ? 'start' : 'end'} autoFocus
+      portal align={wide ? 'start' : 'end'} autoFocus getAnchorRect={getMenuRect}
       className={css.profileMenu} listClassName={css.profileMenuList}
       anchor={<Tooltip portal label={t('account')} disabled={wide}>
-        <button type="button" className={css.profileShortcut} data-active={active}
+        <button ref={trigger} type="button" className={css.profileShortcut} data-active={active}
           aria-label={t('account')} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
           {avatar}
           {wide && <><span className={css.profileName}>{displayName}</span><Glyph name="chevron-down" size={16} /></>}
@@ -78,10 +88,12 @@ export function AccountMenu({ name, wide, selected, go, help, signOut, busy = fa
         current={selected === panels[id]} onSelect={() => { setOpen(false); go(panels[id]) }}>
         {t(id)}
       </MenuItemButton>)}
-      {help !== undefined && <MenuItemButton icon={<Glyph name="circle-help" size={16} />}
-        separatorBefore onSelect={() => { setOpen(false); help() }}>{t('help')}</MenuItemButton>}
+      <MenuItemButton icon={<Glyph name="circle-help" size={16} />} separatorBefore
+        onSelect={() => { setOpen(false); support() }}>{t('support')}</MenuItemButton>
+      <MenuItemButton icon={<Glyph name="book-open-text" size={16} />}
+        onSelect={() => { setOpen(false); help() }}>{t('help')}</MenuItemButton>
       {signOut !== undefined && <MenuItemButton icon={<Glyph name="log-out" size={16} />}
-        separatorBefore={help === undefined} onSelect={() => { setOpen(false); setConfirmSignOut(true) }}>
+        onSelect={() => { setOpen(false); setConfirmSignOut(true) }}>
         {t('signOut')}
       </MenuItemButton>}
     </Menu>
@@ -170,6 +182,11 @@ export function ProjectGroup({
   close: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  const cloudOffered = props.useProjectCloud(workspace.path, cloud => cloud?.offered === true)
+  const cloudTurn = props.useProjectCloud(workspace.path, cloud =>
+    cloud?.offered !== true || cloud.change !== null ? null : cloud.place?.away === true ? 'cloudTurnOff' : 'cloudTurnOn')
+  const cloudDetails = props.useProjectCloud(workspace.path, cloud =>
+    cloud?.offered === true && (cloud.place !== null || cloud.change !== null))
   const savedExpanded = props.useProjectDisclosure(s => s.value?.collapsedProjectFolders[workspace.workspaceId] !== true)
   const [pendingExpanded, setPendingExpanded] = useState<boolean | null>(null)
   const [disclosureFailed, setDisclosureFailed] = useState(false)
@@ -213,12 +230,15 @@ export function ProjectGroup({
   }
   return (
     <div className={css.projectGroup}>
-      <div className={css.projectHeader}>
+      <div className={css.projectHeader} data-verboo-project>
+        <CloudMark path={workspace.path} title={workspace.title} useProjectCloud={props.useProjectCloud}
+          openCloud={props.openCloud} toggleCloud={props.toggleCloud} t={props.t} />
         <button type="button" className={css.projectToggle} ref={toggleRef}
           aria-expanded={expanded} aria-controls={listId} onClick={() => { void toggle() }}>
-          <Glyph name="folder" size={16} />
+          {!cloudOffered && <Glyph name="folder" size={16} />}
           <span>{workspaceDisplayTitle(workspace.title,props.t('workspace'))}</span>
         </button>
+        <CloudPercent path={workspace.path} useProjectCloud={props.useProjectCloud} t={props.t} />
         <Menu
           open={menu}
           onClose={() =>{  setMenu(false) }}
@@ -237,6 +257,8 @@ export function ProjectGroup({
             </button>
           }
           items={[
+            ...cloudTurn === null ? [] : [{ id: 'cloudTurn', label: props.t(cloudTurn) }],
+            ...cloudDetails ? [{ id: 'cloudDetails', label: props.t('cloudDetails') }] : [],
             {
               id: 'rename',
               label: props.t('renameProject'),
@@ -256,6 +278,11 @@ export function ProjectGroup({
           ]}
           onSelect={(id) => {
             setMenu(false)
+            if (id === 'cloudTurn' || id === 'cloudDetails') {
+              if (id === 'cloudTurn') props.toggleCloud(workspace.path)
+              else props.openCloud(workspace.path)
+              return
+            }
             setFailed(false)
             setTitle(workspace.title)
             setAction(id === 'rename' ? 'rename' : 'remove')
@@ -359,7 +386,6 @@ export function Sidebar(props: SidebarProps) {
   const state = props.useProduct(s => s)
   const desktopUpdate = props.useDesktopUpdate(s => s)
   const navigationSearch = props.useNavigationSearch(s => s)
-  const connectionTab = props.useConnectionsNavigation(s => s.tab)
   const extras = props.useNavigation(s => s)
   const selected = usePanelInfo(s => s.activePanelId)
   const ref = useRef<HTMLDivElement>(null)
@@ -403,7 +429,8 @@ export function Sidebar(props: SidebarProps) {
   const [archived, setArchived] = useState(false)
   const [projectsExpanded, setProjectsExpanded] = useState(true)
   const [recentsExpanded, setRecentsExpanded] = useState(true)
-  const [showAllRecents, setShowAllRecents] = useState(false)
+  const [recentLimit, setRecentLimit] = useState(RECENT_PAGE)
+  const recentEnd = useRef<HTMLDivElement>(null)
   const projectsId = useId()
   const recentsId = useId()
   const openProject = async () => {
@@ -421,8 +448,8 @@ export function Sidebar(props: SidebarProps) {
     if (drawer && !collapsed) toggleSidebar()
   }
   const go = (id: MainPanelId | null) => {
-    props.selectPanel(id)
     closeDrawer()
+    props.selectPanel(id)
   }
   const needle = query.trim().toLocaleLowerCase()
   const rows = (ids: readonly SessionId[]) =>
@@ -433,7 +460,7 @@ export function Sidebar(props: SidebarProps) {
   const update = <DesktopUpdate state={desktopUpdate} t={t} install={props.installDesktopUpdate}
     setPaused={props.pauseDesktopUpdate} cancel={props.cancelDesktopUpdate} retry={props.retryDesktopUpdate} />
   const account = (full: boolean) => <AccountMenu name={state.profile?.name} wide={full} selected={selected} go={go} t={t}
-    help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
+    support={() => { props.openSupport(supportUrl) }} help={() => { props.help() }} signOut={state.view?.status === 'credential-stored' ? () => props.signOut() : undefined}
     busy={state.busy !== null} signOutFailed={state.actionFailed === 'sign-out'} />
   const projectTools = (
     <div className={css.sectionActions}>
@@ -499,6 +526,21 @@ export function Sidebar(props: SidebarProps) {
       : sidebarConversationOrder(sessions, workspaces, current).filter(session => !session.blank))
       .sort((left, right) => right.updatedAt - left.updatedAt)
     : []
+  const moreRecent = recent.length > recentLimit
+  useEffect(() => {
+    const end = recentEnd.current
+    if (end === null) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setRecentLimit(Infinity)
+      return
+    }
+    // A new observer reports its target immediately, so each page keeps loading until the list outgrows the scroll area.
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.at(-1)?.isIntersecting === true) setRecentLimit(recentLimit + RECENT_PAGE)
+    }, { root: end.closest('[data-verboo-navigation-scroll]'), rootMargin: '0px 0px 240px' })
+    observer.observe(end)
+    return () => { observer.disconnect() }
+  }, [recentLimit, moreRecent])
   const automation = extras.find(panel => panel.id === 'schedules')
   const start = () => {
     closeDrawer()
@@ -507,6 +549,7 @@ export function Sidebar(props: SidebarProps) {
   const railEntries = [
     { id: null, label: t('navHome'), icon: 'house' },
     { id: panels.connections, label: t('connections'), icon: 'cable' },
+    ...(state.servers?.enabled === true ? [{ id: panels.servers, label: t('servers'), icon: 'server' } as const] : []),
     ...(automation === undefined ? [] : [{ id: automation.id, label: t('automations'), icon: 'clock-3' } as const]),
   ] as const
   const searchResults: NavigationResult[] = !navigationSearch ? [] : [
@@ -524,7 +567,7 @@ export function Sidebar(props: SidebarProps) {
   ]
   if (windowHeader) return (
     <div ref={ref} className={css.desktopSidebar} data-verboo-shell data-wide={!collapsed} data-context-open={!collapsed || undefined}>
-      <div className={css.desktopRail}>
+      <div className={css.desktopRail} data-verboo-rail>
         <nav className={css.railNavigation} aria-label={t('navigation')}>
           {railEntries.map(({ id, label, icon }) => (
             <Tooltip portal key={id ?? 'home'} label={label}>
@@ -538,91 +581,61 @@ export function Sidebar(props: SidebarProps) {
           ))}
         </nav>
         <footer className={css.railFoot}>
-          <Tooltip portal label={t('support')}>
-            <a className={`${css.navRow} ${css.supportLink}`} href={supportUrl} target="_blank" rel="noopener noreferrer"
-              aria-label={t('support')} onClick={(event) => {
-                event.preventDefault()
-                props.openSupport(supportUrl)
-              }}>
-              <Glyph name="circle-help" />
-            </a>
-          </Tooltip>
           {props.renderSlot('sidebar.footer.row', { wide: false })}
+          <UsageMeters {...props} wide={false} />
           {account(false)}
         </footer>
       </div>
       <div id="verboo-desktop-context" className={css.desktopContext} hidden={collapsed}>
-        <div className={css.desktopHome} hidden={selected !== null}>
-          <div className={css.sidebarHead}>
-            <Brand t={t} />
-            <Tooltip portal label={t('searchShort')}>
-              <button type="button" className={css.iconButton} aria-label={t('searchShort')} onClick={(event) => {
-                event.currentTarget.focus({ preventScroll: true })
-                props.setNavigationSearch(true)
-              }}>
-                <Glyph name="search" />
-              </button>
-            </Tooltip>
-          </div>
-          <button type="button" className={css.newTask} onClick={start}>
-            <Glyph name="square-pen" />
-            <span>{t('newTask')}</span>
-          </button>
-          <div className={css.desktopScroll} data-verboo-navigation-scroll>
-            <div className={css.sectionHeader}>
-              <button type="button" className={css.sectionToggle} aria-expanded={projectsExpanded}
-                aria-controls={projectsId} onClick={() => { setProjectsExpanded(value => !value) }}>
-                {t(archived ? 'archived' : 'projects')}<Glyph name={projectsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
-              </button>
-              {projectTools}
-            </div>
-            {(projectError || workspaces.state === 'error') && (
-              <p className={css.error} role="alert">
-                {t(projectError ? 'actionFailed' : 'projectsUnavailable')}
-              </p>
-            )}
-            <div id={projectsId} hidden={!projectsExpanded}>
-              {projectGroups}
-              {workspaces.phase === 'ready' && workspaces.items.length === 0 && (
-                <p className={css.sidebarEmpty}>{t('projectsEmpty')}</p>
-              )}
-            </div>
-            {(recent.length > 0 || !archived) && <section className={css.recentSection}>
-              <div className={css.sectionHeader}>
-                <button type="button" className={css.sectionToggle} aria-expanded={recentsExpanded}
-                  aria-controls={recentsId} onClick={() => { setRecentsExpanded(value => !value) }}>
-                  {t(archived ? 'conversations' : 'navRecent')}<Glyph name={recentsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
-                </button>
-              </div>
-              <div id={recentsId} hidden={!recentsExpanded}>
-                {(archived || showAllRecents ? recent : recent.slice(0, 10)).map(session => (
-                  <ConversationRow key={session.id} session={session} active={current === session.id} props={props} close={closeDrawer} />
-                ))}
-                {!archived && !showAllRecents && recent.length > 10 && (
-                  <button type="button" className={css.projectStart} onClick={() => { setShowAllRecents(true) }}>
-                    {t('showMore')}
-                  </button>
-                )}
-              </div>
-            </section>}
-          </div>
-        </div>
-        {selected === panels.connections && <nav className={css.contextNavigation} aria-label={t('connections')}>
-          {(['accounts', 'plugins'] as const).map(tab => (
-            <button key={tab} type="button" className={css.navRow} data-active={connectionTab === tab}
-              aria-current={connectionTab === tab ? 'page' : undefined} onClick={() => {
-                if (connectionTab !== tab) props.showConnectionTab(tab)
-                closeDrawer()
-              }}>
-              {t(tab === 'accounts' ? 'connectionsAccountsMcp' : 'plugins')}
+        <div className={css.sidebarHead}>
+          <Brand t={t} />
+          <Tooltip portal label={t('searchShort')}>
+            <button type="button" className={css.iconButton} aria-label={t('searchShort')} onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true })
+              props.setNavigationSearch(true)
+            }}>
+              <Glyph name="search" />
             </button>
-          ))}
-        </nav>}
-        {selected !== null && selected !== panels.connections && (
-          <div className={css.contextNavigation}>
-            {props.renderSlot('sidebar.context', { afterNavigate: closeDrawer }, { entryKey: selected })}
+          </Tooltip>
+        </div>
+        <button type="button" className={css.newTask} onClick={start}>
+          <Glyph name="square-pen" />
+          <span>{t('newTask')}</span>
+        </button>
+        <div className={css.desktopScroll} data-verboo-navigation-scroll>
+          <div className={css.sectionHeader}>
+            <button type="button" className={css.sectionToggle} aria-expanded={projectsExpanded}
+              aria-controls={projectsId} onClick={() => { setProjectsExpanded(value => !value) }}>
+              {t(archived ? 'archived' : 'projects')}<Glyph name={projectsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
+            </button>
+            {projectTools}
           </div>
-        )}
+          {(projectError || workspaces.state === 'error') && (
+            <p className={css.error} role="alert">
+              {t(projectError ? 'actionFailed' : 'projectsUnavailable')}
+            </p>
+          )}
+          <div id={projectsId} hidden={!projectsExpanded}>
+            {projectGroups}
+            {workspaces.phase === 'ready' && workspaces.items.length === 0 && (
+              <p className={css.sidebarEmpty}>{t('projectsEmpty')}</p>
+            )}
+          </div>
+          {(recent.length > 0 || !archived) && <section className={css.recentSection}>
+            <div className={css.sectionHeader}>
+              <button type="button" className={css.sectionToggle} aria-expanded={recentsExpanded}
+                aria-controls={recentsId} onClick={() => { setRecentsExpanded(value => !value) }}>
+                {t(archived ? 'conversations' : 'navRecent')}<Glyph name={recentsExpanded ? 'chevron-down' : 'chevron-right'} size={14} />
+              </button>
+            </div>
+            <div id={recentsId} hidden={!recentsExpanded}>
+              {recent.slice(0, recentLimit).map(session => (
+                <ConversationRow key={session.id} session={session} active={current === session.id} props={props} close={closeDrawer} />
+              ))}
+              {moreRecent && <div ref={recentEnd} className={css.recentEnd} aria-hidden="true" data-verboo-recent-end />}
+            </div>
+          </section>}
+        </div>
       </div>
       <div className={css.desktopUpdateDock}>{update}</div>
       <NavigationSearch open={navigationSearch} t={t} results={searchResults} onClose={() => {
@@ -705,6 +718,13 @@ export function Sidebar(props: SidebarProps) {
               ) && <i className={css.dot} />}
           </button>
         </Tooltip>
+        {state.servers?.enabled === true && <Tooltip portal label={t('servers')} disabled={wide}>
+          <button className={css.navRow} data-active={selected === panels.servers} aria-label={t('servers')}
+            aria-current={selected === panels.servers ? 'page' : undefined} onClick={() => { go(panels.servers) }}>
+            <Glyph name="server" />
+            {wide && <span>{t('servers')}</span>}
+          </button>
+        </Tooltip>}
         {extras.map(panel => (
           <Tooltip portal key={panel.id} label={panel.label} disabled={wide}>
             <button
@@ -780,6 +800,7 @@ export function Sidebar(props: SidebarProps) {
       {update}
       <footer className={css.sidebarFoot}>
         {props.renderSlot('sidebar.footer.row', { wide })}
+        <UsageMeters {...props} wide={wide} />
         {account(wide)}
       </footer>
     </div>

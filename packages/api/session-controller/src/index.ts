@@ -9,7 +9,7 @@ import z from '@deepseek-ai/schemastery'
 import { errorChain, ReasoningEffortId, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-client-file-upload'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@deepseek-ai/dsh-native-command'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { Remote, RemoteError, TypertRemoteService, principalOf, type TypertResourceResolveInput } from '@deepseek-ai/dsh-typert-protocol'
@@ -29,6 +29,7 @@ import { SessionFileReferences } from './file-references.ts'
 import { ApiSessionList } from './list.ts'
 import { buildModelCatalog, hasProviderApiKey } from './catalog.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
+import { SessionTransfer } from './transfer.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
 import type {
@@ -70,6 +71,7 @@ export type * from './types.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
+export { attachmentsIn, SessionTransfer, type SessionAway } from './transfer.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -162,6 +164,8 @@ export class SessionController extends TypertRemoteService {
   private webController!: WebController
 
   private agents!: ApiSessionAgentController
+  /** Sessions whose Agent is being released while the Session itself stays. */
+  private readonly releasing = new Set<SessionId>()
   private commands!: SessionCommandController
   private controlState!: SessionControlController
   private listState!: ApiSessionList
@@ -219,6 +223,7 @@ export class SessionController extends TypertRemoteService {
     ctx.plugin(SessionFileReferences)
     ctx.plugin(SessionMediaReferences)
     ctx.plugin(SessionSkillCatalog)
+    ctx.plugin(SessionTransfer)
     // An archived Session, or a subagent descendant of one, runs no model step
     // until it is restored; what it still runs is stopped by the owners that
     // answer the Workspace registry's archive-admission events.
@@ -228,6 +233,13 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
+      // A released Session stays in the list: it runs elsewhere, or resumes here later.
+      if (this.releasing.has(session.id)) return
+      // The store already let go of this Session, but its parents may still be there.
+      const parentOf = (one: Session | undefined) => one?.header.origin === 'subagent' ? one.header.parentSession : undefined
+      for (let id = parentOf(session); id !== undefined; id = parentOf(ctx.sessions.get(id))) {
+        if (this.releasing.has(id)) return
+      }
       ctx.emit('api-session/removed', session.id)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
@@ -276,6 +288,20 @@ export class SessionController extends TypertRemoteService {
    */
   resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
     return this.agents.resolveAgent(sessionId)
+  }
+
+  /**
+   * Stop the live Agent of a Session and give up its log. The stored Session stays.
+   * @param sessionId - Session identity.
+   * @returns once nothing here writes the Session.
+   */
+  async releaseAgent(sessionId: SessionId): Promise<void> {
+    this.releasing.add(sessionId)
+    try {
+      await this.agents.release(sessionId)
+    } finally {
+      this.releasing.delete(sessionId)
+    }
   }
 
   /**
@@ -361,15 +387,17 @@ export class SessionController extends TypertRemoteService {
     const configured = owner.configuredSelection()
     const read = ++this.catalogRead
     const catalog = await buildModelCatalog(this.ctx, configured)
-    const group = catalog.groups.find(item => item.id === 'deepseek-account')
-    const models = group?.models ?? []
+    const modelsOf = (provider: string) => catalog.groups.find(item => item.id === provider)?.models ?? []
+    const plan = modelsOf('deepseek-account')
     let fallback
-    if (configured.provider === 'deepseek-account' && !models.some(model => model.id === configured.model)) {
+    if (configured.provider === 'deepseek-account' && !plan.some(model => model.id === configured.model)) {
+      // Credits pay only for an account confirmed to have no plan model; a failed plan listing never moves work onto them.
+      const planFailed = catalog.failures.some(failure => failure.id === 'deepseek-account')
+      const provider = plan.length === 0 && !planFailed ? 'verboo-credits' : 'deepseek-account'
+      const models = modelsOf(provider)
       const fast = (id: string) => models.find(model => model.id.split('/').at(-1) === id)
       const model = fast('deepseek-v4.1-flash') ?? fast('deepseek-v4-flash') ?? models[0]
-      if (model) {
-        fallback = { provider: 'deepseek-account', model: model.id }
-      }
+      if (model) fallback = { provider, model: model.id }
     }
     if (read === this.catalogRead) owner.setRuntimeFallback(configured, fallback)
     return { ...catalog, default: fallback ?? configured }

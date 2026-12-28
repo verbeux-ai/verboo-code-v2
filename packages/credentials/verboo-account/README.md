@@ -37,6 +37,10 @@ Desktop enables `trialConflictGuidance` to distinguish structured HTTP 409 refus
 
 For ordinary requests on Desktop trial-only routes, the account transport forwards the Host's optional turn diagnostic ID only to the Verboo Router. A new request ID still identifies each send.
 
+The `verboo-credits` provider serves the same account with pay-as-you-go credits. It lists the models of `/api/me/token-wallet/token-models` with their list prices while the balance differs from zero, and nothing for an account without credits or a server without wallets. Its models stay separate from the plan's: neither route replaces the other during a conversation. The gateway accepts these requests only with a prepaid API key, so the first paid message creates one named "Verboo Code app". Listing models or reading the balance never creates a key. The key is encrypted like the login, expires after `creditsKeyLifetimeMs` (30 days by default, at most one year) and is replaced during the last tenth of that time. A key the gateway rejects with HTTP 401 is replaced once, and the message is sent again. Signing out deletes the key on the server before the login is revoked. When the server ends the login, the app discards the key's secret, and the next login on this installation removes the key.
+
+A refused paid message keeps its text and reports `VERBOO_CREDITS_BALANCE`, `VERBOO_CREDITS_TERMS`, `VERBOO_CREDITS_KEY_LIMIT`, `VERBOO_CREDITS_KEY_REJECTED` or `VERBOO_CREDITS_UNAVAILABLE`. A consumer that reads the balance emits `verboo-account/credits-availability` so the picker reloads when the credits start or stop being available.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -46,6 +50,8 @@ Desktop can enable automatic follow-ups after a confirmed output cut with an act
 <summary>Implementation internals</summary>
 
 Account grants are encrypted before persistence and never returned over Remote. The public credential revision identifies the login and remains stable through token refresh, retaining the verified profile and Client state. A replacement login or rejected grant invalidates that identity; late profile responses never cross logins. Refresh and logout capture the owning installation session. Model discovery preserves exact server IDs and delegates inference to the existing pi-ai adapter. New native login observations use Revenue Journey v1; queued observations retain their original version and bytes until an exact persistence receipt arrives.
+
+On a customer server, `machine: true` replaces the login with the access of that server. The engine sends its requests to a loopback proxy that adds the credential, so none is stored or visible to this package. The account is always signed in, sign-in and sign-out are refused, and models come from the same catalog.
 
 </details>
 
@@ -62,7 +68,7 @@ Account grants are encrypted before persistence and never returned over Remote. 
 
 #### What the model sees
 
-The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section. A paid Desktop continuation after confirmed tool operations sends the original task and confirmed result excerpts in one user message.
+The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai. Authentication adds no prompt section. A `verboo-credits` model receives the same request. A paid Desktop continuation after confirmed tool operations sends the original task and confirmed result excerpts in one user message.
 
 #### Token effect
 
@@ -77,6 +83,8 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 <a id="known-limitations-and-deferred-work"></a>
 
 - The operating system credential store must be available. Revocation failures are reported without restoring the local grant; the server session remains unconfirmed until the revocation succeeds.
+- Account servers that omit `vision`, `reasoning` and `maxOutputTokens` from the paid model list limit `verboo-credits` models to text input, their default effort and the fallback output limit.
+- A credits key that could not be deleted at sign-out remains on the server until the next login on this installation or its expiry.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -209,7 +209,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     for (const contribution of [
       productAnalyticsRemote, agentPresetsRemote, commandsRemote, agentTeamsRemote, settingsControllerRemote,
-      accountRemote, verbooProductRemote, verbooMcpRemote, openaiAccountRemote, llmOpenaiAccountRemote, verbooAnalyticsRemote,
+      accountRemote, verbooProductRemote, verbooMcpRemote, openaiAccountRemote, llmOpenaiAccountRemote,
+      verbooAnalyticsRemote,
       goalsRemote, llmRemote, dynamicRemote, scheduleRemote,
       pluginInventoryRemote, pluginManagerRemote, mcpManagerRemote, pluginMarketRemote, pluginRegistryProbeRemote,
       toolResultsRemote,

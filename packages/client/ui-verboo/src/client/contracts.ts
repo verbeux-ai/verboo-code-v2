@@ -9,18 +9,22 @@ import type {
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { FontRole, FontSizes, ThemePreference } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { CloudMode, CloudSnapshot } from './cloud.ts'
 import type { BillingState, CardSetupLabels, LifecycleAction } from './billing-model.ts'
 import type { ProductSnapshot } from './model.ts'
+import type { CreditsInjected } from './Credits.tsx'
 import type { DesktopUpdateState } from './update-source.ts'
 import type {
   BillingSubscriptionId,
   ConnectionId,
+  CreditWallet,
   Plan,
   PurchaseAttemptId,
   Subscription,
   PlanId,
   StaminaStatus,
   UsageWindowsStatus,
+  SpeedFrame,
   ProfileSettings, PasswordResult, Result,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { McpServerInput } from '@deepseek-ai/dsh-api-verboo-mcp/types'
@@ -30,6 +34,7 @@ import type { Key } from './locales.ts'
 import type { Config, ConversationWidth } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-openai-account/remote'
 import type { SubscriptionUsage } from './subscription-usage-resource.ts'
+import type { StaminaModelState } from './stamina-selection.ts'
 import type { ConnectionStateSource } from '@deepseek-ai/dsh-client-connection/client'
 /** Transport observations; a disconnected conversation cannot report a confirmed idle state. */
 export interface ExecutionInjected {
@@ -63,7 +68,7 @@ export interface ProductInjected {
     product: HostObservable<ProductSnapshot>
     preferences: HostObservable<PreferenceSnapshot>
     navigation: HostObservable<readonly { id: MainPanelId; label: string }[]>
-    /** Stored [OI] session facts, refreshed on every read of the account page. */
+    /** Stored [OI] session facts, read after the Verboo sign-in and whenever the account dialog opens. */
     externalStatus: HostObservable<OpenAiStatus>
   }
   start(): void
@@ -142,18 +147,23 @@ export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 /** Product capabilities and the central page renderer. */
 export type PageProps = ProductProps & PropsRuntime<'main'>
 /** Product capabilities and the navigation renderer. */
-export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row' | 'sidebar.context'>
-  & InjectFace<ExecutionInjected & {
+export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
+  & InjectFace<ExecutionInjected & CreditsInjected & {
     hooks: {
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
-      connectionsNavigation: HostObservable<import('./Plugins.tsx').ConnectionsNavigation>
       projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
+      /** Last Verboo model accepted by a focused conversation; null before one resolves. */
+      staminaModel: HostObservable<StaminaModelState>
     }
+    keyedHooks: { projectCloud: (path: string) => HostObservable<CloudSnapshot> }
+    toggleCloud: CloudMode['toggle']
+    openCloud: CloudMode['details']
     openSupport(url: string): void
+    /** Live account speed and requests in progress; the stream lasts until the signal aborts. */
+    usageSpeed(signal: AbortSignal): AsyncIterable<SpeedFrame>
     setProjectExpanded(workspaceId: WorkspaceId, expanded: boolean): Promise<boolean>
     setNavigationSearch(open: boolean): void
-    showConnectionTab(tab: 'accounts' | 'plugins'): void
     installDesktopUpdate(confirmed: boolean): Promise<void>
     pauseDesktopUpdate(paused: boolean): Promise<void>
     cancelDesktopUpdate(): Promise<void>
@@ -186,6 +196,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'verboo-stamina': StaminaStatus[]
     /** Public allowance windows for the account encoded in this address. */
     'verboo-usage-windows': UsageWindowsStatus[]
+    /** Pay-as-you-go balance of the account encoded in this address. */
+    'verboo-credits': CreditWallet
     /** Usage reading of the external subscription serving the account's ChatGPT route. */
     'verboo-subscription-usage': SubscriptionUsage
   }

@@ -338,7 +338,7 @@ describe('live account generation speed', () => {
     socket!.dispatchEvent(new Event('open'))
     expect(JSON.parse(socket!.sent[0]!)).toEqual({ type: 'subscribe', ticket: 'private-ticket', billingMode: 'subscription' })
     socket!.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'snapshot', generatedAt: '2026-11-26T12:00:00Z', points: [], generationRateContract: 2, generationTokensPerSecond: 90, generationRateQuality: 'measured', concurrent: 3 }) }))
-    expect((await next).value).toEqual({ at: '2026-11-26T12:00:00Z', stale: false, measurement: { value: 90, quality: 'measured', partial: false, at: '2026-11-26T12:00:00Z', previous: false } })
+    expect((await next).value).toEqual({ at: '2026-11-26T12:00:00Z', stale: false, requests: 3, measurement: { value: 90, quality: 'measured', partial: false, at: '2026-11-26T12:00:00Z', previous: false } })
     abort.abort()
     await iterator.return?.()
     expect(socket!.closed).toBe(true)

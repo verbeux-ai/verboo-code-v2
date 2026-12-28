@@ -273,6 +273,24 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
+  it('names credits as their own provider and shows what each model costs', async () => {
+    const b = await bench('en')
+    try {
+      b.setGroups([GROUPS[0]!, { id: 'verboo-credits', name: 'Verboo credits', models: [{
+        id: 'flash', name: 'Flash',
+        tokenPrices: { inputUsdPerMillion: '0.14', cachedInputUsdPerMillion: '0.0028', outputUsdPerMillion: '0.28' },
+      }] }])
+      b.remote.emit('llm/adapters-updated', [])
+      b.mint('s1')
+      const [credits] = await b.popup().options(projection('s1'), new AbortController().signal)
+      expect(credits).toMatchObject({ id: 'verboo-credits/flash', label: 'Flash', group: { name: 'verboo-credits', label: 'Credits' } })
+      expect(credits!.detail).toContain('$0.14')
+      expect(credits!.detail).toContain('$0.28')
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('shows each plan in the compact command popup and switches only after selection', async () => {
     const b = await bench('en')
     const provider = 'deepseek-account'

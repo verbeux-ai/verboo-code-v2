@@ -59,9 +59,9 @@ it('shows an account speed measurement and marks the last reading', async () => 
   const f = fixture()
   const gate = Promise.withResolvers<undefined>()
   const speed: AnalyticsActions['speed'] = async function* (signal) {
-    yield { at: '2026-11-26T12:00:00Z', stale: false, measurement: { value: 123.4, quality: 'estimated', partial: false, at: '2026-11-26T12:00:00Z', previous: false } }
+    yield { at: '2026-11-26T12:00:00Z', stale: false, requests: 1, measurement: { value: 123.4, quality: 'estimated', partial: false, at: '2026-11-26T12:00:00Z', previous: false } }
     await gate.promise
-    if (!signal.aborted) yield { at: '2026-11-26T12:00:01Z', stale: false, measurement: null }
+    if (!signal.aborted) yield { at: '2026-11-26T12:00:01Z', stale: false, requests: 1, measurement: null }
     await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   }
   render(<AnalyticsPage {...f.props} speed={speed} />)
@@ -320,10 +320,10 @@ it('reconnects an interrupted speed read and renders only confirmed fresh frames
   const at = '2026-11-26T12:00:00Z'
   const measured = { value: 14.2, quality: 'measured' as const, partial: false, at, previous: false }
   const frames: SpeedFrame[] = [
-    { at, stale: false, measurement: null },
-    { at, stale: false, measurement: measured },
-    { at, stale: false, measurement: { ...measured, partial: true } },
-    { at, stale: true, measurement: measured },
+    { at, stale: false, measurement: null, requests: 1 },
+    { at, stale: false, measurement: measured, requests: 1 },
+    { at, stale: false, measurement: { ...measured, partial: true }, requests: 1 },
+    { at, stale: true, measurement: measured, requests: 1 },
   ]
   const gates = frames.map(() => Promise.withResolvers<undefined>())
   const speed = vi.fn<AnalyticsActions['speed']>()
@@ -353,6 +353,6 @@ it('ignores a late speed frame after the page releases its reader', async () => 
   const view = render(<AnalyticsPage {...f.props} speed={speed} />)
   view.unmount()
   expect(speed.mock.calls[0]?.[0].aborted).toBe(true)
-  await act(async () => { pending.resolve({ at: '2026-11-26T12:00:00Z', stale: true, measurement: null }); await pending.promise })
+  await act(async () => { pending.resolve({ at: '2026-11-26T12:00:00Z', stale: true, measurement: null, requests: null }); await pending.promise })
   expect(speed).toHaveBeenCalledOnce()
 })

@@ -1,6 +1,6 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
@@ -69,6 +69,8 @@ interface TurnRecord {
 /** Everything one turn accumulates; a new turn gets a new object so queued work for an older turn keeps its own. */
 interface TurnState {
   readonly turn: number
+  /** Project directory the Session works in during the turn. */
+  readonly project: string
   /**
    * The turn-start snapshot once it exists. `null` means no repository or no git, so the turn summarizes file-tool
    * captures only; `'failed'` means the repository exists but its snapshot failed, so the turn records nothing.
@@ -83,8 +85,8 @@ interface TurnState {
   recordedAfterSeq: number
 }
 
-function freshState(turn: number): TurnState {
-  return { turn, baseline: null, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
+function freshState(turn: number, project: string): TurnState {
+  return { turn, project, baseline: null, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
 }
 
 /** A listed file with the sources of its two sides. */
@@ -107,10 +109,12 @@ const OVERSIZED = Symbol('oversized')
 export class TurnRecorder {
   private chain: Promise<void> = Promise.resolve()
   /** The open turn; before the first `turn/start` it is an empty placeholder no event can match. */
-  private state = freshState(0)
-  /** Canonical paths, resolved by the first turn. */
+  private state = freshState(0, '')
+  /** Project directory that {@link paths} and {@link repository} belong to. */
+  private project: string | undefined
+  /** Canonical paths, resolved by the first turn in the project. */
   private paths: Paths | undefined
-  /** The located repository, reused across turns once found; null keeps retrying each turn. */
+  /** The located repository, reused across turns in the project once found; null keeps retrying each turn. */
   private repository: Repository | null = null
   /** Temporary directory holding this Session's snapshot objects, scratch indexes, and captured copies. */
   private scratch: Promise<string> | undefined
@@ -120,20 +124,28 @@ export class TurnRecorder {
 
   constructor(
     private readonly session: Session,
-    private readonly cwd: string,
     private readonly env: RecorderEnvironment,
   ) {}
 
   /**
    * Open a turn with fresh per-turn state and queue its baseline snapshot.
    * @param turn - the turn number from `turn/start`.
+   * @param project - project directory the Session works in during the turn.
    */
-  start(turn: number): void {
-    const state = freshState(turn)
+  start(turn: number, project: string): void {
+    const state = freshState(turn, project)
     this.state = state
     void this.enqueue(async (signal) => {
       try {
-        this.paths ??= { cwd: await realpath(this.cwd), home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
+        if (this.project !== project) {
+          this.project = project
+          this.paths = undefined
+          this.repository = null
+        }
+        this.paths ??= {
+          cwd: await realpath(project), home: await canonicalPath(homedir()),
+          temporaryRoots: await temporaryRoots(['/tmp', tmpdir(), this.env.tempRoot]),
+        }
         const repository = await this.locate(this.paths.cwd, signal)
         if (repository === null) return
         const tree = await snapshotTree(repository.git, repository.workspace, signal)
@@ -237,14 +249,19 @@ export class TurnRecorder {
   }
 
   /**
-   * Abort queued work, forget every record, and remove the temporary directory.
-   * @returns once the temporary directory is gone.
+   * Abort queued work, forget every record, and remove the temporary directory. What cannot be removed is reported and stays.
+   * @returns once the temporary directory is gone or reported.
    */
   async dispose(): Promise<void> {
     this.lifetime.abort()
     this.records.clear()
     await this.chain
-    if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
+    if (this.scratch === undefined) return
+    try {
+      await rm(await this.scratch, { recursive: true, force: true })
+    } catch (error: unknown) {
+      this.env.warn(`workspace-changes: temporary files stay: ${String(error)}`)
+    }
   }
 
   private enqueue(task: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -353,7 +370,7 @@ export class TurnRecorder {
     this.records.set(event.seq, {
       summary: {
         turn: state.turn,
-        cwd: this.cwd,
+        cwd: state.project,
         files: kept.map(entry => entry.file),
         total: sorted.length,
         added: sorted.reduce((sum, entry) => sum + entry.file.added, 0),
