@@ -1,5 +1,5 @@
 /** Ordered Chat rows, local echoes, and running status share the flow slot's parent. */
-import { memo, useEffect, useMemo, type ReactElement } from 'react'
+import { memo, useEffect, useMemo, useRef, type ReactElement } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { ChatFlowSlotProps } from '../contract/slots.ts'
@@ -34,6 +34,8 @@ export const ChatFlow = memo(function ChatFlow({
 }: ChatFlowSlotProps) {
   const rowVirtualizer = useMemo(() => new FlowRowVirtualizer(), [])
   useEffect(() => () => { rowVirtualizer.dispose() }, [rowVirtualizer])
+  const opening = useRef(true)
+  useEffect(() => { if (entries.length > 0) opening.current = false }, [entries])
   const nodeStore = useChat(snapshot => snapshot.nodes)
   const running = useSession(snapshot => snapshot.running)
   const disconnected = useConnectionState(state => state === 'disconnected' || state === 'connecting')
@@ -52,7 +54,7 @@ export const ChatFlow = memo(function ChatFlow({
   const seatProps = useMemo(() => ({
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
-    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer,
+    cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer, opening,
   }), [nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
     cwd, openFile, inspectCall, forkAt, loadImage, rowVirtualizer])

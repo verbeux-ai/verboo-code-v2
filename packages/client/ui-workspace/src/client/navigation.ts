@@ -202,6 +202,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     {}, { persist: { name: 'dsh.sessions.current' } },
   )
   private mainReference: SessionReference | undefined
+  /** Conversations that the main view left, latest first. */
+  private recent: SessionReference[] = []
   private restorationNavigation: AbortSignal | undefined
 
   /**
@@ -211,6 +213,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * @param sessions - pure Session Controller.
    * @param view - the browser's viewing-store write set (one instance shared with its registration).
    * @param notify - show one notice through the Workspace notice channel.
+   * @param recentLimit - conversations that stay loaded after the main view leaves them.
    */
   constructor(
     ctx: Context,
@@ -219,6 +222,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly sessions: ISessions,
     private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder'>,
     private readonly notify: (toast: RowToast) => void,
+    private readonly recentLimit: number,
   ) {
     super(ctx, 'uiWorkspace')
     ctx.effect(() => {
@@ -229,6 +233,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         const reference = this.mainReference
         this.mainReference = undefined
         reference?.release()
+        this.keepRecent(() => false)
       }
     }, 'ui-workspace: Workspace navigation policy')
   }
@@ -478,6 +483,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
     const reconcile = (): void => {
       if (this.lifetime.signal.aborted) return
+      this.forgetMissing()
       if (this.clearArchivedCurrent()) return
       if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
       const workspace = this.workspaces.list.getSnapshot()
@@ -562,7 +568,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const previous = this.mainReference
     this.mainReference = undefined
     this.selection.set({})
-    previous?.release()
+    if (previous !== undefined) this.leave(previous)
     this.ctx.layout.selectPanel(null)
   }
 
@@ -594,10 +600,35 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
     const previous = this.mainReference
     this.mainReference = reference
-    previous?.release()
+    if (previous !== undefined) this.leave(previous)
     if (panel === 'reveal') this.ctx.layout.selectPanel(null)
   }
 
+  /** Release what the main view showed, and keep it loaded for a return unless it failed or is gone. */
+  private leave(previous: SessionReference): void {
+    const { sessionId } = previous
+    const { openState, removed } = previous.binding.session.getSnapshot()
+    const kept = this.mainReference?.sessionId === sessionId || openState === 'error' || removed
+      ? [] : [this.sessions.retain(sessionId, { source: 'recentView' })]
+    const older = this.recent
+    this.recent = [...kept, ...older.filter(reference => reference.sessionId !== sessionId)]
+    for (const reference of older) if (!this.recent.includes(reference)) reference.release()
+    previous.release()
+    this.keepRecent((_reference, index) => index < this.recentLimit)
+  }
+
+  private keepRecent(keep: (reference: SessionReference, index: number) => boolean): void {
+    const before = this.recent
+    this.recent = before.filter(keep)
+    for (const reference of before) if (!this.recent.includes(reference)) reference.release()
+  }
+
+  /** A conversation that was archived or left the list has no row to return from. */
+  private forgetMissing(): void {
+    const { byId } = this.sessions.list.getSnapshot()
+    const { archivedSessionIds } = this.workspaces.list.getSnapshot()
+    this.keepRecent(({ sessionId }) => byId[sessionId] !== undefined && !archivedSessionIds.includes(sessionId))
+  }
 }
 
 /**
