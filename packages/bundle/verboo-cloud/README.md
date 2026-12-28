@@ -29,7 +29,7 @@ A supervisor on the server starts this bundle after base, Web and `verboo-app`. 
 
 | Variable | Meaning |
 |---|---|
-| `VERBOO_ROUTER_BASE_URL` | Loopback proxy for models. It adds the credential that this engine never holds. |
+| `VERBOO_ROUTER_BASE_URL` | Loopback proxy for models and connected services. It adds the credential that this engine never holds. |
 | `VERBOO_PROJECTS` | Projects folder, mounted at the same path here and in the customer environment. |
 | `VERBOO_SCRATCH` | Folder for temporary files that both sides use, at the same path in each. This process must be able to delete what the customer environment creates in it. |
 | `VERBOO_HELPER`, `VERBOO_HELPER_HASH` | Remote helper and its SHA-256, readable in the customer environment. |
@@ -68,7 +68,7 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 
 #### What the model sees
 
-The same presets and tools as the product bundle, without account connections, the browser and applications of the customer's computer. Paths such as `/projects` and every command belong to the customer environment.
+The same presets and tools as the product bundle, without the browser and applications of the customer's computer. Agents use the services connected to the account; connecting one, the plan and the servers stay in the application. Paths such as `/projects` and every command belong to the customer environment.
 
 #### Token effect
 

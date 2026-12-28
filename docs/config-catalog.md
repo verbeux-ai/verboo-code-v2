@@ -4900,11 +4900,13 @@ export interface Config {
 ## `@deepseek-ai/dsh-verboo-connections`
 
 - `inject`: `agents` · `verbooProduct`
-- `source`: [`packages/extensions/verboo-connections/src/index.ts:10`](../packages/extensions/verboo-connections/src/index.ts)
+- `source`: [`packages/extensions/verboo-connections/src/index.ts:11`](../packages/extensions/verboo-connections/src/index.ts)
 
 ```ts config-catalog
 /** Bounded execution time for a connected service tool and its discovery surface. */
 export interface Config {
+  /** Whether Agents also manage the account's MCP servers, plan and cloud servers, which needs `ctx.verbooMcp`. */
+  accountTools: boolean
   /** Maximum duration in milliseconds of one connected service tool execution. */
   timeoutMs: number
   /** Most provider tools one search makes callable. */
