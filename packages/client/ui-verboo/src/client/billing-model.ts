@@ -355,8 +355,12 @@ export class BillingModel {
     }, this.changeJourney)
   }
 
-  /** Confirm the selected preview and retain the exact change for reconciliation. */
-  confirmChange(): Promise<void> {
+  /**
+   * Confirm the selected preview and retain the exact change for reconciliation.
+   * @param openPayment - open a required authorization page after the user confirms.
+   * @returns after confirmation and any initial payment handoff.
+   */
+  confirmChange(openPayment = false): Promise<void> {
     return this.perform(async (owns) => {
       const { changeOffer } = this.state.getSnapshot()
       if (changeOffer === null) return
@@ -368,7 +372,14 @@ export class BillingModel {
       this.patch(result.ok ? { changeOffer: null, change: result.data } : {
         changeOffer: null, notice: result.code === 'terms_required' ? 'billingTermsRequired' : 'billingChangeUnavailable',
       })
-      if (result.ok && ['completed', 'scheduled'].includes(result.data.status)) await this.api.refreshPlans()
+      if (!result.ok) return
+      const { status, url } = result.data
+      if (status === 'completed' || status === 'scheduled') await this.api.refreshPlans()
+      if (openPayment && status === 'requires_action' && url !== null) {
+        try { await this.api.open(url) } catch {
+          if (owns()) this.patch({ notice: 'trialNavigationFailed' })
+        }
+      }
     }, this.changeJourney)
   }
 

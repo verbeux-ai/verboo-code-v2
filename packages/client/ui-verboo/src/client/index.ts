@@ -1254,7 +1254,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       closePurchase: () => { void billing.closePurchase() },
       refreshBilling: () => { void billing.refresh(true) },
       previewPlanChange: (id, plan, removeTier) => { void billing.preview(id, plan, removeTier) },
-      confirmPlanChange: () => { void billing.confirmChange() },
+      confirmPlanChange: () => {
+        if (desktopPayments) inBrowser(() => billing.confirmChange(true))
+        else void billing.confirmChange()
+      },
       reviewSubscriptionAction: (action) => { billing.reviewLifecycle(action) },
       updateSubscription: (id) => { void billing.update(id) },
       loadBillingInvoices: (id) => { void billing.loadInvoices(id) },

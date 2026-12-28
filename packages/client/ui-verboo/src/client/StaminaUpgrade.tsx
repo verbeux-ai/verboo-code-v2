@@ -88,21 +88,15 @@ function StaminaUpgrade(props: StaminaUpgradeProps) {
     }
   }, [id, observeStaminaUpgrade, visible])
   if (!visible || offer === undefined) return null
-  return <div className={styles.frame}>
-    <div ref={ref} className={styles.card} data-verboo-stamina-upgrade>
-      <span className={styles.icon}><Glyph name="sparkles" size={19} /></span>
-      <span className={styles.copy}>
-        <strong>{props.t('staminaUpgradeTitle')}</strong>
-        <span>{props.t('staminaUpgradeDescription')}</span>
-      </span>
-      <Button variant="primary" className={styles.action}
-        onClick={() => { props.openStaminaUpgrade(address, presentation.key, presentation.id, offer) }}>
-        {props.t('staminaUpgradeAction', { plan: offer.plan.name })}
-        <Glyph name="arrow-right" size={15} />
-      </Button>
-      <button type="button" className={styles.dismiss} aria-label={props.t('staminaUpgradeDismiss')}
-        onClick={() => { dismissStaminaUpgrade(presentation.id) }}><Glyph name="x" size={14} /></button>
-    </div>
+  return <div ref={ref} className={styles.card} data-verboo-stamina-upgrade>
+    <span className={styles.label}>{props.t('staminaUpgradeTitle')}</span>
+    <Button size="sm" className={styles.action}
+      onClick={() => { props.openStaminaUpgrade(address, presentation.key, presentation.id, offer) }}>
+      {props.t('staminaUpgradeAction', { plan: offer.plan.name })}
+      <Glyph name="arrow-right" size={12} />
+    </Button>
+    <button type="button" className={styles.dismiss} aria-label={props.t('staminaUpgradeDismiss')}
+      onClick={() => { dismissStaminaUpgrade(presentation.id) }}><Glyph name="x" size={13} /></button>
   </div>
 }
 
