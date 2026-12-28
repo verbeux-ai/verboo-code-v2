@@ -17,6 +17,7 @@ import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-att
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-jobs'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionProjectionCache } from '@deepseek-ai/dsh-session-projection-cache'
@@ -288,11 +289,12 @@ export class SessionTransfer extends TypertRemoteService {
   /**
    * Keep what a Session may do here, before another Host writes its log. Releasing it restores that.
    * @param id - Session identity. What was kept for it before stays.
-   * @param from - Session that decides: itself, or the one it is copied from.
+   * @param from - Session that decides: itself, or the one it is copied from. Null gives it what a new Session gets here.
    */
-  async limit(id: SessionId, from: SessionId): Promise<void> {
+  async limit(id: SessionId, from: SessionId | null): Promise<void> {
     const limits = this.domain.table('limits')
     if (limits.get(id) !== undefined) return
+    if (from === null) return limits.put(id, this.initialAccess())
     if (await this.count(from) === undefined) throw new Error(`session "${from}" is not stored`)
     await limits.put(id, limits.get(from) ?? await this.accessOf(from))
   }
@@ -571,6 +573,9 @@ export class SessionTransfer extends TypertRemoteService {
 
   /** Take the write ownership of a log that the first batch creates or continues. */
   private async begin(id: SessionId, { header, inheritedEventCount, place }: SessionTransferBatch): Promise<Held> {
+    // Its record may say more than the place, and a restart that could not take the ownership left it as it was.
+    const known = this.placeOf(id)
+    const away = known?.place === place ? known : { place }
     if (await this.ctx.sessionPersistence.stat(id) === undefined) {
       const handle = await this.ctx.sessionPersistence.create({ ...header, version: SESSION_FORMAT_VERSION }, header.isSeeded
         ? { inheritedEventCount: SessionLogOffset(inheritedEventCount) }
@@ -579,13 +584,20 @@ export class SessionTransfer extends TypertRemoteService {
       const parent = header.origin === 'subagent' ? header.parentSession : undefined
       const leader = parent === undefined || this.placeOf(parent) !== undefined ? parent : this.leaderOf(parent)
       if (leader !== undefined) this.leaders.set(id, leader)
-      await this.mark(id, { place })
-    } else {
-      // Its record may say more than the place, and a restart that could not take the ownership left it as it was.
-      const away = this.placeOf(id)
-      await this.hold(id, away?.place === place ? away : { place })
-    }
+      await this.mark(id, away)
+    } else await this.hold(id, away)
     return this.held.get(id) as Held
+  }
+
+  private initialAccess(): z.infer<typeof limitsRecord> {
+    const presets = this.ctx.get('permissionPresets')
+    if (presets === undefined) throw new Error('session-transfer: nothing decides what a new Session may do')
+    const preset = presets.defaultPreset
+    const { sandbox, approval } = presets.resolve(preset)
+    return [
+      { type: 'permission/preset', data: { preset } }, { type: 'sandbox/mode', data: { mode: sandbox } },
+      { type: 'approval/policy', data: { policy: approval } },
+    ]
   }
 
   private async accessOf(id: SessionId): Promise<z.infer<typeof limitsRecord>> {

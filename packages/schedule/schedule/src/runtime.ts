@@ -4,7 +4,11 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'schedule': { kind: 'schedule' } & ContextFormed
+    'schedule': {
+      kind: 'schedule'
+      /** Zone of the computer that the task belongs to, when another Host delivers it. */
+      clientTimeZone?: string
+    } & ContextFormed
   }
 }
 import { SessionId, type SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
@@ -13,6 +17,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
@@ -22,7 +27,9 @@ import {
 import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
 import type { ScheduleTask } from './storage.ts'
-import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec } from './types.ts'
+import type {
+  DeliveryRetentionBounds, ScheduleDefaults, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec,
+} from './types.ts'
 
 /** Largest delay Node timers represent without clamping. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
@@ -80,6 +87,7 @@ export class ScheduleRuntime {
    * @param changed - Publish a change that has no task write, such as an execution reaching whole-agent idle.
    * @param limits - Resolved retention and new-Session admission limits.
    * @param resolveAgent - Host fallback after embedding activation handlers delegate.
+   * @param elsewhere - Whether another Host delivers a task now, which this one then neither times nor runs.
    */
   constructor(
     private readonly ctx: Context,
@@ -89,6 +97,7 @@ export class ScheduleRuntime {
     private readonly changed: () => void,
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
+    private readonly elsewhere: (task: ScheduleTask) => boolean,
   ) {
     this.unsubscribeAdmission = ctx.agents.exitAdmission.onReopen(() => {
       if (this.requested && !this.stopping) this.requestDrive()
@@ -153,7 +162,8 @@ export class ScheduleRuntime {
       signal?.throwIfAborted()
       const task = this.tasks().find(candidate => candidate.record.id === id)
       if (task === undefined) return
-      if (this.executing.has(id)
+      if (this.elsewhere(task)
+        || this.executing.has(id)
         || this.nextAdmissionAt(task) > Date.now()
         || await this.recoverOutstandingExecution(task)) {
         return { task, admitted: false }
@@ -163,7 +173,7 @@ export class ScheduleRuntime {
       // Sample the occurrence after Session restoration, which can take longer than one recurrence interval.
       const occurrenceAt = new Date(Date.now()).toISOString()
       const held = task.target.kind !== 'new' ? [id] : []
-      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held)
+      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held, [task])
       const committed = new Set<ScheduleId>()
       try {
         const delivered = this.delivered(task, {
@@ -214,6 +224,7 @@ export class ScheduleRuntime {
     const handled = new Set<ScheduleId>()
     const scanNow = Date.now()
     const due = this.tasks().filter(task => task.status === 'active'
+      && !this.elsewhere(task)
       && !this.executing.has(task.record.id)
       && Date.parse(task.record.scheduledAt) <= scanNow)
     for (const task of due) {
@@ -227,6 +238,7 @@ export class ScheduleRuntime {
     if (this.stopping) return
     const next = this.tasks().filter(task => task.status === 'active'
       && !failed.has(task.record.id)
+      && !this.elsewhere(task)
       && !this.executing.has(task.record.id))
       .reduce<number | undefined>((at, task) => {
         const target = Math.max(Date.parse(task.record.scheduledAt), this.nextAdmissionAt(task))
@@ -276,7 +288,7 @@ export class ScheduleRuntime {
         })))
         : renderReminderFraming({ ...single.task.record, scheduledAt: single.occurrence.occurrenceAt })
       const held = deliveries.filter(({ task }) => task.target.kind !== 'new').map(({ task }) => task.record.id)
-      const sent = await this.send(target.agent, text, held)
+      const sent = await this.send(target.agent, text, held, deliveries.map(({ task }) => task))
       try {
         for (const { task, occurrence } of deliveries) {
           await this.commit(this.advanced(task, occurrence, {
@@ -362,10 +374,17 @@ export class ScheduleRuntime {
 
   /**
    * Enqueue one reminder and wait for Session persistence to acknowledge it.
-   * The held tasks hold their slots from the enqueue; a failure releases them.
+   * The held tasks hold their slots from the enqueue; a failure releases them. The message carries the time zone kept
+   * with its tasks when they agree on one.
    */
-  private async send(agent: Agent, text: string, held: readonly ScheduleId[]): Promise<SentReminder> {
-    const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'schedule' } })
+  private async send(
+    agent: Agent, text: string, held: readonly ScheduleId[], tasks: readonly ScheduleTask[],
+  ): Promise<SentReminder> {
+    const [clientTimeZone, ...others] = new Set(tasks.map(task => task.defaults?.timeZone))
+    const message = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'schedule', ...clientTimeZone === undefined || others.length > 0 ? {} : { clientTimeZone } },
+    })
     for (const id of held) this.executing.add(id)
     try {
       agent.followup(message)
@@ -459,7 +478,7 @@ export class ScheduleRuntime {
       sessionId = task.pendingDelivery.targetSessionId
       agent = await this.reservedAgent(sessionId)
     }
-    agent ??= await this.createAgent(sessionId, target.create)
+    agent ??= await this.createAgent(sessionId, target.create, task.defaults)
     await this.joinWorkspace(sessionId, target.create.cwd)
     this.nameSession(agent, task)
     return { sessionId, agent }
@@ -481,8 +500,14 @@ export class ScheduleRuntime {
     return this.ctx.waterfall('schedule/resolve-agent', sessionId, () => this.resolveAgent(sessionId))
   }
 
-  /** Create a reserved Session with the target's working directory and Agent preset, then resolve its live Agent. */
-  private async createAgent(sessionId: SessionIdType, create: ScheduleSessionCreateSpec): Promise<Agent> {
+  /**
+   * Create a reserved Session with the target's working directory and Agent preset, then resolve its live Agent.
+   * A permission preset kept with the task replaces the default of this Host; one that this Host does not have is
+   * logged and does not stop delivery.
+   */
+  private async createAgent(
+    sessionId: SessionIdType, create: ScheduleSessionCreateSpec, defaults: ScheduleDefaults | undefined,
+  ): Promise<Agent> {
     const controller = this.ctx.get('sessionController')
     if (controller === undefined) throw new Error('schedule: no Session creation provider')
     await controller.create({
@@ -490,7 +515,15 @@ export class ScheduleRuntime {
       ...(create.cwd === undefined ? {} : { cwd: create.cwd }),
       ...(create.agentPreset === undefined ? {} : { agentPreset: create.agentPreset }),
     })
-    return this.activate(sessionId)
+    const agent = await this.activate(sessionId)
+    const permissions = this.ctx.get('permissionPresets')
+    if (permissions === undefined || defaults?.permissionPreset === undefined) return agent
+    try {
+      permissions.set(agent.session, defaults.permissionPreset)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`schedule: Session ${sessionId} keeps the default permissions of this Host: ${String(error)}`)
+    }
+    return agent
   }
 
   /** Attach a created Session to the Workspace registered at its directory; a failure is logged and does not stop delivery. */

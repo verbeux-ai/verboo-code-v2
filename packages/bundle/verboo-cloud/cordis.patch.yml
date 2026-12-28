@@ -2,16 +2,18 @@
 - id: typert-gateway
   config:
     endpoints: [
-      '$events', '$events/result', agentPresets/select, agentTeams/setEnabled, commands/execute, commands/list, fileReferences/list,
-      fileUploads/upload, goals/clear, goals/complete, goals/create, goals/edit, goals/get, goals/pause, goals/resume, job/follow,
-      job/kill, job/list, session/attachment, session/cancel, session/control, session/events, session/follow, session/list,
-      session/observeEvent, session/observeProjections, session/observeState, session/page, session/projections, session/prompt,
-      session/rename, session/selectModel, session/state, session/updateQueue, session/wait, sessionTransfer/bytes,
-      sessionTransfer/changes, sessionTransfer/describe, sessionTransfer/interrupt, sessionTransfer/missing, sessionTransfer/open,
-      sessionTransfer/read, sessionTransfer/release, sessionTransfer/store, sessionTransfer/take, sessionTransfer/working,
-      sessionTransfer/write, skills/list, subagents/interruptByUser, subagents/prompt, terminal/attach, terminal/close, terminal/create,
-      terminal/environment, terminal/list, terminal/rename, terminal/retain, terminal/shells, toolResults/watch, userQuestions/answer,
-      userQuestions/attachWait, workspace/archiveSession, workspace/deleteSession, workspace/unarchiveSession, workspaceFiles/changes,
+      '$events', '$events/result', agentPresets/select, agentTeams/setEnabled, commands/execute, commands/list,
+      fileReferences/list, fileUploads/upload, goals/clear, goals/complete, goals/create, goals/edit, goals/get, goals/pause,
+      goals/resume, job/follow, job/kill, job/list, schedule/adopt, schedule/catalog, schedule/drop, schedule/edit,
+      schedule/history, schedule/run, schedule/stored, session/attachment, session/cancel, session/control, session/events,
+      session/follow, session/list, session/observeEvent, session/observeProjections, session/observeState, session/page,
+      session/projections, session/prompt, session/rename, session/selectModel, session/state, session/updateQueue,
+      session/wait, sessionTransfer/bytes, sessionTransfer/changes, sessionTransfer/describe, sessionTransfer/interrupt,
+      sessionTransfer/missing, sessionTransfer/open, sessionTransfer/read, sessionTransfer/release, sessionTransfer/store,
+      sessionTransfer/take, sessionTransfer/working, sessionTransfer/write, skills/list, subagents/interruptByUser,
+      subagents/prompt, terminal/attach, terminal/close, terminal/create, terminal/environment, terminal/list, terminal/rename,
+      terminal/retain, terminal/shells, toolResults/watch, userQuestions/answer, userQuestions/attachWait,
+      workspace/archiveSession, workspace/deleteSession, workspace/unarchiveSession, workspaceFiles/changes,
       workspaceFiles/list, workspaceFiles/read, workspaceFiles/readBytes, workspaceFiles/stat,
     ]
 # Nothing in this process can change what it is made of. The supervisor writes the profile, which this process only reads.
@@ -79,9 +81,6 @@
 - id: ui-open-in-app
   disabled: true
 - id: office-to-pdf
-  disabled: true
-# A task created here would run where the schedule screen of the person never shows it.
-- id: schedule
   disabled: true
 - id: fs-sandbox
   disabled: true

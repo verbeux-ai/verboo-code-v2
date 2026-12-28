@@ -19,6 +19,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
 import type { PresentedQuestionOption } from '@deepseek-ai/dsh-user-questions/types'
+import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_TITLE_LENGTH, MIN_EVERY_INTERVAL_SECONDS, ScheduleId, ScheduleInputError,
@@ -409,7 +410,7 @@ async function runForCaller<T, const C extends ScheduleToolError['code']>(
 /**
  * Resolve one model target choice to a delivery destination.
  *
- * A created Session uses the caller's working directory and current composed preset; a preset selection in an
+ * A created Session uses the caller's project directory and current composed preset; a preset selection in an
  * empty Session changes that composition without rewriting the Session header.
  * @param agent - Calling root Agent.
  * @param target - Model target choice.
@@ -417,7 +418,8 @@ async function runForCaller<T, const C extends ScheduleToolError['code']>(
  */
 function targetFor(agent: Agent, target: TargetChoice): ScheduleTargetRequest {
   if (target === 'this_session') return { kind: 'session', sessionId: agent.session.id }
-  const cwd = agent.session.header.cwd
+  // The project may not be where the Session was created, which can even be a directory of another computer.
+  const cwd = agent.ctx.get('workspaceRegistry')?.projectPathOf(agent.session.id) ?? agent.session.header.cwd
   const agentPreset = agent.ctx.get('agentPresets')?.composedPreset(agent.ctx)
   return {
     kind: target,

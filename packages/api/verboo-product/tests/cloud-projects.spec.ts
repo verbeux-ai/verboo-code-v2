@@ -53,6 +53,18 @@ describe('projects used in the cloud', () => {
     await projects.close()
   })
 
+  it('are found by any folder inside them, on both sides', async () => {
+    const projects = await CloudProjects.open(await storage())
+    for (const [path, directory] of [['/work', '/root/work'], ['/work/shop', '/root/work/shop'], ['/work/blog', '/root/work/blog']] as const) {
+      await projects.claim(path, 'one')
+      await projects.update(path, { directory })
+    }
+    await projects.claim('/work/new', 'one')
+    expect(['/work/shop/api', '/work/shopping', '/works'].map(file => projects.around(file))).toEqual(['/work/shop', '/work', undefined])
+    expect(['/root/work/shop', '/root/work/shopping', '/root'].map(file => projects.across('one', file))).toEqual(['/work/shop', '/work', undefined])
+    expect(projects.across('two', '/root/work')).toBeUndefined()
+  })
+
   it('leave alone files of no project, of another project, or for another server', async () => {
     const projects = await CloudProjects.open(await storage())
     for (const name of ['shop', 'blog']) {

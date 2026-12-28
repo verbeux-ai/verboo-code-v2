@@ -2687,6 +2687,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads and management writes never activate a Session, and only delivery creates or resumes one.\n\n`sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.',
     methods: [
       {
+        signature: 'registerElsewhere(check: (task: ScheduleTask) => boolean): () => void',
+        description: 'Recognize stored tasks that another Host delivers. This Host keeps them listed and editable, and neither times nor runs them.',
+        parameters: [{ name: 'check', description: 'tells whether another Host delivers a task now.' }],
+        returns: 'disposer that forgets the check.',
+      },
+      {
+        signature: 'recheck(): void',
+        description: 'Time every task again, after a registered check changed its answer.',
+        parameters: [],
+      },
+      {
+        signature: '@Remote(\'stored\') async stored(): Promise<ScheduleStoredTask[]>',
+        description: 'Read every task as it is stored, for a Host that takes it over.',
+        parameters: [],
+        returns: 'the stored tasks, whatever their status.',
+      },
+      {
+        signature: '@Remote(\'adopt\') async adopt(task: ScheduleStoredTask): Promise<void>',
+        description: 'Store a task that another Host let go of, with its identity and saved deliveries. A task that is already stored stays as it is, so repeating this changes nothing. No involved Session is told, because the task did not change.',
+        parameters: [{ name: 'task', description: 'task as the other Host stored it.' }],
+      },
+      {
+        signature: '@Remote(\'drop\') async drop(task: ScheduleStoredTask): Promise<ScheduleDropResult>',
+        description: 'Let go of a task that another Host takes over. An accepted delivery finishes first, and no involved Session is told.',
+        parameters: [{ name: 'task', description: 'task as {@link ScheduleService.stored} returned it.' }],
+        returns: 'whether this Host still has the task, which it does when anything about it changed since then.',
+      },
+      {
         signature: '@Remote(\'deliveryLimits\') deliveryLimits(): { readonly newSessionIntervalSeconds: number }',
         description: 'Read effective delivery limits without loading or activating a task.',
         parameters: [],
@@ -3474,9 +3502,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the count, or undefined for a Session that is not stored.',
       },
       {
-        signature: 'async limit(id: SessionId, from: SessionId): Promise<void>',
+        signature: 'async limit(id: SessionId, from: SessionId | null): Promise<void>',
         description: 'Keep what a Session may do here, before another Host writes its log. Releasing it restores that.',
-        parameters: [{ name: 'id', description: 'Session identity. What was kept for it before stays.' }, { name: 'from', description: 'Session that decides: itself, or the one it is copied from.' }],
+        parameters: [{ name: 'id', description: 'Session identity. What was kept for it before stays.' }, { name: 'from', description: 'Session that decides: itself, or the one it is copied from. Null gives it what a new Session gets here.' }],
       },
       {
         signature: 'returned(id: SessionId): boolean',
@@ -9351,6 +9379,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleCreateRequest {\n    readonly title: string;\n    readonly prompt: string;\n    readonly timing: ScheduleTiming;\n    readonly target?: ScheduleTargetRequest;\n}',
   },
   {
+    name: 'ScheduleDefaults',
+    declaration: 'export interface ScheduleDefaults {\n    readonly permissionPreset?: string;\n    readonly timeZone?: string;\n}',
+  },
+  {
     name: 'ScheduleDeleteInactiveResult',
     declaration: 'export interface ScheduleDeleteInactiveResult {\n    readonly deleted: number;\n}',
   },
@@ -9381,6 +9413,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleDeliveryRecord',
     declaration: 'export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {\n    readonly prompt?: string;\n}',
+  },
+  {
+    name: 'ScheduleDropResult',
+    declaration: 'export type ScheduleDropResult = \'dropped\' | \'missing\' | \'changed\';',
   },
   {
     name: 'ScheduleEditRequest',
@@ -9431,12 +9467,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleSessionCreateSpec {\n    readonly cwd?: string;\n    readonly agentPreset?: string;\n}',
   },
   {
+    name: 'ScheduleStoredTask',
+    declaration: 'export interface ScheduleStoredTask {\n    readonly record: ScheduleRecord;\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string | undefined;\n    readonly updatedAt?: string | undefined;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n    readonly deliveryHistory: {\n        readonly records: ScheduleDeliveryRecord[];\n        readonly earlierRecordsUnavailable: boolean;\n        readonly earlierRecordsPruned: boolean;\n    };\n    readonly pendingDelivery?: {\n        readonly targetSessionId: SessionId;\n    } | undefined;\n    readonly defaults?: ScheduleDefaults | undefined;\n}',
+  },
+  {
     name: 'ScheduleTarget',
     declaration: 'export type ScheduleTarget = {\n    readonly kind: \'session\';\n    readonly sessionId: SessionId;\n} | {\n    readonly kind: \'new_once\';\n    readonly sessionId: SessionId;\n    readonly create: ScheduleSessionCreateSpec;\n} | {\n    readonly kind: \'new\';\n    readonly create: ScheduleSessionCreateSpec;\n};',
   },
   {
     name: 'ScheduleTargetRequest',
     declaration: 'export type ScheduleTargetRequest = {\n    readonly kind: \'session\';\n    readonly sessionId: SessionId;\n} | {\n    readonly kind: \'new_once\';\n    readonly create?: ScheduleSessionCreateSpec;\n} | {\n    readonly kind: \'new\';\n    readonly create?: ScheduleSessionCreateSpec;\n};',
+  },
+  {
+    name: 'ScheduleTask',
+    declaration: 'export type ScheduleTask = z.infer<typeof scheduleTaskSchema>;',
   },
   {
     name: 'ScheduleTiming',

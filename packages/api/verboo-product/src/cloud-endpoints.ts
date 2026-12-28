@@ -17,8 +17,13 @@ export const FOLLOWING: ReadonlySet<string> = new Set([
 /** Choices about a conversation that both sides must know. */
 export const SHARED: ReadonlySet<string> = new Set(['workspace/deleteSession', 'workspace/archiveSession', 'workspace/unarchiveSession'])
 
+/** Calls about schedules that this computer and the servers answer together. */
+export const SCHEDULES: ReadonlySet<string> = new Set([
+  'schedule/catalog', 'schedule/deleteInactive', 'schedule/edit', 'schedule/history', 'schedule/run',
+])
+
 const OWN = [
-  '$events', '$events/result', 'session/list', 'session/control', 'workspace/deleteSession',
+  '$events', '$events/result', 'schedule/adopt', 'schedule/catalog', 'schedule/drop', 'schedule/stored', 'session/list', 'session/control', 'workspace/deleteSession',
   'sessionTransfer/bytes', 'sessionTransfer/changes', 'sessionTransfer/describe', 'sessionTransfer/interrupt', 'sessionTransfer/missing',
   'sessionTransfer/open', 'sessionTransfer/read', 'sessionTransfer/release', 'sessionTransfer/store', 'sessionTransfer/take',
   'sessionTransfer/working', 'sessionTransfer/write',
@@ -27,4 +32,6 @@ const OWN = [
 export type OwnEndpoint = typeof OWN[number]
 
 /** All of them, sorted. The server bundle lists the same ones. */
-export const CLOUD_ENDPOINTS: readonly string[] = [...new Set([...FOLLOWING, ...SHARED, ...OWN])].sort()
+export const CLOUD_ENDPOINTS: readonly string[] = [
+  ...new Set([...FOLLOWING, ...SHARED, ...OWN, 'schedule/edit', 'schedule/history', 'schedule/run']),
+].sort()
