@@ -3,7 +3,7 @@
  * guarantees that keep a token out of every observable surface.
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -15,6 +15,8 @@ import * as AccountProduct from '../src/index.ts'
 import { OpenAiAccount, claimsOf, pkcePair } from '../src/account.ts'
 import { AccountRequestError } from '../src/http.ts'
 import { GrantVault, type SecretKeyStore } from '../src/vault.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 /** Build one unsigned JWT whose payload carries the given claims. */
 function jwt(payload: unknown): string {
@@ -632,7 +634,7 @@ describe('an access lent to another machine of the user', () => {
     // Another installation wrote it, or the folder cannot be read.
     expect(await (await harness(() => new Response(), { home })).lend()).toBeUndefined()
     await rm(home, { recursive: true })
-    await writeFile(home, '')
+    vi.mocked(access).mockRejectedValueOnce(Object.assign(new Error('Fixture refusal'), { code: 'EACCES' }))
     expect(await (await harness(() => new Response(), { home })).lend()).toBeUndefined()
   })
 
