@@ -50,6 +50,7 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 - `verboo-account` runs in machine mode: a permanent session whose token is a placeholder.
 - Every account address points at the model proxy, which answers only for models. Product and analytics requests end there.
 - `openai-account` asks that proxy which ChatGPT account it signs for, and offers no way to sign in or out. The computer lends the access to the server while a project works there, and the engine never reads it.
+- The [Claude route](../../llm/llm-anthropic-console/README.md) is off, because its sign-in belongs to the computer and its program would run in the customer environment. A conversation that uses Claude asks for another model here, and uses Claude again once it returns to the computer.
 - Integrations that need the customer's computer are disabled.
 - The desktop Host is the only client. It relays the calls of the conversations it gave away, and [moves their logs](../../api/session-controller/src/transfer.ts) and [project files](../../api/verboo-product/README.md).
 - `VERBOO_SCRATCH` holds the output that tools read back and the snapshots that git takes in the customer environment. `TMPDIR` must stay out of reach of that environment: this process loads native modules from there.

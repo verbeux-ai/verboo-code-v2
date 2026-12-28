@@ -226,8 +226,11 @@ describe('the running window in a browser', () => {
       }, ratio)
     }
     await text(entry, 'percent').toBe('100%')
-    const width = await role(entry, 'fill').evaluate(node => (node as HTMLElement).style.width)
-    expect(width).toBe('100%')
+    // The text changes before the fill's CSS transition reaches the end of the track.
+    await expect.poll(() => role(entry, 'fill').evaluate((node) => {
+      const track = node.parentElement!.getBoundingClientRect().width
+      return track > 0 && node.getBoundingClientRect().width === track
+    })).toBe(true)
     await entry.page.screenshot({ path: join(ARTIFACTS, 'progress-complete.png'), animations: 'disabled' })
 
     await entry.page.evaluate((message) => {
