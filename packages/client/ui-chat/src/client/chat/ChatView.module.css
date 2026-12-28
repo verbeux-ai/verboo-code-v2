@@ -102,12 +102,6 @@
   min-width: 0;
 }
 
-/* The searchable text of a suspended row wraps differently from its body; the row keeps the measured
-   height, so suspending it moves nothing below. */
-.flowItem[data-chat-content-virtualized] {
-  overflow: clip;
-}
-
 /* Preserve the live viewport's exact geometry while allowing Blink to skip
    offscreen layout for older rows after the history is complete. */
 .column[data-chat-history-complete] :is(.flowItem, [data-chat-group-key])[data-chat-history-row] {

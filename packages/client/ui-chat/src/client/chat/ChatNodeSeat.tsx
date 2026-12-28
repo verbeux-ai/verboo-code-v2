@@ -209,8 +209,11 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-actions-reveal={revealActions ? 'hover' : undefined}
       data-chat-history-row={deferOffscreenLayout || undefined}
       data-chat-content-virtualized={virtualization.suspended || undefined}
+      // The plain text wraps differently from the body. Offscreen it keeps the measured height, so nothing below moves.
       style={virtualization.suspended && virtualization.height !== null
-        ? { height: `${virtualization.height}px` }
+        ? virtualization.shown
+          ? { minHeight: `${virtualization.height}px` }
+          : { height: `${virtualization.height}px`, overflow: 'clip' }
         : undefined}
       data-chat-flow-empty={emptyFlow || undefined}
       data-chat-steering-batch-start={steeringBatchStart || undefined}
