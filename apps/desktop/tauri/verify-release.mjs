@@ -128,16 +128,18 @@ async function writeReleaseMetadata() {
     : ''
   const appleSigningNote = 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
   const highlights = [
-    'O Desktop respeita os limites de imagem informados por cada modelo do trial. '
-      + 'Quando uma imagem excede a dimensão permitida, o app ajusta o tamanho e preserva a proporção.',
-    'Uma tentativa de recuperação do trial com confirmação de consumo zero volta a liberar o orçamento de recuperação. '
-      + 'O app respeita o intervalo de retentativa informado pelo servidor.',
-    'Respostas em andamento podem continuar quando o token de acesso expira, desde que a sessão e o plano permaneçam válidos.',
-    'Nos planos ativos elegíveis, o app tenta retomar uma vez em silêncio quando o modelo esgota a saída durante o raciocínio.',
-    'Uma mensagem acima do orçamento do trial deixa o modelo disponível para a próxima mensagem.',
-    'A interface do trial mostra o saldo disponível e as reservas pendentes separadamente.',
-    'O Desktop registra tempos de resposta, falhas técnicas e avisos exibidos quando a coleta está habilitada.',
-    'A transição entre a atividade compacta e os detalhes no chat ficou mais fluida.',
+    'O Claude pode ser conectado pelo login do Claude Console. '
+      + 'O app usa o programa ant, da Anthropic, que precisa estar instalado no computador, e o uso é cobrado pela Anthropic.',
+    'Os modelos do ChatGPT e do Claude vêm da lista do próprio provedor para a sua conta. '
+      + 'Um modelo novo aparece sem esperar uma atualização do app.',
+    'Quem tem créditos pagos por uso escolhe esses modelos no grupo Créditos, com o preço de cada um, e acompanha o saldo na barra lateral.',
+    'Voltar a uma das últimas conversas abertas não carrega o histórico de novo, e os painéis laterais ficam como você deixou.',
+    'Durante a resposta, a ferramenta em uso aparece junto do conteúdo mais recente.',
+    'A barra lateral e a página de Conexões foram reorganizadas, com ChatGPT e Claude na aba Provedores.',
+    'O chat pode sugerir uma conexão relacionada ao assunto da conversa.',
+    'Quando uma ferramenta falha no meio da resposta, os resultados já obtidos continuam na conversa.',
+    'No trial, quando o modelo gasta a resposta inteira no raciocínio, o app pede uma continuação na mesma mensagem.',
+    'O aviso de Stamina esgotada ficou mais compacto e abre direto a revisão do novo plano.',
   ]
   const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
   const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')

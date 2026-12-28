@@ -18,7 +18,7 @@ function fakeServices({ pages = [], failSearch = false, publishedStatus = 'publi
     const request = JSON.parse(init.body)
     if (endpoint === 'https://code.verboo.ai/router/v1/chat/completions') {
       assert.equal(init.headers.authorization, 'Bearer ' + reviewerKey)
-      assert.equal(request.model, 'qwen3.8-27b')
+      assert.equal(request.model, 'deepseek-v4.1-flash')
       assert.equal(request.tools, undefined)
       assert.equal(request.messages[0].role, 'system')
       assert.match(request.messages[0].content, /English/)

@@ -6,7 +6,7 @@ import { github } from './publish-release.mjs'
 const repository = 'verbeux-ai/verboo-code-v2'
 const endpoint = 'https://verboo.quackback.io/api/mcp'
 const reviewEndpoint = 'https://code.verboo.ai/router/v1/chat/completions'
-const reviewModel = 'qwen3.8-27b'
+const reviewModel = 'deepseek-v4.1-flash'
 const versionPattern = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const reviewInstructions = [
   'You are the Verboo Code release editor. Review the source notes and write the public changelog in English.',

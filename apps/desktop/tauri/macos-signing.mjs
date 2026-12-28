@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash, createPrivateKey } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { open, readdir } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -111,6 +111,30 @@ async function resourceNativeFiles(resources) {
     throw new Error('macOS release: the native messaging executable is missing or is not Mach-O')
   }
   return [...runtimeFiles, ...integrationFiles]
+}
+
+/**
+ * Require every embedded Mach-O to run on the target processor. Apple Silicon builders also run Intel code,
+ * so starting the application there does not reveal a helper built for the other architecture.
+ * Packages may ship both variants in darwin-arm64 and darwin-x64 paths; the other variant needs its counterpart.
+ * @param application - Built application bundle.
+ * @param architecture - Architecture name reported by lipo: arm64 or x86_64.
+ * @param run - Bounded Apple command executor.
+ * @returns The number of native files that run on the target processor.
+ */
+export async function verifyArchitecture(application, architecture, run = apple) {
+  const [own, other] = architecture === 'arm64' ? ['darwin-arm64', 'darwin-x64'] : ['darwin-x64', 'darwin-arm64']
+  const compatible = new Set()
+  const remaining = []
+  for (const path of await nativeFiles(application)) {
+    const name = relative(application, path).replaceAll(sep, '/')
+    const { stdout } = await run('/usr/bin/lipo', ['-archs', path])
+    if (stdout.trim().split(/\s+/).includes(architecture)) compatible.add(name)
+    else remaining.push(name)
+  }
+  const incompatible = remaining.filter(path => !path.includes(other) || !compatible.has(path.replaceAll(other, own)))
+  if (incompatible.length) throw new Error(`macOS release: native files do not support ${architecture}: ${incompatible.join(', ')}`)
+  return compatible.size
 }
 
 /** Verify every architecture's signature, company identity, timestamp and hardened runtime. */

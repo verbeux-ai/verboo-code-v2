@@ -106,7 +106,7 @@ Tauri 更新器在每次启动 Host 后检查一次更新源，并自动下载�
 
 [发布工作流](../../../.github/workflows/verboo-desktop-release.yml) 会在 GitHub release 发布时运行，也支持手动创建首次发布。标签必须为 `v` 加上已提交的桌面版本。它会原生构建 macOS Apple Silicon 和 Intel DMG，以及 Linux x64 AppImage、Debian 和 RPM 安装包，并保留已有的 Windows x64 安装包。Linux 构建机需要 `musl-tools`；工作流会在打包运行时前构建完整的主机原生文件，包括 Landlock launcher。
 
-`master` 上的定时发布和手动发布默认使用 GetMac 的 `getmac-sequoia` 镜像运行 Apple Silicon 任务。GetMac 项目需要有可用的计算分钟数，并且运行器组必须允许 `master` 上的发布工作流。选择 GetMac 时，验证任务（`verify_only: true`）、其他分支和标签均使用 GitHub 的 `macos-26`。手动运行时可以通过 `macos_arm64_runner` 选择其他 GitHub 托管镜像。
+`master` 上的发布和验证任务默认使用 GetMac 的 `getmac-sequoia` 镜像运行两个 macOS 任务。GetMac 项目需要有可用的计算分钟数，并且运行器组必须允许 `master` 上的发布工作流。GetMac 机器均为 Apple Silicon：Intel 任务通过 Rosetta 运行 x64 版 Node，因此打包的 Node、原生插件、辅助程序和应用均为 x86_64，签名后的应用会在发布前通过 Rosetta 启动。这些机器也能运行 arm64 代码，因此只要有原生文件不支持目标处理器，打包就会失败。选择 GetMac 时，其他分支和标签使用 GitHub 的 `macos-26` 和 `macos-15-intel`。手动运行时可以通过 `macos_arm64_runner` 和 `macos_intel_runner` 选择 GitHub 托管镜像。
 
 调度器每小时检查一次。距最近一次桌面发布满 72 小时后，它从 master 构建 Beta 版；源码树没有变化时跳过。每次构建使用独立 Git 引用预留 alpha 版本，master 仍可继续合并变更。手动发布 Beta 也遵循相同的最短间隔。稳定版推广和兼容更新源沿用原有流程。
 
@@ -150,7 +150,7 @@ Windows 运行器构建选定的修订版本，为应用、Chrome 原生宿主�
 
 发布流程先对 Tauri 两个资源目录中的 Mach-O 文件签名，包括 Node、原生插件和 Native Messaging 主机，并启用安全时间戳和强化运行时，再由 Tauri 为外层应用签名和公证。Node 的授权保留 JIT、可执行内存和第三方原生库加载能力。打包要求证书和 Team ID 与预期一致，验证附加的应用公证票据和 Gatekeeper 接受结果，再为最终 DMG 签名、公证并附加票据。更新器归档会被解压，接受相同检查，并通过其打包的 Node Host 运行测试。票据缺失、公证被拒、超时、签名失败或运行时失败都会阻止产物发布。本地开发保留 ad-hoc 签名。
 
-由于 GitHub 已确认 [HTTP/3 间歇性故障](https://github.com/actions/runner-images/issues/14924)，一次性托管 Intel runner 通过使用 TCP 的 HTTPS 发送 Apple 票据请求。附加、验证票据与 Gatekeeper 评估均保留正常的失败行为，并输出工具的诊断信息。应用被拒绝时，若工具可用，还会输出 `codesign --verify --verbose=4` 与 `syspolicy_check distribution` 的诊断；这些诊断不能将被拒绝的评估改为通过。
+由于 GitHub 已确认 [HTTP/3 间歇性故障](https://github.com/actions/runner-images/issues/14924)，Intel 任务在 GitHub 的一次性托管 runner 上运行时，通过使用 TCP 的 HTTPS 发送 Apple 票据请求。附加、验证票据与 Gatekeeper 评估均保留正常的失败行为，并输出工具的诊断信息。应用被拒绝时，若工具可用，还会输出 `codesign --verify --verbose=4` 与 `syspolicy_check distribution` 的诊断；这些诊断不能将被拒绝的评估改为通过。
 
 DMG 公证只上传一次，记录提交 ID 后，针对该请求轮询最多 20 分钟。每次状态读取限时 10 秒，遇到已知传输故障时，在 35 秒内最多尝试三次，并遵守工具返回的 `Retry-After`；认证失败或响应无效时立即停止。状态读取失败不会触发再次上传。
 

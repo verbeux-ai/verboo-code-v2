@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { createDiskImage } from './create-dmg.mjs'
-import { notarizeDiskImage, verifyApplication } from './macos-signing.mjs'
+import { notarizeDiskImage, verifyApplication, verifyArchitecture } from './macos-signing.mjs'
 
 if (process.platform !== 'darwin') throw new Error('macOS installer requires a macOS builder')
 const run = promisify(execFile)
@@ -20,6 +20,7 @@ const identity = JSON.parse(stdout)
 if (['CFBundleName', 'CFBundleDisplayName', 'CFBundleExecutable'].some(key => identity[key] !== configuration.productName)) {
   throw new Error('macOS application identity does not match the product name')
 }
+await verifyArchitecture(app, target.startsWith('aarch64') ? 'arm64' : 'x86_64')
 await verifyApplication(app, process.env)
 const suffix = target.startsWith('aarch64') ? 'aarch64' : 'x64'
 const destination = join(bundle, 'dmg', `${configuration.productName}_${configuration.version}_${suffix}.dmg`)
