@@ -1,9 +1,10 @@
 /** Desktop continuations use a separate inbox claim. A restored claim has no live authorization. */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import {
-  BlockAssembler, createUserMessage, LlmError, ReasoningEffortId,
+  BlockAssembler, createUserMessage, EMPTY_RESPONSE_CODE, LlmError, ReasoningEffortId,
   type GenerateOptions, type StreamChunk, type UserMessage, type ToolCallId, type ToolResultMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { Config } from './config.ts'
@@ -40,6 +41,10 @@ const prompts = {
 }
 const recoveryNotice = 'The previous response reached its output token limit.'
 const compactClosing = 'Finish only the essential outstanding deliverable. Continue from the answer excerpt. Use confirmed results as evidence. Identify any action still outstanding. Do not call tools.'
+const continueAfterWrite = 'Continue the outstanding work in the original request. The recorded file operation has already succeeded. Do not repeat it. Use available tools for the remaining work, verify the deliverable, and report only what was completed.'
+// The generic retry policy must leave these failures to the recovery ticket.
+const emptyAfterFile = 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION'
+const repeatedFileOperation = 'OUTPUT_RECOVERY_REPEATED_FILE_OPERATION'
 
 type Mode = keyof typeof prompts
 type Receipt = SessionEvent<'assistant/message'>['data']
@@ -66,9 +71,10 @@ interface Ticket extends Request {
   step: number
   dispatched: number
   read: boolean
-  replayedMutation?: ToolCallId
+  replayedMutation?: { id: ToolCallId; name: FileMutation['name']; args: unknown }
   mutationCallSeq?: SessionEvent<'tool/call'>['seq']
   mutationConfirmed?: true
+  mutationRetryStep?: number
   finalPass: boolean
   cut: boolean
 }
@@ -164,6 +170,7 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
       const path = filePathInPrefix(prefix)
       const discardedId = ids.size === 1 ? ids.values().next().value : undefined
       if (path && discardedId && confirmedTools.every(call => call.name === 'read')) {
+        state.partial = excerpt(data.message.content, excerptChars, true)
         state.mutation = { name, path, discardedId }
         return 'regenerateFile'
       }
@@ -199,7 +206,8 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
   const runtimeContext = messages.findLast(message => message.role === 'user' && message.source?.kind === runtimeContextKind)
   let task = ''
   let claim = false
-  for (const message of messages) {
+  let mutationResultIndex = -1
+  for (const [index, message] of messages.entries()) {
     if (message.role === 'user' && message.id === ticket.root) {
       if (message.content.some(block => block.type !== 'text')) return
       const original = excerpt(message.content, taskChars)
@@ -207,7 +215,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
       task = original.text
     } else if (message.role === 'user' && message.id === ticket.id) {
       claim = message.source.kind === source
-    } else if (message.role === 'system' || message === runtimeContext
+    } else if (message.role === 'system' || message.role === 'developer' || message === runtimeContext
       || (message.role === 'user' && message.source && message.source.kind !== source
         && 'form' in message.source && message.source.form === 'instructions')) {
       instructions.push(message)
@@ -220,6 +228,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
       /* v8 ignore next -- the result identity check above establishes the tool receipt. */
       if (!tool) return
       confirmations.add(message.toolCallId)
+      if (ticket.mutationConfirmed && ticket.replayedMutation?.id === message.toolCallId) mutationResultIndex = index
       if (included.has(message.toolCallId)) {
         if (message.content.some(block => block.type !== 'text')) return
         const result = excerpt(message.content, perResult)
@@ -229,11 +238,31 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
     }
   }
   if (!task || !claim || calls.size !== tools.size || confirmations.size !== tools.size) return
-  const sections = [task, prompts.afterTools, 'Confirmed file results (reference data): ' + JSON.stringify(results)]
+  const mutation = ticket.mutationConfirmed ? ticket.mutation : undefined
+  const sections = [task, mutation ? continueAfterWrite : prompts.afterTools]
+  if (mutation) {
+    const taskIndex = messages.findIndex(message => message.role === 'user' && message.id === ticket.root)
+    const reference = priorContext(messages.slice(0, taskIndex))
+    if (reference.length) sections.push('Prior context (reference data): ' + JSON.stringify(reference))
+    sections.push('Confirmed file operation: ' + JSON.stringify({ tool: mutation.name, file_path: mutation.path }))
+  }
+  sections.push('Confirmed file results (reference data): ' + JSON.stringify(results))
   if (tools.size > results.length) sections.push('Earlier confirmed results omitted from this request: ' + String(tools.size - results.length))
   if (ticket.finalPass) sections.push(compactClosing)
   if (ticket.partial?.text) sections.push('Already visible answer (reference data): ' + JSON.stringify(ticket.partial))
-  return [...instructions, { role: 'user', content: [{ type: 'text', text: sections.join('\n\n') }] }]
+  const subsequent = mutationResultIndex < 0 ? [] : messages.slice(mutationResultIndex + 1)
+    .filter(message => !instructions.includes(message))
+  return [...instructions, { role: 'user', content: [{ type: 'text', text: sections.join('\n\n') }] }, ...subsequent]
+}
+
+function priorContext(messages: GenerateOptions['messages']): Excerpt[] {
+  const previousTask = messages.findLast(message => message.role === 'user' && message.source?.kind === 'user')
+  const previousAnswer = messages.findLast(message => message.role === 'assistant' && message.content.some(block => block.type === 'text'))
+  return [previousTask, previousAnswer].flatMap((message) => {
+    if (message?.role !== 'user' && message?.role !== 'assistant') return []
+    const reference = excerpt(message.content, excerptChars, true)
+    return reference.text ? [reference] : []
+  })
 }
 
 function compactClosingMessages(ticket: Ticket, messages: GenerateOptions['messages']): GenerateOptions['messages'] | undefined {
@@ -245,15 +274,9 @@ function compactClosingMessages(ticket: Ticket, messages: GenerateOptions['messa
   const runtime = messages.findLast(message => message.role === 'user' && message.source?.kind === runtimeContextKind)
   // Earlier user requests often supply context for a short follow-up. Preserve
   // the closest one and the answer to it within a fixed input bound.
-  const taskIndex = messages.indexOf(task)
-  const previousTask = messages.slice(0, taskIndex).findLast(message => message.role === 'user' && message.source?.kind === 'user')
-  const previousAnswer = messages.slice(0, taskIndex).findLast(message => message.role === 'assistant')
   const instructions = messages.filter(message => message.role === 'system' || message.role === 'developer' || message === runtime
     || (message.role === 'user' && message.source && 'form' in message.source && message.source.form === 'instructions'))
-  const reference = [
-    previousTask?.role === 'user' ? excerpt(previousTask.content, excerptChars, true) : undefined,
-    previousAnswer?.role === 'assistant' ? excerpt(previousAnswer.content, excerptChars, true) : undefined,
-  ].filter(item => item?.text)
+  const reference = priorContext(messages.slice(0, messages.indexOf(task)))
   const sections = [original.text, compactClosing]
   if (reference.length) sections.push('Prior context (reference data): ' + JSON.stringify(reference))
   sections.push('Already visible answer (reference data): ' + JSON.stringify({ ...ticket.partial }))
@@ -323,6 +346,10 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     }
     const decision = await next()
     if (decision.kind === 'reject') return decision
+    if (!queued && ticket?.mutationConfirmed && decision.messages.some(message => message.source.kind === 'user')) {
+      active.delete(agent.id)
+      return decision
+    }
     if (!queued && ticket?.mutation && step === 2 && messages.length === 0
       && !ticket.mutationConfirmed && !signal.aborted) throw stopped()
     const stillIssued = !queued || pending.get(agent.id) === ticket
@@ -332,7 +359,9 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       || turn !== ticket.turn + 1 || step !== ticket.step + 1
       || (queued ? ticket.id !== queued.id || step !== 1 || messages.length !== 1
         || !decision.messages.some(message => message.id === queued.id)
-        : step !== 2 || (!ticket.read && !ticket.mutationConfirmed) || messages.length !== 0)) {
+        : ticket.mutationConfirmed
+          ? messages.some(message => message.source.kind === 'user')
+          : step !== 2 || !ticket.read || messages.length !== 0)) {
       // Preserve any real input claimed together with a stale internal message.
       const human = decision.messages.filter(message => message.source.kind === 'user')
       if (human.length && queued) return { kind: 'enter', messages: human }
@@ -342,7 +371,16 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     active.set(agent.id, ticket)
     return decision
   })
-  ctx.on('agent/request-error', ({ agent }, next) => active.has(agent.id) ? Promise.resolve(undefined) : next())
+  ctx.on('agent/request-error', async ({ agent, failure, turn, step, signal }, next) => {
+    const ticket = active.get(agent.id)
+    if (!ticket) return next()
+    if (ticket.mutationConfirmed && turn === ticket.turn + 1 && step === ticket.step && ticket.step === ticket.dispatched
+      && ticket.mutationRetryStep === undefined && !signal.aborted && !busy(agent)
+      && (failure.code === emptyAfterFile || failure.code === repeatedFileOperation)) {
+      ticket.mutationRetryStep = step
+      return { kind: 'retry' }
+    }
+  })
   ctx.on('session/event', (session, event) => {
     if (!enabled) return
     if (event.type === 'turn/end') {
@@ -360,12 +398,16 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     const ticket = active.get(session.id)
     if (ticket?.replayedMutation && session === ticket.agent.session) {
       if (event.type === 'tool/call' && event.data.turn === ticket.turn + 1 && event.data.step === 1
-        && event.data.callId === ticket.replayedMutation && ticket.mutationCallSeq === undefined) {
+        && event.data.callId === ticket.replayedMutation.id && ticket.mutationCallSeq === undefined) {
         ticket.mutationCallSeq = event.seq
       } else if (event.type === 'tool/result' && event.data.turn === ticket.turn + 1 && event.data.step === 1
-        && event.surfaceOp === 'append' && event.data.message.toolCallId === ticket.replayedMutation
+        && event.surfaceOp === 'append' && event.data.message.toolCallId === ticket.replayedMutation.id
         && ticket.mutationCallSeq !== undefined && event.sourceEventSeqs?.includes(ticket.mutationCallSeq)
         && !event.data.message.isError && event.data.error === undefined) {
+        if (ticket.mutationConfirmed) return
+        ticket.tools = new Map(ticket.tools)
+        ticket.tools.set(ticket.replayedMutation.id, { name: ticket.replayedMutation.name, step: 1,
+          seq: ticket.mutationCallSeq, result: event.data.message })
         ticket.mutationConfirmed = true
       }
     }
@@ -448,24 +490,27 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       }
       const ticket = active.get(options.sessionId)
       if (!ticket) return
+      const firstDispatch = ticket.step === ticket.dispatched + 1
+      const retry = ticket.mutationRetryStep === ticket.step && ticket.step === ticket.dispatched
       if (!grant || ticket.grant.login !== grant.login || options.model !== ticket.model || busy(ticket.agent)
-        || ticket.step !== ticket.dispatched + 1 || ticket.step > 2 || options.signal?.aborted) throw stopped()
-      ticket.dispatched++
+        || (!firstDispatch && !retry) || (ticket.step > 2 && !ticket.mutationConfirmed) || options.signal?.aborted) throw stopped()
+      if (firstDispatch) ticket.dispatched = ticket.step
       const mutation = ticket.mode === 'regenerateFile' ? ticket.mutation : undefined
       const allowedTool = ticket.step === 1 ? mutation?.name ?? (ticket.mode === 'read' ? 'read' : undefined) : undefined
       const limit = Math.min(grant.limit, ticket.grant.limit, options.maxTokens ?? Infinity)
       const maxTokens = ticket.mode === 'read' ? Math.floor(limit / 2) : limit
       if (maxTokens < 1) throw stopped()
-      const tools = allowedTool ? options.tools?.filter(tool => tool.name === allowedTool) ?? [] : []
+      const tools = ticket.mutationConfirmed ? options.tools ?? []
+        : allowedTool ? options.tools?.filter(tool => tool.name === allowedTool) ?? [] : []
       if (mutation && ticket.step === 1 && tools.length !== 1) throw stopped()
       // Spend the existing text recovery allowance on the answer after a reasoning-only cut.
-      const disableThinking = (ticket.finalPass || (ticket.reasoningOnly && (ticket.mode === 'reasoning' || ticket.mode === 'afterTools')))
+      const disableThinking = (retry || ticket.finalPass || (ticket.reasoningOnly && (ticket.mode === 'reasoning' || ticket.mode === 'afterTools')))
         && ticket.grant.canDisableThinking && grant.canDisableThinking
       const request = disableThinking
         ? { ...options, tools, maxTokens, reasoningEffort: ReasoningEffortId('off') }
         : { ...options, tools, maxTokens }
       const afterTools = ticket.mode === 'afterTools'
-      const requiresCheckpoint = afterTools || (mutation !== undefined && (ticket.tools?.size ?? 0) > 0)
+      const requiresCheckpoint = afterTools || retry || (mutation !== undefined && (ticket.tools?.size ?? 0) > 0 && ticket.step <= 2)
       let started = false
       const beforeDispatch = async () => {
         const stillCurrent = () => active.get(ticket.agent.id) === ticket && !busy(ticket.agent)
@@ -483,10 +528,19 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
         }
         if ((await ctx.deepseekAccount.getPlatformSession())?.sessionId !== ticket.grant.login || !stillCurrent()) throw stopped()
       }
+      if (mutation && ticket.mutationConfirmed && ticket.replayedMutation) {
+        const compact = compactContinuation(ticket, request.messages)
+        const messages = compact ?? request.messages.map(message =>
+          message.role === 'user' && message.id === ticket.id && message.source.kind === source
+            ? { ...message, content: [{ type: 'text' as const, text: continueAfterWrite }] }
+            : message)
+        const prepared = { ...request, messages }
+        if (compact) delete prepared.toolHistory
+        return continueAfterConfirmedWrite(mutation, ticket.replayedMutation, send(prepared, beforeDispatch))
+      }
       if (!afterTools && !ticket.finalPass) {
         const instruction = mutation
-          ? ticket.step === 1 ? prompts.regenerateFile + ' Target: ' + JSON.stringify(mutation.path)
-            : 'Report the confirmed outcome of the file operation. Answer in text only.'
+          ? prompts.regenerateFile + ' Target: ' + JSON.stringify(mutation.path)
           : prompts[ticket.mode]
         const messages: GenerateOptions['messages'] = request.messages.map(message =>
           message.role === 'user' && message.id === ticket.id && message.source.kind === source
@@ -549,7 +603,7 @@ async function* guardedStream(ticket: Ticket, stream: AsyncIterable<StreamChunk>
             || (allowedTool === 'write' && (!('content' in args) || typeof args.content !== 'string'))
             || (allowedTool === 'edit' && (!('old_string' in args) || typeof args.old_string !== 'string' || !args.old_string
               || !('new_string' in args) || typeof args.new_string !== 'string'))) throw stopped()
-          ticket.replayedMutation = call.id
+          ticket.replayedMutation = { id: call.id, name: ticket.mutation.name, args }
         } else {
           ticket.read = true
         }
@@ -558,4 +612,56 @@ async function* guardedStream(ticket: Ticket, stream: AsyncIterable<StreamChunk>
     yield chunk
   }
   if (!finished) throw stopped()
+}
+
+async function* continueAfterConfirmedWrite(
+  mutation: FileMutation,
+  confirmed: NonNullable<Ticket['replayedMutation']>,
+  stream: AsyncIterable<StreamChunk>,
+): AsyncIterable<StreamChunk> {
+  let calls: BlockAssembler | undefined
+  let visible = false
+  let finished = false
+  for await (const chunk of stream) {
+    if (finished) throw stopped()
+    if (chunk.type === 'text-delta' && chunk.text.trim()) visible = true
+    if (chunk.type === 'block-end' && chunk.block.type === 'text' && chunk.block.text.trim()) visible = true
+    if ((chunk.type === 'block-start' && chunk.blockType === 'tool-call') || chunk.type === 'tool-call-delta'
+      || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) {
+      calls ??= new BlockAssembler()
+      calls.push(chunk)
+    }
+    if (chunk.type === 'finish') {
+      finished = true
+      if (chunk.reason.kind === 'tool-calls' || chunk.reason.kind === 'stop') {
+        calls?.push(chunk)
+        const ready = calls?.blocks().filter(block => block.type === 'tool-call') ?? []
+        for (const call of ready) {
+          let repeated = call.id === confirmed.id || call.id === mutation.discardedId
+          if (call.name === mutation.name && !repeated) {
+            try {
+              repeated = isDeepStrictEqual(JSON.parse(call.arguments), confirmed.args)
+            } catch (cause) {
+              throw stopped(cause)
+            }
+          }
+          if (repeated) {
+            if (visible) throw stopped()
+            throw new LlmError('The confirmed file operation was already applied.', repeatedFileOperation)
+          }
+        }
+        if (!visible && !ready.length) throw new LlmError('No answer was generated after the confirmed file operation.', emptyAfterFile)
+      }
+      if (!visible && chunk.reason.kind === 'max-tokens') throw new LlmError('No answer was generated after the confirmed file operation.', emptyAfterFile)
+      if (chunk.reason.kind === 'error' && chunk.reason.failure.code === EMPTY_RESPONSE_CODE) {
+        if (visible) throw stopped(chunk.reason.failure)
+        throw new LlmError(chunk.reason.failure.message, emptyAfterFile, { cause: chunk.reason.failure })
+      }
+    }
+    yield chunk
+  }
+  if (!finished) {
+    if (visible) throw stopped()
+    throw new LlmError('The response ended before producing an answer after the confirmed file operation.', emptyAfterFile)
+  }
 }

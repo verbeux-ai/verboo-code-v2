@@ -735,6 +735,8 @@ it.each([
   ['wire reasoning', 2], ['wire reasoning unsupported', 2], ['wire reasoning trial', 1],
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
+  ['post tool repair empty then finish', 6], ['post tool repair repeated write', 6],
+  ['post tool repair both empty', 5], ['post tool repair accounting refusal', 4],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool compact closing', 4], ['post tool closing empty', 4], ['post tool truncated JSON', 3],
   ['post tool long result', 3], ['post tool oversized task', 2], ['post tool reasoning', 3],
@@ -760,10 +762,11 @@ it.each([
   captures.omitDefaultMaxTokens = noModelDefault
   const reasoningWire = scenario.startsWith('wire reasoning')
   const postToolReasoning = scenario === 'post tool reasoning'
-  const repairAfterRead = scenario === 'post tool repair after read'
+  const repairAfterRead = scenario.startsWith('post tool repair ')
+  const repairWithTools = repairAfterRead && scenario !== 'post tool repair after read'
   const compactClosing = scenario === 'post tool compact closing' || scenario === 'post tool closing empty'
-  const reasoning = reasoningWire || postToolReasoning
-  const persisted = postTool && scenario !== 'post tool no storage'
+  const reasoning = reasoningWire || postToolReasoning || repairWithTools
+  const persisted = (postTool && scenario !== 'post tool no storage') || scenario === 'file regenerate'
   const f = await fixture(0, scenario !== 'disabled')
   f.http.mockResolvedValue({ data: [{ id: model, context_window: 65536, max_output_tokens: 8192,
     ...reasoning ? { reasoning: { effort_levels: scenario === 'wire reasoning unsupported' ? ['high'] : ['high', 'none'] } } : {},
@@ -822,6 +825,7 @@ it.each([
         index: 0, id: 'once', type: 'function', function: { name: repairAfterRead ? 'read' : scenario === 'post tool shell' ? 'bash' : 'write', arguments: '{"file_path":"a.txt"}' },
       }
       const first = headers.length === 1
+      const step = headers.length
       const numberedClosing = compactClosing && headers.length >= 3
       const repeat = headers.length === 3 && scenario === 'post tool repeated action'
       const calls = first && scenario === 'post tool mixed results'
@@ -845,20 +849,38 @@ it.each([
         function: { name: 'write', arguments: headers.length === 2
           ? '{"file_path":"a.txt","content":"' : '{"file_path":"a.txt","content":"Verified result"}' },
       }
+      if (repairWithTools && step === 4) {
+        await using handle = await ctx.sessionPersistence.open(agent.id, 'read')
+        const saved = (await handle.read()).events
+        expect(saved.some(event => event.type === 'tool/result' && event.data.message.toolCallId === 'repaired')).toBe(true)
+        if (scenario === 'post tool repair accounting refusal') return new Response(JSON.stringify({
+          error: { code: 'free_tokens_accounting_pending', message: 'Trial accounting is pending' },
+        }), { status: 503, headers: { 'Content-Type': 'application/json', 'x-should-retry': 'false' } })
+      }
+      const repeatWrite = repairWithTools && step === 4 && scenario === 'post tool repair repeated write'
+      const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && scenario === 'post tool repair both empty')
+      const finishDeliverable = repairWithTools && step === 5 && !emptyStop
+      const resumedDelta = emptyStop ? { role: 'assistant' }
+        : repeatWrite ? { role: 'assistant', tool_calls: [{ ...writeCall, id: 'repeated-write', function: {
+          ...writeCall.function, arguments: '{"content":"Verified result","file_path":"a.txt"}',
+        } }] }
+          : finishDeliverable ? { role: 'assistant', tool_calls: [{ ...toolCall, id: 'finish-deliverable',
+            function: { name: 'bash', arguments: '{"file_path":"result.xlsx"}' } }] }
+            : undefined
       const event = {
         id: 'local-' + String(headers.length), object: 'chat.completion.chunk', model, created: 12345,
         choices: [{
           index: 0,
-          delta: first || repeat ? { role: 'assistant', tool_calls: calls }
+          delta: resumedDelta ?? (first || repeat ? { role: 'assistant', tool_calls: calls }
             : repair ? { role: 'assistant', tool_calls: [writeCall] }
               : truncated ? { role: 'assistant', tool_calls: [{ ...toolCall, id: 'truncated',
                 function: { ...toolCall.function, arguments: '{"invalid_fragment"' } }] }
                 : postToolReasoning && headers.length === 2 ? { role: 'assistant', reasoning_content: 'Analysis used the allowance' }
                   : numberedClosing ? { role: 'assistant', content: headers.length === 3 ? 'New verified section'
                     : scenario === 'post tool closing empty' ? ' ' : 'Completed the remaining result.' }
-                    : { role: 'assistant', content: scenario === 'post tool long partial' && headers.length === 2
-                      ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' },
-          finish_reason: first || repeat || (repairAfterRead && headers.length === 3) ? 'tool_calls'
+                    : { role: 'assistant', content: repairWithTools ? 'Verified result.xlsx.' : scenario === 'post tool long partial' && headers.length === 2
+                      ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' }),
+          finish_reason: first || repeat || repeatWrite || finishDeliverable || (repairAfterRead && headers.length === 3) ? 'tool_calls'
             : headers.length === 2 || scenario === 'post tool cut' || (compactClosing && headers.length === 3)
               ? 'length' : 'stop',
         }],
@@ -867,7 +889,7 @@ it.each([
         headers: { 'Content-Type': 'text/event-stream' },
       })
     })
-    const task = 'Finish the fixture in text.'
+    const task = repairWithTools ? 'Generate and verify result.xlsx after writing the script.' : 'Finish the fixture in text.'
     ask(scenario === 'post tool oversized task' ? task + 'x'.repeat(8_500) : task)
     await idle
     expect(headers).toEqual([null, null, ...Array.from({ length: expected - 2 }, () => 'v1')])
@@ -883,11 +905,28 @@ it.each([
       expect(wire).not.toContain('tool_call_id')
     }
     if (repairAfterRead) {
-      expect(executed).toEqual(['read', 'write'])
+      const completed = expected === 6 || !repairWithTools
+      expect(executed).toEqual(expected === 6 ? ['read', 'write', 'bash'] : ['read', 'write'])
       expect(JSON.stringify(bodies[2])).toContain('file contents')
       expect(bodies[2]).toMatchObject({ tools: [{ function: { name: 'write' } }] })
-      expect(bodies[3]).toMatchObject({ tools: [] })
-      expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe('completed')
+      const wire = JSON.stringify(bodies[3])
+      expect(wire).toContain(task)
+      expect(wire).toContain('Confirmed file operation')
+      expect(wire).toContain('Confirmed file results')
+      expect(wire).not.toContain('Verified result')
+      expect(wire).toContain('"function":{"name":"bash"')
+      const events = agent.session.snapshotEvents()
+      expect(events.findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe(completed ? 'completed' : 'error')
+      if (repairWithTools && expected > 4) {
+        expect(bodies[4]).toMatchObject({ max_completion_tokens: 8192, thinking: { type: 'disabled' } })
+        expect(events.some(event => event.type === 'assistant/attempt' && event.data.step === 2)).toBe(true)
+      }
+      if (expected === 6) {
+        expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.toolCallId)).toEqual([
+          'once', 'repaired', 'finish-deliverable',
+        ])
+        expect(JSON.stringify(events.findLast(event => event.type === 'assistant/message'))).toContain('Verified result.xlsx.')
+      }
       return
     }
     expect(executed).toEqual(scenario === 'post tool mixed results' ? ['write', 'write']
