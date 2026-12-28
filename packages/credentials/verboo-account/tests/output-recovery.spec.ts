@@ -109,6 +109,120 @@ function wrote(f: ReturnType<typeof fixture>, result?: ReturnType<typeof createT
     data: { turn: 1, step: 1, message: result } })
 }
 
+async function confirmedWrite(original = prompt()) {
+  const f = fixture(original)
+  await f.start()
+  const discardedId = ToolCallId('discarded-write')
+  f.receipt(partial(), [{ type: 'chunk', time: 0, chunk: {
+    type: 'tool-call-delta', index: 0, id: discardedId, name: 'write', argumentsDelta: '{"file_path":"result.txt","content":"',
+  } }])
+  await f.stage()
+  f.end('max-tokens')
+  const queued = f.queued()
+  await f.claim()
+  const args = '{"file_path":"result.txt","content":"verified"}'
+  const rebuilt = { type: 'tool-call', name: 'write', id: ToolCallId('rebuilt-write'), arguments: args } as const
+  f.send.mockImplementationOnce(async function* () {
+    yield { type: 'block-end', index: 0, block: rebuilt }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  })
+  for await (const _ of f.streamed([original, queued], {
+    tools: [{ name: 'write', description: 'Write the file', parameters: {} }],
+  })!) { /* Settle the regenerated operation. */ }
+  const callSeq = SessionSeq(10)
+  f.emit({ type: 'tool/call', time: 0, seq: callSeq,
+    data: { turn: 2, step: 1, name: rebuilt.name, callId: rebuilt.id, arguments: args } })
+  const result = createToolResultMessage({
+    callId: rebuilt.id, isError: false, content: [{ type: 'text', text: 'Confirmed write receipt' }],
+  })
+  const event: SessionEvent<'tool/result'> = {
+    type: 'tool/result', time: 0, seq: SessionSeq(11), surfaceOp: 'append', sourceEventSeqs: [callSeq],
+    data: { turn: 2, step: 1, message: result },
+  }
+  f.emit(event)
+  f.emit({ ...event, seq: SessionSeq(12) })
+  const answer = createAssistantMessage({ source: route, content: [rebuilt] })
+  return { f, original, queued, rebuilt, discardedId, result, answer }
+}
+
+it.each([
+  ['empty-stop', [{ type: 'finish', reason: { kind: 'stop' } }], 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION'],
+  ['empty-limit', [cut], 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION'],
+  ['empty-eof', [], 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION'],
+  ['visible-eof', [{ type: 'text-delta', index: 0, text: 'Some verified progress' }], 'OUTPUT_RECOVERY_STOPPED'],
+  ['visible-error', [{ type: 'text-delta', index: 0, text: 'Some verified progress' },
+    { type: 'finish', reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE', message: 'Empty provider response' } } }],
+  'OUTPUT_RECOVERY_STOPPED'],
+  ['trailing-event', [{ type: 'text-delta', index: 0, text: 'Complete response' },
+    { type: 'finish', reason: { kind: 'stop' } }, { type: 'usage', usage: { inputTokens: 2, outputTokens: 3 } }],
+  'OUTPUT_RECOVERY_STOPPED'],
+] satisfies ReadonlyArray<readonly [string, StreamChunk[], string]>)(
+  'settles a confirmed file operation with %s without losing its receipt', async (_label, chunks, code) => {
+    const { f, original, queued, answer, result } = await confirmedWrite()
+    await f.claim([], { kind: 'enter', messages: [] }, 2, 2)
+    f.send.mockImplementationOnce(async function* () { yield* chunks })
+    const stream = f.streamed([original, queued, answer, result])
+    await expect((async () => { for await (const _ of stream!) { /* Observe terminal state. */ } })()).rejects.toMatchObject({ code })
+    const [sent] = f.send.mock.calls.at(-1)!
+    expect(JSON.stringify(sent.messages)).toContain('Confirmed write receipt')
+  },
+)
+
+it.each(['malformed', 'visible duplicate'] as const)('blocks a %s write before it can execute', async (scenario) => {
+  const { f, original, queued, rebuilt, answer, result } = await confirmedWrite()
+  await f.claim([], { kind: 'enter', messages: [] }, 2, 2)
+  f.send.mockImplementationOnce(async function* () {
+    if (scenario === 'visible duplicate') yield { type: 'text-delta', index: 0, text: 'Some verified progress' }
+    yield { type: 'block-end', index: 1, block: {
+      ...rebuilt, id: ToolCallId('fresh-id'),
+      arguments: scenario === 'malformed' ? '{"file_path":' : rebuilt.arguments,
+    } }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  })
+  const stream = f.streamed([original, queued, answer, result])
+  await expect((async () => { for await (const _ of stream!) { /* Observe terminal state. */ } })())
+    .rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
+})
+
+it('passes human input arriving after the confirmed write back to the ordinary agent loop', async () => {
+  const { f } = await confirmedWrite()
+  const next = prompt('Change direction')
+  expect(await f.claim([next], { kind: 'enter', messages: [next] }, 2, 2))
+    .toEqual({ kind: 'enter', messages: [next] })
+  expect(f.active()).toBe(false)
+  expect(f.streamed([next])).toBeUndefined()
+})
+
+it.each(['Generate the workbook', ' '])('retains prior context and later tool results for %j', async (previousTask) => {
+  const { f, original, queued, answer, result } = await confirmedWrite()
+  const instructions = createUserMessage({
+    source: { kind: 'recovery-test-instructions', form: 'instructions' },
+    content: [{ type: 'text', text: 'Verify generated files' }],
+  })
+  await f.claim([instructions], { kind: 'enter', messages: [instructions] }, 2, 2)
+  const nextResult = createToolResultMessage({
+    callId: ToolCallId('execute-generator'), isError: false, content: [{ type: 'text', text: 'The workbook now exists.' }],
+  })
+  f.streamed([prompt(previousTask), partial(), original, queued, answer, result, instructions, nextResult])
+  const [sent] = f.send.mock.calls.at(-1)!
+  const wire = JSON.stringify(sent.messages)
+  expect(wire).toContain('Existing answer')
+  if (previousTask.trim()) expect(wire).toContain(previousTask)
+  expect(wire).toContain('The workbook now exists.')
+  expect(wire.match(/Verify generated files/g)).toHaveLength(1)
+})
+
+it('keeps full history after a confirmed write when the original task cannot be compacted', async () => {
+  const original = prompt('a'.repeat(8_500))
+  const { f, queued, answer, result } = await confirmedWrite(original)
+  await f.claim([], { kind: 'enter', messages: [] }, 2, 2)
+  f.streamed([original, queued, answer, result])
+  const [sent] = f.send.mock.calls.at(-1)!
+  expect(sent.messages).toContain(original)
+  expect(JSON.stringify(sent.messages)).toContain('Continue the outstanding work in the original request.')
+  expect(sent.messages).toContain(result)
+})
+
 it.each(['unconfirmed tool', 'wrong model', 'failed attempt', 'new user input', 'grant changed', 'queue refused'] as const)(
   'holds recovery at the original turn boundary after %s', async (cause) => {
     const f = fixture()
