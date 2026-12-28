@@ -5,6 +5,7 @@ import type {
 import type { ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { OwnEndpoint } from './cloud-endpoints.ts'
 import { CloudUnreachable, type CloudLink, type CloudStreams } from './cloud-link.ts'
 import { aborted, pause } from './cloud-streams.ts'
 import type { CloudEngineState } from './types.ts'
@@ -132,7 +133,7 @@ export class CloudHost {
    * @param args - named arguments.
    * @returns the value.
    */
-  async ask<Value>(endpoint: string, args: Record<string, unknown>): Promise<Value> {
+  async ask<Value>(endpoint: OwnEndpoint, args: Record<string, unknown>): Promise<Value> {
     await this.reachable()
     return this.value(endpoint, args)
   }
@@ -145,7 +146,7 @@ export class CloudHost {
    */
   async answer(args: Record<string, unknown>, signal: AbortSignal): Promise<ConnectionRpcHandlerResult> {
     const eventId = String(args.eventId)
-    const receipt = await this.call('$events/result', { args: { ...args, clientId: this.clientId } }, signal)
+    const receipt = await this.call('$events/result' satisfies OwnEndpoint, { args: { ...args, clientId: this.clientId } }, signal)
     // Until the engine has the answer, the question stays open for another attempt. Other windows still show it.
     if (this.asked.delete(eventId)) this.owner.announce({ type: 'cancel', eventId })
     return receipt
@@ -156,7 +157,9 @@ export class CloudHost {
     const { items } = await this.value<{ items: SessionSummary[] }>('session/list', { _request: {} })
     this.rows.clear()
     for (const row of items) this.rows.set(row.sessionId, row)
-    for (const row of items) if (this.follows(row.sessionId)) this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    for (const row of items.filter(({ sessionId }) => this.follows(sessionId))) {
+      this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
+    }
   }
 
   /** Start over with the login that this computer has now. */
@@ -192,7 +195,7 @@ export class CloudHost {
     }
   }
 
-  private async value<Value>(endpoint: string, args: Record<string, unknown>): Promise<Value> {
+  private async value<Value>(endpoint: OwnEndpoint, args: Record<string, unknown>): Promise<Value> {
     const answer = await this.named(this.link.call(endpoint, { args }, this.lifetime.signal))
     if (!answer.ok) throw new RemoteError(answer.error.code as never, answer.error.message, answer.error.details as never)
     return answer.value as Value
@@ -304,7 +307,7 @@ export class CloudHost {
   }
 
   private async during(
-    streams: CloudStreams, endpoint: string, over: AbortController, listed: Promise<void>, each: (value: unknown) => void,
+    streams: CloudStreams, endpoint: OwnEndpoint, over: AbortController, listed: Promise<void>, each: (value: unknown) => void,
   ): Promise<void> {
     try {
       for await (const value of streams.open(endpoint, { args: {} }, over.signal)) {

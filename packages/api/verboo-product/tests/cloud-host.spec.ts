@@ -64,12 +64,12 @@ describe('a server that answers', () => {
 
   it('answers calls and requests, and turns a refusal into an error only for this computer', async () => {
     const f = await connected()
-    f.engine.answers['session/state'] = () => { throw new RemoteError('gateway/bad-request', 'refused', {}) }
-    f.engine.answers['job/list'] = ({ id }) => [id]
+    f.engine.answers['sessionTransfer/describe'] = () => { throw new RemoteError('gateway/bad-request', 'refused', {}) }
+    f.engine.answers['sessionTransfer/working'] = ({ id }) => [id]
     const refused = { ok: false, error: { code: 'gateway/bad-request', message: 'refused', details: {} } }
-    expect(await f.host.call('session/state', { args: {} }, signal)).toEqual(refused)
-    await expect(f.host.ask('session/state', {})).rejects.toMatchObject({ code: 'gateway/bad-request', message: 'refused' })
-    expect(await f.host.ask('job/list', { id: 'a' })).toEqual(['a'])
+    expect(await f.host.call('sessionTransfer/describe', { args: {} }, signal)).toEqual(refused)
+    await expect(f.host.ask('sessionTransfer/describe', {})).rejects.toMatchObject({ code: 'gateway/bad-request', message: 'refused' })
+    expect(await f.host.ask('sessionTransfer/working', { id: 'a' })).toEqual(['a'])
     expect(await (await f.host.fetch(new Request('http://localhost/api/file'))).text()).toBe('from the server')
   })
 
@@ -186,10 +186,11 @@ describe('a server that stops answering', () => {
   it('is named by everything that it leaves without an answer', async () => {
     const f = await connected()
     const lost = () => { throw new CloudUnreachable('server_stopped') }
-    f.engine.answers['session/state'] = lost
+    f.engine.answers['sessionTransfer/describe'] = lost
     f.link.respond = lost
     for (const asked of [
-      f.host.call('session/state', { args: {} }, signal), f.host.ask('session/state', {}), f.host.fetch(new Request('http://localhost/api/file')),
+      f.host.call('sessionTransfer/describe', { args: {} }, signal), f.host.ask('sessionTransfer/describe', {}),
+      f.host.fetch(new Request('http://localhost/api/file')),
     ]) await expect(asked).rejects.toEqual(new CloudUnreachable('server_stopped', 'one'))
   })
 

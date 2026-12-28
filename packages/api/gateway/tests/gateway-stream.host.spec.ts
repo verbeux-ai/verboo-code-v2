@@ -531,6 +531,21 @@ describe('Typert Remote streams', () => {
     await expect(collect(await open('feed/sync', { label: 'elsewhere' }))).resolves.toEqual(['elsewhere:one', 'elsewhere:two'])
   })
 
+  it('opens only the streams that the deployment offers and releases the uplink of a refused one', async () => {
+    const { ctx, service } = await setup(false, { endpoints: ['feed/echo'] })
+    const released = vi.fn(async (): Promise<IteratorResult<string>> => ({ done: true, value: undefined }))
+    const open = (endpoint: string, args: object, uplink = toAsync(['up'])) =>
+      ctx.typertGateway.wireStream.open(endpoint, { args }, uplink, ownerPeer(ctx), new AbortController().signal)
+    await expect(collect(await open('feed/echo', { prefix: '> ' }))).resolves.toEqual(['> up'])
+    const unread: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}), return: released }),
+    }
+    await expect(open('feed/sync', { label: 'x' }, unread)).rejects.toMatchObject({ code: 'gateway/method-unavailable' })
+    await expect(open('$events', {})).rejects.toMatchObject({ code: 'gateway/method-unavailable' })
+    expect(released).toHaveBeenCalledOnce()
+    expect(service.returns).toBe(1)
+  })
+
   it('delivers uplink items through the in-process carrier and ends on half-close', async () => {
     const { ctx, service } = await setup(false)
     await expect(collect(await ctx.typertGateway.stream({

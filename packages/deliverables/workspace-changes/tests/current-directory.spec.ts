@@ -1,5 +1,5 @@
 /** Real file-tool mutations and their before-copies after a Session directory change. */
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -33,7 +33,9 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(ToolFs)
   await ctx.plugin(StrReplaceEditor)
-  await ctx.plugin(WorkspaceChanges)
+  const tempRoot = join(origin, 'temporary')
+  await mkdir(tempRoot)
+  await ctx.plugin(WorkspaceChanges, { tempRoot } as WorkspaceChanges.Config)
   const args = name === 'write'
     ? { file_path: 'witness.txt', content: 'after\n' }
     : name === 'edit'
@@ -55,6 +57,7 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   expect(await readFile(join(origin, 'witness.txt'), 'utf8')).toBe('origin\n')
   expect(await readFile(join(current, 'witness.txt'), 'utf8')).toBe('after\n')
   expect(ctx.workingDirectory.get(agent.session)).toBe(origin)
+  expect(await readdir(tempRoot)).toEqual([expect.stringMatching(/^dsh-workspace-changes-/)])
   const events = agent.session.snapshotEvents()
   const result = events.find(event => event.type === 'tool/result')
   expect(result).toMatchObject({ data: { message: { isError: false } } })

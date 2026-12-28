@@ -47,6 +47,8 @@ export interface Config {
   maxFileBytes: number
   /** Milliseconds a line comparison may run before it degrades to whole-file replacement. */
   diffTimeoutMs: number
+  /** Directory for the temporary files of each Session, which git must reach where it runs. Absent, the one of the system. */
+  tempRoot?: string | undefined
 }
 
 /** Schemastery validation for {@link Config}. */
@@ -56,6 +58,7 @@ export const Config: z<Config> = z.object({
   maxFiles: z.number().default(500),
   maxFileBytes: z.number().default(2 * 1024 * 1024),
   diffTimeoutMs: z.number().default(100),
+  tempRoot: z.union([z.string(), z.const(undefined)]),
 })
 
 /** The project directory of a recorded Session; its header keeps the directory it was created in after a move. */
@@ -137,7 +140,7 @@ export function apply(ctx: Context, config: Config): void {
     let recorder = recorders.get(session)
     if (recorder === undefined) {
       recorder = new TurnRecorder(session, {
-        git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
+        git: gitRunner(), tempRoot: config.tempRoot ?? tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
       })

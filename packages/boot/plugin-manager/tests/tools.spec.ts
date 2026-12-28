@@ -48,6 +48,19 @@ async function fixture(mode: 'read-only' | 'workspace-write' | 'danger-full-acce
   return { ctx, manager, call, fiber }
 }
 
+it('adds no tool to an agent whose deployment turned the manager off, and adds it once there is one', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(SandboxPolicy, { mode: 'read-only' })
+  await ctx.plugin(tool)
+  expect(ctx.tools.get('plugin_manager')).toBeUndefined()
+  ctx.provide('pluginManager', {} as PluginManager)
+  await vi.waitFor(() => { expect(ctx.tools.get('plugin_manager')).toBeDefined() })
+})
+
 it.each(['read-only', 'workspace-write'] as const)('denies every management action in %s before accessing the manager', async (mode) => {
   const { call, manager } = await fixture(mode)
   for (const action of ['list_plugins', 'list_bundles', 'set_plugin', 'set_bundle', 'install_bundle', 'remove_bundle', 'list_version_exemptions', 'set_version_exemption']) {

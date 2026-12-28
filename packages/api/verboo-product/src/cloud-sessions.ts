@@ -25,6 +25,7 @@ import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { z } from 'zod'
+import { FOLLOWING, SHARED } from './cloud-endpoints.ts'
 import { changesOf, CloudHost, type CloudHostOwner, type EventFrame } from './cloud-host.ts'
 import { CloudUnreachable, type CloudLink } from './cloud-link.ts'
 import { CloudFiles, CloudFilesError } from './cloud-files.ts'
@@ -38,26 +39,10 @@ type NextStream = Parameters<RemoteRelay['open']>[2]
 /** How this computer names itself to a server that keeps the log of a conversation running here. */
 const HERE = 'computer'
 
-/** Calls that the side running a conversation answers. Every other one belongs to this computer. */
-const FOLLOWING = new Set([
-  'session/page', 'session/events', 'session/observeEvent', 'session/observeProjections', 'session/state', 'session/observeState',
-  'session/wait', 'session/follow', 'session/projections', 'session/attachment', 'session/prompt', 'session/updateQueue',
-  'session/cancel', 'session/rename', 'session/selectModel',
-  'commands/list', 'commands/execute', 'fileUploads/upload', 'fileReferences/list', 'skills/list', 'toolResults/watch',
-  'userQuestions/answer', 'userQuestions/attachWait', 'agentPresets/select', 'agentTeams/setEnabled',
-  'subagents/interruptByUser', 'subagents/prompt',
-  'goals/get', 'goals/clear', 'goals/complete', 'goals/create', 'goals/edit', 'goals/pause', 'goals/resume',
-  'job/follow', 'job/kill', 'job/list',
-  'terminal/attach', 'terminal/close', 'terminal/create', 'terminal/environment', 'terminal/list', 'terminal/rename', 'terminal/retain',
-  'terminal/shells',
-  'workspaceFiles/changes', 'workspaceFiles/list', 'workspaceFiles/read', 'workspaceFiles/readBytes', 'workspaceFiles/stat',
-])
 /** Calls that make a conversation work, so it first goes where its project works. */
 const STARTING = new Set([
   'session/prompt', 'commands/execute', 'fileUploads/upload', 'goals/create', 'goals/edit', 'goals/resume', 'subagents/prompt', 'terminal/create',
 ])
-/** Choices about a conversation that both sides must know. */
-const SHARED = new Set(['workspace/deleteSession', 'workspace/archiveSession', 'workspace/unarchiveSession'])
 /** Calls that hand a file to the applications of this computer. */
 const OPENING = new Set(['session/openWorkspacePath', 'session/workspacePathApplications'])
 /** Reads that the copy kept here answers while the server is away. */

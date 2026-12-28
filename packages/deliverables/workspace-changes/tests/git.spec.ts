@@ -218,6 +218,21 @@ describe('TurnRecorder', () => {
     expect(await readdir(tempRoot)).toEqual([])
   })
 
+  it('reports temporary files that it cannot remove and still ends', async () => {
+    const cwd = await scratchDir('dsh-recorder-', cleanups)
+    git(cwd, 'init', '-q', '-b', 'main')
+    const { ctx, git: runnerGit } = await runner()
+    const warnings: string[] = []
+    const recorder = new TurnRecorder(ctx.sessions.create(SessionId('unremovable'), { meta: { cwd } }), {
+      git: Promise.resolve(runnerGit), tempRoot: join(cwd, 'missing'), maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
+      warn: (message) => { warnings.push(message) },
+    })
+    recorder.start(1, cwd)
+    await recorder.settled()
+    await recorder.dispose()
+    expect(warnings).toEqual([expect.stringContaining('ENOENT'), expect.stringContaining('temporary files stay')])
+  })
+
   it('keeps its own directory out of the snapshots when the temporary root lies inside the work tree', async () => {
     const cwd = await scratchDir('dsh-recorder-tmp-in-tree-', cleanups)
     git(cwd, 'init', '-q', '-b', 'main')

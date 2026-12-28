@@ -2,7 +2,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { chmod, link, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { chmod, link, mkdir, open, readFile, stat, unlink } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import {
   AttachmentError,
@@ -142,6 +142,12 @@ async function syncDirectory(path: string): Promise<void> {
   /* v8 ignore stop */
 }
 
+/** Whether this account may set the mode of a directory. A home that a supervisor owns keeps the one it was given. */
+async function ownDirectory(path: string): Promise<boolean> {
+  const account = process.getuid?.()
+  return account === undefined || (await stat(path)).uid === account
+}
+
 /**
  * Create one private directory tree and persist every ancestor entry up to a
  * caller-vouched durable boundary. The walk deliberately ignores what mkdir
@@ -157,7 +163,7 @@ async function ensureDurableDirectory(path: string, boundary: string): Promise<v
   const target = resolve(path)
   const stop = resolve(boundary)
   await mkdir(target, { recursive: true, mode: 0o700 })
-  await chmod(target, 0o700)
+  if (await ownDirectory(target)) await chmod(target, 0o700)
   let level = target
   while (level !== stop) {
     const parent = dirname(level)
