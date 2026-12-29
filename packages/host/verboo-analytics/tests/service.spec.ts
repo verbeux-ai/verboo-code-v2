@@ -2087,7 +2087,7 @@ it.each(['delivered', 'failed', 'empty', 'unrelated parent'] as const)('tracks a
       parentTurn: scenario === 'unrelated parent' ? 0 : 1, root: original.id } }), { surfaceOp: 'append' })
   if (scenario === 'delivered') {
     session.append('assistant/message', { turn: 2, step: 1, stream: [], message: createMessage({ role: 'assistant',
-      content: [{ type: 'text', text: 'Private result' }], source: { provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
+      content: [{ type: 'text', text: 'Private result' }], source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
   }
   session.append('turn/end', { turn: 2, reason: scenario === 'failed' || scenario === 'unrelated parent'
     ? { kind: 'error', error: { code: 'OUTPUT_RECOVERY_STOPPED', message: 'Private error' } } : { kind: 'completed' } })
