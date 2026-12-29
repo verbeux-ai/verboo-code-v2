@@ -28,7 +28,7 @@ import { z } from 'zod'
 import { CloudAccounts, type CloudAccountsOwner } from './cloud-accounts.ts'
 import { FOLLOWING, SCHEDULES, SHARED } from './cloud-endpoints.ts'
 import { changesOf, CloudHost, type CloudHostOwner, type EventFrame } from './cloud-host.ts'
-import { CloudUnreachable, type CloudLink } from './cloud-link.ts'
+import { CloudUnreachable, type CloudLink, type CloudStreams } from './cloud-link.ts'
 import { CloudFiles, CloudFilesError } from './cloud-files.ts'
 import type { CloudProject, CloudProjects } from './cloud-projects.ts'
 import { CloudSchedules, type CloudSchedulesOwner } from './cloud-schedules.ts'
@@ -41,6 +41,9 @@ type NextStream = Parameters<RemoteRelay['open']>[2]
 
 /** How this computer names itself to a server that keeps the log of a conversation running here. */
 const HERE = 'computer'
+
+/** Longest wait of something the user sends for a server that may answer again. */
+const START_MS = 30_000
 
 /** Calls that make a conversation work, so it first goes where its project works. */
 const STARTING = new Set([
@@ -410,15 +413,52 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     if (OPENING.has(call.endpoint)) return next(withFiles(call.payload, file => this.projects.named(file, null)))
     const id = this.subject(call)
     if (id === undefined) return next()
-    const received = STARTING.has(call.endpoint) ? await this.bring(id) : undefined
+    return STARTING.has(call.endpoint) ? this.start(id, call, next) : this.hand(id, call, next)
+  }
+
+  /** Pass a call to the side where its conversation is. */
+  private async hand(id: SessionId, call: RemoteRelayCall, next: Next): Promise<ConnectionRpcHandlerResult> {
+    await this.moves.settled(this.rootOf(id))
+    const host = this.hostOf(id)
+    const payload = this.located(id, host, call)
+    if (host === undefined || host.connected === undefined && COPIED.has(call.endpoint)) return next(payload)
+    return host.call(call.endpoint, payload, call.signal)
+  }
+
+  /**
+   * Pass a call that makes a conversation work, once it is where its project works. A server that may answer again is
+   * waited for. A message lost with its connection is sent again, because an engine accepts each message only once. The
+   * server may have done any other call already, so that one fails.
+   */
+  private async start(id: SessionId, call: RemoteRelayCall, next: Next): Promise<ConnectionRpcHandlerResult> {
+    const over = new AbortController()
+    const timer = setTimeout(() => { over.abort() }, START_MS)
+    const signal = AbortSignal.any([call.signal, over.signal])
+    const used = new Set<CloudStreams>()
     try {
-      await this.moves.settled(this.rootOf(id))
-      const host = this.hostOf(id)
-      const payload = this.located(id, host, call)
-      if (host === undefined || host.connected === undefined && COPIED.has(call.endpoint)) return await next(payload)
-      return await host.call(call.endpoint, payload, call.signal)
+      for (;;) {
+        const path = this.projectOf(id)
+        const place = path === undefined ? this.hostOf(id)?.place : this.placeOf(path)
+        const host = place == null ? undefined : this.host(place)
+        const leave = host?.attend()
+        let received: CloudHost | undefined
+        try {
+          await host?.returned(signal)
+          received = await this.bring(id)
+          return await this.hand(id, call, next)
+        } catch (error) {
+          if (!(error instanceof CloudUnreachable) || call.endpoint !== 'session/prompt') throw error
+          // One more attempt for each connection, because a single request can fail without the others.
+          const connection = await host?.returned(signal)
+          if (connection === undefined || used.has(connection)) throw error
+          used.add(connection)
+        } finally {
+          leave?.()
+          this.reread(received)
+        }
+      }
     } finally {
-      this.reread(received)
+      clearTimeout(timer)
     }
   }
 
@@ -1033,8 +1073,14 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     if (await this.transfer.count(id) === undefined && !await this.stored(host, id)) return this.transfer.release(id)
     // The server may still hold a conversation whose return was given up.
     await this.settleIn(host, id, away)
-    await this.copy(host, id, id, null)
-    if (this.projectOf(id) === undefined) await this.place(host, id, away.directory)
+    const copied = this.copy(host, id, id, null)
+    // What it did meanwhile can be long, and a new message does not wait for it. Any later copy does.
+    if (this.projectOf(id) !== undefined) {
+      this.attempt(copied)
+      return
+    }
+    await copied
+    await this.place(host, id, away.directory)
   }
 
   /** Ask a server for what it did with a conversation that continued here without it. */
