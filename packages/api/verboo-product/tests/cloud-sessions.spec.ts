@@ -1249,20 +1249,19 @@ describe('calls of the page', () => {
   it('list conversations of both sides together', async () => {
     const f = await away()
     f.engines.one.rows = [row(main, { updatedAt: 5, running: true }), row('session-foreign' as SessionId)]
-    f.cloud.reset()
-    await vi.waitFor(() => { expect(f.files.cut).toHaveBeenCalledWith(one) })
-    expect(f.files.cut.mock.calls).toContainEqual([one, true])
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    f.cloud.reset()
+    await settled()
+    expect(f.files.cut.mock.calls).toEqual(expect.arrayContaining([[one, true], [one]]))
     f.here.mockResolvedValue({ ok: true, value: { items: [row(main), row(second, { updatedAt: 3 })] } })
     const listed = async () => {
       const answer = await f.call('session/list')
       return answer.ok ? (answer.value as { items: SessionSummary[] }).items : []
     }
-    await vi.waitFor(async () => {
-      expect(await listed()).toEqual([
-        row(main, { updatedAt: 5, running: true }), row(second, { updatedAt: 3 }), row(agent, { parentSessionId: main }),
-      ])
-    })
+    await returns(f)
+    expect(await listed()).toEqual([
+      row(main, { updatedAt: 5, running: true }), row(second, { updatedAt: 3 }), row(agent, { parentSessionId: main }),
+    ])
     f.engines.one.leave()
     await settled()
     expect((await listed())[0]).toEqual(row(main, { updatedAt: 5 }))
