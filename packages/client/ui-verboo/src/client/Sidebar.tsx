@@ -84,9 +84,11 @@ export function AccountMenu({ name, wide, selected, go, help, openSupport, signO
       className={css.profileMenu} listClassName={css.profileMenuList} footer={footer}
       onSelect={(id) => {
         setOpen(false)
-        if (id === 'helpCenter') openSupport()
-        else if (id === 'documentation') help()
-        else if (id === 'signOut') setConfirmSignOut(true)
+        switch (id) {
+          case 'helpCenter': openSupport(); break
+          case 'documentation': help(); break
+          case 'signOut': setConfirmSignOut(true); break
+        }
       }}
       anchor={<Tooltip portal label={t('account')} disabled={wide}>
         <button ref={trigger} type="button" className={css.profileShortcut} data-active={active}
