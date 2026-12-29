@@ -52,6 +52,7 @@ import { CreditTopups } from './credit-topup.ts'
 import { CreditsDock, type CreditsInjected } from './Credits.tsx'
 import { createCreditsResource } from './credits-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
+import { StaminaButtonFill } from './StaminaLiquid.tsx'
 import { DesktopComposerNotice, type StaminaUpgradeInjected, type StaminaUpgradePresentation } from './StaminaUpgrade.tsx'
 import { advanceStaminaUpgradeHistory, selectStaminaUpgrade } from './stamina-upgrade.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -1785,6 +1786,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register(
       { name: 'conversation.composer.dock', id: 'verboo.execution', order: -10, locale: 'verboo', inject: () => ({ hooks: { executionConnection: (ctx.get('connection') as ConnectionHandle).state } }) },
       ExecutionStatus,
+    ),
+  )
+  ctx.slots.inject('conversation.input.primary.background', () =>
+    ctx.slots.register(
+      { name: 'conversation.input.primary.background', locale: 'verboo', inject: staminaFace },
+      StaminaButtonFill,
     ),
   )
   // The external subscription's reading stays absent until it has something to

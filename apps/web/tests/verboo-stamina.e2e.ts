@@ -118,6 +118,14 @@ async function ringShare(ball: Locator): Promise<number> {
   return ball.evaluate(node => Number(node.querySelector('[data-usage-arc]')?.getAttribute('data-usage-arc') ?? 0) / 100)
 }
 
+async function waterShare(liquid: Locator): Promise<number> {
+  return liquid.evaluate((node) => {
+    const water = node.querySelector('[data-stamina-water]')
+    const height = node.getBoundingClientRect().height
+    return water === null || height === 0 ? NaN : water.getBoundingClientRect().height / height
+  })
+}
+
 function contrastRatio(foreground: string, background: string): number {
   const luminance = (color: string) => {
     const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number)
@@ -605,7 +613,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       }
     }
   })
-  it('keeps Send free of readings on desktop and compact widths', async () => {
+  it('fills Send with the selected group’s stamina on desktop and compact widths', async () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await navigate(/^(Preferences|Preferências)$/, true)
     await page.getByRole('button', { name: /^(General|Geral)$/ }).click()
@@ -613,8 +621,11 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await openConversation()
     await chooseModel('Fixture model')
     const primary = page.locator('[data-composer-primary]')
+    const liquid = primary.locator('[data-verboo-stamina-liquid]')
+    const ring = primary.locator('[data-stamina-ring]')
     const model = page.locator('[data-model-selection-trigger]').first()
     const editor = page.locator('[data-composer-card]').getByRole('textbox')
+    await liquid.waitFor()
     await editor.focus()
     expect(await editor.evaluate(node => getComputedStyle(node).caretColor)).toBe('rgb(173, 52, 254)')
     expect(await page.locator('[data-composer-card]').evaluate((node) => {
@@ -622,9 +633,22 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       return style.getPropertyValue('--dsw-elevation-stroke-color') === style.getPropertyValue('--dsw-alias-border-l2')
     })).toBe(true)
     expect(await primary.getAttribute('aria-label')).toBe('Send message')
-    expect(await primary.getAttribute('aria-describedby')).toBeNull()
+    const description = await primary.getAttribute('aria-describedby')
+    expect(await page.locator(`[id="${description}"]`).textContent()).toBe('Stamina (Unlimited) · 50% remaining')
     expect(await primary.isDisabled()).toBe(true)
-    expect(await page.locator('[data-composer-card] [data-usage-meter], [data-composer-primary-visual]').count()).toBe(0)
+    expect(await page.locator('[data-composer-card] [data-usage-meter]').count()).toBe(0)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      // The white arrow crosses the water and the empty part, so it must stay readable over both.
+      const colors = await liquid.evaluate(node => ({
+        arrow: getComputedStyle(node.closest('[data-composer-primary]')!).color,
+        empty: getComputedStyle(node).backgroundColor,
+        water: getComputedStyle(node.querySelector('[data-stamina-water]')!).backgroundColor,
+      }))
+      expect(contrastRatio(colors.arrow, colors.empty)).toBeGreaterThanOrEqual(3)
+      expect(contrastRatio(colors.arrow, colors.water)).toBeGreaterThanOrEqual(3)
+      await page.locator('[data-composer-card]').screenshot({ path: join(ARTIFACTS, `composer-water-${colorScheme}.png`), animations: 'disabled' })
+    }
     expect(await primary.textContent()).toBe('')
     expect(await page.locator('[data-verboo-stamina-debug]').count()).toBe(DEBUG ? 1 : 0)
     await compareOrRefreshGolden(join(EXPECTED, 'composer.expected.md'), await captureStableAria(page, '[data-composer-primary]', scaffold.workspaceCwd), MODE)
@@ -640,8 +664,13 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       }
       await expect.poll(async () => {
         const button = await primary.boundingBox()
+        const water = await liquid.boundingBox()
+        const outline = await ring.boundingBox()
         const selector = await model.boundingBox()
-        return button !== null && selector !== null && button.width === 36 && button.height === 36
+        return button !== null && water !== null && outline !== null && selector !== null
+          && button.width === 36 && button.height === 36
+          && outline.width === 36 && outline.height === 36
+          && water.width === 30 && water.height === 30
           && selector.x + selector.width <= button.x
           && button.x + button.width <= width && button.y + button.height <= 960
       }).toBe(true)
@@ -658,8 +687,13 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         }
       })).toEqual({ radius: ['22px', '22px'], add: [22, 22], send: [22, 22] })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      expect(await waterShare(liquid)).toBeCloseTo(0.5, 2)
       await editor.fill('Unsent fixture draft')
       expect(await primary.isEnabled()).toBe(true)
+      expect(await primary.evaluate((node) => {
+        const box = node.getBoundingClientRect()
+        return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      })).toBe(true)
       await page.keyboard.press('Tab')
       await primary.focus()
       expect(await primary.evaluate(node => node.matches(':focus-visible'))).toBe(true)
@@ -909,10 +943,21 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await desktop.close()
     }
   })
-  it('shows an empty and a full ring without preventing an otherwise valid send', async () => {
+  it('fills Send in a new conversation before its first message', async () => {
+    await page.setViewportSize({ width: 1280, height: 960 })
+    await openConversation()
+    await page.getByRole('button', { name: 'New conversation', exact: true }).first().click()
+    await page.getByRole('heading', { name: 'What are we building today?' }).waitFor()
+    const liquid = page.locator('[data-composer-primary] [data-verboo-stamina-liquid]')
+    await expect.poll(() => waterShare(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    await page.screenshot({ path: join(ARTIFACTS, 'new-conversation-water.png'), animations: 'disabled' })
+    await navigate(/^(My plan|Meu plano)$/, true)
+  })
+  it('shows empty and full readings without preventing an otherwise valid send', async () => {
     await openConversation()
     const primary = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/ })
     const ball = page.locator('[data-usage-meter="stamina"]')
+    const liquid = primary.locator('[data-verboo-stamina-liquid]')
     const editor = page.locator('[data-composer-input]')
     await editor.fill('Unsent ring fixture draft')
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -920,10 +965,12 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       for (const level of [0, 100]) {
         platform.state.level = level
         await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(level / 100, 2)
+        await expect.poll(() => waterShare(liquid)).toBeCloseTo(level / 100, 2)
         expect(await primary.isEnabled()).toBe(true)
         expect(await primary.getAttribute('aria-label')).toMatch(/^(Send|Enviar)/)
         expect(await primary.textContent()).toBe('')
         await ball.screenshot({ path: join(ARTIFACTS, `ring-${level === 0 ? 'empty' : 'full'}.png`), animations: 'disabled' })
+        await primary.screenshot({ path: join(ARTIFACTS, `water-${level === 0 ? 'empty' : 'full'}.png`), animations: 'disabled' })
       }
     } finally {
       platform.state.level = undefined
@@ -933,20 +980,26 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
     await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
     await navigate(/^(My plan|Meu plano)$/, true)
   })
-  it('preserves the confirmed ring during failure, automatically recovers, and hides an unselected account', async () => {
+  it('preserves the confirmed readings during failure, automatically recovers, and hides an unselected account', async () => {
     await openConversation()
     const ball = page.locator('[data-usage-meter="stamina"]')
+    const liquid = page.locator('[data-composer-primary] [data-verboo-stamina-liquid]')
     await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
     try {
       platform.state.down = true
       await expect.poll(() => ball.getAttribute('data-stale'), { timeout: 10000 }).toBe('true')
       expect(await ringShare(ball)).toBeCloseTo(0.5, 2)
+      await expect.poll(() => liquid.getAttribute('data-stale')).toBe('true')
+      expect(await waterShare(liquid)).toBeCloseTo(0.5, 2)
       platform.state.down = false
       await expect.poll(() => ball.getAttribute('data-stale'), { timeout: 10000 }).toBeNull()
+      await expect.poll(() => liquid.getAttribute('data-stale')).toBeNull()
       platform.state.enrolled = false
       await ball.waitFor({ state: 'hidden' })
+      await liquid.waitFor({ state: 'hidden' })
       platform.state.enrolled = true
       await expect.poll(() => ringShare(ball), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+      await expect.poll(() => waterShare(liquid)).toBeCloseTo(0.5, 2)
     } finally {
       platform.state.down = false
       platform.state.enrolled = true
@@ -1083,6 +1136,8 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await page.locator('[data-composer-input]').first().waitFor({ state: 'visible' })
       await expect.poll(() => ball.getAttribute('aria-label'), { timeout: 10000 }).toBe('Stamina (Testes) · 7.75% remaining')
       expect(await ringShare(ball)).toBeCloseTo(0.0775, 4)
+      // Send belongs to the focused conversation, so it never borrows the ball's remembered group.
+      expect(await page.locator('[data-verboo-stamina-liquid]').count()).toBe(0)
     } finally {
       platform.state.includeOther = false
       platform.state.omitSelected = false
