@@ -1490,7 +1490,7 @@ it('requires consent and sends only a completed root response through the real s
     ['VERBOO_TRIAL_IMAGE_LIMITS_EXCEEDED', 'trial_image_limits_exceeded', 'request', 422],
     ['VERBOO_TRIAL_IMAGE_COUNT_BEFORE_SEND', 'trial_image_limits_exceeded', 'request', undefined],
     ['STREAM_CLOSED', 'stream_interrupted', 'connection', undefined],
-    ['MALFORMED_RESPONSE', 'stream_interrupted', 'connection', undefined],
+    ['MALFORMED_RESPONSE', undefined, 'service', undefined],
     ['TRANSPORT', 'stream_interrupted', 'connection', undefined, 'Stream ended without finish_reason'],
     ['VERBOO_TRIAL_BALANCE', 'trial_request_too_large', 'quota', 422],
     ['VERBOO_TRIAL_EXHAUSTED', 'trial_exhausted', 'quota', 402],
@@ -2038,9 +2038,12 @@ it.each([
   ['VERBOO_STREAM_RECOVERY_TOOL', 'Private repeated tool', 'tools', 'tools'],
   ['TRIAL_OUTPUT_RECOVERY_TOOL', 'Private repeated tool', 'tools', 'tools'],
   ['TOOL_BATCH_INTERRUPTED', 'Private tool diagnostic', 'tools', 'tools'],
+  ['MALFORMED_RESPONSE', 'O modelo retornou uma chamada de ferramenta inválida. Tente novamente.', 'tools', 'tools'],
+  ['MALFORMED_RESPONSE', 'Private invalid message detail', 'service', 'service'],
+  ['TRANSPORT', 'Stream ended without finish_reason', 'stream_interrupted', 'connection'],
   ['OUTPUT_RECOVERY_STOPPED', 'Private failure during recovery', 'output_recovery_stopped', 'service'],
   ['NEW_EXECUTOR_FAILURE', 'Private unclassified diagnostic', 'unclassified', 'unknown'],
-] as const)('correlates a %s failure and its visible notice without raw diagnostics or duplicates', async (code, message, reason, errorCategory) => {
+] as const)('correlates a %s failure ($2) and its visible notice without raw diagnostics or duplicates', async (code, message, reason, errorCategory) => {
   const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true }))
   const session = f.ctx.sessions.create(SessionId('private-session'))
   session.append('turn/start', { turn: 1 })

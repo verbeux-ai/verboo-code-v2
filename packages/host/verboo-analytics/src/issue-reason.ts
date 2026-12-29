@@ -22,7 +22,7 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['OUTPUT_RECOVERY_STOPPED', 'output_recovery_stopped'],
   ['OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION', 'empty_response'],
   ['OUTPUT_RECOVERY_REPEATED_FILE_OPERATION', 'tools'],
-  ['MALFORMED_RESPONSE', 'stream_interrupted'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
+  ['MALFORMED_RESPONSE', 'service'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
   ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'request'], ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'request'],
   ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'request'], ['EMPTY_RESPONSE', 'empty_response'], ['TOOL_ACTIVATION_FAILED', 'tools'],
 ])
@@ -51,6 +51,7 @@ export function productIssueReason(code: string | undefined, message: string): P
     const attachment = fixedLocalAttachmentFailures.get(message)
     if (attachment !== undefined) return attachment
   }
+  if (code === 'MALFORMED_RESPONSE' && message === 'O modelo retornou uma chamada de ferramenta inválida. Tente novamente.') return 'tools'
   if (code?.toLowerCase() === 'request_timeout' ||
     ((code === undefined || code === 'UNKNOWN') && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) return 'request_timeout'
   if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) return 'stream_interrupted'
