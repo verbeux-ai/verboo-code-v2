@@ -158,12 +158,16 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
       projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
+      /** The tip about working in the cloud applies and was not closed. */
+      cloudTip: HostObservable<boolean>
       /** Last Verboo model accepted by a focused conversation; null before one resolves. */
       staminaModel: HostObservable<StaminaModelState>
     }
     keyedHooks: { projectCloud: (path: string) => HostObservable<CloudSnapshot> }
     toggleCloud: CloudMode['toggle']
     openCloud: CloudMode['details']
+    /** Close the tip about working in the cloud for good. */
+    dismissCloudTip(this: void): void
     /** Open the public help center in an external browser. */
     openSupport(): void
     /** Live account speed and requests in progress; the stream lasts until the signal aborts. */

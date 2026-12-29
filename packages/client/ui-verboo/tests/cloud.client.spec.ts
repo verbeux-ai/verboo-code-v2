@@ -92,6 +92,40 @@ it('is offered to accounts with an active server, and to a project that has to r
   expect(f.shown().offered).toBe(false)
 })
 
+it('knows when a server can take a project and no listed one uses it', async () => {
+  const one = (status: CloudServer['status']) => [server(shop, 'Shop', status)]
+  const away = placeOf({ away: true })
+  for (const [servers, projects, listed, unused] of [
+    [one('running'), [], [site], true], [one('stopped'), [], [site, blog], true], [one('running'), [placeOf()], [site], true],
+    [one('running'), [], [], false], [[], [], [site], false], [one('creating'), [], [site], false], [one('suspended'), [], [site], false],
+    [one('unknown'), [], [site], false], [one('reinstalling'), [], [site], false],
+    [one('running'), [away], [site, blog], false], [one('running'), [away], [blog], true],
+  ] as const) {
+    const f = open({ servers: [...servers], projects: [...projects] })
+    expect(f.mode.unused.getSnapshot()).toBe(false)
+    f.mode.list(listed.map(({ path }) => path))
+    expect([servers[0]?.status, projects.length, listed.length, f.mode.unused.getSnapshot()])
+      .toEqual([servers[0]?.status, projects.length, listed.length, unused])
+  }
+
+  const f = open()
+  const seen = vi.fn()
+  f.mode.list([site.path, blog.path])
+  f.mode.unused.subscribe(() => { seen(f.mode.unused.getSnapshot()) })
+  const there = f.hold()
+  f.toggle()
+  f.report([placeOf({ going: true })])
+  await there({ outcome: 'done' })
+  expect(f.mode.unused.getSnapshot()).toBe(false)
+  f.report([away])
+  const back = f.hold()
+  f.toggle()
+  f.report([placeOf()])
+  await back({ outcome: 'done' })
+  f.mode.place({ available: false, projects: [], servers: [] })
+  expect(seen.mock.calls).toEqual([[false], [true], [false]])
+})
+
 it('takes the open conversation along only with its own project', () => {
   const f = open()
   f.mode.focus(site)

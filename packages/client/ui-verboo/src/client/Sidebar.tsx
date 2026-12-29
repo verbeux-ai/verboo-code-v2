@@ -17,6 +17,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarProps, ProductProps } from './contracts.ts'
 import { Brand, BrandMark } from './Brand.tsx'
 import { CloudMark, CloudPercent } from './CloudStatus.tsx'
+import { CloudTip } from './CloudTip.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
 import { railPopupRect } from './rail-popup.ts'
@@ -505,6 +506,7 @@ export function Sidebar(props: SidebarProps) {
   )
   const projectGroups = (
     <>
+      {needle === '' && !archived && <CloudTip useCloudTip={props.useCloudTip} dismissCloudTip={props.dismissCloudTip} t={t} />}
       {workspaces.items
         .map(workspace => ({
           workspace,

@@ -84,6 +84,8 @@ export interface CloudApi {
 
 /** Servers that can work now or after a command of the user. */
 const usable = new Set<CloudServer['status']>(['running', 'stopped', 'reinstalling', 'suspended', 'unknown'])
+/** Servers that take a project as soon as the user asks. */
+const inviting = new Set<CloudServer['status']>(['running', 'stopped'])
 /** States that end by themselves. */
 const passing = new Set<ServerState>(['connecting', 'preparing', 'starting', 'reinstalling', 'ready'])
 /** States of a server where nothing works. */
@@ -124,8 +126,11 @@ export class CloudMode {
   readonly state = createSnapshotStore<CloudQuestioned>({
     offered: false, servers: [], place: null, next: null, state: 'connecting', change: null, asked: null,
   })
+  /** A server can take a project, and every listed one works on this computer. */
+  readonly unused = createSnapshotStore(false)
   private readonly projects = new Map<string, SnapshotStore<CloudSnapshot>>()
   private places = none
+  private listed: ReadonlySet<string> = new Set()
   private servers: CloudSnapshot['servers'] = []
   private open: Pick<CloudProject, 'path'> & { readonly sessionId: SessionId } | null = null
   /** Open questions, at most one for each project. The first is shown. */
@@ -165,6 +170,15 @@ export class CloudMode {
   readonly own = (servers: readonly CloudServer[] | null): void => {
     this.servers = (servers ?? []).filter(one => usable.has(one.status)).map(({ id, name, status }) => ({ id, name, status }))
     this.resume()
+    this.publish()
+  }
+
+  /**
+   * Adopt the projects that the sidebar lists. A project that was removed there may still have a side.
+   * @param paths - project paths on this computer.
+   */
+  readonly list = (paths: readonly string[]): void => {
+    this.listed = new Set(paths)
     this.publish()
   }
 
@@ -485,5 +499,7 @@ export class CloudMode {
     }
     const asked = this.questions[0] ?? null
     this.state.set({ ...this.snapshotOf(asked?.project.path), asked })
+    this.unused.set(this.places.available && this.servers.some(one => inviting.has(one.status)) && this.listed.size > 0
+      && this.changes.size === 0 && !this.places.projects.some(one => (one.away || one.going) && this.listed.has(one.path)))
   }
 }

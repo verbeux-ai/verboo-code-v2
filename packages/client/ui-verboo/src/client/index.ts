@@ -1566,6 +1566,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     })
   })
   const projectDisclosure = ctx.configForms.get<Pick<Config, 'collapsedProjectFolders'>>('ui-verboo')
+  const cloudTip = createSnapshotStore(false)
+  const cloudTipSetting = ctx.configForms.get<Pick<Config, 'cloudTipDismissed'>>('ui-verboo')
+  let cloudTipClosed = false
+  const updateCloudTip = () => {
+    const settings = cloudTipSetting.getSnapshot()
+    cloudTip.set(!cloudTipClosed && settings.status === 'ready' && !settings.value?.cloudTipDismissed && cloud.unused.getSnapshot())
+  }
+  ctx.effect(() => {
+    const list = () => { cloud.list(ctx.workspaces.list.getSnapshot().items.map(item => item.path)) }
+    const stops = [
+      ctx.workspaces.list.subscribe(list), cloud.unused.subscribe(updateCloudTip), cloudTipSetting.subscribe(updateCloudTip),
+    ]
+    list()
+    updateCloudTip()
+    return () => { for (const stop of stops) stop() }
+  }, 'Verboo: tip about working in the cloud')
   ctx.slots.inject('sidebar', () =>
     ctx.slots.register(
       { name: 'sidebar', locale: 'verboo',
@@ -1581,6 +1597,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             ...product,
             ...paid,
             keyedHooks: { projectCloud: cloud.of }, toggleCloud: cloud.toggle, openCloud: cloud.details,
+            dismissCloudTip: () => {
+              // The tip stays closed in this window even when the choice cannot be saved.
+              cloudTipClosed = true
+              updateCloudTip()
+              void cloudTipSetting.set('cloudTipDismissed', true).catch(() => {})
+            },
             openSupport: () => { void open('https://verboo.ai/help').catch(() => { model.reportActionFailure() }) },
             usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
@@ -1592,7 +1614,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, ...paid.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure,
+            hooks: { ...product.hooks, ...paid.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure, cloudTip,
               staminaModel: focusedStaminaModel, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
