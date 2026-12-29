@@ -19,6 +19,7 @@ export const tokens: ThemeTokenOverrides = {
   '--verboo-on-accent': pair('#FFFFFF'),
   '--verboo-accent-hover': pair('hsl(275.9406 99.0196% 55%)'),
   '--verboo-accent-wash': pair(wash),
+  '--verboo-stamina-empty': pair('#3B254A', '#251C2E'),
   '--verboo-avatar': pair('#E4E4EA', '#4A4A54'),
   '--verboo-avatar-ink': pair('#27272A', '#FAFAFA'),
   '--verboo-bg': pair('#FFFFFF', '#0A0A0A'),

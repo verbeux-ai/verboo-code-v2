@@ -1930,6 +1930,7 @@ test('routes the first desktop draft, plugin command and model selection through
     }
   }
   const trialDock = sessionHooks('conversation.composer.dock', 'verboo.trial-notice')
+  const staminaFill = sessionHooks('conversation.input.primary.background')
   const usageDock = sessionHooks('conversation.composer.dock', 'verboo.subscription-usage')
   const creditsDock = sessionHooks('conversation.composer.dock', 'verboo.credits-notice')
   const silentRetry = client.ctx.slots.entries('conversation.chat.node').find(entry =>
@@ -1952,8 +1953,7 @@ test('routes the first desktop draft, plugin command and model selection through
     ['desktop_trial_composer_cta_impression', 'completed', subject, 3, proof, undefined, expect.stringMatching(/^[a-f0-9-]{36}$/)],
     ['desktop_trial_composer_cta_clicked', 'completed', subject, 3, proof, undefined, observeTrialPlans()[0]?.[6]],
   ])
-  expect(client.ctx.slots.entries('conversation.input.primary.background').filter(entry => entry.locale === 'verboo')).toEqual([])
-  for (const view of [trialDock, usageDock, creditsDock]) {
+  for (const view of [trialDock, staminaFill, usageDock, creditsDock]) {
     expect(view(id).hooks.staminaModel).toBe(directory.store)
     expect(view().hooks.staminaModel?.getSnapshot()).toEqual({ current: null })
   }
