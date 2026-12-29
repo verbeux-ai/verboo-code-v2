@@ -90,3 +90,5 @@ export { VerbooHttp, AccountRequestError, operation, observe } from './http.ts'
 export { deploymentOf } from './config.ts'
 export { CREDITS_PROVIDER } from './credits-models.ts'
 export type { TrialInferenceBlock } from './trial-inference.ts'
+// Type consumers can recognize the persisted continuation message.
+export type {} from './output-recovery.ts'
