@@ -59,6 +59,9 @@ export const OPEN_RETRY_MS = [500, 2_000, 5_000] as const
 /** A history that stayed open this long starts the attempts over. */
 const OPEN_STABLE_MS = 30_000
 
+/** Allow independently delivered receipts, running status and journal events to arrive in either order. */
+const HISTORY_GRACE_MS = 5_000
+
 /** Failures of the connection or of the Host, which another attempt may not meet. */
 const PASSING_FAILURES: ReadonlySet<string> = new Set(['gateway/internal', 'session/host-unreachable'])
 
@@ -166,6 +169,8 @@ export class Session implements SessionFace {
   }>()
   /** Owns the addressed page/follow lifecycle while this Session is open. */
   private events: SessionEventStream | undefined
+  private historyCheck: ReturnType<typeof setTimeout> | undefined
+  private turnOpen = false
 
   /**
    * Per-session projection value store (push model; see the session-projection
@@ -340,6 +345,7 @@ export class Session implements SessionFace {
     if (settlement !== undefined) {
       settlement.accepted = true
       this.refreshAcceptedSubmissions()
+      if (settlement.placement === 'transcript') this.checkHistorySoon()
     }
     this.promptAttempted = true
     this.blankBit = false
@@ -513,6 +519,7 @@ export class Session implements SessionFace {
   async resync(): Promise<void> {
     if (this.openState === 'cold') return // never opened: no window to rebuild (doOpen flips to 'loading' synchronously, so cold implies no in-flight open)
     this.openGeneration++
+    this.clearHistoryCheck()
     const events = this.events
     this.events = undefined
     await events?.dispose()
@@ -560,6 +567,11 @@ export class Session implements SessionFace {
     if (running) this.firstPromptPendingTurn = false
     if (this.running === running) return
     this.running = running
+    if (!running && this.turnOpen) {
+      // The end frame has its own delivery window, even if the prompt check was about to fire.
+      this.clearHistoryCheck()
+      this.checkHistorySoon()
+    }
     this.notifier.markDirty()
   }
 
@@ -613,6 +625,7 @@ export class Session implements SessionFace {
    * @returns when the Remote iterator has completed teardown.
    */
   async dispose(): Promise<void> {
+    this.clearHistoryCheck()
     this.stopObservingInbox()
     // Unsettled echoes retire as failed so their owners can restore or
     // release browser resources; admitted echoes keep their observed outcome.
@@ -628,6 +641,27 @@ export class Session implements SessionFace {
   }
 
   // ---- Private ----
+
+  /** A silent follow has neither a disconnect nor a later sequence gap to trigger normal repair. */
+  private checkHistorySoon(): void {
+    const events = this.events
+    if (events === undefined || this.catchingUp) return
+    this.historyCheck ??= setTimeout(() => {
+      this.historyCheck = undefined
+      const missingInput = [...this.submissionSettlements.values()].some(item =>
+        item.placement === 'transcript' && item.accepted && !item.retiring && item.admitted === undefined)
+      if (!missingInput && (this.running || !this.turnOpen)) return
+      // Keep the current window and every pending identity until a fresh snapshot takes over.
+      this.catchingUp = true
+      this.notifier.markDirty()
+      events.restart()
+    }, HISTORY_GRACE_MS)
+  }
+
+  private clearHistoryCheck(): void {
+    clearTimeout(this.historyCheck)
+    this.historyCheck = undefined
+  }
 
   /** Share one opening with every caller until it settles. */
   private track(opening: Promise<void>): Promise<void> {
@@ -744,6 +778,9 @@ export class Session implements SessionFace {
     // attempts makes a held notification reopen follow once for an atomic
     // page/baseline pair instead of applying it to an unrelated repair cut.
     const visible = this.assistantStream.replace(entries, assistantStream)
+    this.clearHistoryCheck()
+    this.turnOpen = visible.findLast(({ event }) => event.type === 'turn/start' || event.type === 'turn/end')
+      ?.event.type === 'turn/start'
     this.baseSeq = SessionLogOffset(entries[0]?.event.seq ?? 0)
     this.hasMore = hasMore
     if (this.pendingHistory !== null) {
@@ -820,7 +857,14 @@ export class Session implements SessionFace {
   private appendLive(entry: SessionLiveEventEntry): boolean {
     const event = entry.event
     const awaitingFirstTurn = this.firstPromptPendingTurn
-    if (event.type === 'turn/start') this.firstPromptPendingTurn = false
+    if (event.type === 'turn/start') {
+      this.firstPromptPendingTurn = false
+      this.turnOpen = true
+      if (!this.running) this.checkHistorySoon()
+    } else if (event.type === 'turn/end') {
+      this.turnOpen = false
+      if (this.acceptedSubmissions.length === 0) this.clearHistoryCheck()
+    }
     this.eventSource.append(entry)
     // After the feed append: the conversation assembly's animation frame is
     // registered by the feed subscribers above, so the echo-retirement frame
@@ -954,6 +998,7 @@ export class Session implements SessionFace {
     this.submissionSettlements.delete(requestId)
     this.pendingSubmissions = this.pendingSubmissions.filter(echo => echo.requestId !== requestId)
     if (settlement.accepted) this.refreshAcceptedSubmissions()
+    if (this.acceptedSubmissions.length === 0 && (this.running || !this.turnOpen)) this.clearHistoryCheck()
     this.notifier.markDirty()
     settlement.onRetire?.(retirement)
   }
@@ -963,6 +1008,7 @@ export class Session implements SessionFace {
     if (generation !== this.openGeneration || this.events !== events) return
     if (!isRemoteFailure(error)) throw error
     this.openGeneration++
+    this.clearHistoryCheck()
     this.events = undefined
     void events.dispose()
     if (Date.now() - this.openedAt >= OPEN_STABLE_MS) this.openRetries = 0

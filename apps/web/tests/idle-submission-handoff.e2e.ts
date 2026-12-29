@@ -27,6 +27,7 @@ interface Delivery {
 class HistoryDeliveryGate {
   private readonly streams = new Map<string, string>()
   private buffered: Delivery[] = []
+  private stalledStream?: string
   holding = false
 
   async install(page: Page): Promise<void> {
@@ -40,6 +41,7 @@ class HistoryDeliveryGate {
       })
       server.onMessage((message) => {
         const frame = parseRemoteStreamServerMessage(String(message))
+        if (frame.streamId === this.stalledStream && frame.type === 'item') return
         const endpoint = this.streams.get(frame.streamId)
         if (!this.holding || (endpoint !== 'session/control' && endpoint !== 'session/follow')) {
           socket.send(message)
@@ -69,6 +71,12 @@ class HistoryDeliveryGate {
 
   turnStartDelivery(): Delivery | undefined { return this.buffered.find(item => item.event?.type === 'turn/start') }
 
+  /** Lose all updates on the original follow while the socket and all other streams stay healthy. */
+  stallHistory(): void {
+    this.stalledStream = this.turnStartDelivery()!.stream
+    this.buffered = this.buffered.filter(item => item.stream !== this.stalledStream)
+    this.releaseAll()
+  }
 
   releaseThrough(target: Delivery): void {
     let reached = false
@@ -116,7 +124,7 @@ async function placement(page: Page, input = TEXT) {
   }, input)
 }
 
-it.skipIf(webSnapshotMode() === 'record').each(['inbox-first', 'transcript-first'] as const)(
+it.skipIf(webSnapshotMode() === 'record').each(['inbox-first', 'transcript-first', 'stalled'] as const)(
   'keeps an idle submission in Chat under CPU throttling (%s)', async (order) => {
     const scaffold = await launchWebScaffold({ replayFixture: FIXTURE, compareReplaySession: false })
     onTestFinished(() => scaffold.close())
@@ -134,6 +142,7 @@ it.skipIf(webSnapshotMode() === 'record').each(['inbox-first', 'transcript-first
       await page.locator('[data-chat-flow-kind="user"]').first().waitFor()
       await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
       const cdp = await page.context().newCDPSession(page)
+      onTestFinished(() => cdp.detach())
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 })
       const trace: Array<{ phase: string } & Awaited<ReturnType<typeof placement>>> = []
       gate.holding = true
@@ -144,6 +153,16 @@ it.skipIf(webSnapshotMode() === 'record').each(['inbox-first', 'transcript-first
       // The prompt receipt is not a stream frame: the accepted echo shows while the gate holds every Host frame.
       await poll(() => placement(page)).toMatchObject({ echo: 1, dock: 0, durable: 0 })
       trace.push({ phase: 'accepted', ...await placement(page) })
+      if (order === 'stalled') {
+        await poll(() => gate.turnStartDelivery()).toBeDefined()
+        gate.stallHistory()
+        await settled
+        await poll(() => placement(page)).toMatchObject({ echo: 0, dock: 0, durable: 1 })
+        // The seeded conversation and this turn each have the fixture answer once.
+        await poll(() => page.getByRole('paragraph').filter({ hasText: /^Event sourcing is a pattern/u }).count()).toBe(2)
+        expect(tripwire.pageErrors).toEqual([])
+        return
+      }
 
       if (order === 'transcript-first') {
         await poll(() => gate.turnStartDelivery()).toBeDefined()
@@ -184,7 +203,6 @@ it.skipIf(webSnapshotMode() === 'record').each(['inbox-first', 'transcript-first
       }
       await settled
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
-      await cdp.detach()
       expect(tripwire.pageErrors).toEqual([])
     } finally {
       gate.releaseAll()

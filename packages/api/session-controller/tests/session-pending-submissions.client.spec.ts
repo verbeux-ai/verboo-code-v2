@@ -13,7 +13,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { createClientTest, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { PendingSubmissionRetirement } from '../src/client/contract/session.ts'
 import type { SessionRequestId } from '../src/types.ts'
-import { ev, historyValue } from './event-script.client.ts'
+import { ev, historyValue, plainTurn } from './event-script.client.ts'
 import { sessionBench } from './remote/bench.client.ts'
 import {
   FOLLOW, err, fileRef, followScript, history, imageRef, pushEvent,
@@ -258,6 +258,85 @@ describe('prompt-coupled retirement', () => {
     mock.remote.session.prompt.mockResolvedValue(err(new RemoteError('session/agent-busy', '忙', { reason: 'busy' })))
     await session.prompt([{ type: 'text', text: '另一个' }], 'queue')
     expect(session.getSnapshot().pendingSubmissions).toHaveLength(1)
+  })
+})
+
+describe('silent history stream', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('recovers three accepted messages and the reply together without submitting again', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    const earlier = plainTurn(SessionSeq(0), 0, 'Before', 'Done')
+    mock.stream(FOLLOW, followScript(history(earlier)))
+    await session.open()
+    session.handleBlank(false)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const onRetire = vi.fn()
+    const messages: SessionEvent[] = []
+    for (const text of ['Check the schedule', 'Still there?', 'Hello?']) {
+      const handle = await submitAccepted(session, { mode: 'queue', text, attachments: [], onRetire })
+      messages.push(promptEvent(SessionSeq(7 + messages.length), handle.requestId))
+    }
+    const latest = [...earlier, ev.turnStart(SessionSeq(6), 1), ...messages,
+      ev.stepStart(SessionSeq(10), 1), ev.assistant(SessionSeq(11), 1, 'Here is the answer'),
+      ev.stepEnd(SessionSeq(12), 1), ev.turnEnd(SessionSeq(13), 1)]
+    const response = Promise.withResolvers<ReturnType<typeof history>>()
+    mock.stream(FOLLOW, followScript(response.promise))
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(session.getSnapshot().catchingUp).toBe(true)
+    expect(session.eventSource.getSnapshot().entries.map(entry => entry.event)).toEqual(earlier)
+    expect(session.getSnapshot().pendingSubmissions).toHaveLength(3)
+    response.resolve(history(latest))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(session.getSnapshot()).toMatchObject({ pendingSubmissions: [], catchingUp: false })
+    expect(session.eventSource.getSnapshot().entries.map(entry => entry.event)).toEqual(latest)
+    expect(onRetire).toHaveBeenCalledTimes(3)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+    expect(mock.log.requests('session/prompt')).toHaveLength(3)
+  })
+
+  it('recovers a missing answer after the Host stops even when the user message arrived', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    await session.open()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const handle = await submitAccepted(session, { mode: 'queue', text: 'Check', attachments: [] })
+    const latest = plainTurn(SessionSeq(0), 1, 'Check', 'Done')
+    latest[1] = promptEvent(SessionSeq(1), handle.requestId)
+    session.handleRunning(true)
+    for (const event of latest.slice(0, 3)) await pushEvent(mock, event)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+    mock.stream(FOLLOW, followScript(history(latest)))
+    session.handleRunning(false)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(session.eventSource.getSnapshot().entries.map(entry => entry.event)).toEqual(latest)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+  })
+
+  it('leaves normal delivery, queued input and disposed sessions alone', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    await session.open()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const handle = await submitAccepted(session, { mode: 'queue', text: 'Hello', attachments: [] })
+    await pushEvent(mock, ev.turnStart(SessionSeq(0), 1))
+    session.handleRunning(true)
+    await pushEvent(mock, promptEvent(SessionSeq(1), handle.requestId))
+    await submitAccepted(session, { mode: 'queue', text: 'Later', attachments: [] })
+    await vi.advanceTimersByTimeAsync(4_999)
+    session.handleRunning(false)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+    await pushEvent(mock, ev.turnEnd(SessionSeq(2), 1))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+    await submitAccepted(session, { mode: 'queue', text: 'Bye', attachments: [] })
+    await session.dispose()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
   })
 })
 
