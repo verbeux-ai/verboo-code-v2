@@ -2933,6 +2933,20 @@ describe('ChatView', () => {
     expect(view.queryByText('本轮运行失败')).toBeNull()
   })
 
+  it('labels a timed output cutoff as incomplete even when text was saved', () => {
+    const nodes = [user(1, 'try'), assistant(2, 'partial answer'), turnMaxTokens(3)]
+    const h = makeHarness({ chat: chatSnapshotFixture({
+      nodes, turnEnds: new Map([[1, 4]]), turnEndReasons: new Map([[1, { kind: 'max-tokens' }]]),
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 5_000 }]]),
+    }) })
+    h.props.t = makeTranslate(pt, commonEn)
+    const view = render(<h.ChatView {...h.props} />)
+    expect(turnProcessControl(view.container)?.textContent).toBe('Incompleto')
+    expect(view.getAllByRole('status').some(status => status.textContent === 'Incompleto')).toBe(true)
+    expect(view.getByText('partial answer')).toBeTruthy()
+    expect(view.getByText('A resposta terminou antes da hora')).toBeTruthy()
+  })
+
   it('observes a visible output-limit notice once and leaves automatic recovery out', () => {
     const observed = new Map<Element, IntersectionObserverCallback>()
     vi.stubGlobal('IntersectionObserver', class {
