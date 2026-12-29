@@ -72,11 +72,9 @@ On a customer server, `machine: true` replaces the login with the access of that
 
 The selected `deepseek-account` model receives the existing conversation and tool request through pi-ai; authentication adds no prompt section. A `verboo-credits` model receives the same request. A paid Desktop continuation after file operations sends the original task and confirmed result excerpts in one user message. After regenerating a confirmed file operation, later steps add the new tool calls and results.
 
-A continuation after a regenerated file change can retry twice when it produces no usable output or proposes the same confirmed change before any visible output. The first retry reduces reasoning when supported. The second asks for the smallest remaining step and preserves the tool permissions, original grant and saved result. The allowance applies to the continuation as a whole. Cancellations, accounting refusals and uncertain tool effects end this repair path.
-
 #### Token effect
 
-Authentication and local response validation add no input tokens. A malformed response retried through the agent loop sends the model request again and may consume additional input and output tokens; direct LLM streams remain single-attempt. Model choice determines the provider tokenizer and context limits. Each recovery request counts input again and can use up to 8,192 output tokens.
+Authentication and local response validation add no input tokens. A malformed response retried through the agent loop sends the model request again and may consume additional input and output tokens; direct LLM streams remain single-attempt. Model choice determines the provider tokenizer and context limits. Each recovery request counts input again and can use up to 8,192 output tokens. A continuation after a regenerated file change can retry twice when it produces no usable output or proposes the same confirmed change before any visible output. The first retry reduces reasoning when supported. The second asks for the smallest remaining step and preserves the tool permissions, original grant and saved result. The allowance applies to the continuation as a whole. Cancellations, accounting refusals and uncertain tool effects end this repair path.
 
 #### KV Cache effect
 
