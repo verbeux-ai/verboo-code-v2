@@ -25,7 +25,7 @@ Measure eligible Verboo product use after an explicit product analytics choice. 
 <a id="use-this-package"></a>
 ## Use this package
 
-The Verboo product layer mounts the service alongside account, credentials, and session projections.
+The Verboo product layer mounts the service alongside account, credentials, and session projections. A transport failure can leave a failed model attempt followed by a completed turn. A blocked tool call during a text-only recovery is classified as a tool failure.
 
 ### When to choose it
 

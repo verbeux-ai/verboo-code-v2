@@ -10,6 +10,7 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['VERBOO_TRIAL_ACCOUNTING_PENDING', 'trial_accounting_pending'], ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending'],
   ['ATTACHMENT_NOT_FOUND', 'attachment_missing'], ['ATTACHMENT_READ_FAILED', 'attachment_read_failed'],
   ['ATTACHMENT_CORRUPT', 'attachment_integrity_failed'], ['ATTACHMENT_METADATA_MISMATCH', 'attachment_metadata_mismatch'],
+  ['VERBOO_STREAM_RECOVERY_TOOL', 'tools'], ['TRIAL_OUTPUT_RECOVERY_TOOL', 'tools'],
   ['INTERRUPTED', 'process_interrupted'], ['ACCOUNT_SIGNED_OUT', 'account_signed_out'],
   ['AUTH', 'authentication'], ['AUTH_FORBIDDEN', 'authentication'], ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
   ['ACCOUNT_REFRESH_FAILED', 'authentication'], ['ACCOUNT_TOKEN_INVALID', 'authentication'], ['INVALID_CREDENTIAL', 'authentication'],

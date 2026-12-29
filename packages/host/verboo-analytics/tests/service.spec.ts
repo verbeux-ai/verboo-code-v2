@@ -2035,6 +2035,8 @@ it.each([
   ['UNKNOWN', 'Stored attachment metadata does not match its reference.', 'attachment_metadata_mismatch', 'unknown'],
   ['VERBOO_CONNECT_UNAVAILABLE', 'Private network diagnostic', 'connection', 'connection'],
   ['VERBOO_CONNECTION_INTERRUPTED', 'Private socket diagnostic', 'connection', 'connection'],
+  ['VERBOO_STREAM_RECOVERY_TOOL', 'Private repeated tool', 'tools', 'tools'],
+  ['TRIAL_OUTPUT_RECOVERY_TOOL', 'Private repeated tool', 'tools', 'tools'],
   ['TOOL_BATCH_INTERRUPTED', 'Private tool diagnostic', 'tools', 'tools'],
   ['OUTPUT_RECOVERY_STOPPED', 'Private failure during recovery', 'output_recovery_stopped', 'service'],
   ['NEW_EXECUTOR_FAILURE', 'Private unclassified diagnostic', 'unclassified', 'unknown'],
