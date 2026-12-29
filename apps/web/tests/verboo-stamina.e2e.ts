@@ -937,6 +937,16 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       await desktop.close()
     }
   })
+  it('fills Send in a new conversation before its first message', async () => {
+    await page.setViewportSize({ width: 1280, height: 960 })
+    await openConversation()
+    await page.getByRole('button', { name: 'New conversation', exact: true }).first().click()
+    await page.getByRole('heading', { name: 'What are we building today?' }).waitFor()
+    const liquid = page.locator('[data-composer-primary] [data-verboo-stamina-liquid]')
+    await expect.poll(() => waterShare(liquid), { timeout: 10000 }).toBeCloseTo(0.5, 2)
+    await page.screenshot({ path: join(ARTIFACTS, 'new-conversation-water.png'), animations: 'disabled' })
+    await navigate(/^(My plan|Meu plano)$/, true)
+  })
   it('shows empty and full readings without preventing an otherwise valid send', async () => {
     await openConversation()
     const primary = page.getByRole('button', { name: /^(Send message|Enviar mensagem)$/ })
