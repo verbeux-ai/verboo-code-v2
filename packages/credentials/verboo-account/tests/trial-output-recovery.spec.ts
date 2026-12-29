@@ -108,6 +108,23 @@ it.each([
     .rejects.toMatchObject({ code: 'TRIAL_OUTPUT_RECOVERY_TOOL' })
 })
 
+it('allows new tools and blocks repeated or unverifiable operations before committing a replay', async () => {
+  async function retry(next: ToolCallBlock, textOnly = false) {
+    const stream = chunks([{ type: 'block-end', index: 0, block: next }, tools])
+    const observed: StreamChunk[] = []
+    for await (const chunk of checkedContinuation({ stream, textOnly, completed: [call] })) observed.push(chunk)
+    return observed
+  }
+  const next = { ...call, id: ToolCallId('new') }
+  await expect(retry({ ...next, name: 'read' })).resolves.toContainEqual(tools)
+  await expect(retry({ ...next, arguments: '{"file":"next.md"}' })).resolves.toContainEqual(tools)
+  const blocked = { code: 'VERBOO_STREAM_RECOVERY_TOOL' }
+  await expect(retry(call)).rejects.toMatchObject(blocked)
+  await expect(retry({ ...next, arguments: '{ }' })).rejects.toMatchObject(blocked)
+  await expect(retry({ ...next, arguments: '{' })).rejects.toMatchObject(blocked)
+  await expect(retry(next, true)).rejects.toMatchObject(blocked)
+})
+
 it('does not invent usage or a successful finish when a stream replay disappears', async () => {
   const observed: StreamChunk[] = []
   for await (const chunk of checkedContinuation({ stream: chunks([text]), textOnly: true })) observed.push(chunk)

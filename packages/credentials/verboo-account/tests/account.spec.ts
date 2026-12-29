@@ -16,7 +16,7 @@ import Authorization from '@deepseek-ai/dsh-authorization'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { AccountBonusOrderId, AccountUserId, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { VerbooAccount } from '../src/account.ts'
 import * as AccountProduct from '../src/index.ts'
@@ -75,6 +75,7 @@ async function fixture(
     trialAccountingResumeWindowMs?: number
     trialConflictGuidance?: boolean
     hideTrialForSubscribers?: boolean
+    outputRecovery?: boolean
     routerBaseURL?: string
   } = {},
 ) {
@@ -95,6 +96,7 @@ async function fixture(
     dispatchedInferences: 0,
     inferenceMalformed: false,
     inferenceIncompleteTool: false,
+    disconnects: [] as ('before headers' | 'partial stream')[],
     inferenceContextOverflow: false,
     inferenceStatus: 200,
     inferenceStatuses: [] as number[],
@@ -206,6 +208,11 @@ async function fixture(
       )
     } else if (req.url === '/router/v1/chat/completions') {
       state.inferences++
+      const disconnect = state.disconnects.shift()
+      if (disconnect === 'before headers') {
+        res.destroy()
+        return
+      }
       const status = state.inferenceStatuses.shift() ?? state.inferenceStatus
       if (status !== 200) {
         if (state.inferenceRetryAfter !== undefined)
@@ -223,6 +230,10 @@ async function fixture(
       }
       state.dispatchedInferences++
       res.setHeader('content-type', 'text/event-stream')
+      if (disconnect === 'partial stream') {
+        res.end('data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Partial"},"finish_reason":null}]}\n\n')
+        return
+      }
       if (state.inferenceIncompleteTool) {
         const delta = { role: 'assistant', tool_calls: [{
           index: 0, id: 'partial', type: 'function', function: { name: 'count', arguments: '{"incomplete":' },
@@ -356,6 +367,7 @@ async function fixture(
         `    trialConflictGuidance: ${String(options.trialConflictGuidance)}`,
       ]),
       ...(options.hideTrialForSubscribers ? ['    hideTrialForSubscribers: true'] : []),
+      ...(options.outputRecovery ? ['    outputRecovery: true'] : []),
       '',
     ].join('\n'),
   )
@@ -539,6 +551,36 @@ it('reports a malformed account response without exposing tool arguments', async
   expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
   expect(app.state.inferences).toBe(1)
 })
+
+it('finishes the same Desktop step after a socket reset and a truncated HTTP stream', async () => {
+  const app = await fixture({ outputRecovery: true })
+  const { ctx, state } = app
+  const model = 'verboo/muse-ember-1.1'
+  state.catalogAlternatives.push({ id: model, included_access: true })
+  state.disconnects.push('before headers', 'partial stream')
+  await app.login()
+  const { default: Sessions, SessionId } = await import('@deepseek-ai/dsh-session')
+  await ctx.plugin(Sessions)
+  await ctx.plugin((await import('@deepseek-ai/dsh-session-projection')).default)
+  await ctx.plugin((await import('@deepseek-ai/dsh-system-prompt')).default, { personaPrefix: '' })
+  await ctx.plugin((await import('@deepseek-ai/dsh-tools')).default)
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await ctx.plugin((await import('@deepseek-ai/dsh-agent')).default)
+  await ctx.plugin((await import('@deepseek-ai/dsh-agent-loop')).default, { agents: [] })
+  const agent = await ctx.agentLoop.create(SessionId('desktop-socket-reset'), { provider: 'deepseek-account', model })
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Olá' }] }))
+  await agent.whenIdle()
+  const events = agent.session.snapshotEvents()
+  expect(events.filter(event => event.type === 'turn/end').map(event => event.data.reason)).toEqual([{ kind: 'completed' }])
+  const requests = app.requests.filter(req => req.path === '/router/v1/chat/completions')
+  expect(requests).toHaveLength(3)
+  expect(new Set(requests.map(req => req.requestId)).size).toBe(3)
+  for (const request of requests) expect(JSON.parse(request.body)).toMatchObject({ model })
+  expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
+  expect(events.filter(event => event.type === 'assistant/attempt')).toHaveLength(2)
+  expect(events.filter(event => event.type === 'assistant/message').map(event => event.data.message.content))
+    .toEqual([[{ type: 'text', text: 'Olá Verboo' }]])
+}, 15_000)
 
 it('fails a stream that closes during incomplete tool arguments without dispatching the tool', async () => {
   const app = await fixture()
