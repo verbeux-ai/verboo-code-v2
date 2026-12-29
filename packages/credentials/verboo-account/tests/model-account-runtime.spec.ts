@@ -742,6 +742,7 @@ it.each([
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
   ['post tool repair empty then finish', 6], ['post tool repair repeated write', 6],
+  ['post tool repair repeated write with stop', 6],
   ['post tool repair two empty then finish', 7], ['post tool repair exhausted', 6], ['post tool repair accounting refusal', 4],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool compact closing', 4], ['post tool closing empty', 4], ['post tool truncated JSON', 3],
@@ -863,7 +864,7 @@ it.each([
           error: { code: 'free_tokens_accounting_pending', message: 'Trial accounting is pending' },
         }), { status: 503, headers: { 'Content-Type': 'application/json', 'x-should-retry': 'false' } })
       }
-      const repeatWrite = repairWithTools && step === 4 && scenario === 'post tool repair repeated write'
+      const repeatWrite = repairWithTools && step === 4 && scenario.startsWith('post tool repair repeated write')
       const secondRepair = scenario === 'post tool repair two empty then finish' || scenario === 'post tool repair exhausted'
       const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && secondRepair
         || step === 6 && scenario === 'post tool repair exhausted')
@@ -888,7 +889,7 @@ it.each([
                     : scenario === 'post tool closing empty' ? ' ' : 'Completed the remaining result.' }
                     : { role: 'assistant', content: repairWithTools ? 'Verified result.xlsx.' : scenario === 'post tool long partial' && headers.length === 2
                       ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' }),
-          finish_reason: first || repeat || repeatWrite || finishDeliverable || (repairAfterRead && headers.length === 3) ? 'tool_calls'
+          finish_reason: first || repeat || (repeatWrite && !scenario.endsWith('with stop')) || finishDeliverable || (repairAfterRead && headers.length === 3) ? 'tool_calls'
             : headers.length === 2 || scenario === 'post tool cut' || (compactClosing && headers.length === 3)
               ? 'length' : 'stop',
         }],
@@ -913,7 +914,7 @@ it.each([
       expect(wire).not.toContain('tool_call_id')
     }
     if (repairAfterRead) {
-      const finishedDeliverable = scenario === 'post tool repair empty then finish' || scenario === 'post tool repair repeated write'
+      const finishedDeliverable = scenario === 'post tool repair empty then finish' || scenario.startsWith('post tool repair repeated write')
         || scenario === 'post tool repair two empty then finish'
       const completed = finishedDeliverable || !repairWithTools
       expect(executed).toEqual(finishedDeliverable ? ['read', 'write', 'bash'] : ['read', 'write'])
