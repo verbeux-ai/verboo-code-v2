@@ -184,6 +184,39 @@ it.each(['malformed', 'visible duplicate'] as const)('blocks a %s write before i
     .rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_STOPPED' })
 })
 
+it.each([true, false])('limits repairs of an empty response after a confirmed write, then completes=%s', async (succeeds) => {
+  const { f, original, queued, answer, result } = await confirmedWrite()
+  await f.claim([], { kind: 'enter', messages: [] }, 2, 2)
+  const history = [original, queued, answer, result]
+  const retry = () => f.dispatch.waterfall('agent/request-error', {
+    turn: 2, step: 2, provider: route.provider, retryPolicy: undefined, signal: new AbortController().signal,
+    failure: { code: 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION', message: 'HTTP 200 with no answer' },
+  }, async () => undefined)
+  const consume = async () => {
+    const chunks: StreamChunk[] = []
+    for await (const chunk of f.streamed(history)!) chunks.push(chunk)
+    return chunks
+  }
+  for (let i = 0; i < 2; i++) {
+    await expect(consume()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION' })
+    await expect(retry()).resolves.toEqual({ kind: 'retry' })
+  }
+  const final = { type: 'block-end', index: 0, block: { type: 'text', text: 'The deliverable has been verified.' } } as const
+  if (succeeds) {
+    f.send.mockImplementationOnce(async function* () { yield final; yield { type: 'finish', reason: { kind: 'stop' } } })
+    await expect(consume()).resolves.toEqual([final, { type: 'finish', reason: { kind: 'stop' } }])
+  } else {
+    await expect(consume()).rejects.toMatchObject({ code: 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION' })
+  }
+  await expect(retry()).resolves.toBeUndefined()
+  expect(f.send).toHaveBeenCalledTimes(4)
+  expect(JSON.stringify(f.send.mock.calls.at(-2)?.[0].messages)).not.toContain('smallest outstanding step')
+  const last = JSON.stringify(f.send.mock.calls.at(-1)?.[0].messages)
+  expect(last).toContain('smallest outstanding step')
+  expect(last).toContain('Confirmed write receipt')
+  expect(last).not.toContain('rebuilt-write')
+})
+
 it('passes human input arriving after the confirmed write back to the ordinary agent loop', async () => {
   const { f } = await confirmedWrite()
   const next = prompt('Change direction')

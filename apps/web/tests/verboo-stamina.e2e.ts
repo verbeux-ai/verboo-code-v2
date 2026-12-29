@@ -781,13 +781,19 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
       expect(await ball.getAttribute('aria-label')).toBe('Stamina (Unlimited) · 100% remaining')
       await account.click()
       const menu = desktop.getByRole('menu')
-      const icons = await menu.getByRole('menuitem').locator('svg').evaluateAll(glyphs => glyphs.map((glyph) => {
+      const help = desktop.getByRole('menuitem', { name: 'Help', exact: true })
+      await help.hover()
+      await desktop.getByRole('menuitem', { name: 'Help center', exact: true }).waitFor()
+      await desktop.getByRole('menuitem', { name: 'Documentation', exact: true }).waitFor()
+      expect(await help.getAttribute('aria-expanded')).toBe('true')
+      // Compare each action's leading icon, including both Help actions. The trailing chevron indicates a submenu.
+      const icons = await desktop.getByRole('menuitem').evaluateAll(items => items.map((item) => {
+        const glyph = item.querySelector('svg')!
         const box = glyph.getBoundingClientRect()
         return `${box.width}x${box.height} ${getComputedStyle(glyph).color}`
       }))
-      expect(icons.length).toBeGreaterThanOrEqual(5)
+      expect(icons).toHaveLength(7)
       expect(new Set(icons).size).toBe(1)
-      await menu.getByRole('menuitem', { name: 'Support', exact: true }).waitFor()
       await desktop.screenshot({ path: join(ARTIFACTS, 'account-menu.png'), animations: 'disabled' })
       await desktop.keyboard.press('Escape')
       await desktop.getByRole('button', { name: 'Connections', exact: true }).click()

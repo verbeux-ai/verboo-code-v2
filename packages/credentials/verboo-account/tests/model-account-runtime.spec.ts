@@ -89,7 +89,7 @@ class ModelAccountFixture extends DeepSeekAccount {
   }
 }
 
-async function fixture(trialAccountingResumeWindowMs = 0, outputRecovery = false, hideTrialForSubscribers = false) {
+async function fixture(trialAccountingResumeWindowMs = 0, outputRecovery = false, hideTrialForSubscribers = false, earlierRetry = false) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   let session: PlatformSession | null = initial
@@ -97,6 +97,12 @@ async function fixture(trialAccountingResumeWindowMs = 0, outputRecovery = false
   await ctx.plugin(LlmRuntime)
   const registration = vi.spyOn(ctx.llm, 'registerAdapter')
   const http = vi.spyOn(VerbooHttp.prototype, 'request').mockResolvedValue(catalog)
+  if (earlierRetry) {
+    ctx.on('agent/request-error', async ({ failure }, next) => {
+      if (failure.code === 'EMPTY_RESPONSE') return { kind: 'retry' }
+      return next()
+    })
+  }
   await ctx.plugin(Models, {
     apiOrigin: origin,
     routerBaseURL: origin + '/v1',
@@ -736,7 +742,8 @@ it.each([
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
   ['post tool repair empty then finish', 6], ['post tool repair repeated write', 6],
-  ['post tool repair both empty', 5], ['post tool repair accounting refusal', 4],
+  ['post tool repair repeated write with stop', 6],
+  ['post tool repair two empty then finish', 7], ['post tool repair exhausted', 6], ['post tool repair accounting refusal', 4],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool compact closing', 4], ['post tool closing empty', 4], ['post tool truncated JSON', 3],
   ['post tool long result', 3], ['post tool oversized task', 2], ['post tool reasoning', 3],
@@ -857,9 +864,11 @@ it.each([
           error: { code: 'free_tokens_accounting_pending', message: 'Trial accounting is pending' },
         }), { status: 503, headers: { 'Content-Type': 'application/json', 'x-should-retry': 'false' } })
       }
-      const repeatWrite = repairWithTools && step === 4 && scenario === 'post tool repair repeated write'
-      const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && scenario === 'post tool repair both empty')
-      const finishDeliverable = repairWithTools && step === 5 && !emptyStop
+      const repeatWrite = repairWithTools && step === 4 && scenario.startsWith('post tool repair repeated write')
+      const secondRepair = scenario === 'post tool repair two empty then finish' || scenario === 'post tool repair exhausted'
+      const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && secondRepair
+        || step === 6 && scenario === 'post tool repair exhausted')
+      const finishDeliverable = repairWithTools && step === (secondRepair ? 6 : 5) && !emptyStop
       const resumedDelta = emptyStop ? { role: 'assistant' }
         : repeatWrite ? { role: 'assistant', tool_calls: [{ ...writeCall, id: 'repeated-write', function: {
           ...writeCall.function, arguments: '{"content":"Verified result","file_path":"a.txt"}',
@@ -880,7 +889,7 @@ it.each([
                     : scenario === 'post tool closing empty' ? ' ' : 'Completed the remaining result.' }
                     : { role: 'assistant', content: repairWithTools ? 'Verified result.xlsx.' : scenario === 'post tool long partial' && headers.length === 2
                       ? 'unneeded head' + 'x'.repeat(1_300) + 'visible tail' : 'partial answer' }),
-          finish_reason: first || repeat || repeatWrite || finishDeliverable || (repairAfterRead && headers.length === 3) ? 'tool_calls'
+          finish_reason: first || repeat || (repeatWrite && !scenario.endsWith('with stop')) || finishDeliverable || (repairAfterRead && headers.length === 3) ? 'tool_calls'
             : headers.length === 2 || scenario === 'post tool cut' || (compactClosing && headers.length === 3)
               ? 'length' : 'stop',
         }],
@@ -905,8 +914,10 @@ it.each([
       expect(wire).not.toContain('tool_call_id')
     }
     if (repairAfterRead) {
-      const completed = expected === 6 || !repairWithTools
-      expect(executed).toEqual(expected === 6 ? ['read', 'write', 'bash'] : ['read', 'write'])
+      const finishedDeliverable = scenario === 'post tool repair empty then finish' || scenario.startsWith('post tool repair repeated write')
+        || scenario === 'post tool repair two empty then finish'
+      const completed = finishedDeliverable || !repairWithTools
+      expect(executed).toEqual(finishedDeliverable ? ['read', 'write', 'bash'] : ['read', 'write'])
       expect(JSON.stringify(bodies[2])).toContain('file contents')
       expect(bodies[2]).toMatchObject({ tools: [{ function: { name: 'write' } }] })
       const wire = JSON.stringify(bodies[3])
@@ -921,7 +932,11 @@ it.each([
         expect(bodies[4]).toMatchObject({ max_completion_tokens: 8192, thinking: { type: 'disabled' } })
         expect(events.some(event => event.type === 'assistant/attempt' && event.data.step === 2)).toBe(true)
       }
-      if (expected === 6) {
+      if (scenario === 'post tool repair two empty then finish' || scenario === 'post tool repair exhausted') {
+        expect(bodies[5]).toMatchObject({ max_completion_tokens: 8192, thinking: { type: 'disabled' } })
+        expect(JSON.stringify(bodies[5])).toContain('Take the smallest outstanding step now')
+      }
+      if (finishedDeliverable) {
         expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.toolCallId)).toEqual([
           'once', 'repaired', 'finish-deliverable',
         ])
@@ -1217,4 +1232,105 @@ it.each([
   expect(events.findLast(event => event.type === 'turn/end')).toMatchObject({
     data: { reason: { kind: repaired ? 'completed' : 'error' } },
   })
+})
+
+it.each([
+  ['partial text', false, 2, 'completed'],
+  ['trial', false, 2, 'completed'],
+  ['trial reasoning', false, 2, 'completed'],
+  ['partial tool', false, 3, 'completed'],
+  ['after write', true, 3, 'completed'],
+  ['trial after write', true, 3, 'completed'],
+  ['duplicate write', true, 3, 'error'],
+  ['failed write', true, 2, 'error'],
+  ['empty reply', false, 2, 'error'],
+  ['repeated cut', false, 2, 'error'],
+  ['trial refusal', false, 2, 'error'],
+  ['no content', false, 1, 'error'],
+  ['no access', false, 1, 'error'],
+  ['disabled', false, 1, 'error'],
+  ['signed out', false, 1, 'error'],
+  ['disposed before retry', false, 1, 'error'],
+] as const)('handles interrupted streams in one Desktop turn: %s', async (scenario, postTool, count, terminal) => {
+  const { default: Sessions, SessionId } = await import('@deepseek-ai/dsh-session')
+  const { default: Projections } = await import('@deepseek-ai/dsh-session-projection')
+  const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+  const { default: Tools } = await import('@deepseek-ai/dsh-tools')
+  const { default: Agents } = await import('@deepseek-ai/dsh-agent')
+  const { default: Loop } = await import('@deepseek-ai/dsh-agent-loop')
+  const { defineContentToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+  const f = await fixture(0, scenario !== 'disabled', false, scenario === 'empty reply')
+  const trial = scenario.startsWith('trial')
+  const route = trial ? 'trial/fixture' : 'max/fixture'
+  f.http.mockResolvedValue({ data: [{ id: route, trial_only: trial, trial_output_recovery: trial,
+    included_access: !trial && scenario !== 'no access', output_recovery: !trial, max_output_tokens: 8192 }] })
+  const { ctx } = f
+  await ctx.plugin(Sessions)
+  await ctx.plugin(Projections)
+  await ctx.plugin(SystemPrompt, { personaPrefix: '' })
+  await ctx.plugin(Tools)
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await ctx.plugin(Agents)
+  await ctx.plugin(Loop, { agents: [] })
+  const execute = vi.fn(async () => {
+    if (scenario === 'failed write') throw new Error('Write failed')
+    return [{ type: 'text' as const, text: 'confirmed receipt' }]
+  })
+  ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write',
+    parameters: { file_path: { type: 'string' } }, execute }))
+  const agent = await ctx.agentLoop.create(SessionId('interrupted'), { provider, model: route })
+  ctx.on('verboo-account/trial-turn-id', () => 'trial-stream-fixture')
+  if (scenario === 'disposed before retry') {
+    ctx.on('session/event', (session, event) => {
+      if (event.type === 'assistant/attempt') ctx.emit('session/disposed', session)
+    })
+  }
+  const requests: { headers: Headers; body: unknown }[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = new Request(input, init)
+    const index = requests.length
+    requests.push({ headers: request.headers, body: await request.json() })
+    const interrupted = index === Number(postTool) || scenario === 'repeated cut'
+    const tool = postTool && index === 0 || scenario === 'partial tool' && index < 2 || scenario === 'duplicate write'
+    if (scenario === 'signed out') {
+      f.account.resolveToken.mockImplementationOnce(async () => {
+        ctx.emit('deepseek-account/signed-out')
+        return initial.token
+      })
+    }
+    if (scenario === 'trial refusal' && !interrupted) return Response.json({ error: {
+      type: 'server_error', code: 'free_tokens_accounting_pending', message: 'refused',
+    } }, { status: 503, headers: { 'x-should-retry': 'false' } })
+    const delta = scenario === 'no content' ? {} : tool ? {
+      tool_calls: [{ index: 0, id: 'write-' + String(index), type: 'function', function: {
+        name: 'write', arguments: interrupted ? '{"file_path":"' : '{"file_path":"report.md"}',
+      } }],
+    } : scenario === 'trial reasoning' && interrupted || scenario === 'empty reply' && index === 1
+      ? { reasoning_content: 'thinking' } : { content: interrupted ? 'Discard this fragment' : 'Verified final answer.' }
+    const event = { id: 'fixture-' + String(index), object: 'chat.completion.chunk', model: route, created: 12345,
+      choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: interrupted ? null : tool ? 'tool_calls' : 'stop' }] }
+    return new Response('data: ' + JSON.stringify(event) + '\n\n' + (interrupted ? '' : 'data: [DONE]\n\n'),
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const idle = new Promise<void>((resolve) => {
+    ctx.on('agent/status', ({ status }) => { if (status === 'idle') resolve() })
+  })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Prepare report' }], source: { kind: 'user' } }))
+  await idle
+  const events = agent.session.snapshotEvents()
+  expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : [])).toEqual([terminal])
+  expect(requests).toHaveLength(count)
+  expect(new Set(requests.map(r => r.headers.get('X-Request-Id'))).size).toBe(count)
+  expect(requests.every(r => r.headers.get('X-Verboo-Trial-Turn-Id') === (trial ? 'trial-stream-fixture' : null))).toBe(true)
+  expect(requests.every(r => !r.headers.has('X-Verboo-Trial-Output-Recovery'))).toBe(true)
+  if (postTool && count === 3) {
+    expect(requests[2]!.body).toHaveProperty('tools', [])
+    expect(JSON.stringify(requests[2]!.body)).toContain('confirmed receipt')
+  }
+  expect(execute).toHaveBeenCalledTimes(postTool || scenario === 'partial tool' ? 1 : 0)
+  expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'user')).toHaveLength(1)
+  const messages = JSON.stringify(events.filter(e => e.type === 'assistant/message'))
+  expect(messages).not.toContain('Discard this fragment')
+  expect(messages.includes('Verified final answer.')).toBe(terminal === 'completed')
+  expect(events.some(e => e.type === 'assistant/attempt')).toBe(true)
 })

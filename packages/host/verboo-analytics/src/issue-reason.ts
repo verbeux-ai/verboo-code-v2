@@ -10,6 +10,7 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['VERBOO_TRIAL_ACCOUNTING_PENDING', 'trial_accounting_pending'], ['VERBOO_TRIAL_PLAN_ALTERNATIVE', 'trial_accounting_pending'],
   ['ATTACHMENT_NOT_FOUND', 'attachment_missing'], ['ATTACHMENT_READ_FAILED', 'attachment_read_failed'],
   ['ATTACHMENT_CORRUPT', 'attachment_integrity_failed'], ['ATTACHMENT_METADATA_MISMATCH', 'attachment_metadata_mismatch'],
+  ['VERBOO_STREAM_RECOVERY_TOOL', 'tools'], ['TRIAL_OUTPUT_RECOVERY_TOOL', 'tools'],
   ['INTERRUPTED', 'process_interrupted'], ['ACCOUNT_SIGNED_OUT', 'account_signed_out'],
   ['AUTH', 'authentication'], ['AUTH_FORBIDDEN', 'authentication'], ['ACCOUNT_SIGN_IN_REQUIRED', 'authentication'],
   ['ACCOUNT_REFRESH_FAILED', 'authentication'], ['ACCOUNT_TOKEN_INVALID', 'authentication'], ['INVALID_CREDENTIAL', 'authentication'],
@@ -18,7 +19,10 @@ const issueCodes = new Map<string, ProductIssueReason>([
   ['QUOTA', 'quota'], ['ACCOUNT_QUOTA', 'quota'], ['RATE_LIMIT', 'rate_limit'], ['TRANSPORT', 'connection'],
   ['VERBOO_CONNECT_UNAVAILABLE', 'connection'], ['VERBOO_CONNECTION_INTERRUPTED', 'connection'], ['TOOL_BATCH_INTERRUPTED', 'tools'],
   ['STREAM_CLOSED', 'stream_interrupted'], ['TIMEOUT', 'timeout'], ['SERVER', 'service'], ['INVALID_RESPONSE', 'service'],
-  ['MALFORMED_RESPONSE', 'stream_interrupted'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
+  ['OUTPUT_RECOVERY_STOPPED', 'output_recovery_stopped'],
+  ['OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION', 'empty_response'],
+  ['OUTPUT_RECOVERY_REPEATED_FILE_OPERATION', 'tools'],
+  ['MALFORMED_RESPONSE', 'service'], ['VERBOO_TRIAL_RESUME_UNCONFIRMED', 'service'], ['INVALID_REQUEST', 'request'],
   ['VERBOO_TRIAL_IMAGE_NOT_AVAILABLE', 'request'], ['VERBOO_TRIAL_PLAN_UNAVAILABLE', 'request'],
   ['VERBOO_TRIAL_AUTHORIZATION_CONFLICT', 'request'], ['EMPTY_RESPONSE', 'empty_response'], ['TOOL_ACTIVATION_FAILED', 'tools'],
 ])
@@ -47,6 +51,7 @@ export function productIssueReason(code: string | undefined, message: string): P
     const attachment = fixedLocalAttachmentFailures.get(message)
     if (attachment !== undefined) return attachment
   }
+  if (code === 'MALFORMED_RESPONSE' && message === 'O modelo retornou uma chamada de ferramenta inválida. Tente novamente.') return 'tools'
   if (code?.toLowerCase() === 'request_timeout' ||
     ((code === undefined || code === 'UNKNOWN') && /^(?:Verboo Code: )?request_timeout$/i.test(message.trim()))) return 'request_timeout'
   if ((code === 'PI_AI_ERROR' || code === 'TRANSPORT') && /^stream interrupted[.!]?$/i.test(message.trim())) return 'stream_interrupted'

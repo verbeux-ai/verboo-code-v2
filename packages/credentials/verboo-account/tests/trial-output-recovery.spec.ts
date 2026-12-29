@@ -3,7 +3,7 @@ import {
   type ImageBlock, type StreamChunk, type ToolCallBlock,
 } from '@deepseek-ai/dsh-llm'
 import { expect, it, vi } from 'vitest'
-import { recoverTrialOutput, trialRecoveryRequest, trialRecoveryToolMode } from '../src/trial-output-recovery.ts'
+import { checkedContinuation, recoverTrialOutput, trialRecoveryRequest, trialRecoveryToolMode } from '../src/trial-output-recovery.ts'
 
 const route = { provider: 'deepseek-account', model: 'trial/deepseek-v4.1-flash' }
 const root = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Prepare report' }] })
@@ -106,4 +106,12 @@ it.each([
 ] satisfies StreamChunk[])('refuses $type during a text-only recovery', async (chunk) => {
   await expect(replay([reasoning, usage, cut], () => ({ stream: chunks([chunk]), textOnly: true })))
     .rejects.toMatchObject({ code: 'TRIAL_OUTPUT_RECOVERY_TOOL' })
+})
+
+it('does not invent usage or a successful finish when a stream replay disappears', async () => {
+  const observed: StreamChunk[] = []
+  for await (const chunk of checkedContinuation({ stream: chunks([text]), textOnly: true })) observed.push(chunk)
+  expect(observed).toMatchObject([text, {
+    type: 'finish', reason: { kind: 'error', failure: { code: 'VERBOO_CONNECTION_INTERRUPTED' } },
+  }])
 })

@@ -42,6 +42,7 @@ const prompts = {
 const recoveryNotice = 'The previous response reached its output token limit.'
 const compactClosing = 'Finish only the essential outstanding deliverable. Continue from the answer excerpt. Use confirmed results as evidence. Identify any action still outstanding. Do not call tools.'
 const continueAfterWrite = 'Continue the outstanding work in the original request. The recorded file operation has already succeeded. Do not repeat it. Use available tools for the remaining work, verify the deliverable, and report only what was completed.'
+const repairAfterWrite = 'Take the smallest outstanding step now. Use one tool only if work is still required. Otherwise give the final answer using the verified results. Do not repeat the confirmed file operation.'
 // The generic retry policy must leave these failures to the recovery ticket.
 const emptyAfterFile = 'OUTPUT_RECOVERY_EMPTY_AFTER_FILE_OPERATION'
 const repeatedFileOperation = 'OUTPUT_RECOVERY_REPEATED_FILE_OPERATION'
@@ -74,7 +75,8 @@ interface Ticket extends Request {
   replayedMutation?: { id: ToolCallId; name: FileMutation['name']; args: unknown }
   mutationCallSeq?: SessionEvent<'tool/call'>['seq']
   mutationConfirmed?: true
-  mutationRetryStep?: number
+  repairStage: 'initial' | 'lower-reasoning' | 'one-step'
+  repairStep?: number
   finalPass: boolean
   cut: boolean
 }
@@ -191,7 +193,7 @@ function modeFor(data: Receipt, allowRead: boolean, state: Request): Mode | unde
   if (state.reasoningOnly) return 'reasoning'
 }
 
-function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages']): GenerateOptions['messages'] | undefined {
+function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages'], oneStep = false): GenerateOptions['messages'] | undefined {
   const tools = ticket.tools
   /* v8 ignore next -- modeFor admits afterTools only with confirmed calls; the ticket owns that map. */
   if (!tools?.size) return
@@ -240,6 +242,7 @@ function compactContinuation(ticket: Ticket, messages: GenerateOptions['messages
   if (!task || !claim || calls.size !== tools.size || confirmations.size !== tools.size) return
   const mutation = ticket.mutationConfirmed ? ticket.mutation : undefined
   const sections = [task, mutation ? continueAfterWrite : prompts.afterTools]
+  if (oneStep) sections.push(repairAfterWrite)
   if (mutation) {
     const taskIndex = messages.findIndex(message => message.role === 'user' && message.id === ticket.root)
     const reference = priorContext(messages.slice(0, taskIndex))
@@ -375,9 +378,10 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     const ticket = active.get(agent.id)
     if (!ticket) return next()
     if (ticket.mutationConfirmed && turn === ticket.turn + 1 && step === ticket.step && ticket.step === ticket.dispatched
-      && ticket.mutationRetryStep === undefined && !signal.aborted && !busy(agent)
+      && ticket.repairStage !== 'one-step' && ticket.repairStep === undefined && !signal.aborted && !busy(agent)
       && (failure.code === emptyAfterFile || failure.code === repeatedFileOperation)) {
-      ticket.mutationRetryStep = step
+      ticket.repairStage = ticket.repairStage === 'initial' ? 'lower-reasoning' : 'one-step'
+      ticket.repairStep = step
       return { kind: 'retry' }
     }
   })
@@ -471,7 +475,7 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
     })
     requests.delete(agent.id)
     pending.set(agent.id, { ...state, turn, mode: state.mode, grant: state.grant, id: message.id,
-      step: 0, dispatched: 0, read: false, finalPass, cut: false })
+      step: 0, dispatched: 0, read: false, repairStage: 'initial', finalPass, cut: false })
     if (!agent.followupTransient?.(message)) pending.delete(agent.id)
   })
   return {
@@ -491,10 +495,11 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
       const ticket = active.get(options.sessionId)
       if (!ticket) return
       const firstDispatch = ticket.step === ticket.dispatched + 1
-      const retry = ticket.mutationRetryStep === ticket.step && ticket.step === ticket.dispatched
+      const retry = ticket.repairStep === ticket.step && ticket.step === ticket.dispatched
       if (!grant || ticket.grant.login !== grant.login || options.model !== ticket.model || busy(ticket.agent)
         || (!firstDispatch && !retry) || (ticket.step > 2 && !ticket.mutationConfirmed) || options.signal?.aborted) throw stopped()
       if (firstDispatch) ticket.dispatched = ticket.step
+      if (retry) delete ticket.repairStep
       const mutation = ticket.mode === 'regenerateFile' ? ticket.mutation : undefined
       const allowedTool = ticket.step === 1 ? mutation?.name ?? (ticket.mode === 'read' ? 'read' : undefined) : undefined
       const limit = Math.min(grant.limit, ticket.grant.limit, options.maxTokens ?? Infinity)
@@ -529,10 +534,12 @@ export function outputRecovery(ctx: Context, config: Config): RecoveryTransport 
         if ((await ctx.deepseekAccount.getPlatformSession())?.sessionId !== ticket.grant.login || !stillCurrent()) throw stopped()
       }
       if (mutation && ticket.mutationConfirmed && ticket.replayedMutation) {
-        const compact = compactContinuation(ticket, request.messages)
+        const oneStep = retry && ticket.repairStage === 'one-step'
+        const compact = compactContinuation(ticket, request.messages, oneStep)
+        const instruction = oneStep ? continueAfterWrite + ' ' + repairAfterWrite : continueAfterWrite
         const messages = compact ?? request.messages.map(message =>
           message.role === 'user' && message.id === ticket.id && message.source.kind === source
-            ? { ...message, content: [{ type: 'text' as const, text: continueAfterWrite }] }
+            ? { ...message, content: [{ type: 'text' as const, text: instruction }] }
             : message)
         const prepared = { ...request, messages }
         if (compact) delete prepared.toolHistory

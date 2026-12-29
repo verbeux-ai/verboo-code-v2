@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { LlmError } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest, LlmError } from '@deepseek-ai/dsh-llm'
 import type {
   LlmModelInfo,
   LlmFailure,
@@ -32,7 +32,7 @@ import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
 import { publicModelName } from './model-names.ts'
 import { classifyTrialFailure, trialFailures, type TrialInferenceBlock } from './trial-inference.ts'
-import { recoverTrialOutput, trialOutputRecoveryPurpose, trialRecoveryRequest, trialRecoveryToolMode } from './trial-output-recovery.ts'
+import { checkedContinuation, recoverTrialOutput, trialOutputRecoveryPurpose, trialRecoveryRequest, trialRecoveryToolMode } from './trial-output-recovery.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -88,6 +88,21 @@ export function parseModels(
 }
 
 type TrialImageLimits = Readonly<{ maxCount: number; maxSide: number }>
+
+interface RecoveryTurn {
+  agent: Agent
+  root: string
+  model: string
+  tried: boolean
+  interrupted?: AbortSignal
+}
+
+interface StreamInterruption {
+  session: Agent['id']
+  login: NonNullable<PlatformSession['sessionId']>
+  textOnly: boolean
+  retryStep?: number
+}
 
 interface CatalogAccess {
   recovery: Map<string, { canDisableThinking: boolean }>
@@ -175,7 +190,10 @@ class VerbooAdapter extends PiAiAdapter {
   private verifiedTrialPlan: { sessionId: PlatformSession['sessionId']; hasPlan: boolean } | undefined
   private blockedLogin: PlatformSession['sessionId']
   private readonly trialBlocks = new Map<string, TrialInferenceBlock['reason']>()
-  private readonly trialOutputTurns = new Map<Agent['id'], { agent: Agent; root: string; model: string; tried: boolean }>()
+  // Keep the dispatch guard across sign-out. Clearing the login must never turn
+  // an approved retry into a normal request on the next user's account.
+  private readonly interruptions = new WeakMap<AbortSignal, StreamInterruption>()
+  private readonly recoveryTurns = new Map<Agent['id'], RecoveryTurn>()
 
   /**
  * @param ctx - owning LLM and account services.
@@ -186,7 +204,7 @@ class VerbooAdapter extends PiAiAdapter {
     private readonly deployment: Deployment,
     private readonly recovery: ReturnType<typeof outputRecovery>,
     private readonly recoveryTokens: number,
-    private readonly trialOutputRecoveryEnabled: boolean,
+    private readonly outputRecoveryEnabled: boolean,
   ) {
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
     const imageLimits = new WeakMap<ResolvedPiAiProviderProfile, ReadonlyMap<string, TrialImageLimits>>()
@@ -298,24 +316,42 @@ class VerbooAdapter extends PiAiAdapter {
       this.generation = new AbortController()
     })
     ctx.on('deepseek-account/signed-out', () => {
-      this.trialOutputTurns.clear()
+      this.recoveryTurns.clear()
       this.clearCatalog()
     })
-    if (this.trialOutputRecoveryEnabled) {
+    if (this.outputRecoveryEnabled) {
       ctx.on('agent/pre-step', async ({ agent, messages, modelSelection, step }, next): Promise<PreStepDecision> => {
         const decision = await next()
         const [root] = messages
         if (step === 1 && messages.length === 1 && root?.source.kind === 'user'
           && modelSelection.provider === PROVIDER && !agent.session.header.origin
           && decision.kind === 'enter' && decision.messages.some(message => message.id === root.id)) {
-          this.trialOutputTurns.set(agent.id, { agent, root: root.id, model: modelSelection.model, tried: false })
+          this.recoveryTurns.set(agent.id, { agent, root: root.id, model: modelSelection.model, tried: false })
         }
         return decision
       })
+      ctx.on('agent/request-error', async ({ agent, step, failure, signal }, next) => {
+        const turn = this.recoveryTurns.get(agent.id)
+        const interruption = this.interruptions.get(signal)
+        if (!interruption) return next()
+        // A failed replay cannot spend a second retry budget on this step.
+        if (interruption.retryStep === step) return
+        if (!turn || turn.interrupted !== signal || turn.tried || failure.code !== 'TRANSPORT') return
+        turn.tried = true
+        interruption.retryStep = step
+        return { kind: 'retry' }
+      }, { prepend: true })
       ctx.on('session/event', (session, event) => {
-        if (event.type === 'turn/end') this.trialOutputTurns.delete(session.id)
+        if (event.type === 'turn/end') this.recoveryTurns.delete(session.id)
+        if (event.type === 'assistant/message') {
+          const turn = this.recoveryTurns.get(session.id)
+          if (turn?.interrupted) {
+            this.interruptions.delete(turn.interrupted)
+            delete turn.interrupted
+          }
+        }
       })
-      ctx.on('session/disposed', (session) => { this.trialOutputTurns.delete(session.id) })
+      ctx.on('session/disposed', (session) => { this.recoveryTurns.delete(session.id) })
     }
     ctx.effect(
       () => () => {
@@ -540,13 +576,35 @@ class VerbooAdapter extends PiAiAdapter {
       : undefined
     const paid = this.recovery.stream(options, grant, stream)
     if (paid) return paid
+    const interruption = options.signal && options.purpose === undefined && isAgentLoopRequest(options)
+      ? this.interruptions.get(options.signal) : undefined
+    if (interruption?.retryStep !== undefined) {
+      const { login, textOnly } = interruption
+      const retry = { ...options }
+      if (textOnly) {
+        retry.tools = []
+        delete retry.toolHistory
+      }
+      const replay = stream(retry, async () => {
+        await this.assertTrialLogin(login, options.signal)
+        const turn = this.recoveryTurns.get(interruption.session)
+        if (!turn || turn.interrupted !== options.signal || turn.model !== options.model ||
+          turn.agent.inbox.nextTurn.length || turn.agent.inbox.nextStep.length ||
+          turn.agent.model.current()?.model !== turn.model || this.loaded?.sessionId !== login ||
+          this.loaded.freshUntil <= Date.now() ||
+          !(this.loaded.included.has(turn.model) || this.loaded.trialOnly.has(turn.model))) {
+          throw new LlmError('O turno mudou durante a retomada.', 'ABORTED')
+        }
+      })
+      return checkedContinuation({ stream: replay, textOnly })
+    }
     const first = this.streamTrial(beforeDispatch => stream(options, beforeDispatch), options, options.model)
-    if (!this.trialOutputRecoveryEnabled || options.purpose !== undefined || !options.sessionId ||
+    if (!this.outputRecoveryEnabled || options.purpose !== undefined || !options.sessionId ||
       !current?.trialOutputRecovery.has(options.model) || current.freshUntil <= Date.now()) return first
     const sessionId = options.sessionId
-    const turn = this.trialOutputTurns.get(sessionId)
+    const turn = this.recoveryTurns.get(sessionId)
     if (!turn || turn.tried || turn.model !== options.model) return first
-    const stillCurrent = () => this.trialOutputTurns.get(sessionId) === turn &&
+    const stillCurrent = () => this.recoveryTurns.get(sessionId) === turn &&
       !options.signal?.aborted && !turn.agent.inbox.nextTurn.length && !turn.agent.inbox.nextStep.length &&
       turn.agent.model.current()?.model === turn.model
     return recoverTrialOutput(first, () => {
@@ -569,7 +627,7 @@ class VerbooAdapter extends PiAiAdapter {
 
   private async *streamTrial(
     stream: (beforeDispatch?: () => Promise<void>) => AsyncIterable<StreamChunk>,
-    options: Pick<GenerateOptions<string>, 'signal' | 'sessionId' | 'purpose' | 'messages'>,
+    options: GenerateOptions,
     model: string,
   ): AsyncIterable<StreamChunk> {
     const login = (await this.ctx.deepseekAccount.getPlatformSession())?.sessionId
@@ -620,6 +678,7 @@ class VerbooAdapter extends PiAiAdapter {
           throw new LlmError(currentResume.failure.message, currentResume.failure.code, currentResume.failure)
         }
       }
+      let receivedContent = false
       let hadOutput = false
       let emptyUsage: Extract<StreamChunk, { type: 'usage' }> | undefined
       let retryDelay: number | undefined
@@ -631,6 +690,7 @@ class VerbooAdapter extends PiAiAdapter {
             continue
           }
           if (chunk.type !== 'finish') {
+            if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta') receivedContent = true
             hadOutput = true
             if (emptyUsage) yield emptyUsage
             emptyUsage = undefined
@@ -684,6 +744,19 @@ class VerbooAdapter extends PiAiAdapter {
               && (failure.providerRetryAfterMs ?? 0) <= configuredDelay) {
               retryDelay = configuredDelay
               break
+            }
+          }
+          if (receivedContent && !resumed && chunk.reason.kind === 'error' && chunk.reason.failure.code === 'TRANSPORT'
+            && chatSession && login && options.signal && isAgentLoopRequest(options)) {
+            const turn = this.recoveryTurns.get(chatSession)
+            const catalog = this.loaded
+            if (turn && !turn.tried && turn.model === model && catalog?.sessionId === login
+              && (catalog.included.has(model) || catalog.trialOnly.has(model))) {
+              const textOnly = trialRecoveryToolMode(options.messages, turn.root)
+              if (textOnly !== undefined) {
+                turn.interrupted = options.signal
+                this.interruptions.set(options.signal, { session: chatSession, login, textOnly })
+              }
             }
           }
           if (emptyUsage) yield emptyUsage

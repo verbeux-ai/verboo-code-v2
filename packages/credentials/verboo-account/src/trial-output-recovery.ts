@@ -63,11 +63,12 @@ function reasoningChunk(chunk: StreamChunk): boolean {
     || (chunk.type === 'block-end' && chunk.block.type === 'reasoning')
 }
 
-function assertRecoveryToolBoundary(chunk: StreamChunk, textOnly: boolean): void {
+function assertRecoveryToolBoundary(chunk: StreamChunk, textOnly: boolean, trialCutoff: boolean): void {
   if (textOnly && (chunk.type === 'tool-call-delta'
     || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')
     || (chunk.type === 'block-end' && chunk.block.type === 'tool-call'))) {
-    throw new LlmError('A retomada tentou repetir trabalho de ferramenta.', 'TRIAL_OUTPUT_RECOVERY_TOOL')
+    throw new LlmError('A retomada tentou repetir trabalho de ferramenta.',
+      trialCutoff ? 'TRIAL_OUTPUT_RECOVERY_TOOL' : 'VERBOO_STREAM_RECOVERY_TOOL')
   }
 }
 
@@ -119,11 +120,24 @@ export async function* recoverTrialOutput(
     yield* buffered
     return
   }
-  let recoveryUsage: TokenUsage | undefined
+  yield* checkedContinuation(recovery, usage)
+}
+
+/**
+ * Require a usable terminal result and prevent tools after confirmed work.
+ * @param recovery - single replay of the unfinished model step.
+ * @param usage - original clip receipt when both calls share one stream.
+ * @returns chunks that can safely be committed to this step.
+ */
+export async function* checkedContinuation(
+  recovery: { stream: AsyncIterable<StreamChunk>; textOnly: boolean },
+  usage?: TokenUsage,
+): AsyncIterable<StreamChunk> {
+  let recoveryUsage = usage
   let hasText = false
   let hasToolCall = false
   for await (const chunk of recovery.stream) {
-    assertRecoveryToolBoundary(chunk, recovery.textOnly)
+    assertRecoveryToolBoundary(chunk, recovery.textOnly, usage !== undefined)
     if (chunk.type === 'usage') {
       if (chunk.usage.inputTokens || chunk.usage.outputTokens) recoveryUsage = chunk.usage
       continue
@@ -135,7 +149,7 @@ export async function* recoverTrialOutput(
     }
     if (chunk.type === 'finish') {
       // The local context meter measures the last prompt. The Router books each call separately.
-      yield { type: 'usage', usage: recoveryUsage ?? usage }
+      if (recoveryUsage) yield { type: 'usage', usage: recoveryUsage }
       if ((chunk.reason.kind === 'stop' && !hasText)
         || (chunk.reason.kind === 'tool-calls' && !hasToolCall)) {
         yield { type: 'finish', reason: { kind: 'error', failure: {
@@ -148,7 +162,7 @@ export async function* recoverTrialOutput(
     }
     yield chunk
   }
-  yield { type: 'usage', usage: recoveryUsage ?? usage }
+  if (recoveryUsage) yield { type: 'usage', usage: recoveryUsage }
   yield { type: 'finish', reason: { kind: 'error', failure: {
     code: 'VERBOO_CONNECTION_INTERRUPTED', message: 'A conexão foi interrompida durante a retomada.',
   } } }

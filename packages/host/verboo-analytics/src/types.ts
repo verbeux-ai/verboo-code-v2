@@ -113,7 +113,7 @@ export const PRODUCT_ISSUE_REASONS = [
   'model_listing_failed', 'stream_interrupted', 'request_timeout', 'trial_accounting_pending',
   'trial_image_limits_exceeded', 'trial_request_too_large', 'trial_exhausted', 'context_window_exceeded', 'model_unavailable',
   'authentication', 'quota', 'rate_limit', 'connection', 'timeout', 'service', 'request', 'empty_response', 'tools',
-  'output_limit', 'process_interrupted', 'account_signed_out', 'ui_alert', 'renderer_exception', 'renderer_rejection',
+  'output_limit', 'output_recovery_stopped', 'process_interrupted', 'account_signed_out', 'ui_alert', 'renderer_exception', 'renderer_rejection',
   'update_failed', 'attachment_upload_failed', 'signin_failed', 'connection_failed', 'unclassified',
 ] as const
 
