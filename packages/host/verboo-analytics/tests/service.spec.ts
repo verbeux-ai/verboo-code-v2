@@ -2072,7 +2072,7 @@ it('leaves issue-specific measurements disabled with an older collector', async 
   expect(events.map(event => event.feature)).not.toContain('desktop_notice_shown')
 })
 
-it.each(['delivered', 'failed', 'empty', 'unrelated parent'] as const)('tracks a live automatic continuation when %s', async (scenario) => {
+it.each(['delivered', 'failed', 'empty', 'unrelated parent', 'automatic context'] as const)('tracks a live automatic continuation when %s', async (scenario) => {
   const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true, desktopResponseDiagnosticsSupported: true }))
   const session = f.ctx.sessions.create(SessionId('continuation-observation'))
   const original = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private task' }], source: { kind: 'user' } })
@@ -2083,13 +2083,13 @@ it.each(['delivered', 'failed', 'empty', 'unrelated parent'] as const)('tracks a
   session.append('turn/start', { turn: 2 })
   session.append('step/start', { turn: 2, step: 1 })
   session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private continuation' }],
-    source: { kind: 'verboo-output-recovery', form: 'notice', summary: 'fixture',
+    source: scenario === 'automatic context' ? { kind: 'system-prompt' } : { kind: 'verboo-output-recovery', form: 'notice', summary: 'fixture',
       parentTurn: scenario === 'unrelated parent' ? 0 : 1, root: original.id } }), { surfaceOp: 'append' })
   if (scenario === 'delivered') {
     session.append('assistant/message', { turn: 2, step: 1, stream: [], message: createMessage({ role: 'assistant',
       content: [{ type: 'text', text: 'Private result' }], source: { kind: 'model', provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
   }
-  session.append('turn/end', { turn: 2, reason: scenario === 'failed' || scenario === 'unrelated parent'
+  session.append('turn/end', { turn: 2, reason: scenario === 'failed' || scenario === 'unrelated parent' || scenario === 'automatic context'
     ? { kind: 'error', error: { code: 'OUTPUT_RECOVERY_STOPPED', message: 'Private error' } } : { kind: 'completed' } })
   if (scenario === 'failed') {
     await f.analytics.desktopIssue({ kind: 'turn', sessionId: session.id, turn: 2, reason: 'output_recovery_stopped' }, subject, 1, proof('2'))
