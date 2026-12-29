@@ -1,5 +1,6 @@
-/** Recover a clipped reasoning step before the agent observes a terminal finish. */
-import { createSystemMessage, LlmError, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+/** Validate trial continuations and retries of interrupted model steps. */
+import { isDeepStrictEqual } from 'node:util'
+import { BlockAssembler, createSystemMessage, LlmError, type GenerateOptions, type StreamChunk, type TokenUsage, type ToolCallBlock } from '@deepseek-ai/dsh-llm'
 
 /** Request purpose reserved for the single authorized trial continuation. */
 export const trialOutputRecoveryPurpose = 'verboo-trial-output-recovery' as const
@@ -20,7 +21,22 @@ declare module '@deepseek-ai/dsh-llm' {
  * @returns true for text-only recovery, false if tools can be offered, or undefined for an unsafe retry.
  */
 export function trialRecoveryToolMode(messages: GenerateOptions['messages'], root: string): boolean | undefined {
-  if (messages.some(message => message.content.some(block => block.type === 'image' && !block.offloaded))) return
+  return recoveryTools(messages, root, true)?.textOnly
+}
+
+/**
+ * Identify calls whose results are already in the current turn.
+ * @param messages - history of the interrupted request.
+ * @param root - user message that opened the turn.
+ * @param trial - apply the trial's image and tool restrictions.
+ * @returns prior calls and tool permissions, or undefined if replay is unsafe.
+ */
+export function recoveryTools(
+  messages: GenerateOptions['messages'],
+  root: string,
+  trial: boolean,
+): { completed: ToolCallBlock[]; textOnly: boolean } | undefined {
+  if (trial && messages.some(message => message.content.some(block => block.type === 'image' && !block.offloaded))) return
   const start = messages.findIndex(message => message.role === 'user' && message.id === root)
   if (start < 0) return
   const currentTurn = messages.slice(start + 1)
@@ -29,7 +45,23 @@ export function trialRecoveryToolMode(messages: GenerateOptions['messages'], roo
   const calls = currentTurn.flatMap(message =>
     message.role === 'assistant' ? message.content.filter(block => block.type === 'tool-call') : [])
   if (calls.some(call => !completed.has(call.id))) return
-  return calls.length > 0 || completed.size > 0
+  // A result without the original call cannot be checked for a repeated operation.
+  return { completed: calls, textOnly: completed.size > 0 && (trial || completed.size !== calls.length) }
+}
+
+function rejectRepeatedCalls(assembler: BlockAssembler, completed: readonly ToolCallBlock[]): void {
+  for (const call of assembler.blocks().filter(block => block.type === 'tool-call')) {
+    const repeated = completed.some((previous) => {
+      if (call.id === previous.id) return true
+      if (call.name !== previous.name) return false
+      try {
+        return isDeepStrictEqual(JSON.parse(call.arguments), JSON.parse(previous.arguments))
+      } catch {
+        return true
+      }
+    })
+    if (repeated) throw new LlmError('A retomada tentou repetir uma ferramenta já executada.', 'VERBOO_STREAM_RECOVERY_TOOL')
+  }
 }
 
 /**
@@ -130,14 +162,17 @@ export async function* recoverTrialOutput(
  * @returns chunks that can safely be committed to this step.
  */
 export async function* checkedContinuation(
-  recovery: { stream: AsyncIterable<StreamChunk>; textOnly: boolean },
+  recovery: { stream: AsyncIterable<StreamChunk>; textOnly: boolean; completed?: readonly ToolCallBlock[] },
   usage?: TokenUsage,
 ): AsyncIterable<StreamChunk> {
   let recoveryUsage = usage
+  const calls = !recovery.textOnly && recovery.completed?.length ? new BlockAssembler() : undefined
   let hasText = false
   let hasToolCall = false
   for await (const chunk of recovery.stream) {
     assertRecoveryToolBoundary(chunk, recovery.textOnly, usage !== undefined)
+    if ((chunk.type === 'block-start' && chunk.blockType === 'tool-call') || chunk.type === 'tool-call-delta'
+      || (chunk.type === 'block-end' && chunk.block.type === 'tool-call')) calls?.push(chunk)
     if (chunk.type === 'usage') {
       if (chunk.usage.inputTokens || chunk.usage.outputTokens) recoveryUsage = chunk.usage
       continue
@@ -148,6 +183,10 @@ export async function* checkedContinuation(
       hasToolCall ||= chunk.block.type === 'tool-call'
     }
     if (chunk.type === 'finish') {
+      if (calls && recovery.completed && (chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls')) {
+        calls.push(chunk)
+        rejectRepeatedCalls(calls, recovery.completed)
+      }
       // The local context meter measures the last prompt. The Router books each call separately.
       if (recoveryUsage) yield { type: 'usage', usage: recoveryUsage }
       if ((chunk.reason.kind === 'stop' && !hasText)

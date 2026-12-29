@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { TimerOptions } from 'node:timers'
 import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount, type PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -15,10 +16,23 @@ import * as Models from '../src/models.ts'
 import { classifyTrialFailure, trialFailures } from '../src/trial-inference.ts'
 
 const captures = vi.hoisted(() => ({
+  wait: undefined as ((ms: number) => void) | undefined,
   options: [] as PiAiAdapterOptions[],
   transport: undefined as PiAiAdapter['stream'] | undefined,
   omitDefaultMaxTokens: false,
 }))
+vi.mock(import('node:timers/promises'), async (original) => {
+  const timers = await original()
+  return {
+    ...timers,
+    async setTimeout<T = undefined>(ms = 1, value?: T, options?: TimerOptions): Promise<T> {
+      if (!captures.wait) return timers.setTimeout(ms, value, options)
+      captures.wait(ms)
+      options?.signal?.throwIfAborted()
+      return value as T
+    },
+  }
+})
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
   const original = await importOriginal()
   class CapturingAdapter extends original.PiAiAdapter {
@@ -50,6 +64,7 @@ vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  captures.wait = undefined
   captures.options.length = 0
   captures.transport = undefined
   captures.omitDefaultMaxTokens = false
@@ -1244,9 +1259,25 @@ it.each([
   ['duplicate write', true, 3, 'error'],
   ['failed write', true, 2, 'error'],
   ['empty reply', false, 2, 'error'],
-  ['repeated cut', false, 2, 'error'],
+  ['repeated cut', false, 7, 'error'],
+  ['socket reset', false, 2, 'completed'],
+  ['reset after write', true, 3, 'completed'],
+  ['two separate steps', true, 5, 'completed'],
+  ['cancel during backoff', false, 1, 'aborted'],
+  ['sign out during backoff', false, 1, 'error'],
+  ['switch before dispatch', false, 1, 'error'],
+  ['trial reset before headers', false, 1, 'error'],
+  ['retry after too long', false, 2, 'error'],
+  ['router unavailable', false, 3, 'completed'],
+  ['request timeout', false, 2, 'completed'],
+  ['backoff failure', false, 1, 'error'],
+  ['successive cuts', false, 4, 'completed'],
+  ['changed login', false, 1, 'error'],
+  ['expired window', false, 1, 'error'],
+  ['server stopped retries', false, 2, 'error'],
+  ['trial repeated cut', false, 2, 'error'],
   ['trial refusal', false, 2, 'error'],
-  ['no content', false, 1, 'error'],
+  ['no content', false, 2, 'completed'],
   ['no access', false, 1, 'error'],
   ['disabled', false, 1, 'error'],
   ['signed out', false, 1, 'error'],
@@ -1279,6 +1310,23 @@ it.each([
   ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write',
     parameters: { file_path: { type: 'string' } }, execute }))
   const agent = await ctx.agentLoop.create(SessionId('interrupted'), { provider, model: route })
+  const waits: number[] = []
+  let elapsed = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+  captures.wait = (ms) => {
+    waits.push(ms)
+    if (scenario === 'backoff failure') throw new Error('Timer unavailable')
+    elapsed += scenario === 'expired window' ? 60_000 : ms
+    if (scenario === 'changed login') f.setSession(replacement)
+    if (scenario === 'cancel during backoff') agent.cancel({ kind: 'user' })
+    if (scenario === 'sign out during backoff') ctx.emit('deepseek-account/signed-out')
+    if (scenario === 'switch before dispatch') {
+      f.account.resolveToken.mockImplementationOnce(async () => {
+        f.setSession(replacement)
+        return replacement.token
+      })
+    }
+  }
   ctx.on('verboo-account/trial-turn-id', () => 'trial-stream-fixture')
   if (scenario === 'disposed before retry') {
     ctx.on('session/event', (session, event) => {
@@ -1290,8 +1338,27 @@ it.each([
     const request = new Request(input, init)
     const index = requests.length
     requests.push({ headers: request.headers, body: await request.json() })
-    const interrupted = index === Number(postTool) || scenario === 'repeated cut'
-    const tool = postTool && index === 0 || scenario === 'partial tool' && index < 2 || scenario === 'duplicate write'
+    const nextWrite = scenario === 'two separate steps' && index === 2
+    const interrupted = index === Number(postTool) || scenario.endsWith('repeated cut') ||
+      (scenario === 'two separate steps' && index === 3) ||
+      (scenario === 'successive cuts' && index < 3)
+    if (interrupted && (scenario === 'socket reset' || scenario === 'reset after write' || scenario === 'trial reset before headers' ||
+      (scenario === 'successive cuts' && index < 2))) {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) })
+    }
+    if (scenario === 'server stopped retries' && index === 1) {
+      return Response.json({ error: { message: 'unavailable' } }, { status: 503, headers: { 'x-should-retry': 'false' } })
+    }
+    if (scenario === 'retry after too long' && index === 1) {
+      return Response.json({ error: { message: 'rate limit' } }, { status: 429, headers: { 'Retry-After': '90' } })
+    }
+    if (scenario === 'router unavailable' && index === 1) {
+      return Response.json({ error: { message: 'busy' } }, { status: 503, headers: { 'Retry-After': '5' } })
+    }
+    if (scenario === 'request timeout' && index === 0) {
+      return Response.json({ error: { message: 'timeout' } }, { status: 408 })
+    }
+    const tool = postTool && index === 0 || scenario === 'partial tool' && index < 2 || scenario === 'duplicate write' || nextWrite
     if (scenario === 'signed out') {
       f.account.resolveToken.mockImplementationOnce(async () => {
         ctx.emit('deepseek-account/signed-out')
@@ -1301,9 +1368,9 @@ it.each([
     if (scenario === 'trial refusal' && !interrupted) return Response.json({ error: {
       type: 'server_error', code: 'free_tokens_accounting_pending', message: 'refused',
     } }, { status: 503, headers: { 'x-should-retry': 'false' } })
-    const delta = scenario === 'no content' ? {} : tool ? {
+    const delta = scenario === 'no content' && interrupted ? {} : tool ? {
       tool_calls: [{ index: 0, id: 'write-' + String(index), type: 'function', function: {
-        name: 'write', arguments: interrupted ? '{"file_path":"' : '{"file_path":"report.md"}',
+        name: 'write', arguments: interrupted ? '{"file_path":"' : nextWrite ? '{"file_path":"next.md"}' : '{"file_path":"report.md"}',
       } }],
     } : scenario === 'trial reasoning' && interrupted || scenario === 'empty reply' && index === 1
       ? { reasoning_content: 'thinking' } : { content: interrupted ? 'Discard this fragment' : 'Verified final answer.' }
@@ -1320,14 +1387,24 @@ it.each([
   const events = agent.session.snapshotEvents()
   expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : [])).toEqual([terminal])
   expect(requests).toHaveLength(count)
+  if (scenario === 'repeated cut') expect(waits).toEqual([1000, 2000, 4000, 8000, 16000, 24000])
+  if (scenario === 'successive cuts') expect(waits).toEqual([1000, 2000, 4000])
+  if (scenario === 'router unavailable') expect(waits).toEqual([1000, 5000])
+  if (scenario === 'expired window' || scenario === 'changed login') expect(waits).toEqual([1000])
   expect(new Set(requests.map(r => r.headers.get('X-Request-Id'))).size).toBe(count)
   expect(requests.every(r => r.headers.get('X-Verboo-Trial-Turn-Id') === (trial ? 'trial-stream-fixture' : null))).toBe(true)
   expect(requests.every(r => !r.headers.has('X-Verboo-Trial-Output-Recovery'))).toBe(true)
   if (postTool && count === 3) {
-    expect(requests[2]!.body).toHaveProperty('tools', [])
+    if (trial) expect(requests[2]!.body).toHaveProperty('tools', [])
     expect(JSON.stringify(requests[2]!.body)).toContain('confirmed receipt')
   }
-  expect(execute).toHaveBeenCalledTimes(postTool || scenario === 'partial tool' ? 1 : 0)
+  if (scenario === 'two separate steps') {
+    expect(waits).toEqual([1000, 1000])
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(requests[4]!.body)).toContain('next.md')
+  } else {
+    expect(execute).toHaveBeenCalledTimes(postTool || scenario === 'partial tool' ? 1 : 0)
+  }
   expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'user')).toHaveLength(1)
   const messages = JSON.stringify(events.filter(e => e.type === 'assistant/message'))
   expect(messages).not.toContain('Discard this fragment')

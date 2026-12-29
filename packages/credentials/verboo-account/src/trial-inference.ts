@@ -2,6 +2,7 @@
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
+import { inferenceRetryAfterMs } from './account-transport.ts'
 
 const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 
@@ -94,10 +95,8 @@ export async function classifyTrialFailure(
       if (code === 'free_tokens_trial_image_limits_exceeded') return trialFailures.imageLimitsExceeded
     }
     if (response.status === 503 && code === 'free_tokens_accounting_pending') {
-      const retryAfter = response.headers.get('retry-after')
-      if (retryAfter === null) return trialFailures.pending
-      const delayMs = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now()
-      return Number.isFinite(delayMs) && delayMs > 0
+      const delayMs = inferenceRetryAfterMs(response.headers)
+      return delayMs > 0
         ? { ...trialFailures.pending, providerRetryAfterMs: delayMs }
         : trialFailures.pending
     }

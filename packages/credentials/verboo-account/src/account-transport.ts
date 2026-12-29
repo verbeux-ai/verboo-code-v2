@@ -8,13 +8,26 @@ import { AccountRequestError } from './http.ts'
 const normalRetry = resolveRetryPolicy(undefined, 'verboo-account retryPolicy')
 /** The request never reached Verboo, so sending it again is safe. */
 export const connectUnavailable = 'VERBOO_CONNECT_UNAVAILABLE'
-const connectionInterrupted = 'VERBOO_CONNECTION_INTERRUPTED'
+/** The connection closed before the client could confirm a result. */
+export const connectionInterrupted = 'VERBOO_CONNECTION_INTERRUPTED'
 const retryableCodes = [...normalRetry.retryableCodes.filter(code => code !== 'TRANSPORT'), connectUnavailable, 'MALFORMED_RESPONSE']
 /** Failures after which a resumed request may already have been processed. */
 export const resumeReplayCodes: ReadonlySet<string> = new Set([
   ...retryableCodes, 'TRANSPORT', connectionInterrupted, CONTEXT_WINDOW_EXCEEDED_CODE,
 ])
 const preConnectCodes = new Set(['EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])
+
+/**
+ * Parse the Router's minimum wait for another inference attempt.
+ * @param headers - headers of the rejected request.
+ * @returns the remaining wait in milliseconds, or zero for missing or expired dates.
+ */
+export function inferenceRetryAfterMs(headers: Headers): number {
+  const value = headers.get('retry-after')
+  if (value === null) return 0
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(ms) && ms > 0 ? ms : 0
+}
 
 function failedBeforeConnecting(error: unknown): boolean {
   if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeConnecting)
@@ -30,8 +43,7 @@ export function classifyAccountFetchFailure(error: unknown): Pick<LlmFailure, 'c
   if (error instanceof Error && failedBeforeConnecting(error.cause)) {
     return { code: connectUnavailable, message: 'Could not establish a connection to Verboo.' }
   }
-  // A socket can close before the first response byte after the server
-  // has already received the request. Do not resend it automatically.
+  // Only the Desktop turn owner can authorize a new inference after dispatch.
   return { code: connectionInterrupted, message: 'The connection to Verboo was interrupted.' }
 }
 

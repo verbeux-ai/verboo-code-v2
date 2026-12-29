@@ -5,7 +5,7 @@ import Schema from '@deepseek-ai/schemastery'
 export interface Config {
   /** Run without a login: the router is a trusted local proxy that authenticates each request. */
   machine?: boolean
-  /** Admit one paid continuation for an interrupted Desktop answer. */
+  /** Recover interrupted Desktop steps and allow bounded output continuations. */
   outputRecovery?: boolean
   /** Permit one bounded, freshly validated read before the final answer. */
   outputRecoveryRead?: boolean

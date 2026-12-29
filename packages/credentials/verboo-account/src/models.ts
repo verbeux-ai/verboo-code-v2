@@ -22,8 +22,8 @@ import type {
   ResolvedPiAiProviderProfile,
 } from '@deepseek-ai/dsh-llm-pi-ai'
 import {
-  accountManagedAuth, accountRetryPolicy, classifyAccountFetchFailure, connectUnavailable, reasoningEffortsOf, resumeReplayCodes,
-  tokenResolutionFailure, waitUnlessAborted,
+  accountManagedAuth, accountRetryPolicy, classifyAccountFetchFailure, connectionInterrupted, connectUnavailable,
+  inferenceRetryAfterMs, reasoningEffortsOf, resumeReplayCodes, tokenResolutionFailure, waitUnlessAborted,
 } from './account-transport.ts'
 import { outputRecovery } from './output-recovery.ts'
 import { Config, deploymentOf } from './config.ts'
@@ -32,7 +32,7 @@ import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
 import type { Operation } from './http.ts'
 import { publicModelName } from './model-names.ts'
 import { classifyTrialFailure, trialFailures, type TrialInferenceBlock } from './trial-inference.ts'
-import { checkedContinuation, recoverTrialOutput, trialOutputRecoveryPurpose, trialRecoveryRequest, trialRecoveryToolMode } from './trial-output-recovery.ts'
+import { checkedContinuation, recoverTrialOutput, recoveryTools, trialOutputRecoveryPurpose, trialRecoveryRequest, trialRecoveryToolMode } from './trial-output-recovery.ts'
 
 export { Config } from './config.ts'
 export const name = 'llm-verboo-account'
@@ -97,11 +97,17 @@ interface RecoveryTurn {
   interrupted?: AbortSignal
 }
 
+const reconnectDelays = [1000, 2000, 4000, 8000, 16_000, 24_000]
+const connectionFailures = new Set([connectionInterrupted, connectUnavailable, 'TRANSPORT', 'TIMEOUT'])
+
 interface StreamInterruption {
   session: Agent['id']
   login: NonNullable<PlatformSession['sessionId']>
-  textOnly: boolean
-  retryStep?: number
+  trial: boolean
+  deadline: number
+  retries: number
+  cancelled: AbortController
+  tools: NonNullable<ReturnType<typeof recoveryTools>>
 }
 
 interface CatalogAccess {
@@ -265,8 +271,16 @@ class VerbooAdapter extends PiAiAdapter {
       classifyHttpFailure: async (status, headers, response) => {
         const trialFailure = await classifyTrialFailure(response, deployment.trialConflictGuidance)
         if (trialFailure) return trialFailure
-        if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') {
-          return 'ACCOUNT_REQUEST_RETRY_STOPPED'
+        if (status === 408 || status === 429 || status >= 500) {
+          if (headers.get('x-should-retry') === 'false') return 'ACCOUNT_REQUEST_RETRY_STOPPED'
+          const providerRetryAfterMs = inferenceRetryAfterMs(headers)
+          if (status === 408 || providerRetryAfterMs > 0) {
+            return {
+              code: status === 408 ? 'TIMEOUT' : status === 429 ? 'RATE_LIMIT' : 'SERVER',
+              message: 'O servidor pediu uma nova tentativa mais tarde.',
+              providerRetryAfterMs,
+            }
+          }
         }
       },
       classifyFetchFailure: classifyAccountFetchFailure,
@@ -315,7 +329,11 @@ class VerbooAdapter extends PiAiAdapter {
       this.generation.abort()
       this.generation = new AbortController()
     })
+    const stopRecovery = (turn: RecoveryTurn | undefined) => {
+      if (turn?.interrupted) this.interruptions.get(turn.interrupted)?.cancelled.abort()
+    }
     ctx.on('deepseek-account/signed-out', () => {
+      for (const turn of this.recoveryTurns.values()) stopRecovery(turn)
       this.recoveryTurns.clear()
       this.clearCatalog()
     })
@@ -330,19 +348,37 @@ class VerbooAdapter extends PiAiAdapter {
         }
         return decision
       })
-      ctx.on('agent/request-error', async ({ agent, step, failure, signal }, next) => {
+      ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
         const turn = this.recoveryTurns.get(agent.id)
         const interruption = this.interruptions.get(signal)
         if (!interruption) return next()
-        // A failed replay cannot spend a second retry budget on this step.
-        if (interruption.retryStep === step) return
-        if (!turn || turn.interrupted !== signal || turn.tried || failure.code !== 'TRANSPORT') return
-        turn.tried = true
-        interruption.retryStep = step
+        // This step owns one retry window, including failures on a new connection.
+        if (!turn || turn.agent !== agent || turn.interrupted !== signal || turn.tried) return
+        if (!connectionFailures.has(failure.code) && failure.code !== 'SERVER' && failure.code !== 'RATE_LIMIT') return
+        if (interruption.trial) {
+          turn.tried = true
+        } else {
+          const backoff = reconnectDelays[interruption.retries]
+          if (backoff === undefined) return
+          const wait = Math.max(backoff, failure.providerRetryAfterMs ?? 0)
+          if (performance.now() + wait >= interruption.deadline) return
+          const pending = AbortSignal.any([signal, this.lifetime.signal, interruption.cancelled.signal])
+          try {
+            await delay(wait, undefined, { signal: pending })
+          } catch (error) {
+            if (pending.aborted) return
+            throw error
+          }
+          if (pending.aborted || performance.now() >= interruption.deadline) return
+        }
+        interruption.retries++
         return { kind: 'retry' }
       }, { prepend: true })
       ctx.on('session/event', (session, event) => {
-        if (event.type === 'turn/end') this.recoveryTurns.delete(session.id)
+        if (event.type === 'turn/end') {
+          stopRecovery(this.recoveryTurns.get(session.id))
+          this.recoveryTurns.delete(session.id)
+        }
         if (event.type === 'assistant/message') {
           const turn = this.recoveryTurns.get(session.id)
           if (turn?.interrupted) {
@@ -351,7 +387,10 @@ class VerbooAdapter extends PiAiAdapter {
           }
         }
       })
-      ctx.on('session/disposed', (session) => { this.recoveryTurns.delete(session.id) })
+      ctx.on('session/disposed', (session) => {
+        stopRecovery(this.recoveryTurns.get(session.id))
+        this.recoveryTurns.delete(session.id)
+      })
     }
     ctx.effect(
       () => () => {
@@ -578,10 +617,10 @@ class VerbooAdapter extends PiAiAdapter {
     if (paid) return paid
     const interruption = options.signal && options.purpose === undefined && isAgentLoopRequest(options)
       ? this.interruptions.get(options.signal) : undefined
-    if (interruption?.retryStep !== undefined) {
-      const { login, textOnly } = interruption
+    if (interruption && interruption.retries > 0) {
+      const { login, tools } = interruption
       const retry = { ...options }
-      if (textOnly) {
+      if (tools.textOnly) {
         retry.tools = []
         delete retry.toolHistory
       }
@@ -589,14 +628,17 @@ class VerbooAdapter extends PiAiAdapter {
         await this.assertTrialLogin(login, options.signal)
         const turn = this.recoveryTurns.get(interruption.session)
         if (!turn || turn.interrupted !== options.signal || turn.model !== options.model ||
+          interruption.cancelled.signal.aborted || this.lifetime.signal.aborted ||
+          performance.now() >= interruption.deadline ||
           turn.agent.inbox.nextTurn.length || turn.agent.inbox.nextStep.length ||
-          turn.agent.model.current()?.model !== turn.model || this.loaded?.sessionId !== login ||
+          turn.agent.model.current()?.model !== turn.model || turn.agent.model.current()?.provider !== PROVIDER ||
+          this.loaded?.sessionId !== login ||
           this.loaded.freshUntil <= Date.now() ||
-          !(this.loaded.included.has(turn.model) || this.loaded.trialOnly.has(turn.model))) {
+          !(interruption.trial ? this.loaded.trialOnly : this.loaded.included).has(turn.model)) {
           throw new LlmError('O turno mudou durante a retomada.', 'ABORTED')
         }
       })
-      return checkedContinuation({ stream: replay, textOnly })
+      return checkedContinuation({ stream: replay, ...tools })
     }
     const first = this.streamTrial(beforeDispatch => stream(options, beforeDispatch), options, options.model)
     if (!this.outputRecoveryEnabled || options.purpose !== undefined || !options.sessionId ||
@@ -746,18 +788,8 @@ class VerbooAdapter extends PiAiAdapter {
               break
             }
           }
-          if (receivedContent && !resumed && chunk.reason.kind === 'error' && chunk.reason.failure.code === 'TRANSPORT'
-            && chatSession && login && options.signal && isAgentLoopRequest(options)) {
-            const turn = this.recoveryTurns.get(chatSession)
-            const catalog = this.loaded
-            if (turn && !turn.tried && turn.model === model && catalog?.sessionId === login
-              && (catalog.included.has(model) || catalog.trialOnly.has(model))) {
-              const textOnly = trialRecoveryToolMode(options.messages, turn.root)
-              if (textOnly !== undefined) {
-                turn.interrupted = options.signal
-                this.interruptions.set(options.signal, { session: chatSession, login, textOnly })
-              }
-            }
+          if (!resumed && chunk.reason.kind === 'error') {
+            this.captureInterruption(options, login, chunk.reason.failure, receivedContent)
           }
           if (emptyUsage) yield emptyUsage
           // After dispatch, a transport error can leave consumption uncertain.
@@ -768,6 +800,7 @@ class VerbooAdapter extends PiAiAdapter {
           yield chunk
         }
       } catch (error: unknown) {
+        if (!resumed && error instanceof LlmError) this.captureInterruption(options, login, error.failure, receivedContent)
         if (!resumed || !(error instanceof LlmError) || !resumeReplayCodes.has(error.code) || options.signal?.aborted) throw error
         throw new LlmError(trialFailures.resumeUnconfirmed.message, trialFailures.resumeUnconfirmed.code, error.failure)
       }
@@ -781,6 +814,29 @@ class VerbooAdapter extends PiAiAdapter {
         throw new LlmError('Verboo request cancelled.', 'ABORTED')
       }
     }
+  }
+
+  private captureInterruption(
+    options: GenerateOptions,
+    login: PlatformSession['sessionId'],
+    failure: LlmFailure,
+    receivedContent: boolean,
+  ): void {
+    const { sessionId, model, signal } = options
+    if (!sessionId || !login || !signal || signal.aborted || options.purpose !== undefined ||
+      !connectionFailures.has(failure.code) || !isAgentLoopRequest(options)) return
+    const turn = this.recoveryTurns.get(sessionId)
+    const catalog = this.loaded
+    if (!turn || turn.tried || turn.model !== model || catalog?.sessionId !== login) return
+    const trial = catalog.trialOnly.has(model)
+    if (trial ? !receivedContent || failure.code !== 'TRANSPORT' : !catalog.included.has(model)) return
+    const tools = recoveryTools(options.messages, turn.root, trial)
+    if (!tools) return
+    turn.interrupted = signal
+    this.interruptions.set(signal, {
+      session: sessionId, login, trial, tools, retries: 0,
+      deadline: performance.now() + 60_000, cancelled: new AbortController(),
+    })
   }
 
   private async assertTrialLogin(login: PlatformSession['sessionId'], signal?: AbortSignal): Promise<void> {
