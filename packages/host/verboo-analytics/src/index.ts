@@ -89,6 +89,7 @@ interface TurnOwner {
   attempted: boolean
   trialRetryStartedAt?: number
   trialTrace?: { generation: number; revision: number; id?: string }
+  recovery?: { originalTurn: number; startedAt: number }
 }
 
 const trialTurnOutcomes = {
@@ -188,6 +189,8 @@ function responseFailure(code: string, issueReason: ReturnType<typeof productIss
     case 'empty_response':
     case 'tools':
       return { errorCategory: issueReason }
+    case 'output_recovery_stopped':
+      return { errorCategory: 'service' }
     default:
       return { errorCategory: 'unknown' }
   }
@@ -258,6 +261,7 @@ export default class VerbooAnalytics extends TypertRemoteService {
   private draining: Promise<void> | undefined
   private readonly openedOwners = new Set<string>()
   private readonly turnOwners = new WeakMap<Session, TurnOwner>()
+  private readonly cutTurns = new WeakMap<Session, { capture: TurnOwner; startedAt: number }>()
   private readonly turnCheckpoints = new WeakMap<Session, TurnCheckpoint>()
   private readonly firstTextTurns = new WeakMap<Session, {
     turn: number
@@ -372,8 +376,24 @@ export default class VerbooAnalytics extends TypertRemoteService {
         if (this.config.surface === 'desktop') this.toolCalls.set(session, new Map())
         return
       }
-      if (event.type === 'user/message' && event.data.source.kind === 'user' && facts.root && facts.turn !== null) {
-        if (this.turnOwners.get(session)?.turn !== facts.turn) {
+      if (event.type === 'user/message' && facts.root && facts.turn !== null) {
+        const source = event.data.source
+        const kind: string = source.kind
+        if (kind === 'verboo-output-recovery' && this.config.surface === 'desktop') {
+          const previous = this.cutTurns.get(session)
+          this.cutTurns.delete(session)
+          if (previous && 'parentTurn' in source && source.parentTurn === previous.capture.turn
+            && facts.turn === previous.capture.turn + 1 && !this.turnOwners.has(session)) {
+            const { owner, reference, recovery } = previous.capture
+            this.turnOwners.set(session, { turn: facts.turn, owner, reference, attempted: true,
+              recovery: recovery ?? { originalTurn: previous.capture.turn, startedAt: previous.startedAt } })
+          }
+          return
+        }
+        if (source.kind !== 'user') return
+        this.cutTurns.delete(session)
+        const existing = this.turnOwners.get(session)
+        if (existing?.turn !== facts.turn || existing.recovery !== undefined) {
           const checkpoint = this.turnCheckpoints.get(session)
           const owner = this.owner().catch((_error: unknown) => {
             this.failure = 'storage'
@@ -445,8 +465,12 @@ export default class VerbooAnalytics extends TypertRemoteService {
       this.scheduleCalls.delete(session)
       this.toolCalls.delete(session)
       this.modelAttempts.delete(session)
-      if (this.config.surface === 'desktop' && facts.root && facts.human && capture?.turn === event.data.turn) {
+      this.cutTurns.delete(session)
+      if (this.config.surface === 'desktop' && facts.root && capture?.turn === event.data.turn && (facts.human || capture.recovery)) {
         const { reason, turn } = event.data
+        if (reason.kind === 'max-tokens' && capture.reference?.issueTrackingSupported) {
+          this.cutTurns.set(session, { capture, startedAt: facts.startedAt })
+        }
         if (reason.kind === 'error' && (facts.stepped || capture.reference?.issueTrackingSupported)) {
           const { code, message, status } = reason.error
           const issueReason = productIssueReason(code, message)
@@ -464,6 +488,11 @@ export default class VerbooAnalytics extends TypertRemoteService {
           const feature = reason.kind === 'aborted' ? 'desktop_turn_cancelled' : 'desktop_turn_blocked'
           this.background(this.technicalTiming(session, turn, feature,
             reason.kind === 'aborted' ? 'cancelled' : 'failed', facts.startedAt, event.time, capture))
+        }
+        if (reason.kind === 'completed' && facts.stepped && facts.response && capture.recovery) {
+          const { originalTurn, startedAt } = capture.recovery
+          this.background(this.completed(session, originalTurn,
+            { ...facts, startedAt, durationMs: durationMs(startedAt, event.time) }, event.time, capture))
         }
       }
       if (capture?.turn === event.data.turn) {

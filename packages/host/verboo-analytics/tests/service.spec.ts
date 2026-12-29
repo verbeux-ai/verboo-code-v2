@@ -2036,6 +2036,7 @@ it.each([
   ['VERBOO_CONNECT_UNAVAILABLE', 'Private network diagnostic', 'connection', 'connection'],
   ['VERBOO_CONNECTION_INTERRUPTED', 'Private socket diagnostic', 'connection', 'connection'],
   ['TOOL_BATCH_INTERRUPTED', 'Private tool diagnostic', 'tools', 'tools'],
+  ['OUTPUT_RECOVERY_STOPPED', 'Private failure during recovery', 'output_recovery_stopped', 'service'],
   ['NEW_EXECUTOR_FAILURE', 'Private unclassified diagnostic', 'unclassified', 'unknown'],
 ] as const)('correlates a %s failure and its visible notice without raw diagnostics or duplicates', async (code, message, reason, errorCategory) => {
   const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true }))
@@ -2069,6 +2070,43 @@ it('leaves issue-specific measurements disabled with an older collector', async 
   await f.analytics.desktopIssue({ kind: 'interface', id: randomUUID(), reason: 'ui_alert' }, subject, 1, proof('2'))
   const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
   expect(events.map(event => event.feature)).not.toContain('desktop_notice_shown')
+})
+
+it.each(['delivered', 'failed', 'empty', 'unrelated parent'] as const)('tracks a live automatic continuation when %s', async (scenario) => {
+  const f = await runtime('desktop', readyConsent({ desktopIssueTrackingSupported: true, desktopResponseDiagnosticsSupported: true }))
+  const session = f.ctx.sessions.create(SessionId('continuation-observation'))
+  const original = createMessage({ role: 'user', content: [{ type: 'text', text: 'Private task' }], source: { kind: 'user' } })
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('user/message', original, { surfaceOp: 'append' })
+  session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
+  session.append('turn/start', { turn: 2 })
+  session.append('step/start', { turn: 2, step: 1 })
+  session.append('user/message', createMessage({ role: 'user', content: [{ type: 'text', text: 'Private continuation' }],
+    source: { kind: 'verboo-output-recovery', form: 'notice', summary: 'fixture',
+      parentTurn: scenario === 'unrelated parent' ? 0 : 1, root: original.id } }), { surfaceOp: 'append' })
+  if (scenario === 'delivered') {
+    session.append('assistant/message', { turn: 2, step: 1, stream: [], message: createMessage({ role: 'assistant',
+      content: [{ type: 'text', text: 'Private result' }], source: { provider: 'deepseek-account', model: 'fixture' } }) }, { surfaceOp: 'append' })
+  }
+  session.append('turn/end', { turn: 2, reason: scenario === 'failed' || scenario === 'unrelated parent'
+    ? { kind: 'error', error: { code: 'OUTPUT_RECOVERY_STOPPED', message: 'Private error' } } : { kind: 'completed' } })
+  if (scenario === 'failed') {
+    await f.analytics.desktopIssue({ kind: 'turn', sessionId: session.id, turn: 2, reason: 'output_recovery_stopped' }, subject, 1, proof('2'))
+  }
+  await vi.waitFor(async () => {
+    const events = (await f.store.read()).pending.map(item => eventSchema.parse(JSON.parse(item.json)))
+    expect(events.filter(event => event.feature === 'desktop_response_output_limit')).toHaveLength(1)
+    expect(events.filter(event => event.name === 'product_response_completed')).toHaveLength(scenario === 'delivered' ? 1 : 0)
+    const failures = events.filter(event => event.feature === 'desktop_response_error')
+    expect(failures).toHaveLength(scenario === 'failed' ? 1 : 0)
+    if (scenario === 'failed') {
+      expect(failures[0]).toMatchObject({ issueReason: 'output_recovery_stopped', outcome: 'failed' })
+      expect(failures[0]).not.toHaveProperty('httpStatus')
+      expect(events).toContainEqual(expect.objectContaining({ feature: 'desktop_notice_shown', operationId: failures[0]?.operationId }))
+    }
+    expect(JSON.stringify(events)).not.toMatch(/Private task|Private result|Private error|Private continuation/)
+  })
 })
 
 it('uses the same opaque operation for an output-limit warning and a recovered interruption', async () => {

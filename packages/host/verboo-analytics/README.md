@@ -76,6 +76,8 @@ Product interactions include the split and Stop buttons, project adoption, ordin
 
 With issue tracking enabled, the collector binds eligible terminal failures and visible turn notices with an opaque per-account occurrence ID. The renderer observes notices in the viewport and records local attachment failures using fixed reasons. Unclassified alerts and uncaught renderer failures remain distinct from shown notices. If the app cannot start or send, a missing observation cannot establish success.
 
+A live Desktop continuation inherits the consent capture of the immediately preceding output cut. Its terminal failure can be matched to the notice for that continuation. A continuation with visible final text records completion against the original human turn and includes elapsed time from the original start. An empty terminator or a continuation loaded without its live predecessor cannot create a completion observation.
+
 | Source | Responsibility |
 |---|---|
 | [index.ts](src/index.ts) | Consent, event submission, receipt and account fencing |

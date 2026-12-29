@@ -736,7 +736,7 @@ it.each([
   ['post tool', 3], ['post tool repair after read', 4], ['post tool trial', 2], ['post tool failed', 2],
   ['post tool storage error', 2], ['post tool no storage', 2],
   ['post tool repair empty then finish', 6], ['post tool repair repeated write', 6],
-  ['post tool repair both empty', 5], ['post tool repair accounting refusal', 4],
+  ['post tool repair two empty then finish', 7], ['post tool repair exhausted', 6], ['post tool repair accounting refusal', 4],
   ['post tool account changed', 2], ['post tool mixed results', 2], ['post tool shell', 2],
   ['post tool repeated action', 3], ['post tool cut', 3], ['post tool compact closing', 4], ['post tool closing empty', 4], ['post tool truncated JSON', 3],
   ['post tool long result', 3], ['post tool oversized task', 2], ['post tool reasoning', 3],
@@ -858,8 +858,10 @@ it.each([
         }), { status: 503, headers: { 'Content-Type': 'application/json', 'x-should-retry': 'false' } })
       }
       const repeatWrite = repairWithTools && step === 4 && scenario === 'post tool repair repeated write'
-      const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && scenario === 'post tool repair both empty')
-      const finishDeliverable = repairWithTools && step === 5 && !emptyStop
+      const secondRepair = scenario === 'post tool repair two empty then finish' || scenario === 'post tool repair exhausted'
+      const emptyStop = repairWithTools && (step === 4 && !repeatWrite || step === 5 && secondRepair
+        || step === 6 && scenario === 'post tool repair exhausted')
+      const finishDeliverable = repairWithTools && step === (secondRepair ? 6 : 5) && !emptyStop
       const resumedDelta = emptyStop ? { role: 'assistant' }
         : repeatWrite ? { role: 'assistant', tool_calls: [{ ...writeCall, id: 'repeated-write', function: {
           ...writeCall.function, arguments: '{"content":"Verified result","file_path":"a.txt"}',
@@ -905,8 +907,10 @@ it.each([
       expect(wire).not.toContain('tool_call_id')
     }
     if (repairAfterRead) {
-      const completed = expected === 6 || !repairWithTools
-      expect(executed).toEqual(expected === 6 ? ['read', 'write', 'bash'] : ['read', 'write'])
+      const finishedDeliverable = scenario === 'post tool repair empty then finish' || scenario === 'post tool repair repeated write'
+        || scenario === 'post tool repair two empty then finish'
+      const completed = finishedDeliverable || !repairWithTools
+      expect(executed).toEqual(finishedDeliverable ? ['read', 'write', 'bash'] : ['read', 'write'])
       expect(JSON.stringify(bodies[2])).toContain('file contents')
       expect(bodies[2]).toMatchObject({ tools: [{ function: { name: 'write' } }] })
       const wire = JSON.stringify(bodies[3])
@@ -921,7 +925,11 @@ it.each([
         expect(bodies[4]).toMatchObject({ max_completion_tokens: 8192, thinking: { type: 'disabled' } })
         expect(events.some(event => event.type === 'assistant/attempt' && event.data.step === 2)).toBe(true)
       }
-      if (expected === 6) {
+      if (scenario === 'post tool repair two empty then finish' || scenario === 'post tool repair exhausted') {
+        expect(bodies[5]).toMatchObject({ max_completion_tokens: 8192, thinking: { type: 'disabled' } })
+        expect(JSON.stringify(bodies[5])).toContain('Take the smallest outstanding step now')
+      }
+      if (finishedDeliverable) {
         expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.toolCallId)).toEqual([
           'once', 'repaired', 'finish-deliverable',
         ])
