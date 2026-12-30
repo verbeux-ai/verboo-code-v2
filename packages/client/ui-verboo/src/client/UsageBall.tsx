@@ -33,9 +33,10 @@ export interface UsageBallProps {
   children: ReactNode
 }
 
-const OUTER_RADIUS = 14.75
+const OUTER_RADIUS = 14.875
 /** The width of a ring plus the space before the next one inside it. */
 const RING_STEP = 3.5
+const radius = (ring: number) => OUTER_RADIUS - ring * RING_STEP
 
 /**
  * Show one provider's usage and open its details on click.
@@ -76,20 +77,19 @@ export function UsageBall(props: UsageBallProps) {
       data-level={usageLevel(remaining)} aria-label={props.label}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { setOpen(value => !value) }}>
       <svg className={css.ring} viewBox="0 0 32 32" aria-hidden="true">
-        {rings.map(({ share, level }, index) => {
-          const radius = OUTER_RADIUS - index * RING_STEP
-          return <g key={radius}>
-            <circle className={css.track} cx="16" cy="16" r={radius} />
-            {share !== undefined && share > 0 && <circle className={css.arc} cx="16" cy="16" r={radius} pathLength="100"
-              strokeDasharray={`${share} 100`} data-usage-arc={share} data-level={level} />}
-          </g>
-        })}
+        {rings.map((_, index) => <circle key={index} className={css.track} data-ring={index} cx="16" cy="16" r={radius(index)} />)}
+      </svg>
+      <svg className={`${css.ring} ${css.arcs}`} viewBox="0 0 32 32" aria-hidden="true">
+        {rings.map(({ share, level }, index) => share !== undefined && share > 0
+          ? <circle key={index} className={css.arc} data-ring={index} cx="16" cy="16" r={radius(index)} pathLength="100"
+            strokeDasharray={`${share} 100`} data-usage-arc={share} data-level={level} />
+          : null)}
       </svg>
       <span className={css.mark} data-usage-mark aria-hidden="true">{props.mark}</span>
       <span className={css.value} data-usage-value aria-hidden="true">{props.number}</span>
     </button>
     {open && createPortal(
-      <MenuSurface ref={panel} id={id} role="dialog" aria-label={props.title} tabIndex={-1} className={css.panel}
+      <MenuSurface ref={panel} id={id} role="dialog" aria-label={props.title} tabIndex={-1} className={css.panel} data-usage-meter={props.kind}
         style={position ?? { visibility: 'hidden', left: 0, top: 0 }}>
         <div className={css.head}>
           <span className={css.headMark} aria-hidden="true">{props.mark}</span>

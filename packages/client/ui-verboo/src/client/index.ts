@@ -1,7 +1,7 @@
 /** Product composition uses the Harness's public services and typed slots. */
 // The Desktop bridge's global declaration is owned by the link service that routes through it.
 import type {} from '@deepseek-ai/dsh-client-external-links/client'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import { focusedBinding } from './panes/focused-binding.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -71,7 +71,7 @@ import { ExecutionStatus } from './Execution.tsx'
 import { tokens, icons } from './theme.ts'
 import { Sidebar, Leading, PanelIcon } from './Sidebar.tsx'
 import { Onboarding } from './Onboarding.tsx'
-import { FirstMessageSuggestion, Hero, RunningIndicator } from './Hero.tsx'
+import { Hero, RunningIndicator } from './Hero.tsx'
 import { FirstUseTour } from './FirstUseTour.tsx'
 import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
@@ -1740,22 +1740,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.inject('conversation.chat.node', () =>
       ctx.slots.register({ name: 'conversation.chat.node', key: 'model-retry', priority: -100 }, OmittedDiagnostic),
     )
-    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-      name: 'conversation.input.dock', id: 'verboo.first-message', locale: 'verboo',
-      inject: sessionId => ({
-        hooks: { product: model.state, sessionList: ctx.sessions.list },
-        fillFirstMessage: (text: string) => {
-          if (ctx.fiber.state !== FiberState.ACTIVE) return
-          const binding = ctx.sessions.binding(sessionId)
-          const scope = ctx.sessions.scope(sessionId)
-          if (!binding || !scope || !binding.session.getSnapshot().blank) return
-          const input = ctx.conversation.input
-          if (input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' }) === 'applied') {
-            input.for(scope).focus()
-          }
-        },
-      }),
-    }, FirstMessageSuggestion))
   }
   ctx.slots.inject('conversation.chat.running.indicator', () =>
     ctx.slots.register(

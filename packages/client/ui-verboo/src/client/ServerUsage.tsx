@@ -35,7 +35,7 @@ export function ServerMeters({ reading }: { reading: ServerReading }) {
   return <ul className={css.meters} data-stale={reading.stale || undefined} data-verboo-server-meters>
     {reading.meters.map(({ id, icon, name, used, detail }) => {
       const text = share(used)
-      return <li key={id} data-level={used === undefined ? undefined : usageLevel(100 - used)}>
+      return <li key={id} data-meter={id} data-level={used === undefined ? undefined : usageLevel(100 - used)}>
         <div className={css.meterName}><Glyph name={icon} size={14} /><span>{name}</span><strong>{text}</strong></div>
         <span className={css.meterBar} role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={100}
           aria-valuenow={Math.round(used ?? 0)} aria-valuetext={detail === '' ? text : `${text}, ${detail}`}>

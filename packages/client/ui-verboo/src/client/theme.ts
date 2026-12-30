@@ -9,10 +9,24 @@ const wash = `color-mix(in srgb, ${brand} 10%, transparent)`
 const systemFont = "'Verboo Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
 /** Product colors preserve readable neutral surfaces in both user-selected themes. */
 export const tokens: ThemeTokenOverrides = {
-  // Add (28px) and Send share their centers with the composer card's bottom corners, so the gap to the border stays even around each curve.
-  '--dsh-composer-toolbar-action-inset': pair('4px'),
-  '--dsh-composer-primary-size': pair('calc(2 * (var(--dsw-radius-panel) - var(--dsh-composer-toolbar-action-inset)))'),
-  '--dsh-composer-toolbar-leading-inset': pair('calc(var(--dsw-radius-panel) - 14px)'),
+  // One size and one inset for every composer control. The card's radius adds them up, so Add and Send share
+  // their centers with its bottom corners.
+  '--dsh-composer-control-size': pair('32px'),
+  '--dsh-composer-primary-size': pair('var(--dsh-composer-control-size)'),
+  '--dsh-composer-toolbar-action-inset': pair('8px'),
+  '--dsh-composer-toolbar-leading-inset': pair('var(--dsh-composer-toolbar-action-inset)'),
+  '--dsh-composer-radius': pair('calc(var(--dsh-composer-toolbar-action-inset) + var(--dsh-composer-control-size) / 2)'),
+  // The glyph sits 8px inside its control, which puts the draft text, Add and the other glyphs on one rhythm.
+  '--dsh-composer-glyph-size': pair('16px'),
+  '--dsh-composer-control-padding': pair('8px'),
+  '--dsh-composer-control-gap': pair('4px'),
+  '--dsh-composer-control-inner-gap': pair('6px'),
+  '--dsh-composer-control-radius': pair('999px'),
+  '--dsh-composer-control-background': pair('transparent'),
+  '--dsh-composer-text-inset': pair('16px'),
+  '--dsh-composer-model-font-weight': pair('500'),
+  '--dsh-composer-model-effort-font-size': pair('13px'),
+  '--dsh-composer-permission-max-width': pair('280px'),
   '--dsh-composer-caret-color': pair('var(--verboo-accent)'),
   '--verboo-accent': pair(brand),
   '--verboo-accent-solid': pair(brand),
@@ -20,6 +34,11 @@ export const tokens: ThemeTokenOverrides = {
   '--verboo-accent-hover': pair('hsl(275.9406 99.0196% 55%)'),
   '--verboo-accent-wash': pair(wash),
   '--verboo-stamina-empty': pair('#3B254A', '#251C2E'),
+  // Usage colors. Neighbors in the sidebar stay apart with color blindness too; amber and red are left to a low reading.
+  '--verboo-usage-blue': pair('#1F6FEB', '#4A86FF'),
+  '--verboo-usage-cyan': pair('#0A9FBF', '#14B0CC'),
+  '--verboo-usage-green': pair('#15803D', '#22A35F'),
+  '--verboo-usage-indigo': pair('#8B9BFA', '#7C8CF8'),
   '--verboo-avatar': pair('#E4E4EA', '#4A4A54'),
   '--verboo-avatar-ink': pair('#27272A', '#FAFAFA'),
   '--verboo-bg': pair('#FFFFFF', '#0A0A0A'),

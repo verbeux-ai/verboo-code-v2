@@ -1974,7 +1974,6 @@ test('routes the first desktop draft, plugin command and model selection through
     .unary('verbooAnalytics/feature', ok(undefined))
   const client = await start()
   const product = await verified(client)
-  const t = client.ctx.locale.bind('verboo')
   product.openSession(id)
   await vi.waitFor(() => {
     expect(client.ctx.sessions.binding(id)?.session.getSnapshot()).toMatchObject({ blank: true, openState: 'open' })
@@ -1982,22 +1981,6 @@ test('routes the first desktop draft, plugin command and model selection through
   })
   const scope = client.ctx.sessions.scope(id)
   if (scope === undefined) throw new Error('Desktop conversation scope was released')
-  const suggestion = client.ctx.slots.entries('conversation.input.dock').find(seat => seat.options.id === 'verboo.first-message')
-  if (suggestion?.inject === undefined) throw new Error('First-message suggestion is missing')
-  const suggest = suggestion.inject as (sessionId: SessionId) => { fillFirstMessage(text: string): void }
-  const suggestionAction = suggest(id)
-  const input = client.ctx.get('conversation')!.input.for(scope)
-  const focus = vi.spyOn(input, 'focus').mockImplementation(() => {})
-  suggest('missing-fixture-session' as SessionId).fillFirstMessage('No session owns this draft')
-  const text = t('firstReplySuggestionPrompt')
-  suggest(id).fillFirstMessage(text)
-  await vi.waitFor(() => {
-    expect(input.state.getSnapshot().draft).toBe(text)
-    expect(focus).toHaveBeenCalledOnce()
-  })
-  suggest(id).fillFirstMessage('A second suggestion preserves the active draft')
-  expect(input.state.getSnapshot().draft).toBe(text)
-  expect(mock.remote.session.prompt).not.toHaveBeenCalled()
   const panes = page(client, 'conversation') as PanesInjected
   const focused = panes.hooks.panes.getSnapshot().layout.focused
   panes.selectConversation(focused, id)
@@ -2221,8 +2204,6 @@ test('routes the first desktop draft, plugin command and model selection through
   expect(staminaModel.getSnapshot()).toEqual({ current: null })
   nextOwner.mockRestore()
   await client.unload('@deepseek-ai/dsh-client-ui-conversation')
-  suggestionAction.fillFirstMessage('A retired composer cannot accept a suggested draft')
-  expect(input.state.getSnapshot().draft).toBe(text)
   await client.flush()
 }, 60_000)
 

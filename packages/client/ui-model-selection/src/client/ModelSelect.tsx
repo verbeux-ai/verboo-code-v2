@@ -604,7 +604,6 @@ export function ModelSelect(
             <span className={css.shortModelName} aria-hidden>{abbreviatedModelLabel}</span>
           )}
         </span>
-        {activeRoute !== undefined && <span className={css.triggerEffort}>{activeRoute}</span>}
         {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
         {changingModel
           ? <StateDot state="ongoing" />
