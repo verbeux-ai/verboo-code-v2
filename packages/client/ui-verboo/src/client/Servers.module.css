@@ -2,9 +2,28 @@
 .server { padding:18px; border:1px solid var(--verboo-border); border-radius:var(--dsw-radius-lg); }
 .heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
 .heading > div { min-width:0; }
-.heading h2 { overflow-wrap:anywhere; }
+.name { display:flex; align-items:center; gap:4px; min-height:24px; }
+.name h2 { min-width:0; overflow-wrap:anywhere; font-size:15px; }
+.name button { width:24px; height:24px; }
 .muted { margin:4px 0 0; color:var(--verboo-muted); font-size:12px; line-height:1.5; }
-.status { display:inline-flex; flex:none; align-items:center; gap:6px; font-size:12px; }
+.status { display:inline-flex; flex:none; align-items:center; gap:6px; min-height:24px; font-size:12px; }
+.status[data-status='running']::before { width:6px; height:6px; border-radius:50%; corner-shape:round; background:var(--verboo-success); content:''; }
+.meters { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:16px 24px; margin:0; padding:0; list-style:none; font-size:12px; line-height:18px; }
+.server .meters { margin-top:18px; }
+.meters li { min-width:0; }
+.meters li[data-level='low'] { --usage-level:var(--dsw-alias-state-warn-primary); }
+.meters li[data-level='critical'] { --usage-level:var(--verboo-error); }
+.meters[data-stale] .meterBar { opacity:.5; }
+.meters .muted { min-height:18px; font-variant-numeric:tabular-nums; }
+.meterName { display:flex; align-items:center; gap:7px; }
+.meterName svg { flex:none; color:var(--verboo-muted); }
+.meterName strong { margin-inline-start:auto; color:var(--usage-level, inherit); font-weight:500; font-variant-numeric:tabular-nums; }
+.meterBar { display:block; height:4px; margin-top:7px; overflow:hidden; border-radius:2px; background:color-mix(in srgb, var(--verboo-ink) 14%, transparent); }
+.meterBar > span { display:block; height:100%; border-radius:inherit; background:var(--usage-level, var(--verboo-ink)); transition:width var(--dsw-motion-slow) var(--dsw-ease-standard); }
+.pin { padding-top:12px; border-top:1px solid color-mix(in srgb, var(--verboo-ink) 12%, transparent); font-size:12px; }
+.actions .pin { margin-inline-start:auto; padding:0; border:0; }
+.pin label { gap:10px; margin:0; font-size:inherit; }
+@media (prefers-reduced-motion:reduce) { .meterBar > span { transition:none; } }
 .facts { display:flex; flex-wrap:wrap; gap:10px 32px; margin:14px 0 0; font-size:12px; }
 .facts dt { color:var(--verboo-muted); }
 .facts dd { margin:3px 0 0; }

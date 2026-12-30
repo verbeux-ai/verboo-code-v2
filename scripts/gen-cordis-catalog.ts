@@ -1079,6 +1079,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ServerCommand: 'Customer servers are documented in packages/api/verboo-product/README.md and src/types.ts',
   ServerUpload: 'Customer servers are documented in packages/api/verboo-product/README.md and src/types.ts',
   ServerRunResult: 'Customer servers are documented in packages/api/verboo-product/README.md and src/types.ts',
+  ServerUsageResult: 'Customer servers are documented in packages/api/verboo-product/README.md and src/types.ts',
   TrialId: 'Trial identities are documented in packages/api/verboo-product/src/types.ts',
   TrialOfferId: 'Trial identities are documented in packages/api/verboo-product/src/types.ts',
   TrialAttemptId: 'Trial identities are documented in packages/api/verboo-product/src/types.ts',

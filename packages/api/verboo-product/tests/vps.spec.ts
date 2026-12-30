@@ -11,7 +11,7 @@ import { CloudSessions } from '../src/cloud-sessions.ts'
 import { VerbooProduct, type Config } from '../src/index.ts'
 import type { CloudServerId } from '../src/types.ts'
 import { computer, Engine, MemoryFiles, row } from './cloud-fixture.ts'
-import { answer, serveCloud } from './server-fixture.ts'
+import { answer, serve, serveCloud } from './server-fixture.ts'
 
 vi.mock('../src/cloud-files.ts', async original => ({ ...await original<object>(), CloudFiles: (await import('./cloud-fixture.ts')).MemoryFiles }))
 
@@ -102,9 +102,21 @@ describe('customer servers', () => {
     expect(f.fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('changes only the name of an owned server', async () => {
+    const f = fixture()
+    expect(await f.product.renameServer(id, 'Loja nova', f.signal)).toEqual({ ok: true, data: null })
+    expect(f.fetch.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      [`https://code.verboo.ai/api/me/vps/${id}`, 'PATCH', '{"name":"Loja nova"}'],
+    ])
+    expect(await f.product.renameServer('../admin' as CloudServerId, 'Loja', f.signal)).toEqual({ ok: false, code: 'contract_error' })
+    expect(f.fetch).toHaveBeenCalledOnce()
+  })
+
   it('refuses to read or command without a signed-in account', async () => {
     const f = fixture()
     f.login(undefined)
+    expect(await f.product.renameServer(id, 'Loja', f.signal)).toEqual({ ok: false, code: 'signed_out' })
+    expect(await f.product.getServerUsage(id, f.signal)).toEqual({ ok: false, code: 'signed_out' })
     expect(await f.product.getServers(f.signal)).toEqual({ ok: false, code: 'signed_out' })
     expect(await f.product.controlServer(id, 'start', null, f.signal)).toEqual({ ok: false, code: 'signed_out' })
     expect(await f.product.hasServers()).toBe(false)
@@ -139,6 +151,51 @@ describe('work on a server', () => {
     f.login(undefined)
     expect(await f.product.runOnServer(id, command, f.signal)).toEqual({ ok: false, code: 'signed_out' })
     expect(f.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('what a server is using', () => {
+  const run = (stdout: string, exitCode = 0) => ({ exitCode, stdout, stderr: '', truncated: false, timedOut: false })
+  const read = async (finished: unknown, status = 200) => {
+    const { server } = await serve((_request, response) => { answer(response, status, finished) })
+    const f = fixture({ ...server, expiresAt })
+    return f.product.getServerUsage(id, f.signal)
+  }
+
+  it('measures over one connection of its own and ignores what the profile of the customer prints', async () => {
+    let command: unknown
+    const { server, seen } = await serve(async (request, response) => {
+      command = JSON.parse(await text(request))
+      answer(response, 200, run('Bem-vindo\nverboo-usage [1,1,1,1,1,1,1]\nverboo-usage [2000000,1000000,4,3221225472,6442450944,30000000000,70000000000]\nbye\n'))
+    })
+    const f = fixture({ ...server, expiresAt })
+    expect(await f.product.getServerUsage(id, f.signal)).toEqual({ ok: true, data: {
+      cpu: { percent: 50, cores: 4 },
+      memory: { usedBytes: 3221225472, totalBytes: 6442450944 },
+      disk: { usedBytes: 30000000000, totalBytes: 100000000000 },
+    } })
+    expect(seen).toHaveBeenCalledOnce()
+    expect(command).toMatchObject({ directory: '/', timeoutSeconds: 5 })
+  })
+
+  it('keeps each share within its limit', async () => {
+    expect(await read(run('verboo-usage [9000000,1000000,2,-4096,1000,0,10]\n'))).toMatchObject({ ok: true, data: {
+      cpu: { percent: 100 }, memory: { usedBytes: 0 }, disk: { usedBytes: 0, totalBytes: 10 },
+    } })
+    expect(await read(run('verboo-usage [0,1000000,2,5000,1000,0,10]\n'))).toMatchObject({ ok: true, data: {
+      cpu: { percent: 0 }, memory: { usedBytes: 1000, totalBytes: 1000 },
+    } })
+  })
+
+  it.each([
+    ['nothing marked', run('hello')], ['a failed command', run('verboo-usage [1,1,1,1,1,1,1]', 1)], ['no JSON', run('verboo-usage [1,,]')],
+    ['no processors', run('verboo-usage [1,1,0,1,1,1,1]')], ['no memory limit', run('verboo-usage [1,1,1,1,"max",1,1]')],
+  ])('gives no numbers for %s', async (_name, finished) => {
+    expect(await read(finished)).toEqual({ ok: false, code: 'command_not_run' })
+  })
+
+  it('says why a server that is off has no reading', async () => {
+    expect(await read({ error: 'server_stopped' }, 409)).toEqual({ ok: false, code: 'server_stopped' })
   })
 })
 

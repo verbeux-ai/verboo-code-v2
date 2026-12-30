@@ -25,11 +25,11 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CustomMcpServerView, McpServerInput, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
-import type { CloudPlaces, CloudServer, CreditTopupId } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudPlaces, CloudServer, CreditTopupId, ServerUsage } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { CloudDialogInjected } from '../src/client/CloudDialog.tsx'
 import type { ServersActions } from '../src/client/Servers.tsx'
 import type { ProductAnalyticsStatus, ProductAnalyticsSubject } from '@deepseek-ai/dsh-host-verboo-analytics/types'
-import type { BillingInjected, FirstUseInjected, ProductInjected, SidebarProps } from '../src/client/contracts.ts'
+import type { BillingInjected, FirstUseInjected, ProductInjected, ServerPinsInjected, SidebarProps } from '../src/client/contracts.ts'
 import type { ClaudeSignInStep } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ClaudeConnectionActions } from '../src/client/ClaudeConnection.tsx'
 import type { PluginsInjected } from '../src/client/Plugins.tsx'
@@ -43,6 +43,7 @@ import { staminaAddress } from '../src/client/stamina-resource.ts'
 import { subscriptionUsageAddress } from '../src/client/subscription-usage-resource.ts'
 import type { CreditsInjected } from '../src/client/Credits.tsx'
 import { creditsAddress } from '../src/client/credits-resource.ts'
+import { serverUsageAddress } from '../src/client/server-usage.ts'
 import { usageWindowsAddress } from '../src/client/usage-windows-resource.ts'
 import { Config } from '../src/config.ts'
 import { followScript, pushEvent, sessionWorld } from '../../../api/session-controller/tests/remote/session.client.ts'
@@ -1187,6 +1188,41 @@ test('saves and clears the collapsed preference for only the selected project', 
   ])
 })
 
+test('keeps a server in the sidebar, and reads what each one uses only for its own account', async ({ mock, start }) => {
+  authenticated(mock, 'fixture-grant' as AccountCredentialRevision)
+  const reading: ServerUsage = {
+    cpu: { percent: 12, cores: 4 }, memory: { usedBytes: 1, totalBytes: 2 }, disk: { usedBytes: 3, totalBytes: 4 },
+  }
+  mock.unary('verboo/getServerUsage', ok({ ok: true, data: reading }))
+    .unary('verboo/getCredits', missing).unary('verboo/getStamina', missing)
+  const client = await start()
+  const product = await verified(client)
+  const mutate = vi.spyOn(client.ctx.configForms.get('ui-verboo'), 'mutate').mockResolvedValue(true)
+  const sidebar = client.ctx.slots.entries('sidebar').find(entry => entry.locale === 'verboo')
+  if (sidebar?.inject === undefined) throw new Error('Verboo sidebar is missing')
+  const seats: object[] = [sidebar.inject(), page(client, 'verboo.servers')]
+  for (const seat of seats as ServerPinsInjected[]) {
+    await expect(seat.pinServer(shop, true)).resolves.toBe(true)
+    await expect(seat.pinServer(shop, false)).resolves.toBe(true)
+  }
+  const path = ['pinnedServers', shop]
+  const once = [[[{ op: 'set', path, value: true }]], [[{ op: 'unset', path }]]]
+  expect(mutate.mock.calls).toEqual([...once, ...once])
+  mutate.mockRejectedValueOnce(new Error('Fixture settings write was interrupted'))
+  await expect((seats as ServerPinsInjected[])[0]!.pinServer(shop, true)).resolves.toBe(false)
+
+  const address = serverUsageAddress(product.hooks.product.getSnapshot(), shop)
+  const lifetime = new AbortController()
+  onTestFinished(() => { lifetime.abort() })
+  client.ctx.resources.pin(address, lifetime.signal)
+  const resource = client.ctx.resources.source(address)
+  await vi.waitFor(() => { expect(resource.getSnapshot()).toMatchObject({ status: 'live', value: reading }) })
+  expect(mock.remote.verboo.getServerUsage).toHaveBeenCalledExactlyOnceWith(shop)
+  mock.unary('verboo/getServerUsage', ok({ ok: false, code: 'server_stopped' }))
+  product.refreshServerUsage()
+  await vi.waitFor(() => { expect(resource.getSnapshot()).toMatchObject({ status: 'failed', value: reading, failure: { details: { reason: 'server_stopped' } } }) })
+})
+
 test('streams the account activity to the sidebar panel until its reader closes', async ({ mock, start }) => {
   authenticated(mock)
   const at = new Date().toISOString()
@@ -1443,8 +1479,13 @@ test('commands servers, rereads them and opens the official page', async ({ mock
   await expect(servers.controlServer(server, 'reinstall')).resolves.toBe(true)
   expect(mock.remote.verboo.controlServer.mock.calls.map(call => call.slice(0, 3)))
     .toEqual([[server.id, 'stop', null], [server.id, 'reinstall', 'Loja']])
+  mock.unary('verboo/renameServer', ok({ ok: true, data: null }))
+  await expect(servers.renameServer(server, 'Loja nova')).resolves.toBe(true)
+  expect(mock.remote.verboo.renameServer).toHaveBeenCalledExactlyOnceWith(server.id, 'Loja nova')
+  mock.unary('verboo/renameServer', missing)
+  await expect(servers.renameServer(server, 'Loja')).resolves.toBe(false)
   servers.loadServers()
-  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 3)
+  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 5)
   const links = client.ctx.get('externalLinks')!
   const open = vi.spyOn(links, 'open').mockResolvedValue('window')
   servers.openServersSite()

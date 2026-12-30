@@ -1,4 +1,4 @@
-/** Shared sidebar usage ball: a ring around the provider's mark, its hover number and the panel opened inside the rounded page. */
+/** Shared sidebar usage ball: rings around a mark, its hover number and the panel opened inside the rounded page. */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { MenuSurface, useAnchoredPosition, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -7,10 +7,10 @@ import { railPopupRect } from './rail-popup.ts'
 import { usageLevel } from './usage-percent.ts'
 import css from './UsageBall.module.css'
 
-/** What one provider supplies to its ball. */
+/** What one provider, or one server, supplies to its ball. */
 export interface UsageBallProps {
   /** Stable provider key. */
-  kind: 'codex' | 'credits' | 'stamina'
+  kind: 'codex' | 'credits' | 'server' | 'stamina'
   /** Whether the sidebar is expanded around the ball. */
   wide: boolean
   /** Accessible name with the complete reading. */
@@ -22,7 +22,9 @@ export interface UsageBallProps {
   /** Number shown inside the ball on hover or keyboard focus. */
   number: string
   /** Remaining share drawn as the ring; undefined without a reading. */
-  remaining: number | undefined
+  remaining?: number | undefined
+  /** Used shares drawn instead, one ring for each from the outside in; undefined ones stay empty. */
+  used?: readonly (number | undefined)[]
   /** Whether the shown value outlived a failed read. */
   stale: boolean
   refreshLabel: string
@@ -31,13 +33,19 @@ export interface UsageBallProps {
   children: ReactNode
 }
 
+const OUTER_RADIUS = 14.75
+/** The width of a ring plus the space before the next one inside it. */
+const RING_STEP = 3.5
+
 /**
  * Show one provider's usage and open its details on click.
  * @param props - the provider's reading, mark and panel rows.
  * @returns the ball and, while open, its panel.
  */
 export function UsageBall(props: UsageBallProps) {
-  const { remaining } = props
+  const { remaining, used } = props
+  const rings = used?.map(share => ({ share, level: share === undefined ? undefined : usageLevel(100 - share) }))
+    ?? [{ share: remaining, level: usageLevel(remaining) }]
   const [open, setOpen] = useState(false)
   const id = useId()
   const root = useRef<HTMLSpanElement>(null)
@@ -64,12 +72,18 @@ export function UsageBall(props: UsageBallProps) {
   }, [open])
   return <span ref={root} className={css.root}>
     <button ref={trigger} type="button" className={css.ball} data-usage-meter={props.kind} data-stale={props.stale || undefined}
+      data-rings={rings.length}
       data-level={usageLevel(remaining)} aria-label={props.label}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { setOpen(value => !value) }}>
       <svg className={css.ring} viewBox="0 0 32 32" aria-hidden="true">
-        <circle className={css.track} cx="16" cy="16" r="14.75" />
-        {remaining !== undefined && remaining > 0 && <circle className={css.arc} cx="16" cy="16" r="14.75" pathLength="100"
-          strokeDasharray={`${remaining} 100`} data-usage-arc={remaining} />}
+        {rings.map(({ share, level }, index) => {
+          const radius = OUTER_RADIUS - index * RING_STEP
+          return <g key={radius}>
+            <circle className={css.track} cx="16" cy="16" r={radius} />
+            {share !== undefined && share > 0 && <circle className={css.arc} cx="16" cy="16" r={radius} pathLength="100"
+              strokeDasharray={`${share} 100`} data-usage-arc={share} data-level={level} />}
+          </g>
+        })}
       </svg>
       <span className={css.mark} data-usage-mark aria-hidden="true">{props.mark}</span>
       <span className={css.value} data-usage-value aria-hidden="true">{props.number}</span>

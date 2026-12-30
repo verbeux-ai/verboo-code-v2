@@ -1,4 +1,4 @@
-/** The account's own servers. Buying and renewing stay on the website. */
+/** The account's own servers and what they are using. Buying and renewing stay on the website. */
 import { useEffect, useRef, useState } from 'react'
 import { Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CloudServer, CloudServerAction } from '@deepseek-ai/dsh-api-verboo-product/types'
@@ -6,6 +6,7 @@ import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
 import { Busy, Notice, PageHead } from './PageParts.tsx'
+import { PinServer, ServerMeters, useServerReading, type ServerUsageProps } from './ServerUsage.tsx'
 import base from './Product.module.css'
 import css from './Servers.module.css'
 
@@ -13,9 +14,11 @@ import css from './Servers.module.css'
 export interface ServersActions {
   loadServers(this: void): void
   controlServer(this: void, server: CloudServer, action: CloudServerAction): Promise<boolean>
+  /** Change how the account calls a server; resolves to whether the name was stored. */
+  renameServer(this: void, server: CloudServer, name: string): Promise<boolean>
   openServersSite(this: void): void
 }
-type Props = Pick<PageProps, 't' | 'useProduct' | 'usePreferences'> & ServersActions & {
+type Props = Pick<PageProps, 't' | 'refreshServerUsage'> & ServerUsageProps & ServersActions & {
   /** Milliseconds between reads while the page is open. */
   refreshMs?: number
 }
@@ -25,8 +28,20 @@ const states = {
   suspended: 'serverSuspended', terminating: 'serverTerminating', terminated: 'serverTerminated', unknown: 'serverUnknown',
 } as const satisfies Record<CloudServer['status'], Key>
 
+/** Longest name that the account service stores. */
+const MAX_NAME = 60
+
+/** What a running server is using now. */
+function Usage({ server, ...props }: ServerUsageProps & { server: CloudServer }) {
+  const reading = useServerReading(props, server)
+  return <>
+    <ServerMeters reading={reading} />
+    {reading.notice !== undefined && <p className={css.muted} role="status">{reading.notice}</p>}
+  </>
+}
+
 /**
- * Show each server with its address, paid period and power controls.
+ * Show each server with what it is using, its address, paid period and controls.
  * @param props - account observations and server commands.
  * @returns the servers page.
  */
@@ -39,6 +54,9 @@ export function ServersPage(props: Props) {
   const [outcome, setOutcome] = useState<'sent' | 'failed' | null>(null)
   const [erasing, setErasing] = useState<CloudServer | null>(null)
   const [typed, setTyped] = useState('')
+  const [renaming, setRenaming] = useState<CloudServer | null>(null)
+  const [name, setName] = useState('')
+  const [unnamed, setUnnamed] = useState(false)
   const load = useRef(props.loadServers)
   load.current = props.loadServers
   useEffect(() => {
@@ -54,9 +72,20 @@ export function ServersPage(props: Props) {
     setErasing(null)
     setOutcome(accepted ? 'sent' : 'failed')
   }
+  const rename = async (server: CloudServer) => {
+    setSending(server.id)
+    setUnnamed(false)
+    const stored = await props.renameServer(server, name.trim())
+    setSending(null)
+    if (stored) setRenaming(null)
+    setUnnamed(!stored)
+  }
   const until = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   return <main className={base.page} data-verboo-page="servers">
-    <PageHead title={t('servers')} description={t('serversSubtitle')} t={t} onRefresh={props.loadServers} />
+    <PageHead title={t('servers')} description={t('serversSubtitle')} t={t} onRefresh={() => {
+      props.loadServers()
+      props.refreshServerUsage()
+    }} />
     {outcome !== null && <Notice text={t(outcome === 'sent' ? 'serverCommandSent' : 'serverCommandFailed')} error={outcome === 'failed'} icon="circle-check" />}
     {failed && <Notice error text={t('serversFailed')} retry={props.loadServers} label={t('retry')} />}
     {servers === null ? !failed && <Busy label={t('loading')} /> : <>
@@ -68,16 +97,25 @@ export function ServersPage(props: Props) {
           return <li key={server.id} className={css.server}>
             <div className={css.heading}>
               <div>
-                <h2>{server.name}</h2>
+                <div className={css.name}>
+                  <h2>{server.name}</h2>
+                  <button type="button" className={base.iconButton} aria-label={`${t('serverRename')}: ${server.name}`} title={t('serverRename')}
+                    onClick={() => {
+                      setName(server.name)
+                      setUnnamed(false)
+                      setRenaming(server)
+                    }}><Glyph name="pencil" size={14} /></button>
+                </div>
                 {server.plan && <p className={css.muted}>{server.plan.name}, {t('serverSpecs', {
                   cpu: String(server.plan.vcpu), memory: String(server.plan.memoryGb), disk: String(server.plan.diskGb),
                 })}</p>}
               </div>
-              <span className={css.status}>
+              <span className={css.status} data-status={server.status}>
                 {(server.status === 'creating' || server.status === 'reinstalling') && <Glyph name="loader-circle" size={14} className={base.spin} />}
                 {t(states[server.status])}
               </span>
             </div>
+            {server.status === 'running' && <Usage {...props} server={server} />}
             <dl className={css.facts}>
               {server.address && <div><dt>{t('serverAddress')}</dt><dd className={css.address}>{server.address}</dd></div>}
               {server.status !== 'creating' && <div><dt>{t('serverUntil')}</dt><dd>{until.format(new Date(server.expiresAt))}</dd></div>}
@@ -94,6 +132,8 @@ export function ServersPage(props: Props) {
               {server.renewable && <button type="button" className={base.textButton} onClick={props.openServersSite}>
                 {t('serverRenew')}<Glyph name="external-link" size={13} />
               </button>}
+              {(stopped || server.status === 'running') && <PinServer server={server} t={t}
+                usePinnedServers={props.usePinnedServers} pinServer={props.pinServer} />}
             </div>
           </li>
         })}
@@ -105,6 +145,22 @@ export function ServersPage(props: Props) {
         </button>
       </div>}
     </>}
+    <Modal open={renaming !== null} onClose={() => { setRenaming(null) }} title={t('serverRename')}
+      closeLabel={t('close')} className={base.confirmDialog as string}
+      footer={<>
+        <button type="button" className={base.secondary} onClick={() => { setRenaming(null) }}>{t('cancel')}</button>
+        <button type="submit" form="verboo-server-name" className={base.primary} disabled={name.trim() === '' || sending !== null}>{t('save')}</button>
+      </>}>
+      <form id="verboo-server-name" className={base.connectForm} onSubmit={(event) => {
+        event.preventDefault()
+        if (renaming !== null && name.trim() !== '' && sending === null) void rename(renaming)
+      }}>
+        <label htmlFor="verboo-server-name-field">{t('serverName')}</label>
+        <input id="verboo-server-name-field" value={name} maxLength={MAX_NAME} autoComplete="off" data-modal-autofocus
+          onChange={(event) => { setName(event.target.value) }} />
+        {unnamed && <p className={base.error} role="alert">{t('serverRenameFailed')}</p>}
+      </form>
+    </Modal>
     <Modal open={erasing !== null} onClose={() => { setErasing(null) }} title={t('serverReinstallTitle', { name: erasing?.name ?? '' })}
       description={t('serverReinstallDescription')} closeLabel={t('close')} className={base.confirmDialog as string}
       footer={<>

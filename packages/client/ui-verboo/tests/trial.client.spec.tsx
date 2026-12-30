@@ -153,6 +153,7 @@ function fixture(locale = 'pt') {
     closeOpenAiDialog: vi.fn(),
     openClaudeDialog: vi.fn(),
     refreshStamina: vi.fn(),
+    refreshServerUsage: vi.fn(),
     connect: vi.fn(async () => true),
     reopenConnection: vi.fn(),
     disconnect: vi.fn(async () => true),

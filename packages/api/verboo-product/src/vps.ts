@@ -70,7 +70,7 @@ export class CloudServerAccess {
   private readonly names = new Map<CloudServerId, string>()
   constructor(
     private readonly request: (
-      path: string, session: AccountSessionId, method: 'GET' | 'POST', body?: unknown, signal?: AbortSignal,
+      path: string, session: AccountSessionId, method: 'GET' | 'PATCH' | 'POST', body?: unknown, signal?: AbortSignal,
     ) => Promise<unknown>,
     private readonly session: () => Promise<AccountSessionId | undefined>,
   ) {}
@@ -112,6 +112,18 @@ export class CloudServerAccess {
       kind: z.enum(['start', 'stop', 'restart', 'reinstall']).parse(action),
       ...(confirmName === undefined ? {} : { confirmName }),
     }, signal)
+  }
+
+  /**
+   * Change how the account calls an owned server.
+   * @param id - server from the latest list.
+   * @param name - new name, which the backend checks.
+   * @param signal - caller cancellation.
+   */
+  async rename(id: CloudServerId, name: string, signal?: AbortSignal): Promise<void> {
+    const session = await this.session()
+    if (session === undefined) throw new AccountRequestError('authentication_invalid')
+    await this.request(`/api/me/vps/${serverId.parse(id)}`, session, 'PATCH', { name }, signal)
   }
 
   /**
