@@ -1218,7 +1218,6 @@ describe('calls of the page', () => {
     await expect(f.call('session/cancel', {}, main)).rejects.toThrow('unexpected')
     await leaves(f)
     expect(await f.call('session/page', {}, main)).toEqual({ ok: true, value: 'here' })
-    expect(await f.call('session/prompt', {}, main)).toEqual(unreachable)
     expect(await f.call('job/list', {}, main)).toEqual(unreachable)
     expect(await f.call('session/page', {}, second)).toEqual({ ok: true, value: 'here' })
   })
@@ -1230,9 +1229,93 @@ describe('calls of the page', () => {
       await projects.update(shop, { away: true, directory: '/root/shop' })
       await transfer.mark(main, { place: one, directory: '/root/shop' })
     })
-    for (const endpoint of ['session/prompt', 'session/cancel']) expect(await f.call(endpoint, {}, agent)).toEqual(unreachable)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const prompt = f.call('session/prompt', {}, agent)
+    expect(await f.call('session/cancel', {}, agent)).toEqual(unreachable)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await prompt).toEqual(unreachable)
     expect(f.here).not.toHaveBeenCalled()
     expect(await f.call('session/page', {}, agent)).toEqual({ ok: true, value: 'here' })
+  })
+
+  it('take a message to a server that comes back, and refuse it at once when that is off', async () => {
+    const f = await away()
+    await leaves(f)
+    const sent = (id: SessionId) => f.call('session/prompt', { of: id }, id)
+    const waiting = [sent(main), sent(second)]
+    await settled()
+    f.engines.one.calls.length = 0
+    await returns(f)
+    expect(await Promise.all(waiting)).toEqual([{ ok: true, value: null }, { ok: true, value: null }])
+    expect(f.engines.one.calls.filter(([endpoint]) => endpoint === 'session/prompt').map(([, { of }]) => of)).toEqual([main, second])
+    expect(f.there.texts(second)).toEqual(['one', 'two', 'three'])
+    f.engines.one.leave('server_stopped')
+    await settled()
+    expect(await sent(main)).toEqual(unreachable)
+  })
+
+  it('send a message again after its connection is lost, and nothing else', async () => {
+    const f = await away()
+    const lose = () => {
+      f.engines.one.leave()
+      f.engines.one.down = undefined
+      throw new CloudUnreachable('server_unreachable')
+    }
+    const received = vi.fn<(args: Record<string, unknown>) => unknown>(() => 'accepted')
+    f.engines.one.answers['session/prompt'] = received.mockImplementationOnce(lose)
+    expect(await f.call('session/prompt', { request: { requestId: 'r' } }, main)).toEqual({ ok: true, value: 'accepted' })
+    expect(received.mock.calls).toEqual([[{ request: { requestId: 'r' } }], [{ request: { requestId: 'r' } }]])
+    const executed = f.engines.one.answers['commands/execute'] = vi.fn(lose)
+    expect(await f.call('commands/execute', {}, main)).toEqual(unreachable)
+    expect(executed).toHaveBeenCalledOnce()
+    expect(f.engines.one.sockets).toHaveLength(2)
+  })
+
+  it('send a message at most twice over a connection that keeps working', async () => {
+    const f = await away()
+    const received = f.engines.one.answers['session/prompt'] = vi.fn(() => { throw new CloudUnreachable('server_unreachable') })
+    expect(await f.call('session/prompt', {}, main)).toEqual(unreachable)
+    expect(received).toHaveBeenCalledTimes(2)
+  })
+
+  it('send a message without waiting for what the server did meanwhile to be copied', async () => {
+    const f = await away()
+    await leaves(f)
+    f.there.append(main, { text: 'four' })
+    const reading = Promise.withResolvers<undefined>()
+    f.engines.one.answers['sessionTransfer/read'] = async ({ sessionId, offset }) => {
+      await reading.promise
+      return f.there.read(sessionId as SessionId, offset as number)
+    }
+    await returns(f)
+    expect(await f.call('session/prompt', {}, main)).toEqual({ ok: true, value: null })
+    expect(f.transfer.texts(main)).toHaveLength(3)
+    reading.resolve(undefined)
+    vi.useRealTimers()
+    await vi.waitFor(() => { expect(f.transfer.texts(main)).toEqual(['one', 'two', 'three', 'four']) })
+  })
+
+  it('leave a conversation that came back as it is, although its copy was still on its way', async () => {
+    const f = await away()
+    await leaves(f)
+    f.there.append(main, { text: 'there' })
+    const reading = Promise.withResolvers<undefined>()
+    const read = f.engines.one.answers['sessionTransfer/read'] = vi.fn(async ({ sessionId, offset }: Record<string, unknown>) => {
+      await reading.promise
+      return f.there.read(sessionId as SessionId, offset as number)
+    })
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    await returns(f)
+    vi.useRealTimers()
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() })
+    expect(await f.cloud.switch(shop, main, null, { copied: true }, signal)).toEqual(done)
+    reading.resolve(undefined)
+    await settled()
+    expect([f.transfer.away(), f.transfer.texts(main)]).toEqual([[], ['one', 'two', 'three']])
+    f.transfer.append(main, { text: 'here' })
+    expect(f.transfer.texts(main)).toEqual(['one', 'two', 'three', 'here'])
+    expect(f.there.texts(main)).toEqual(['one', 'two', 'three', 'there'])
+    expect(f.projects.left()).toEqual([{ id: main, server: one }])
   })
 
   it('name files as the side that reads them', async () => {

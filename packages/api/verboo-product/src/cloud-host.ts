@@ -15,6 +15,14 @@ export interface EventFrame { type: string; event?: string; args?: unknown[]; ev
 
 /** Wait before a lost server is tried again, doubled up to the second value. */
 const RETRY_MS = [1_000, 15_000] as const
+/**
+ * While the user waits, a connection this long without the pings of every two seconds is replaced. A congested network
+ * can hold one ping for some seconds, and opening another connection there takes longer than waiting.
+ */
+const SILENCE_MS = 6_000
+const CHECK_MS = 500
+/** States after which a server answers again by itself. */
+const RETURNING: ReadonlySet<string> = new Set(['ready', 'connecting', 'starting', 'server_unreachable'])
 
 /** Receives what a server announces about conversations of this computer. */
 export interface CloudHostOwner {
@@ -44,6 +52,10 @@ export class CloudHost {
   private readonly lifetime = new AbortController()
   private streams: CloudStreams | undefined
   private readonly waiting = new Set<() => void>()
+  /** Requests that the user waits for. */
+  private attended = 0
+  /** Ends the wait before the next attempt to connect. */
+  private hurry: () => void = () => undefined
   /** Settles when the first attempt to connect ends, however it ends. */
   private readonly tried = Promise.withResolvers<void>()
   /** Conversations of the server, also those that belong to another computer. */
@@ -85,8 +97,40 @@ export class CloudHost {
    * Wait for the server.
    * @param signal - ends the wait.
    */
-  async ready(signal: AbortSignal): Promise<void> {
-    while (this.connected === undefined && !signal.aborted) {
+  ready(signal: AbortSignal): Promise<void> {
+    return this.until(() => this.connected !== undefined, signal)
+  }
+
+  /**
+   * Wait for the server unless it is off or refuses this computer.
+   * @param signal - ends the wait.
+   * @returns the connection, or undefined without one.
+   */
+  async returned(signal: AbortSignal): Promise<CloudStreams | undefined> {
+    await this.attempted(signal)
+    await this.until(() => this.connected !== undefined || !RETURNING.has(this.state), signal)
+    return this.connected
+  }
+
+  /**
+   * Keep the connection fit for something that the user waits for: a silent one is replaced sooner, and a lost one is
+   * opened again at once, without longer and longer waits.
+   * @returns ends this.
+   */
+  attend(): () => void {
+    const check = () => { if (this.streams !== undefined && this.streams.silence > SILENCE_MS) this.streams.close() }
+    const timer = setInterval(check, CHECK_MS)
+    this.attended += 1
+    check()
+    this.hurry()
+    return () => {
+      clearInterval(timer)
+      this.attended -= 1
+    }
+  }
+
+  private async until(done: () => boolean, signal: AbortSignal): Promise<void> {
+    while (!done() && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const end = () => {
           signal.removeEventListener('abort', end)
@@ -240,7 +284,7 @@ export class CloudHost {
           wait = RETRY_MS[0]
           this.tried.resolve()
           this.owner.connected(this)
-          for (const done of this.waiting) done()
+          this.wake()
           await Promise.race([streams.closed, aborted(over.signal)])
         }
       } catch (error) {
@@ -251,14 +295,17 @@ export class CloudHost {
       over.abort()
       listed.resolve()
       await listening
-      if (this.streams !== undefined) this.owner.lost(this)
+      const lost = this.streams !== undefined
+      if (lost) this.owner.lost(this)
       this.streams = undefined
       if (this.state === 'ready') this.tell('server_unreachable')
       this.tried.resolve()
       // A question asked there is asked again once the server is back.
       for (const eventId of this.asked.keys()) this.owner.announce({ type: 'cancel', eventId })
       this.asked.clear()
-      await pause(wait, signal)
+      const hurried = new AbortController()
+      this.hurry = () => { hurried.abort() }
+      await pause(this.attended === 0 ? wait : lost ? 0 : RETRY_MS[0], AbortSignal.any([signal, hurried.signal]))
       if (signal.aborted) return
     }
   }
@@ -279,6 +326,12 @@ export class CloudHost {
     if (this.state === state) return
     this.state = state
     this.owner.changed()
+    this.wake()
+  }
+
+  /** Let everything that waits for the server look again. */
+  private wake(): void {
+    for (const look of this.waiting) look()
   }
 
   private heard(frame: EventFrame): void {
