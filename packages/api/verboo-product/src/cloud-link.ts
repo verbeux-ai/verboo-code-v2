@@ -114,9 +114,11 @@ export class CloudStreams {
   /** Settles when the connection is gone. */
   readonly closed: Promise<void>
   private quiet: NodeJS.Timeout | undefined
+  private heard = Date.now()
 
   constructor(private readonly socket: WebSocket) {
     const alive = () => {
+      this.heard = Date.now()
       clearTimeout(this.quiet)
       this.quiet = setTimeout(() => { socket.terminate() }, SILENCE_MS)
       this.quiet.unref()
@@ -144,6 +146,11 @@ export class CloudStreams {
   /** Whether the connection can still carry streams. */
   get alive(): boolean {
     return this.socket.readyState === WebSocket.OPEN
+  }
+
+  /** Time since the last sign of the engine, in milliseconds. Unlike a timer, it counts while this computer sleeps. */
+  get silence(): number {
+    return Date.now() - this.heard
   }
 
   /**

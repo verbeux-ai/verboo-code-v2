@@ -235,6 +235,59 @@ describe('a server that stops answering', () => {
     expect(f.owner.lost).not.toHaveBeenCalled()
   })
 
+  it('is tried at once and then every second while the user waits', async () => {
+    const f = await connected()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    f.engine.leave()
+    await settled()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const attempts = vi.spyOn(f.link, 'streams')
+    const leave = f.host.attend()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(attempts).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(attempts).toHaveBeenCalledTimes(3)
+    f.engine.down = undefined
+    const back = f.host.returned(signal)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await back).toBe(f.host.connected)
+    f.engine.socket.terminate()
+    await settled()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.host.connected).toBeDefined()
+    leave()
+  })
+
+  it('is not waited for when it is off, also when that is learned later', async () => {
+    const f = await connected()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    f.engine.leave()
+    await settled()
+    const back = f.host.returned(signal)
+    f.engine.down = 'server_stopped'
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect([await back, await f.host.returned(signal), f.host.state]).toEqual([undefined, undefined, 'server_stopped'])
+  })
+
+  it('is connected again after six silent seconds while the user waits', async () => {
+    const f = await connected()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    f.engine.socket.emit('ping')
+    f.host.attend()()
+    await vi.advanceTimersByTimeAsync(6_000)
+    const leave = f.host.attend()
+    expect(f.engine.sockets).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.engine.sockets).toHaveLength(2)
+    expect(f.host.connected?.silence).toBeLessThan(1_000)
+    leave()
+    // The clock moves while this computer sleeps, and its timers do not.
+    vi.setSystemTime(Date.now() + 60_000)
+    f.host.attend()()
+    expect(f.host.connected).toBeUndefined()
+  })
+
   it.each<[string, (link: EngineLink) => void, CloudHost['state'], number]>([
     ['a reason it already gave', (link) => { link.engine.down = 'server_suspended' }, 'server_suspended', 0],
     ['no reason, so it is asked for one', (link) => {

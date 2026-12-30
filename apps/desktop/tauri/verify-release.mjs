@@ -128,18 +128,16 @@ async function writeReleaseMetadata() {
     : ''
   const appleSigningNote = 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
   const highlights = [
-    'O Claude pode ser conectado pelo login do Claude Console. '
-      + 'O app usa o programa ant, da Anthropic, que precisa estar instalado no computador, e o uso é cobrado pela Anthropic.',
-    'Os modelos do ChatGPT e do Claude vêm da lista do próprio provedor para a sua conta. '
-      + 'Um modelo novo aparece sem esperar uma atualização do app.',
-    'Quem tem créditos pagos por uso escolhe esses modelos no grupo Créditos, com o preço de cada um, e acompanha o saldo na barra lateral.',
-    'Voltar a uma das últimas conversas abertas não carrega o histórico de novo, e os painéis laterais ficam como você deixou.',
-    'Durante a resposta, a ferramenta em uso aparece junto do conteúdo mais recente.',
-    'A barra lateral e a página de Conexões foram reorganizadas, com ChatGPT e Claude na aba Provedores.',
-    'O chat pode sugerir uma conexão relacionada ao assunto da conversa.',
-    'Quando uma ferramenta falha no meio da resposta, os resultados já obtidos continuam na conversa.',
-    'No trial, quando o modelo gasta a resposta inteira no raciocínio, o app pede uma continuação na mesma mensagem.',
-    'O aviso de Stamina esgotada ficou mais compacto e abre direto a revisão do novo plano.',
+    'Quem tem um servidor e ainda não usa a nuvem em nenhum projeto vê uma dica na barra lateral que mostra como ligar. '
+      + 'Ela some quando é fechada ou quando um projeto passa para a nuvem.',
+    'Na nuvem, uma mensagem enviada quando a conexão cai é entregue se ela voltar em até 30 segundos, sem enviar de novo e sem duplicar.',
+    'O app percebe mais cedo que a conexão com o servidor caiu e reconecta em seguida. '
+      + 'A mensagem nova não espera mais o histórico da conversa ser copiado.',
+    'Quando a resposta é interrompida no meio, o app tenta refazer a etapa antes de encerrar a tarefa.',
+    'Uma conversa que parava de mostrar mensagens novas agora se atualiza sozinha.',
+    'Uma resposta que termina sem conclusão aparece como Incompleto, e não como Concluído.',
+    'O nível da Stamina voltou ao botão de enviar.',
+    'Os links de ajuda ficam agrupados no menu da conta.',
   ]
   const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
   const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')
