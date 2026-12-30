@@ -269,12 +269,12 @@ describe('a server that stops answering', () => {
     expect([await back, await f.host.returned(signal), f.host.state]).toEqual([undefined, undefined, 'server_stopped'])
   })
 
-  it('is connected again after four silent seconds while the user waits', async () => {
+  it('is connected again after six silent seconds while the user waits', async () => {
     const f = await connected()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     f.engine.socket.emit('ping')
     f.host.attend()()
-    await vi.advanceTimersByTimeAsync(4_000)
+    await vi.advanceTimersByTimeAsync(6_000)
     const leave = f.host.attend()
     expect(f.engine.sockets).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(500)

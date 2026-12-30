@@ -374,7 +374,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
   }
 
   grew(host: CloudHost, ids: readonly SessionId[]): void {
-    for (const id of ids) if (this.gave(id, host.place)) this.attempt(this.copy(host, id))
+    for (const id of ids) this.keepCopying(host, id, id)
   }
 
   idle(host: CloudHost, id: SessionId): void {
@@ -1073,13 +1073,12 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     if (await this.transfer.count(id) === undefined && !await this.stored(host, id)) return this.transfer.release(id)
     // The server may still hold a conversation whose return was given up.
     await this.settleIn(host, id, away)
-    const copied = this.copy(host, id, id, null)
     // What it did meanwhile can be long, and a new message does not wait for it. Any later copy does.
     if (this.projectOf(id) !== undefined) {
-      this.attempt(copied)
+      this.keepCopying(host, id, null)
       return
     }
-    await copied
+    await this.copy(host, id, id, null)
     await this.place(host, id, away.directory)
   }
 
@@ -1238,11 +1237,19 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     }
   }
 
+  /** Copy what a conversation gained on its server while nothing waits for it, and nothing once it left that server. */
+  private keepCopying(host: CloudHost, id: SessionId, like: SessionId | null): void {
+    const there = () => this.gave(id, host.place)
+    if (there()) this.attempt(this.copy(host, id, id, like, there))
+  }
+
   /**
    * Copy what a conversation gained on its server. One that is new here may do what `like` may, or without it, what any
-   * new conversation may.
+   * new conversation may. What was read is stored only while `wanted`.
    */
-  private copy(host: CloudHost, id: SessionId, as: SessionId = id, like: SessionId | null = as): Promise<void> {
+  private copy(
+    host: CloudHost, id: SessionId, as: SessionId = id, like: SessionId | null = as, wanted: () => boolean = () => true,
+  ): Promise<void> {
     return this.copies.take(as, async () => {
       const own = await this.transfer.count(as)
       for (let offset = own ?? 0, more = true; more;) {
@@ -1254,6 +1261,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
             part => this.transfer.store(ref, part),
           )
         }
+        if (!wanted()) return
         await this.transfer.limit(as, own === undefined ? like : as)
         await this.transfer.write(as, {
           header: { ...page.header, id: as }, inheritedEventCount: page.inheritedEventCount, offset, events: page.events, place: host.place,

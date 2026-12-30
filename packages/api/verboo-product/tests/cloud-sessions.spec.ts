@@ -1295,6 +1295,29 @@ describe('calls of the page', () => {
     await vi.waitFor(() => { expect(f.transfer.texts(main)).toEqual(['one', 'two', 'three', 'four']) })
   })
 
+  it('leave a conversation that came back as it is, although its copy was still on its way', async () => {
+    const f = await away()
+    await leaves(f)
+    f.there.append(main, { text: 'there' })
+    const reading = Promise.withResolvers<undefined>()
+    const read = f.engines.one.answers['sessionTransfer/read'] = vi.fn(async ({ sessionId, offset }: Record<string, unknown>) => {
+      await reading.promise
+      return f.there.read(sessionId as SessionId, offset as number)
+    })
+    f.engines.one.answers['sessionTransfer/take'] = () => { throw new CloudUnreachable('server_unreachable') }
+    await returns(f)
+    vi.useRealTimers()
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() })
+    expect(await f.cloud.switch(shop, main, null, { copied: true }, signal)).toEqual(done)
+    reading.resolve(undefined)
+    await settled()
+    expect([f.transfer.away(), f.transfer.texts(main)]).toEqual([[], ['one', 'two', 'three']])
+    f.transfer.append(main, { text: 'here' })
+    expect(f.transfer.texts(main)).toEqual(['one', 'two', 'three', 'here'])
+    expect(f.there.texts(main)).toEqual(['one', 'two', 'three', 'there'])
+    expect(f.projects.left()).toEqual([{ id: main, server: one }])
+  })
+
   it('name files as the side that reads them', async () => {
     const f = await away()
     const named = (folder: string) => ({ path: `${folder}/a.ts`, options: { baseFile: `${folder}/b.ts`, root: shop }, lines: [1], limit: null })

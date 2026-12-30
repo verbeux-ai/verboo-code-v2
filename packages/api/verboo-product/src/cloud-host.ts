@@ -15,8 +15,11 @@ export interface EventFrame { type: string; event?: string; args?: unknown[]; ev
 
 /** Wait before a lost server is tried again, doubled up to the second value. */
 const RETRY_MS = [1_000, 15_000] as const
-/** While the user waits, a connection this long without the pings of every two seconds is replaced. */
-const SILENCE_MS = 4_000
+/**
+ * While the user waits, a connection this long without the pings of every two seconds is replaced. A congested network
+ * can hold one ping for some seconds, and opening another connection there takes longer than waiting.
+ */
+const SILENCE_MS = 6_000
 const CHECK_MS = 500
 /** States after which a server answers again by itself. */
 const RETURNING: ReadonlySet<string> = new Set(['ready', 'connecting', 'starting', 'server_unreachable'])
