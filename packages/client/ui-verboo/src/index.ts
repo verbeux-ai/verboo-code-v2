@@ -6,7 +6,7 @@ import { ConfigFields, type Config as BrowserConfig, type ConversationWidth } fr
 /** Host diagnostics can change without restarting the product or agent. */
 export interface Config extends Omit<
   BrowserConfig,
-  'staminaDebug' | 'paneLayout' | 'minimalist' | 'conversationWidth' | 'firstUseTourSeen' |
+  'staminaDebug' | 'paneLayout' | 'minimalist' | 'conversationWidth' | 'firstUseTourSeen' | 'cloudTipDismissed' |
   'collapsedProjectFolders' | 'staminaUpgradeHistory'
 > {
   /** Changing conversation appearance preserves mounted editors and running work. */
@@ -18,6 +18,8 @@ export interface Config extends Omit<
   /** Persist folder disclosure independently of pane layout. */
   collapsedProjectFolders: Volatile<BrowserConfig['collapsedProjectFolders']>
   firstUseTourSeen: Volatile<boolean>
+  /** Closing the tip never reloads the product. */
+  cloudTipDismissed: Volatile<boolean>
   /** Persist upgrade frequency without restarting the product. */
   staminaUpgradeHistory: Volatile<BrowserConfig['staminaUpgradeHistory']>
   /** Opt-in diagnostics exposed through the shared configuration form. */
@@ -33,6 +35,7 @@ export const Config = Schema.object({
   paneLayout: ConfigFields.paneLayout.volatile(),
   collapsedProjectFolders: ConfigFields.collapsedProjectFolders.volatile(),
   firstUseTourSeen: ConfigFields.firstUseTourSeen.volatile(),
+  cloudTipDismissed: ConfigFields.cloudTipDismissed.volatile(),
   staminaUpgradeHistory: ConfigFields.staminaUpgradeHistory.volatile(),
 })
 export function apply(): void {}

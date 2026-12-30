@@ -29,6 +29,8 @@ export interface Config {
   collapsedProjectFolders: Record<string, boolean>
   /** Whether the desktop welcome was dismissed or completed on this profile. */
   firstUseTourSeen: boolean
+  /** Whether the tip about working in the cloud was closed on this profile. */
+  cloudTipDismissed: boolean
   /** Minimum width in CSS pixels of a split conversation pane. */
   minimumPaneWidth: number
   /** Minimum height in CSS pixels of a split conversation pane. */
@@ -60,6 +62,7 @@ export const ConfigFields = {
   paneLayout: Schema.string().default(''),
   collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),
+  cloudTipDismissed: Schema.boolean().default(false),
   minimumPaneWidth: Schema.number().min(320).max(800).default(360),
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),

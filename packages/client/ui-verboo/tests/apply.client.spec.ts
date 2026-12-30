@@ -1542,6 +1542,50 @@ test('takes a project to the cloud with its focused conversation, and offers it 
   expect(screen.getByRole('menuitem', { name: t('renameProject') })).toBeTruthy()
 }, 60_000)
 
+/** The window of {@link cloudWindow}, whose stored settings say whether the tip about the cloud was closed before. */
+function tipWindow(tools: { mock: RemoteMock; start: () => Promise<TestClient> }, cloudTipDismissed: boolean) {
+  const schema = JSON.parse(JSON.stringify(Config.toJSON())) as JsonValue
+  const settings = { ns: 'ui-verboo', value: Config({ cloudTipDismissed }), schema, applies: 'live' as const,
+    autoGenerate: false, secrets: [], revision: 1 }
+  tools.mock.unary('settings/describe', ok({ writable: true, hasDocument: true, namespaces: [settings] }))
+    .unary('settings/mutate', ok(settings)).unary('schedule/catalog', ok([]))
+  return cloudWindow(tools)
+}
+
+test('tells how to use the cloud while no project does, until the tip is closed, even if that cannot be saved', async ({ mock, start }) => {
+  const { client, t, button, turn } = await tipWindow({ mock, start }, false)
+  const tip = () => document.querySelector<HTMLElement>('#verboo-desktop-context [data-verboo-cloud-tip]')
+  const shown = async () => {
+    await vi.waitFor(() => { expect(tip()).not.toBeNull() }, 5_000)
+    return within(tip()!)
+  }
+  await shown()
+  await turn(t('cloudTurnOn'))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })] }))
+  await button(t('cloudOn'))
+  expect(tip()).toBeNull()
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf()] }))
+
+  const close = (await shown()).getByRole('button', { name: t('close') })
+  const save = vi.spyOn(client.ctx.configForms.get('ui-verboo'), 'set').mockRejectedValueOnce(new Error('Fixture settings write was interrupted'))
+  fireEvent.click(close)
+  await vi.waitFor(() => { expect(tip()).toBeNull() })
+  expect(save).toHaveBeenCalledExactlyOnceWith('cloudTipDismissed', true)
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf({ away: true })] }))
+  await button(t('cloudOn'))
+  mock.streams.push('verboo/watchCloud', works({ projects: [placeOf()] }))
+  await button(t('cloudTurnOn'))
+  expect(tip()).toBeNull()
+}, 60_000)
+
+test('keeps the tip about the cloud closed in the next windows', async ({ mock, start }) => {
+  const { client, t, button } = await tipWindow({ mock, start }, true)
+  await button(t('cloudTurnOn'))
+  await vi.waitFor(() => { expect(client.ctx.configForms.get('ui-verboo').getSnapshot().status).toBe('ready') })
+  await client.flush()
+  expect(document.querySelector('[data-verboo-cloud-tip]')).toBeNull()
+}, 60_000)
+
 testBindings('stops following the cloud when the product is unloaded', async ({ mock, start }) => {
   const client = await start()
   const dialogs = () => client.ctx.slots.entries('shell.overlay').filter(entry => entry.options.id === 'verboo.cloud')

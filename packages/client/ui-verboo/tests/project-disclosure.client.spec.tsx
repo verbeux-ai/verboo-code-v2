@@ -19,8 +19,10 @@ const workspace: WorkspaceView = {
   workspaceId: 'project' as WorkspaceView['workspaceId'], path: '/projects/example',
   title: 'Exemplo', sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 }
-const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded' | 'useProjectCloud' | 'toggleCloud' | 'openCloud'> = {
+const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded' | 'useProjectCloud' | 'toggleCloud' | 'openCloud'
+| 'useCloudTip' | 'dismissCloudTip'> = {
   useProjectCloud: projectCloud(() => undefined), toggleCloud: vi.fn(), openCloud: vi.fn(),
+  useCloudTip: select => select(false), dismissCloudTip: vi.fn(),
   useProjectDisclosure: select => select({ status: 'ready', value: { collapsedProjectFolders: {} },
     base: undefined, user: undefined, revision: 0, writable: true }),
   setProjectExpanded: vi.fn().mockResolvedValue(true),
@@ -247,6 +249,37 @@ describe('compact product sidebar', () => {
     state.selected = 'verboo.servers' as MainPanelId
     view.rerender(<Sidebar {...sidebar} collapsed={layout === 'compact'} />)
     expect(screen.getByRole('button', { name: pt.servers }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it.each(['compact', 'desktop'])('tells above the projects of the %s navigation how to use the cloud, and closes on request', (layout) => {
+    if (layout === 'desktop') vi.stubGlobal('__VERBOO_DESKTOP__', { titlebar: 'overlay' })
+    const { sidebar } = navigation()
+    const view = render(<Sidebar {...sidebar} />)
+    expect(screen.queryByRole('complementary')).toBeNull()
+
+    const offered: SidebarProps = { ...sidebar, useCloudTip: select => select(true) }
+    view.rerender(<Sidebar {...offered} />)
+    const tip = screen.getByRole('complementary', { name: pt.cloudTurnOn })
+    expect([...tip.querySelectorAll('p')].map(line => line.textContent)).toEqual([pt.cloudTip, pt.cloudThereHint])
+    const project = screen.getByRole('button', { name: workspace.title })
+    expect(tip.compareDocumentPosition(project) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: pt.showArchived }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: pt.showActive }))
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: pt.close }))
+    expect(sidebar.dismissCloudTip).toHaveBeenCalledExactlyOnceWith(expect.anything())
+    expect(sidebar.toggleCloud).not.toHaveBeenCalled()
+  })
+
+  it('leaves the results of a search without the tip about the cloud', () => {
+    const { sidebar } = navigation()
+    render(<Sidebar {...sidebar} useCloudTip={select => select(true)} />)
+    fireEvent.click(screen.getByRole('button', { name: pt.searchProjects }))
+    const field = screen.getByRole('textbox', { name: pt.searchProjects })
+    fireEvent.change(field, { target: { value: 'Exemplo' } })
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.change(field, { target: { value: '' } })
+    expect(screen.getByRole('complementary')).toBeTruthy()
   })
 
   it('shows only the current running indicator while preserving a separate conversation menu', () => {

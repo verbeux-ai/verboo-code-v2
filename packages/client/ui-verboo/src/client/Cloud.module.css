@@ -36,6 +36,64 @@
   display: block;
 }
 
+.tip {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 4px 9px;
+  padding: 9px 4px 10px 9px;
+  border: 1px solid var(--verboo-border);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--verboo-surface);
+  color: var(--verboo-ink);
+}
+
+/* Points at the folder of the first project, right below. */
+.tip::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 8px;
+  width: 8px;
+  height: 8px;
+  border: solid var(--verboo-border);
+  border-width: 0 1px 1px 0;
+  background: var(--verboo-surface);
+  transform: rotate(45deg);
+}
+
+.tip > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--verboo-muted);
+}
+
+.tip > button {
+  width: 24px;
+  height: 24px;
+  margin-top: -3px;
+}
+
+.tipText {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tipText strong {
+  font-weight: 600;
+}
+
+.tipText p {
+  margin: 3px 0 0;
+}
+
+.tipText p + p {
+  color: var(--verboo-muted);
+}
+
 .percent {
   flex: none;
   padding: 0 5px;
