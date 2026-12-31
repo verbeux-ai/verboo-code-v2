@@ -73,8 +73,10 @@ function navigation() {
   | 'toggleSidebar' | 'selectPanel' | 'openSession' | 'startSession' | 'openWorkspace' | 'renameProject' | 'removeProject'
   | 'addProject' | 'sessionMenu' | 'renderSlot' | 'installDesktopUpdate' | 'retryDesktopUpdate' | 'openSupport'
   | 'useNavigationSearch' | 'setNavigationSearch' | 'usePreferences' | 'useResource' | 'useStaminaModel' | 'useExternalStatus'
-  | 'useProjectDisclosure' | 'setProjectExpanded'> = {
+  | 'useProjectDisclosure' | 'setProjectExpanded' | 'usePinnedServers'> = {
     ...disclosure,
+    usePinnedServers: select => select({ status: 'ready', value: { pinnedServers: {} },
+      base: undefined, user: undefined, revision: 0, writable: true }),
     collapsed: false, drawer: false, width: 254, t: key => locale[key] ?? key,
     useProduct: select => select(product), useDesktopUpdate: select => select({ phase: 'idle', percent: null }),
     useNavigationSearch: select => select(false), setNavigationSearch: vi.fn(),
