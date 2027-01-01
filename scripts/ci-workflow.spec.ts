@@ -540,9 +540,11 @@ describe('CI workflow', () => {
     const serialLinuxGate = (serialLinux.steps as unknown[]).find((step): step is Record<string, unknown> => (
       isRecord(step) && step.run === 'pnpm run check:ci:linux-primary'
     ))
+    const linuxBudget = "${{ vars.DSH_CI_FAILOVER_LINUX == 'github' && '150000' || '90000' }}"
+    expect(workflowJob(workflow, 'node-24-coverage').env).toMatchObject({ DSH_COVERAGE_TEST_TIMEOUT_MS: linuxBudget })
     expect(serialLinuxGate?.env).toMatchObject({
       DSH_COVERAGE_MAX_WORKERS: linuxWorkers,
-      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000',
+      DSH_COVERAGE_TEST_TIMEOUT_MS: linuxBudget,
       DSH_GATE_CONCURRENCY: '1',
       DSH_WEB_SNAPSHOT_WORKERS: linuxWorkers,
     })
