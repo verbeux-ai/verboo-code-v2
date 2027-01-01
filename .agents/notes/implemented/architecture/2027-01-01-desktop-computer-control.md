@@ -18,7 +18,7 @@ Two things stay with the user: Verboo Code itself, whose switch and questions th
 
 An action refers to the last picture of a window or screen. Before sending input to a window, the application brings it forward and refuses if it moved, changed size, or is covered at the target position. Every action returns a new picture with a mark where the pointer acted, so the model corrects a miss instead of repeating it.
 
-On Wayland, the desktop shares a screen and its input through its portals after one question to the user. Wayland reports no windows of other applications, so only screens are targets, and the windows of Verboo Code leave the screen while the model acts.
+On Wayland, the desktop shares a screen and its input through its portals after one question to the user. Wayland reports neither windows of other applications nor the owner of a position, so only screens are targets and the windows of Verboo Code leave the screen while the model acts. Dialogs of the system cannot be recognized there and receive input; the sharing sign and the question of the desktop are the remaining limits.
 
 The bar opened by the shortcut is a second window of the same application. The main window owns the conversation; the bar only sends messages and shows state.
 

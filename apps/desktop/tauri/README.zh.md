@@ -75,9 +75,9 @@ pnpm run start:desktop
 
 macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。开启电脑控制时会请求缺少的权限：打开系统设置中的列表，并显示一张卡片，用户将其中的图标拖入该列表。macOS 按应用和签名保存这些权限，因此 `pnpm run dev:desktop` 以 **Verboo Code Dev** 的身份运行并拥有自己的条目，新的原生构建需要重新授权。
 
-Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。桌面提供 `GlobalShortcuts` 门户时快捷键可用；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
+Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。小条在何处打开以及是否保持在其他窗口上方也由桌面决定。桌面具有 `GlobalShortcuts` 门户时提供快捷键，该门户可能分配其他按键；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
 
-截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框始终不受控制。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
+截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框会被拒绝；Wayland 除外，因为它不说明某个位置属于哪个程序。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存，并在该 GNOME 桌面上[运行桌面应用](tests/wayland/run.sh)。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
 
 ## 原生分发
 

@@ -53,7 +53,8 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let bar = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("computer-bar.html".into()))
         .title("Verboo Code")
         .inner_size(WIDTH, HEIGHT)
-        .resizable(false)
+        // GTK gives a window without resizing the size that its page prefers.
+        .resizable(cfg!(target_os = "linux"))
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
@@ -65,8 +66,15 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Windows captures the screen, and the bar is not part of the application below it.
         .content_protected(cfg!(windows))
         .on_navigation(move |url| packaged_page(url, "/computer-bar.html", development.as_ref()))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
+        .on_new_window(|_, _| NewWindowResponse::Deny);
+    #[cfg(target_os = "linux")]
+    let bar = crate::packaged_window::own_state(bar, app, LABEL)?;
+    let bar = bar.build()?;
+    fit(&bar, HEIGHT)?;
+    // Linux shows a hidden menu again together with its window.
+    #[cfg(target_os = "linux")]
+    bar.remove_menu()?;
+    #[cfg(not(target_os = "linux"))]
     crate::menu::hide_window_bar(&bar);
     #[cfg(target_os = "macos")]
     unsafe {
@@ -76,6 +84,17 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     verboo_computer_use::round_corners(bar.hwnd()?.0 as isize);
     place(app, &bar);
     Ok(bar)
+}
+
+/// Gives the bar its only possible size.
+fn fit(bar: &WebviewWindow, height: f64) -> tauri::Result<()> {
+    let size = LogicalSize::new(WIDTH, height);
+    #[cfg(target_os = "linux")]
+    {
+        let (width, height) = (Some(tauri::PixelUnit::Logical(WIDTH.into())), Some(tauri::PixelUnit::Logical(height.into())));
+        bar.set_size_constraints(tauri::WindowSizeConstraints { min_width: width, min_height: height, max_width: width, max_height: height })?;
+    }
+    bar.set_size(size)
 }
 
 /// Puts the bar at the bottom of the monitor the user is working on.
@@ -133,6 +152,20 @@ pub(crate) fn toggle(app: &AppHandle) {
 pub(crate) fn hide(app: &AppHandle) {
     if let Some(bar) = app.get_webview_window(LABEL) {
         let _ = bar.hide();
+    }
+}
+
+/// Takes an open bar off a shared screen and tells whether it was open.
+#[cfg(target_os = "linux")]
+pub(crate) fn leave(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some_and(|bar| bar.is_visible().unwrap_or(false) && bar.hide().is_ok())
+}
+
+/// Brings the bar back without opening it anew.
+#[cfg(target_os = "linux")]
+pub(crate) fn come_back(app: &AppHandle) {
+    if let Some(bar) = app.get_webview_window(LABEL) {
+        let _ = bar.show();
     }
 }
 
@@ -249,7 +282,7 @@ pub(crate) fn computer_bar_resize(window: WebviewWindow, growth: State<'_, Growt
     let down = growth.0.load(Ordering::SeqCst);
     let change = (height * scale).round() as i32 - size.height as i32;
     if change != 0 {
-        window.set_size(LogicalSize::new(WIDTH, height)).map_err(failed)?;
+        fit(&window, height).map_err(failed)?;
         if !down {
             window.set_position(PhysicalPosition::new(at.x, at.y - change)).map_err(failed)?;
         }

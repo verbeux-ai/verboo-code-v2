@@ -14,7 +14,7 @@
 | [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.zh.md) | `desktop_computer_use` 工具及其记录的图片 |
 | [桌面应用](../../apps/desktop/tauri/README.zh.md#computer-use) | 开关、系统权限、小条、图片、指针和键盘 |
 
-由桌面应用决定请求能否执行。关闭电脑控制会停止正在执行的操作，并拒绝之后的所有操作；模型无法自行开启。Verboo Code 自身以及系统请求密码或权限的对话框始终由用户处理。
+由桌面应用决定请求能否执行。关闭电脑控制会停止正在执行的操作，并拒绝之后的所有操作；模型无法自行开启。Verboo Code 自身以及系统请求密码或权限的对话框由用户处理。Wayland 是例外：它不说明某个位置属于哪个程序，因此共享屏幕上的此类对话框会像其他窗口一样接收输入，而 Verboo Code 只隐藏自己的窗口。
 
 在终端窗口中的输入会在[命令沙箱](sandbox.zh.md)之外执行命令，因为终端是用户的普通应用。如果会话必须留在沙箱内，请关闭电脑控制。
 

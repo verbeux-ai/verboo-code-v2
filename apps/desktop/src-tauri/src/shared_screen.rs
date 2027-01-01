@@ -23,8 +23,9 @@ const LEAVING: Duration = Duration::from_millis(350);
 #[derive(Default)]
 pub(crate) struct SharedScreen {
     asking: AtomicBool,
-    /// The main window left the screen for the agent.
-    left: AtomicBool,
+    /// The main window and the bar that left the screen for the agent.
+    main_left: AtomicBool,
+    bar_left: AtomicBool,
     shortcut: Mutex<Option<computer::Listening>>,
 }
 
@@ -58,20 +59,29 @@ pub(crate) fn ask(app: &AppHandle) {
 /// Takes the windows of this application off the screen. Called on the thread of an operation.
 pub(crate) fn leave(app: &AppHandle) {
     let screen = app.state::<SharedScreen>();
-    computer_bar::hide(app);
-    let Some(main) = app.get_window("main") else { return };
-    if main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) && main.hide().is_ok() {
-        screen.left.store(true, Ordering::SeqCst);
+    let bar = computer_bar::leave(app);
+    let main = app.get_window("main").is_some_and(|main| {
+        main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) && main.hide().is_ok()
+    });
+    screen.bar_left.fetch_or(bar, Ordering::SeqCst);
+    screen.main_left.fetch_or(main, Ordering::SeqCst);
+    if bar || main {
         thread::sleep(LEAVING);
     }
 }
 
-/// Brings the main window back when it left for the agent.
+/// Brings back the windows that left for the agent.
 pub(crate) fn come_back(app: &AppHandle) {
-    if app.state::<SharedScreen>().left.swap(false, Ordering::SeqCst) {
+    let screen = app.state::<SharedScreen>();
+    if screen.main_left.swap(false, Ordering::SeqCst) {
         if let Some(main) = app.get_window("main") {
             let _ = main.show();
+            // Showing the window also shows its menu.
+            let _ = main.hide_menu();
         }
+    }
+    if screen.bar_left.swap(false, Ordering::SeqCst) {
+        computer_bar::come_back(app);
     }
 }
 

@@ -4,6 +4,8 @@
 //! for the whole computer: while it is off, and after it was turned off and on
 //! again, earlier requests of the Host are refused. Every
 //! operation runs on its own thread; the main thread never waits for one.
+//! On Linux the commands of the interface also leave the main thread, because
+//! they ask the desktop and may wait for its answer.
 
 use crate::{computer_bar, host::HostEvent, owned_main_view, HostState};
 use serde::{Deserialize, Serialize};
@@ -49,13 +51,14 @@ struct Switch {
     preferences: Preferences,
     /// Another program owns the chosen combination.
     shortcut_taken: bool,
-    /// The combination registered now.
-    registered: Option<String>,
 }
 
 #[derive(Default)]
 pub(crate) struct ComputerUse {
     switch: Mutex<Switch>,
+    /// The combination registered now. Registering waits for the main thread, so
+    /// nothing that the main thread needs is locked meanwhile.
+    registered: Mutex<Option<String>>,
     /// Changes whenever control is turned on or off, which ends every earlier request.
     epoch: AtomicU64,
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -171,31 +174,34 @@ fn apply_saved(app: &AppHandle) {
 /// Keeps the global combination registered exactly while control is on.
 fn register_shortcut(app: &AppHandle) {
     let control = app.state::<ComputerUse>();
-    let mut switch = control.switch();
-    let wanted = switch.preferences.on.then(|| switch.preferences.shortcut.clone());
-    if switch.registered == wanted {
+    let mut registered = control.registered.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let wanted = {
+        let switch = control.switch();
+        switch.preferences.on.then(|| switch.preferences.shortcut.clone())
+    };
+    if *registered == wanted {
         return;
     }
-    if let Some(old) = switch.registered.take().filter(|_| !computer::shares_screens()) {
+    if let Some(old) = registered.take().filter(|_| !computer::shares_screens()) {
         let _ = app.global_shortcut().unregister(old.as_str());
     }
-    switch.shortcut_taken = false;
+    control.switch().shortcut_taken = false;
     #[cfg(target_os = "linux")]
     if computer::shares_screens() {
         crate::shared_screen::listen(app, wanted.as_deref());
-        switch.registered = wanted;
+        *registered = wanted;
         return;
     }
     let Some(wanted) = wanted else { return };
-    let registered = app.global_shortcut().on_shortcut(wanted.as_str(), |app, _, event| {
+    let accepted = app.global_shortcut().on_shortcut(wanted.as_str(), |app, _, event| {
         if event.state == ShortcutState::Pressed {
             computer_bar::toggle(app);
         }
     });
-    if registered.is_ok() {
-        switch.registered = Some(wanted);
+    if accepted.is_ok() {
+        *registered = Some(wanted);
     } else {
-        switch.shortcut_taken = true;
+        control.switch().shortcut_taken = true;
         eprintln!("Verboo Code: computer_use_shortcut_unavailable");
     }
 }
@@ -378,7 +384,8 @@ pub(crate) fn receive(app: &AppHandle, event: HostEvent) {
     }
 }
 
-#[tauri::command(async)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 pub(crate) fn computer_use_snapshot(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -389,7 +396,8 @@ pub(crate) fn computer_use_snapshot(
 }
 
 /// Turns control on or off. Turning it off ends every operation at once.
-#[tauri::command(async)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 pub(crate) fn computer_use_set(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -415,7 +423,8 @@ pub(crate) fn computer_use_set(
     Ok(control.snapshot())
 }
 
-#[tauri::command(async)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 pub(crate) fn computer_use_shortcut(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -467,7 +476,8 @@ pub(crate) enum Permission {
 }
 
 /// The turn that used the computer ended, so Esc belongs to the applications again.
-#[tauri::command(async)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
 pub(crate) fn computer_use_finished(
     window: Webview,
     host: State<'_, Arc<HostState>>,

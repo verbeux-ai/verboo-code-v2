@@ -35,8 +35,8 @@ const NEW_KEYBOARD: Duration = Duration::from_millis(250);
 const BETWEEN_KEYS: Duration = Duration::from_millis(8);
 /// Seconds until the first picture of a screen has to be there.
 const FIRST_PICTURE: c_int = 8;
-/// An application asks for the pasted text at once or not at all.
-const PASTE: Duration = Duration::from_millis(1500);
+/// An application asks for the pasted text at once, or a little later while it still starts.
+const PASTE: Duration = Duration::from_secs(4);
 
 #[repr(C)]
 struct RawCast {
@@ -102,6 +102,9 @@ struct State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State { shared: None, opened: 0 });
+/// Held while the desktop asks the user, which can take minutes. The state stays
+/// free meanwhile, so that the interface can tell that access is missing.
+static OPENING: Mutex<()> = Mutex::new(());
 /// File that lets the desktop restore the choice of the user without asking again.
 static CHOICE: OnceLock<PathBuf> = OnceLock::new();
 static INTERRUPTED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -220,26 +223,36 @@ fn watch(number: u64, session: Arc<Session<RemoteDesktop>>) {
     });
 }
 
-fn open(state: &mut State) -> Result<()> {
-    if state.shared.is_some() {
+fn open() -> Result<()> {
+    if state().shared.is_some() {
         return Ok(());
     }
-    state.opened += 1;
-    let shared = block_on(share(state.opened)).map_err(|error| {
+    let _opening = OPENING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let number = {
+        let mut state = state();
+        // Another request opened it while this one waited.
+        if state.shared.is_some() {
+            return Ok(());
+        }
+        state.opened += 1;
+        state.opened
+    };
+    let shared = block_on(share(number)).map_err(|error| {
         // A refusal is the answer of the user, and the next request asks again.
         if matches!(error, ashpd::Error::Response(_)) {
             keep_choice(None);
         }
         Fault("capture_not_allowed")
     })?;
-    watch(shared.number, shared.session.clone());
-    state.shared = Some(shared);
+    let session = shared.session.clone();
+    state().shared = Some(shared);
+    watch(number, session);
     Ok(())
 }
 
 /// Shows the question of the desktop and waits for the answer.
 pub(crate) fn request_access() -> bool {
-    open(&mut state()).is_ok()
+    open().is_ok()
 }
 
 /// Ends sharing, which also removes the sign of the desktop. The next use
@@ -275,11 +288,11 @@ impl Wayland {
     /// Runs with what the user shares. Without an earlier answer it does not ask:
     /// the question belongs to the moment in which the user turns control on.
     fn with<T>(&self, run: impl FnOnce(&Shared) -> Result<T>) -> Result<T> {
-        let mut state = state();
-        if state.shared.is_none() && choice().is_none() {
+        if choice().is_none() && state().shared.is_none() {
             return Err(Fault("capture_not_allowed"));
         }
-        open(&mut state)?;
+        open()?;
+        let state = state();
         run(state.shared.as_ref().ok_or(Fault("desktop_unavailable"))?)
     }
 

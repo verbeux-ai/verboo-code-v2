@@ -50,7 +50,7 @@ The package has no configuration. It reads `ctx.desktopComputer` on each call be
 
 Each call first reads the switch and its `epoch`. Turning computer control off or on changes the epoch, which discards the pictures this tool remembers. The desktop application compares the epoch again on every operation, so a request from before a change never runs.
 
-An action applies to the window or screen of the last picture. The desktop application brings a window forward and refuses when it moved, changed size, or is covered at the target position. A screen accepts any position that does not belong to Verboo Code or to a dialog of the system. One operation runs at a time. Cancellation and unloading stop it and release pressed keys and buttons.
+An action applies to the window or screen of the last picture. The desktop application brings a window forward and refuses when it moved, changed size, or is covered at the target position. Where the system tells which program owns a position, a screen refuses the ones of Verboo Code and of password or permission dialogs. One operation runs at a time. Cancellation and unloading stop it and release pressed keys and buttons.
 
 </details>
 
@@ -89,7 +89,7 @@ The definition is constant while the provider is loaded. Results append to the c
 - **Consequential steps** — the switch covers every step. The tool description tells the model to ask before sending, paying, or deleting; no code recognizes those steps.
 - **Shared pointer and keyboard** — input uses the user's own pointer and keyboard, and the target window comes to the front.
 - **Terminals** — a command typed into a terminal window runs outside the command sandbox.
-- **Wayland** — the desktop shares whole screens and reports no windows, so the tool lists only screens. Text outside ASCII goes through the clipboard and replaces its content; a terminal that does not paste with Ctrl+V does not receive it.
+- **Wayland** — the desktop shares whole screens and reports no windows, so the tool lists only screens and cannot recognize the password and permission dialogs of the system on them. Text outside ASCII goes through the clipboard and replaces its content; a terminal that does not paste with Ctrl+V does not receive it.
 
 <a id="dev-note"></a>
 ### Dev Note

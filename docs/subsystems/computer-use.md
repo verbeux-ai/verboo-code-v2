@@ -14,7 +14,7 @@ The computer button in the message box turns computer control on and off. This s
 | [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.md) | The `desktop_computer_use` tool and its recorded pictures |
 | [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, system permissions, the bar, pictures, pointer and keyboard |
 
-The desktop application decides whether any request runs. Turning computer control off stops the running operation and refuses every later one; the model has no way to turn it on. Verboo Code itself and the dialogs in which the system asks for a password or a permission always stay with the user.
+The desktop application decides whether any request runs. Turning computer control off stops the running operation and refuses every later one; the model has no way to turn it on. Verboo Code itself and the dialogs in which the system asks for a password or a permission stay with the user. Wayland is the exception: it does not tell which program a position belongs to, so such a dialog on a shared screen receives input like any other window, and Verboo Code only hides its own windows.
 
 Input in a terminal window runs commands outside the [command sandbox](sandbox.md), because the terminal is an ordinary application of the user. Turn computer control off when a conversation must stay inside the sandbox.
 

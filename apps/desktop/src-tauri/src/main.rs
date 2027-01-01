@@ -17,6 +17,8 @@ mod notifications;
 mod shared_screen;
 mod sidebar_browser;
 mod sidebar_agent;
+#[cfg(target_os = "linux")]
+mod packaged_window;
 mod project_preview;
 mod browser_profile;
 mod startup_diagnostics;
@@ -350,14 +352,16 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
         let script = format!("window.__VERBOO_STARTUP_ERROR__ = {config};");
         let development = app.config().build.dev_url.clone();
         let recovery = app.add_capability(capability).and_then(|_| {
-            WebviewWindowBuilder::new(&app, "startup-error", WebviewUrl::App("startup-error.html".into()))
+            let recovery = WebviewWindowBuilder::new(&app, "startup-error", WebviewUrl::App("startup-error.html".into()))
                 .title("Verboo Code")
                 .inner_size(720.0, 600.0)
                 .min_inner_size(480.0, 500.0)
                 .initialization_script(&script)
                 .on_navigation(move |url| navigation::packaged_page(url, "/startup-error.html", development.as_ref()))
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()
+                .on_new_window(|_, _| NewWindowResponse::Deny);
+            #[cfg(target_os = "linux")]
+            let recovery = packaged_window::own_state(recovery, &app, "startup-error")?;
+            recovery.build()
         });
         if let Ok(recovery) = recovery {
             menu::hide_window_bar(&recovery);

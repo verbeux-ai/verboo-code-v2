@@ -2,28 +2,12 @@
 # Controls a real application on a GNOME Wayland desktop without a screen.
 # Usage: dbus-run-session -- run.sh LIVE_EXAMPLE PROOF_DIRECTORY
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
 live=$1 proof=$2
-user() { python3 "$here/user.py" "$@"; }
 fail() { echo "$1"; user picture="$proof/failure.png" || true; exit 1; }
 until_line() { for _ in $(seq 60); do grep -q "$1" "$2" && return; sleep 0.25; done; cat "$2"; fail "'$1' did not appear."; }
 
-mkdir -p "$proof"
-export XDG_RUNTIME_DIR; XDG_RUNTIME_DIR="$(mktemp -d)"
-export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo LANG=C.UTF-8
+. "$(dirname "$0")/desktop.sh"
 export VERBOO_SCREEN_CHOICE="$XDG_RUNTIME_DIR/choice"
-trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-gsettings set org.gnome.desktop.interface enable-animations false
-gsettings set org.gnome.shell welcome-dialog-last-shown-version 99
-pipewire > "$proof/pipewire.log" 2>&1 & sleep 0.5
-wireplumber > "$proof/wireplumber.log" 2>&1 &
-gnome-shell --unsafe-mode --headless --wayland --no-x11 --wayland-display verboo-test --virtual-monitor 1280x800 > "$proof/gnome.log" 2>&1 &
-export WAYLAND_DISPLAY=verboo-test
-dbus-update-activation-environment --all
-for _ in $(seq 60); do user picture="$proof/start.png" 2>/dev/null && break; sleep 0.5; done
-sleep 2
-# The desktop starts in its overview.
-user key=FF1B wait=0.5
 
 echo '--- the user allows the screen and its input'
 "$live" share > "$proof/share.log" 2>&1 &
@@ -48,6 +32,6 @@ written="$(cat note.txt)"
 echo '--- the user ends sharing in the desktop'
 "$live" share 20 > "$proof/stop.log" 2>&1 &
 until_line 'shared: true' "$proof/stop.log"
-user picture="$proof/sign.png" click=1221,16
+user end-sharing="$proof/sign.png"
 until_line 'the user ended sharing' "$proof/stop.log"
 echo 'done'
