@@ -14,7 +14,7 @@ public static class Desktop {
   [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr value);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int length);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Rect rect);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
@@ -28,12 +28,13 @@ public static class Desktop {
     Array.Reverse(keys);
     foreach (var key in keys) keybd_event(key, 0, 2, UIntPtr.Zero);
   }
+  // Without the invisible border that Windows adds for the shadow.
   public static string Sizes() {
     var sizes = new List<string>();
     EnumWindows((window, value) => {
       Rect rect;
-      if (IsWindowVisible(window) && Title(window) == "Verboo Code" && GetWindowRect(window, out rect))
-        sizes.Add((rect.Right - rect.Left) + "x" + (rect.Bottom - rect.Top));
+      if (IsWindowVisible(window) && Title(window) == "Verboo Code" && GetClientRect(window, out rect))
+        sizes.Add(rect.Right + "x" + rect.Bottom);
       return true;
     }, IntPtr.Zero);
     return String.Join(" ", sizes);
