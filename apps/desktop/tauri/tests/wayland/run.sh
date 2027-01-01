@@ -5,6 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 application=$1 proof=$2
+[ -x "$application" ] || { echo "$application is not a program."; exit 1; }
 . "$here/../../../src-tauri/computer-use/tests/wayland/desktop.sh"
 export HOME VERBOO_PROOF="$proof" VERBOO_TAURI_RUNTIME_CONFIG="$proof/runtime.json"
 # The application keeps the switch and the answer of the user in its data directory.

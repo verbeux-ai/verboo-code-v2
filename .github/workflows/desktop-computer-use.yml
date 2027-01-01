@@ -139,7 +139,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop/src-tauri
+          workspaces: apps/desktop/src-tauri -> ../.desktop-build/tauri/target
           shared-key: desktop-application
       - name: Linux headers
         if: runner.os == 'Linux'
@@ -158,7 +158,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-          dbus-run-session -- apps/desktop/tauri/tests/wayland/run.sh apps/desktop/src-tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof"
+          dbus-run-session -- apps/desktop/tauri/tests/wayland/run.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof"
       - uses: actions/upload-artifact@v7.0.1
         if: always() && runner.os == 'Linux'
         with:
