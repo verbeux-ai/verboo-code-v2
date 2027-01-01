@@ -115,6 +115,7 @@ jobs:
           # The agent waits while the user writes, and notices it without being told.
           $waiting = Start-Process $live -ArgumentList 'wait', 'Notepad' -PassThru -NoNewWindow -RedirectStandardOutput waited.txt
           Start-Sleep -Seconds 4
+          if ($waiting.HasExited) { throw 'The wait ended before the user did anything.' }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.SendKeys]::SendWait(' Ana')
           if (-not $waiting.WaitForExit(30000)) { $waiting.Kill(); throw 'The wait did not end.' }

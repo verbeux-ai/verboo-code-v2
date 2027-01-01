@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { events, expect, log, look, native, proof, ready, request, until, wait } from './host.mjs'
+import { answered, events, expect, log, look, native, proof, ready, request, until, wait } from './host.mjs'
 
 /**
  * @param desktop - the editor and the person at the computer on one system.
@@ -82,11 +82,13 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   await until(() => readFileSync(note, 'utf8').trim() === 'Olá, Verboo 123', 'the note')
 
   log('the agent notices that the user did the step')
+  const before = answered()
   const asked = request({ type: 'wait', epoch, window, at: { size, x: size.width / 2, y: 60 * scale }, say: 'Escreva seu nome e aperte Enter' }, 40)
   await wait(500)
   await until(() => balloon('asking'), 'the balloon that asks')
   await until(() => events.find(item => item.type === 'asked'), 'the question in the page')
   await wait(3000)
+  expect(answered() === before, 'the wait ended before the user did anything')
   await user.type(' Ana')
   await user.key('Return')
   const done = await asked

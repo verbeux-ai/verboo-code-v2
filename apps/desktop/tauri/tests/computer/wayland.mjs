@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { events, expect, log, look, native, play, proof, ready, request, until, wait } from './host.mjs'
+import { answered, events, expect, log, look, native, play, proof, ready, request, until, wait } from './host.mjs'
 
 const user = (...actions) => execFileSync('python3', [process.env.VERBOO_TEST_USER, ...actions], { stdio: 'inherit' })
 
@@ -67,12 +67,14 @@ async function scenario() {
 
   log('the bar asks for a step of the user, and the agent notices that it is done')
   const say = 'Escreva seu nome na nota'
+  const earlier = answered()
   const asked = request({ type: 'wait', epoch, window: screen, say }, 60)
   expect((await event('asked')).text === say, 'the page does not know the question')
   const labels = { placeholder: 'Mensagem', send: 'Enviar', stop: 'Parar', hide: 'Fechar', hideKey: 'esc' }
   await native('computer_bar_present', { view: { language: 'pt', dark: true, labels, status: 'waiting', text: say } })
   await wait(5000)
   expect(!visible('asking'), 'the main window covers the applications while the user works')
+  expect(answered() === earlier, 'the wait ended before the user did anything')
   user('click=640,300', 'key=0x41', 'key=0x6e', 'key=0x61')
   const done = await asked
   expect(done.ended === 'changed' && done.image, `unexpected end ${JSON.stringify({ ...done, image: undefined })}`)

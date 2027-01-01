@@ -4,8 +4,8 @@
 //! changed after the user did something, and then a moment without input. The
 //! agent looks at the result and waits again when the step is not complete.
 use crate::{
-    engine::{fit, forbidden, own, Engine, Frame, Point, Stop, View, Window},
-    policy::blocked,
+    engine::{fit, forbidden, Engine, Frame, Point, Stop, View, Window},
+    policy,
     Fault, Result,
 };
 use serde::Serialize;
@@ -21,6 +21,8 @@ const PICTURE: Duration = Duration::from_millis(900);
 const QUIET: Duration = Duration::from_millis(1200);
 /// A screen that keeps moving, such as a video, does not hold the answer back for longer.
 const RESTLESS: Duration = Duration::from_secs(6);
+/// A dialog that stays open for longer after the last input is not what the step was about.
+const LINGERS: Duration = Duration::from_secs(20);
 /// The pictures are small: only whether something changed matters.
 const EDGE: f64 = 960.0;
 /// Part of the screen that may move in a picture that counts as still, such as a caret or a clock.
@@ -101,8 +103,8 @@ impl Notice {
         let share = difference(&self.before, &tiles);
         let still = self.last.as_ref().is_some_and(|last| difference(last, &tiles) < STILL);
         self.last = Some(tiles);
-        if self.dialog {
-            return !dialog && still;
+        if self.dialog && !dialog {
+            return still;
         }
         let needed = match (self.knows_input, self.pressed) {
             (true, true) => f64::MIN_POSITIVE,
@@ -114,7 +116,8 @@ impl Notice {
             return false;
         }
         let since = *self.changed.get_or_insert(now);
-        still || now.saturating_sub(since) >= RESTLESS
+        let passed = now.saturating_sub(since);
+        if self.dialog { passed >= LINGERS } else { still || passed >= RESTLESS }
     }
 }
 
@@ -166,10 +169,9 @@ impl Engine<'_> {
 
     /// Whether the system asks the user for a password or a permission.
     fn dialog(&self) -> bool {
-        let asks = |pid: i32, app: &str, app_id: &str| !own(pid) && blocked(app, app_id);
-        self.desktop.front().is_some_and(|front| asks(front.pid, &front.app, &front.app_id))
+        self.desktop.front().is_some_and(|front| policy::dialog(&front.app, &front.app_id))
             || self.desktop.windows().is_ok_and(|list| {
-                list.iter().any(|window| !window.screen && asks(window.pid, &window.app, &window.app_id))
+                list.iter().any(|window| !window.screen && policy::dialog(&window.app, &window.app_id))
             })
     }
 
@@ -265,6 +267,16 @@ mod tests {
         }
         assert!(!notice.finished(ms(5300), false, screen(0)));
         assert!(notice.finished(ms(6200), false, screen(0)));
+    }
+
+    #[test]
+    fn a_dialog_that_never_ends_does_not_hold_the_answer_back() {
+        let mut notice = asked(true);
+        notice.pressed = true;
+        assert!(!notice.finished(ms(3000), true, screen(0)));
+        assert!(!notice.finished(ms(4000), true, screen(50)));
+        assert!(!notice.finished(ms(23_000), true, screen(50)));
+        assert!(notice.finished(ms(24_000), true, screen(50)));
     }
 
     #[test]

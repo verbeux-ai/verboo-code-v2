@@ -209,10 +209,13 @@ export class ComputerUse {
   }
 
   private async submit(text: string): Promise<void> {
-    const outcome = await this.host.send(this.target(), text)
+    const id = this.target()
+    // The message that starts a turn is no answer to a later wait in it.
+    const answers = id !== null && this.host.read(id)?.running === true
+    const outcome = await this.host.send(id, text)
     if ('sent' in outcome) {
       this.bound = outcome.sent
-      this.request(this.native.answered())
+      if (answers) this.request(this.native.answered())
     }
     this.refusal = 'refused' in outcome ? { text, reason: outcome.refused } : undefined
     this.sync()

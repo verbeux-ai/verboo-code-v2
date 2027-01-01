@@ -116,6 +116,10 @@ it('opens without any conversation and starts one with the first message', async
   conversations.set(beta, working)
   await settled()
   expect(calls.send).toHaveBeenCalledExactlyOnceWith(null, 'Write a note')
+  // The first message starts the work, and the next one answers it.
+  expect(bridge.answered).not.toHaveBeenCalled()
+  tell({ type: 'submit', text: 'In blue' })
+  await settled()
   expect(bridge.answered).toHaveBeenCalledOnce()
   expect(views.at(-1)).toEqual({ ...appearance, status: 'working', text: 'Opening Notes' })
 })

@@ -85,6 +85,8 @@ export async function native(command, args = {}) {
 }
 
 const replies = new Map()
+/** How many requests of the tool have an answer. */
+export const answered = () => replies.size
 /** Send a request of the computer tool. */
 export async function request(command, seconds = 30) {
   const id = `tool-${++ids}`

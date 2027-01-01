@@ -4,9 +4,14 @@
 //! whose questions and settings the agent must not answer, and the dialogs in
 //! which the system asks a person for a password or a permission.
 
-/// Names and identifiers, lower case, compared as a whole.
-const BLOCKED: &[&str] = &[
-    "verboo code", "verboo-code-desktop",
+/// Names of this product, lower case, compared as a whole.
+const PRODUCT: &[&str] = &["verboo code", "verboo-code-desktop"];
+
+/// Identifiers that also name development and preview versions of this product.
+const PRODUCT_PREFIXES: &[&str] = &["ai.verbeux."];
+
+/// Names and identifiers of the dialogs of the system, compared in the same way.
+const DIALOGS: &[&str] = &[
     // macOS: passwords, permissions, opening unknown software, the lock screen.
     "securityagent", "com.apple.securityagent", "com.apple.localauthentication.uiagent",
     "usernotificationcenter", "com.apple.usernotificationcenter", "universalaccessauthwarn",
@@ -20,9 +25,6 @@ const BLOCKED: &[&str] = &[
     "mate-screensaver", "xfce4-screensaver", "light-locker", "i3lock", "swaylock",
 ];
 
-/// Identifiers that also name development and preview versions of this product.
-const BLOCKED_PREFIXES: &[&str] = &["ai.verbeux."];
-
 /// The last part of a path without the extension of a program.
 fn plain(name: &str) -> String {
     let name = name.trim().to_lowercase();
@@ -30,10 +32,14 @@ fn plain(name: &str) -> String {
     base.strip_suffix(".exe").or_else(|| base.strip_suffix(".app")).unwrap_or(base).to_owned()
 }
 
+/// Whether a program asks for a password or a permission of the system.
+pub(crate) fn dialog(app: &str, app_id: &str) -> bool {
+    [app, app_id].into_iter().map(plain).any(|name| DIALOGS.contains(&name.as_str()))
+}
+
 pub(crate) fn blocked(app: &str, app_id: &str) -> bool {
-    [app, app_id].into_iter().map(plain).any(|name| {
-        BLOCKED.contains(&name.as_str()) || BLOCKED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-    })
+    let product = |name: String| PRODUCT.contains(&name.as_str()) || PRODUCT_PREFIXES.iter().any(|prefix| name.starts_with(prefix));
+    dialog(app, app_id) || [app, app_id].into_iter().map(plain).any(product)
 }
 
 const MODIFIERS: &[&str] = &["cmd", "ctrl", "alt", "shift", "super"];
@@ -82,6 +88,7 @@ mod tests {
             ("gcr-prompter", "/usr/libexec/gcr-prompter"),
         ] {
             assert!(blocked(app, id), "{app} {id}");
+            assert_eq!(dialog(app, id), !id.contains("verbo"), "{app} {id}");
         }
         for (app, id) in [
             ("Terminal", "com.apple.Terminal"),
