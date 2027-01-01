@@ -1,0 +1,462 @@
+//! Lets the agent of a conversation see and control other applications.
+//!
+//! This module is the authority for the switch: while it is off, and after it
+//! was turned off and on again, earlier requests of the Host are refused. Every
+//! operation runs on its own thread; the main thread never waits for one.
+
+use crate::{computer_bar, host::HostEvent, owned_main_view, HostState};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Manager, State, Webview};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use verboo_computer_use as computer;
+
+/// Combinations the user can choose to open the bar. The first one is the default.
+const SHORTCUTS: [&str; 4] = ["ctrl+space", "alt+space", "ctrl+shift+space", "ctrl+alt+space"];
+const STOP: &str = "escape";
+/// Esc returns to the applications when the agent did nothing for this long.
+const RELEASE_STOP: Duration = Duration::from_secs(90);
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Preferences {
+    on: bool,
+    shortcut: String,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { on: false, shortcut: SHORTCUTS[0].into() }
+    }
+}
+
+#[derive(Default)]
+struct Switch {
+    preferences: Preferences,
+    /// Another program owns the chosen combination.
+    shortcut_taken: bool,
+    /// The combination registered now.
+    registered: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct ComputerUse {
+    switch: Mutex<Switch>,
+    /// Changes whenever control is turned on or off, which ends every permission.
+    epoch: AtomicU64,
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// There is one pointer and one keyboard.
+    desktop: Mutex<()>,
+    stop_armed: AtomicBool,
+    /// Counts operations, so that a delayed release of Esc notices newer ones.
+    operations: AtomicU64,
+}
+
+/// What the interface shows.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Snapshot {
+    supported: bool,
+    on: bool,
+    shortcut: String,
+    shortcuts: [&'static str; 4],
+    shortcut_taken: bool,
+    capture_allowed: bool,
+    input_allowed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Command {
+    State,
+    Windows { epoch: u64 },
+    Find { epoch: u64, name: String },
+    Open { epoch: u64, app: computer::App },
+    Capture { epoch: u64, window: computer::Window },
+    Act { epoch: u64, window: computer::Window, action: computer::Action },
+}
+
+impl ComputerUse {
+    fn switch(&self) -> MutexGuard<'_, Switch> {
+        // The fields stay usable after a panic elsewhere, and turning off must always work.
+        self.switch.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn running(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
+        self.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn admitted(&self, epoch: u64) -> bool {
+        self.switch().preferences.on && self.epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    fn cancel_all(&self) {
+        for cancelled in self.running().values() {
+            cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let access = computer::access();
+        let switch = self.switch();
+        Snapshot {
+            supported: computer::SUPPORTED,
+            on: switch.preferences.on,
+            shortcut: switch.preferences.shortcut.clone(),
+            shortcuts: SHORTCUTS,
+            shortcut_taken: switch.shortcut_taken,
+            capture_allowed: access.capture,
+            input_allowed: access.input,
+        }
+    }
+}
+
+fn preferences_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|root| root.join("computer-use.json"))
+}
+
+fn save(app: &AppHandle, preferences: &Preferences) -> Result<(), String> {
+    let file = preferences_file(app).ok_or("computer_use_storage_unavailable")?;
+    let text = serde_json::to_vec(preferences).map_err(|_| "computer_use_storage_unavailable")?;
+    let parent = file.parent().ok_or("computer_use_storage_unavailable")?;
+    std::fs::create_dir_all(parent)
+        .and_then(|()| std::fs::write(&file, text))
+        .map_err(|_| "computer_use_storage_unavailable".into())
+}
+
+/// Applies the saved choice when the application starts.
+pub(crate) fn restore(app: &AppHandle) {
+    if !computer::SUPPORTED {
+        return;
+    }
+    let saved = preferences_file(app)
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok())
+        .filter(|saved| SHORTCUTS.contains(&saved.shortcut.as_str()))
+        .unwrap_or_default();
+    app.state::<ComputerUse>().switch().preferences = saved;
+    register_shortcut(app);
+}
+
+/// Keeps the global combination registered exactly while control is on.
+fn register_shortcut(app: &AppHandle) {
+    let control = app.state::<ComputerUse>();
+    let mut switch = control.switch();
+    let wanted = switch.preferences.on.then(|| switch.preferences.shortcut.clone());
+    if switch.registered == wanted {
+        return;
+    }
+    if let Some(old) = switch.registered.take() {
+        let _ = app.global_shortcut().unregister(old.as_str());
+    }
+    switch.shortcut_taken = false;
+    let Some(wanted) = wanted else { return };
+    let registered = app.global_shortcut().on_shortcut(wanted.as_str(), |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+            computer_bar::toggle(app);
+        }
+    });
+    if registered.is_ok() {
+        switch.registered = Some(wanted);
+    } else {
+        switch.shortcut_taken = true;
+        eprintln!("Verboo Code: computer_use_shortcut_unavailable");
+    }
+}
+
+/// Makes Esc stop the agent, whatever application is in front.
+fn arm_stop(app: &AppHandle, control: &ComputerUse) {
+    if control.stop_armed.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let armed = app.global_shortcut().on_shortcut(STOP, |app, _, event| {
+        if event.state == ShortcutState::Pressed {
+            app.state::<ComputerUse>().cancel_all();
+            computer_bar::tell_main(app, &json!({ "type": "stop" }));
+        }
+    });
+    if armed.is_err() {
+        control.stop_armed.store(false, Ordering::SeqCst);
+        eprintln!("Verboo Code: computer_use_stop_key_unavailable");
+    }
+}
+
+fn disarm_stop(app: &AppHandle, control: &ComputerUse) {
+    if control.stop_armed.swap(false, Ordering::SeqCst) {
+        let _ = app.global_shortcut().unregister(STOP);
+    }
+}
+
+/// Ends every operation; used when control is turned off and when the application exits.
+pub(crate) fn stop(app: &AppHandle) {
+    let control = app.state::<ComputerUse>();
+    control.epoch.fetch_add(1, Ordering::SeqCst);
+    control.cancel_all();
+}
+
+fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::Result<Value> {
+    let control = app.state::<ComputerUse>();
+    let encode = |value: serde_json::Result<Value>| value.map_err(|_| computer::Fault("desktop_unavailable"));
+    let epoch = match &command {
+        Command::State => {
+            let switch = control.switch();
+            return Ok(json!({
+                "supported": computer::SUPPORTED,
+                "on": switch.preferences.on,
+                "epoch": control.epoch.load(Ordering::SeqCst),
+                "shortcut": switch.preferences.shortcut,
+            }));
+        }
+        Command::Windows { epoch } | Command::Find { epoch, .. } | Command::Open { epoch, .. }
+        | Command::Capture { epoch, .. } | Command::Act { epoch, .. } => *epoch,
+    };
+    let stop = || cancelled.load(Ordering::SeqCst) || !control.admitted(epoch);
+    let _desktop = control.desktop.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let refused = || computer::Fault(if control.admitted(epoch) { "cancelled" } else { "turned_off" });
+    if stop() {
+        return Err(refused());
+    }
+    let result = match command {
+        Command::State => unreachable!("answered above"),
+        Command::Windows { .. } => encode(computer::windows().map(|windows| serde_json::to_value(json!({ "windows": windows })))?),
+        Command::Find { name, .. } => encode(serde_json::to_value(computer::find_app(&name)?)),
+        Command::Open { app: target, .. } => {
+            arm_stop(app, &control);
+            computer::open_app(&target, &stop).and_then(|window| encode(serde_json::to_value(window)))
+        }
+        Command::Capture { window, .. } => {
+            arm_stop(app, &control);
+            computer::capture(&window, &stop).and_then(|view| encode(serde_json::to_value(view)))
+        }
+        Command::Act { window, action, .. } => {
+            // A registered Esc would stop the agent instead of reaching the application.
+            let escape = matches!(&action, computer::Action::Keys { keys } if keys.iter().any(|key| key == STOP));
+            if escape {
+                disarm_stop(app, &control);
+            } else {
+                arm_stop(app, &control);
+            }
+            // The bar lies over the applications and must take neither the click nor the text.
+            let yielded = computer_bar::step_aside(app);
+            let view = computer::act(&window, &action, &stop);
+            drop(yielded);
+            if escape {
+                arm_stop(app, &control);
+            }
+            view.and_then(|view| encode(serde_json::to_value(view)))
+        }
+    };
+    release_stop_later(app, &control);
+    result.map_err(|fault| if fault.0 == "cancelled" { refused() } else { fault })
+}
+
+/// Returns Esc to the applications when the interface did not report the end of the task.
+fn release_stop_later(app: &AppHandle, control: &ComputerUse) {
+    if !control.stop_armed.load(Ordering::SeqCst) {
+        return;
+    }
+    let operation = control.operations.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(RELEASE_STOP);
+        let control = app.state::<ComputerUse>();
+        if control.operations.load(Ordering::SeqCst) == operation {
+            disarm_stop(&app, &control);
+        }
+    });
+}
+
+fn answer(app: &AppHandle, id: String, result: Value) {
+    let host = app.state::<Arc<HostState>>();
+    let sent = host.process.lock().ok().and_then(|mut process| process.as_mut().map(|process| process.reply("computer-reply", id, result)));
+    if !matches!(sent, Some(Ok(()))) {
+        eprintln!("Verboo Code: computer_use_reply_unavailable");
+    }
+}
+
+/// Accepts a request of the Host without blocking its event stream.
+pub(crate) fn receive(app: &AppHandle, event: HostEvent) {
+    let control = app.state::<ComputerUse>();
+    match event {
+        HostEvent::ComputerRequest { id, session_id, command } => {
+            let Ok(command) = serde_json::from_value::<Command>(command) else {
+                answer(app, id, json!({ "error": "invalid_request" }));
+                return;
+            };
+            let cancelled = Arc::new(AtomicBool::new(false));
+            control.running().insert(id.clone(), cancelled.clone());
+            if matches!(command, Command::Open { .. } | Command::Capture { .. } | Command::Act { .. }) {
+                computer_bar::tell_main(app, &json!({ "type": "active", "sessionId": session_id }));
+            }
+            let app = app.clone();
+            thread::spawn(move || {
+                let result = run(&app, command, &cancelled).unwrap_or_else(|fault| json!({ "error": fault.0 }));
+                app.state::<ComputerUse>().running().remove(&id);
+                answer(&app, id, result);
+            });
+        }
+        HostEvent::ComputerCancel { id } => {
+            if let Some(cancelled) = control.running().get(&id) {
+                cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+pub(crate) fn computer_use_snapshot(
+    window: Webview,
+    host: State<'_, Arc<HostState>>,
+    control: State<'_, ComputerUse>,
+) -> Result<Snapshot, String> {
+    owned_main_view(&window, &host)?;
+    Ok(control.snapshot())
+}
+
+/// Turns control on or off. Turning it off ends every permission and operation at once.
+#[tauri::command]
+pub(crate) fn computer_use_set(
+    window: Webview,
+    host: State<'_, Arc<HostState>>,
+    control: State<'_, ComputerUse>,
+    on: bool,
+) -> Result<Snapshot, String> {
+    owned_main_view(&window, &host)?;
+    if on && !computer::SUPPORTED {
+        return Err("computer_use_unsupported".into());
+    }
+    let app = window.app_handle();
+    control.switch().preferences.on = on;
+    stop(app);
+    register_shortcut(app);
+    if !on {
+        disarm_stop(app, &control);
+        computer_bar::hide(app);
+    }
+    let preferences = control.switch().preferences.clone();
+    save(app, &preferences)?;
+    Ok(control.snapshot())
+}
+
+#[tauri::command]
+pub(crate) fn computer_use_shortcut(
+    window: Webview,
+    host: State<'_, Arc<HostState>>,
+    control: State<'_, ComputerUse>,
+    shortcut: String,
+) -> Result<Snapshot, String> {
+    owned_main_view(&window, &host)?;
+    if !SHORTCUTS.contains(&shortcut.as_str()) {
+        return Err("computer_use_shortcut_invalid".into());
+    }
+    let preferences = {
+        let mut switch = control.switch();
+        switch.preferences.shortcut = shortcut;
+        switch.preferences.clone()
+    };
+    register_shortcut(window.app_handle());
+    save(window.app_handle(), &preferences)?;
+    Ok(control.snapshot())
+}
+
+/// Asks macOS for one of the two permissions. Other systems have none.
+#[tauri::command]
+pub(crate) fn computer_use_permission(
+    window: Webview,
+    host: State<'_, Arc<HostState>>,
+    permission: Permission,
+) -> Result<(), String> {
+    owned_main_view(&window, &host)?;
+    #[cfg(target_os = "macos")]
+    crate::mac_permissions::request(window.app_handle(), permission);
+    #[cfg(not(target_os = "macos"))]
+    let _ = permission;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use crate::mac_permissions::Permission;
+
+/// Accepted everywhere so that the interface does not depend on the system.
+#[cfg(not(target_os = "macos"))]
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Permission {
+    Input,
+    Capture,
+}
+
+/// The turn that used the computer ended, so Esc belongs to the applications again.
+#[tauri::command]
+pub(crate) fn computer_use_finished(
+    window: Webview,
+    host: State<'_, Arc<HostState>>,
+    control: State<'_, ComputerUse>,
+) -> Result<(), String> {
+    owned_main_view(&window, &host)?;
+    disarm_stop(window.app_handle(), &control);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_off_and_refuses_requests_from_before_a_change() {
+        let control = ComputerUse::default();
+        assert!(!control.admitted(0));
+        control.switch().preferences.on = true;
+        assert!(control.admitted(0));
+        control.epoch.fetch_add(1, Ordering::SeqCst);
+        assert!(!control.admitted(0));
+        assert!(control.admitted(1));
+    }
+
+    #[test]
+    fn cancels_everything_that_runs() {
+        let control = ComputerUse::default();
+        let flag = Arc::new(AtomicBool::new(false));
+        control.running().insert("a".into(), flag.clone());
+        control.cancel_all();
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn reads_the_commands_of_the_provider() {
+        let window = json!({ "id": 7, "pid": 1, "app": "Notes", "appId": "x", "title": "t", "x": -5, "y": 0, "width": 10, "height": 10 });
+        let at = json!({ "size": { "width": 10, "height": 10 }, "x": 1, "y": 2.5 });
+        for command in [
+            json!({ "type": "state" }),
+            json!({ "type": "windows", "epoch": 1 }),
+            json!({ "type": "find", "epoch": 1, "name": "Notes" }),
+            json!({ "type": "open", "epoch": 1, "app": { "app": "Notes", "appId": "x", "target": "/x" } }),
+            json!({ "type": "capture", "epoch": 1, "window": window }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "click", "at": at, "button": "left", "count": 2 } }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "drag", "from": at, "to": at } }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "scroll", "at": at, "dx": 0, "dy": -360 } }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "keys", "keys": ["cmd", "c"] } }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "text", "text": "Olá" } }),
+        ] {
+            assert!(serde_json::from_value::<Command>(command.clone()).is_ok(), "{command}");
+        }
+        assert!(serde_json::from_value::<Command>(json!({ "type": "act", "epoch": 1 })).is_err());
+    }
+
+    #[test]
+    fn every_offered_shortcut_is_valid() {
+        for shortcut in SHORTCUTS.into_iter().chain([STOP]) {
+            assert!(shortcut.parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok(), "{shortcut}");
+        }
+    }
+}

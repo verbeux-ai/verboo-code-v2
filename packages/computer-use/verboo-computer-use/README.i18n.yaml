@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/computer-use/verboo-computer-use/README.md
+/:
+  en: db20a708b0f02fa4
+  zh: 669fac3d16b12210
+/deepseek-ai-dsh-verboo-computer-use:
+  en: 4da19a91e2c4bb32
+  zh: 5d27a962f6170ac6
+/deepseek-ai-dsh-verboo-computer-use/summary:
+  en: 4cdedb8a7357d561
+  zh: b6166fdf5349f2b1
+/deepseek-ai-dsh-verboo-computer-use/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-verboo-computer-use/use-this-package:
+  en: 2569609c72dce8fc
+  zh: 2e456d70e897a3a6
+/deepseek-ai-dsh-verboo-computer-use/understand-the-implementation:
+  en: 51e77a4f53636c9a
+  zh: b0f6a88956c6b7de
+/deepseek-ai-dsh-verboo-computer-use/further-exploration:
+  en: ffc6e898579b7896
+  zh: 5c210a40b3a6a069
+/deepseek-ai-dsh-verboo-computer-use/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool:
+  en: a44148f9a640ccf6
+  zh: 048f2684974728b3
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/what-the-model-sees:
+  en: 58273269245186bd
+  zh: fcb05ac818be6989
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/token-effect:
+  en: 7259c9ebde361459
+  zh: 37b2a73a4807c530
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/kv-cache-effect:
+  en: ec7b28f05ba1a434
+  zh: 3b1977eed0e5935b
+/deepseek-ai-dsh-verboo-computer-use/known-limitations-and-deferred-work:
+  en: 7da6563bcfb56a7d
+  zh: 3c8105d5d84fb4a3
+/deepseek-ai-dsh-verboo-computer-use/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

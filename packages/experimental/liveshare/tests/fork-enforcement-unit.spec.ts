@@ -540,7 +540,7 @@ describe('source-session sandbox', () => {
 
     const guard = h.guardFunction() as (execution: { readonly name: string }) => string | undefined
     for (const name of sharedToolNames('view')) expect(guard({ name })).toBeUndefined()
-    for (const name of ['write', 'edit', 'bash', 'pwsh', 'cua', 'plugin_manager', 'schedule_create', 'ghost']) {
+    for (const name of ['write', 'edit', 'bash', 'pwsh', 'desktop_computer_use', 'plugin_manager', 'schedule_create', 'ghost']) {
       expect(guard({ name })).toContain('may not use')
       expect(h.installed.has(name)).toBe(false)
     }

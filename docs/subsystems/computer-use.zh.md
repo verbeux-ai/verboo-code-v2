@@ -2,43 +2,31 @@
 
 [English](computer-use.md) | 中文
 
-计算机操作让模型通过配置的提供方观察并操作本地桌面。DSH 的共享能力称为 **computer use（计算机操作）**；**Cua Driver** 是上游实现的名称。
+计算机操作让模型通过配置的提供方查看并控制本地桌面上的应用。Verboo Code 桌面版在 macOS 和 Windows 上自带一个提供方；其他组合没有提供方。
 
-[Computer Use](../../packages/experimental/cua-bundle/README.zh.md) 提供 macOS CUA 及权限设置 的可选实验性开关。
+## 在 Verboo Code 桌面版中使用
 
-[macOS CUA 提供方](../../packages/experimental/cua-macos/README.zh.md)使用[共享 CUA 对象与执行器](../../packages/experimental/cua/README.zh.md)，通过 User Questions 和配置档设置执行应用授权。
+消息框中的电脑按钮用于开启和关闭电脑控制。首次请求每个应用时会征求许可，该许可在此会话中有效，直到用户关闭电脑控制。按 Ctrl+Space 可在其他应用上方打开一个小条：它向会话发送消息，显示回答和许可问题，并可停止正在进行的工作。
 
-CUA provider 通过 `ctx.cuaAccess` 提供系统权限状态、用户主动申请和应用授权撤销。[权限页面](../../packages/experimental/cua/README.zh.md)投影这些控件；app/window 操作在分派前执行 provider 的授权检查。
-
-| 权限类型 | 含义 |
+| 所有者 | 职责 |
 |---|---|
-| `CuaApplicationId`、`CuaApplicationGrant` | 平台提供的应用身份，以及显示给用户的已保存决定。 |
-| `CuaSystemPermission` | 用户选择申请的辅助功能或屏幕录制权限。 |
-| `CuaPermissionProcess`、`CuaSystemPermissionState` | 观测到的 helper、父进程和原生权限状态，以及 helper 启动时由 macOS 责任进程记录识别出的应用。系统归属信息不可用时，独立 helper 使用自身 bundle；两者都无法识别时才省略应用信息。 |
-| `CuaApplicationState` | 持久授权、拒绝记录，以及能否持久保存。会话授权只保留在 provider 内部。系统权限和应用图标分别查询，页面在各项结果返回后分别显示。 |
+| [`dsh-computer-use`](../../packages/computer-use/computer-use/README.zh.md) | 每个组合只注册一个提供方 |
+| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.zh.md) | `desktop_computer_use` 工具、应用许可和记录的图片 |
+| [桌面应用](../../apps/desktop/tauri/README.zh.md#computer-use) | 开关、macOS 权限、小条、窗口截图、指针和键盘 |
 
-## 选择提供方
-
-在同一组合中挂载 [`dsh-computer-use`](../../packages/computer-use/computer-use/README.zh.md) 和一个提供方。两个 Cua Driver 提供方都是公开发布到 npm 的实验性包，均需显式启用。
-
-| 提供方 | 运行时 |
-|---|---|
-| [Cua Driver MCP](../../packages/experimental/computer-use-cua-driver-mcp/README.zh.md) | 通过 MCP 连接已安装的 `cua-driver` 可执行文件 |
-| [Cua Driver 原生](../../packages/experimental/computer-use-cua-driver-native/README.zh.md) | 随 npm 依赖安装的平台原生运行时 |
-
-各提供方提供上游工具目录。共享服务只注册名称，并拒绝任何第二个提供方，包括使用相同名称的另一个实例。服务不包含通用桌面操作方法或模型控制的选择器。
+由桌面应用决定请求能否执行。关闭电脑控制会使所有许可失效，并停止正在执行的操作；模型无法自行开启。
 
 ## 生命周期和桌面共享
 
-提供方在关闭工具和自有资源期间保留注册。启动失败会释放此次尝试的注册。MCP 提供方在重连期间保留注册。
+提供方在停止工具和正在执行的操作期间保留注册。共享服务只注册名称，拒绝任何第二个提供方，不包含桌面操作方法。
 
-一个已注册的提供方不会为某个 Session 预留桌面。调用方负责协调跨 Session 和独立 DSH 进程的完整观察、操作和验证流程。取消调用无法撤销桌面已收到的输入。
+提供方每次只执行一个操作。注册不会为某个 Session 预留桌面：调用方负责协调跨 Session 的完整观察、操作和验证流程。取消调用会松开按下的按键和按钮，但无法撤销应用已收到的输入。
 
 ## 结果和平台要求
 
-工具使用常规执行流程和 Session 日志。支持图像的模型路由在挂载附件存储时接收持久化截图；不支持图像的路由接收现有 MCP 图像诊断。提供方 README 负责说明安装、权限和平台限制。
+工具使用常规执行流程和 Session 日志。每个操作都返回窗口图片，因此工具需要接受图像输入的模型。macOS 会向用户请求辅助功能和屏幕录制权限。Linux 没有提供方。
 
-[决策记录](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.zh.md)解释只负责注册的服务和两个 Cua Driver 集成。
+[提供方注册决策](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.zh.md)和[桌面控制决策](../../.agents/notes/implemented/architecture/2027-01-01-desktop-computer-control.zh.md)记录了理由。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -67,71 +55,22 @@ register(name: ComputerUseProviderName): () => Promise<void>
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
 
-<a id="ctxcuaaccess--cuaaccess"></a>
+<a id="ctxdesktopcomputer--desktopcomputer"></a>
 
-### `ctx.cuaAccess` — `CuaAccess`
+### `ctx.desktopComputer` — `DesktopComputer`
 
-Browser controls for provider-owned native permission and application decisions.
+Private transport published by the desktop Host.
 
 ```ts cordis-catalog
-/** Read PTC execution state separately from native permission checks.
- * @returns Whether the shared runtime retains memory and has an editable profile entry.
- */
-@Remote ptcConfiguration(): { persistent: boolean; writable: boolean }
-
-/** Persist in-memory PTC execution through the existing profile editor and Loader lifecycle.
- * @returns Completion after the shared runtime reload; already-persistent runtimes are left intact.
- */
-@Remote async enablePersistentPtc(): Promise<void>
-
 /**
- * Read fresh stored application decisions without issuing a native request.
- * @returns Saved grants, refused applications and durable-storage availability.
+ * Run one native operation.
+ * @param sessionId - conversation that the operation belongs to.
+ * @param command - operation understood by the desktop application.
+ * @param signal - cancellation; the desktop releases pressed buttons and keys.
+ * @returns the operation's reply.
  */
-@Remote applications(): Promise<CuaApplicationState>
-
-/**
- * Inspect system privileges independently of application decisions and icons.
- * @returns Fresh native preflight and launch metadata.
- */
-@Remote async systemStatus(): Promise<CuaSystemPermissionState>
-
-/**
- * Load presentation icons separately from application decisions.
- * @returns Optional native PNG icons keyed by executable path; applications without paths are skipped.
- */
-@Remote async applicationIcons(): Promise<Record<string, string>>
-
-/**
- * Request the selected system privilege through the native provider.
- * @param permission macOS privilege to request.
- * @param locale Current Client language for provider-owned permission UI.
- * @returns Current permission observations; requesting does not establish consent.
- */
-@Remote async requestPermission(permission: CuaSystemPermission, locale: string): Promise<CuaSystemPermissionState>
-
-/**
- * Open the macOS privacy pane selected by the user.
- * @param permission Corresponding system privilege.
- * @param locale Current Client language for provider-owned recovery instructions.
- * @returns Completion after macOS accepted the open request.
- */
-@Remote async openSettings(permission: CuaSystemPermission, locale: string): Promise<void>
-
-/**
- * Remove saved and session access and join affected operations.
- * @param id Application identity displayed on the permission page.
- * @returns Completion after persistence and cancellation; dispatched input cannot be undone.
- */
-@Remote revoke(id: CuaApplicationId): Promise<void>
-
-/**
- * Clear this application's refusals across sessions so each session may ask for access again.
- * @param id Refused or revoked application displayed on the permission page.
- * @returns Completion after clearing refusals; no permission is granted and no action is replayed.
- */
-@Remote async retryApproval(id: CuaApplicationId): Promise<void>
+request(sessionId: string, command: Record<string, JsonValue>, signal: AbortSignal): Promise<JsonValue>
 ```
 
-Source: [`packages/experimental/cua/src/access.ts`](../../packages/experimental/cua/src/access.ts)
+Source: [`packages/computer-use/verboo-computer-use/src/desktop.ts`](../../packages/computer-use/verboo-computer-use/src/desktop.ts)
 <!-- END GENERATED cordis-surface -->

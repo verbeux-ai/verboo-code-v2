@@ -246,6 +246,8 @@ jobs:
         run: pnpm --filter @deepseek-ai/dsh-desktop run prepare:tauri
       - name: Test native process ownership
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked ${{ matrix.target == 'x86_64-apple-darwin' && '--target x86_64-apple-darwin' || '' }}
+      - name: Test computer control
+        run: cargo test --manifest-path apps/desktop/src-tauri/computer-use/Cargo.toml --locked ${{ matrix.target == 'x86_64-apple-darwin' && '--target x86_64-apple-darwin' || '' }}
       - name: Authenticate the Windows signing identity
         id: azure_signing_login
         if: runner.os == 'Windows'

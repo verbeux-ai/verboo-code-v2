@@ -42,6 +42,9 @@ export const RETIRED_BUNDLES: ReadonlySet<string> = new Set([
   // ([upgrade guide](../../../../docs/upgrade-guide/v0.2.0-rc.2/schedule-bundle-retired/guide.md)).
   '@deepseek-ai/dsh-experimental-schedule-bundle',
   '@deepseek-ai/dsh-experimental-agent-team-profile',
+  // The desktop application controls the computer itself
+  // ([upgrade guide](../../../../docs/upgrade-guide/v0.2.2-alpha.3/computer-use-in-desktop/guide.md)).
+  '@deepseek-ai/dsh-cua-bundle',
 ])
 
 /** The bundle list a `dsh plugin` init uses for a name with no shipped template. */
@@ -58,7 +61,6 @@ export const DEFAULT_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-bas
  */
 export const OPTIONAL_BUNDLES: readonly string[] = [
   '@deepseek-ai/dsh-personalized-recommendations',
-  '@deepseek-ai/dsh-cua-bundle',
   '@deepseek-ai/dsh-experimental-session-search',
   '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-experimental-terminal-bundle',

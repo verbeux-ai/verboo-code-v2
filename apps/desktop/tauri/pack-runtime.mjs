@@ -20,8 +20,6 @@ function supported(values, current) {
     || values.every(value => value.startsWith('!')) || values.includes(current))
 }
 
-const desktopComputerUse = '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
-
 /**
  * Install local packages with peer providers and the reviewed dependency patches.
  * @param options - Source repository, private staging directory, pinned package manager and the packages that start the product.
@@ -29,7 +27,7 @@ const desktopComputerUse = '@deepseek-ai/dsh-experimental-computer-use-cua-drive
  */
 export async function packRuntime({
   repository, staging, packageManager, registry = 'https://registry.npmjs.org', storeDir, platform = process.platform,
-  roots = ['@deepseek-ai/dsh', desktopComputerUse],
+  roots = ['@deepseek-ai/dsh'],
 }) {
   const require = createRequire(join(repository, 'package.json'))
   const yaml = require('js-yaml')

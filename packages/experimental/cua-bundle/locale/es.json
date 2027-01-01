@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Uso de la computadora",
-    "description": "Controla aplicaciones de escritorio con autorizaciones de un solo uso. En macOS, usa PTC y concede permisos de accesibilidad y grabación de pantalla.",
-    "detail": "docs/DETAIL.md"
-  }
-}

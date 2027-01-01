@@ -2,43 +2,31 @@
 
 English | [中文](computer-use.zh.md)
 
-Computer use lets a model observe and operate the local desktop through a configured provider. The shared DSH capability is called **computer use**; **Cua Driver** names the upstream implementation.
+Computer use lets a model see and control applications on the local desktop through a configured provider. Verboo Code Desktop ships one on macOS and Windows; other compositions have none.
 
-[Computer Use](../../packages/experimental/cua-bundle/README.md) provides an optional experimental switch for macOS CUA permission setup.
+## Use it in Verboo Code Desktop
 
-The [`macOS CUA provider`](../../packages/experimental/cua-macos/README.md) uses the [shared CUA objects and executor](../../packages/experimental/cua/README.md), which enforce application consent through User Questions and profile configuration.
+The computer button in the message box turns computer control on and off. The first request for each application asks for permission, which lasts for that conversation until the user turns computer control off. Ctrl+Space opens a small bar over other applications: it sends messages to the conversation, shows its answers and permission questions, and stops its work.
 
-The CUA provider owns `ctx.cuaAccess` for system-permission status, explicit system requests, and application revocation. Its [permission page](../../packages/experimental/cua/README.md) projects these controls; app/window operations enforce the provider's consent policy before dispatch.
-
-| Permission type | Meaning |
+| Owner | Responsibility |
 |---|---|
-| `CuaApplicationId`, `CuaApplicationGrant` | A platform-provided application identity and its displayed saved decision. |
-| `CuaSystemPermission` | Accessibility or Screen Recording, selected by the human. |
-| `CuaPermissionProcess`, `CuaSystemPermissionState` | Native privilege checks, observed helper/parent processes, and the application identified by macOS process responsibility at helper startup. The independent helper uses its own bundle when system attribution is unavailable; application metadata is absent if neither bundle can be identified. |
-| `CuaApplicationState` | Saved grants, refused applications, and whether persistence is available. Session-only grants remain internal to the provider. System observations and application icons are queried separately so the page can display each result as it arrives. |
+| [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) | One provider registration for each composition |
+| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.md) | The `desktop_computer_use` tool, application permission, and recorded pictures |
+| [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, macOS permissions, the bar, window capture, pointer and keyboard |
 
-## Choose a provider
-
-Mount [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) and one provider in the same composition. Both Cua Driver providers are experimental public npm packages and require explicit activation.
-
-| Provider | Runtime |
-|---|---|
-| [Cua Driver MCP](../../packages/experimental/computer-use-cua-driver-mcp/README.md) | An already installed `cua-driver` executable connected through MCP |
-| [Cua Driver native](../../packages/experimental/computer-use-cua-driver-native/README.md) | The platform-native runtime installed with the npm dependency |
-
-Each provider supplies its upstream tool catalog. The shared service registers only a name and rejects any second provider, including another instance with the same name. It has no common desktop-operation methods or model-controlled selector.
+The desktop application decides whether any request runs. Turning computer control off invalidates every permission and stops the running operation; the model has no way to turn it on.
 
 ## Lifetime and desktop sharing
 
-A provider retains its registration while it shuts down its tools and owned resources. Startup failure releases the attempted registration. The MCP provider keeps its registration during reconnects.
+A provider retains its registration while it stops its tool and running operations. The shared service registers only a name, rejects any second provider, and has no desktop-operation methods.
 
-One registered provider does not reserve a desktop for a Session. Callers coordinate complete observe, act, and verify workflows across Sessions and separate DSH processes. A cancelled call cannot undo input that the desktop already received.
+The provider runs one operation at a time. A registration does not reserve the desktop for a Session: callers coordinate complete observe, act, and verify workflows across Sessions. A cancelled call releases pressed keys and buttons but cannot undo input that an application already received.
 
 ## Results and platform requirements
 
-Tools use the normal execution pipeline and Session log. Image-capable model routes with an attachment store receive durable screenshots; unsupported image routes receive the existing MCP image diagnostic. Provider READMEs own installation, permission, and platform limitations.
+Tools use the normal execution pipeline and Session log. Every action returns a picture of the window, so the tool requires a model that accepts images. macOS asks the user for Accessibility and Screen Recording. Linux has no provider.
 
-The [decision record](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.md) explains the registration-only service and the two Cua Driver integrations.
+The [provider registration decision](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.md) and the [desktop control decision](../../.agents/notes/implemented/architecture/2027-01-01-desktop-computer-control.md) record the rationale.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -67,71 +55,22 @@ register(name: ComputerUseProviderName): () => Promise<void>
 
 Source: [`packages/computer-use/computer-use/src/index.ts`](../../packages/computer-use/computer-use/src/index.ts)
 
-<a id="ctxcuaaccess--cuaaccess"></a>
+<a id="ctxdesktopcomputer--desktopcomputer"></a>
 
-### `ctx.cuaAccess` — `CuaAccess`
+### `ctx.desktopComputer` — `DesktopComputer`
 
-Browser controls for provider-owned native permission and application decisions.
+Private transport published by the desktop Host.
 
 ```ts cordis-catalog
-/** Read PTC execution state separately from native permission checks.
- * @returns Whether the shared runtime retains memory and has an editable profile entry.
- */
-@Remote ptcConfiguration(): { persistent: boolean; writable: boolean }
-
-/** Persist in-memory PTC execution through the existing profile editor and Loader lifecycle.
- * @returns Completion after the shared runtime reload; already-persistent runtimes are left intact.
- */
-@Remote async enablePersistentPtc(): Promise<void>
-
 /**
- * Read fresh stored application decisions without issuing a native request.
- * @returns Saved grants, refused applications and durable-storage availability.
+ * Run one native operation.
+ * @param sessionId - conversation that the operation belongs to.
+ * @param command - operation understood by the desktop application.
+ * @param signal - cancellation; the desktop releases pressed buttons and keys.
+ * @returns the operation's reply.
  */
-@Remote applications(): Promise<CuaApplicationState>
-
-/**
- * Inspect system privileges independently of application decisions and icons.
- * @returns Fresh native preflight and launch metadata.
- */
-@Remote async systemStatus(): Promise<CuaSystemPermissionState>
-
-/**
- * Load presentation icons separately from application decisions.
- * @returns Optional native PNG icons keyed by executable path; applications without paths are skipped.
- */
-@Remote async applicationIcons(): Promise<Record<string, string>>
-
-/**
- * Request the selected system privilege through the native provider.
- * @param permission macOS privilege to request.
- * @param locale Current Client language for provider-owned permission UI.
- * @returns Current permission observations; requesting does not establish consent.
- */
-@Remote async requestPermission(permission: CuaSystemPermission, locale: string): Promise<CuaSystemPermissionState>
-
-/**
- * Open the macOS privacy pane selected by the user.
- * @param permission Corresponding system privilege.
- * @param locale Current Client language for provider-owned recovery instructions.
- * @returns Completion after macOS accepted the open request.
- */
-@Remote async openSettings(permission: CuaSystemPermission, locale: string): Promise<void>
-
-/**
- * Remove saved and session access and join affected operations.
- * @param id Application identity displayed on the permission page.
- * @returns Completion after persistence and cancellation; dispatched input cannot be undone.
- */
-@Remote revoke(id: CuaApplicationId): Promise<void>
-
-/**
- * Clear this application's refusals across sessions so each session may ask for access again.
- * @param id Refused or revoked application displayed on the permission page.
- * @returns Completion after clearing refusals; no permission is granted and no action is replayed.
- */
-@Remote async retryApproval(id: CuaApplicationId): Promise<void>
+request(sessionId: string, command: Record<string, JsonValue>, signal: AbortSignal): Promise<JsonValue>
 ```
 
-Source: [`packages/experimental/cua/src/access.ts`](../../packages/experimental/cua/src/access.ts)
+Source: [`packages/computer-use/verboo-computer-use/src/desktop.ts`](../../packages/computer-use/verboo-computer-use/src/desktop.ts)
 <!-- END GENERATED cordis-surface -->

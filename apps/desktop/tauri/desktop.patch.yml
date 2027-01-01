@@ -28,13 +28,11 @@
     surfaceContext: true
 - id: ui-sidebar-browser
   disabled: false
-# The Desktop tool asks per action and is available in normal conversations.
+# The user turns computer control on and allows each application; see the native computer_use module.
 - insert:
-    - id: desktop-cua-registry
+    - id: desktop-computer-use-registry
       name: '@deepseek-ai/dsh-computer-use'
       disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE !== '1'
-    - id: desktop-cua-provider
-      name: '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'
+    - id: desktop-computer-use
+      name: '@deepseek-ai/dsh-verboo-computer-use'
       disabled: !!js process.env.VERBOO_TAURI_COMPUTER_USE !== '1'
-      config:
-        desktop: true

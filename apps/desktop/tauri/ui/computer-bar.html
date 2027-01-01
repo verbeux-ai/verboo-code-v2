@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verboo Code</title>
+    <style>
+      @font-face {
+        font-family: 'Verboo Nunito';
+        font-weight: 400 800;
+        font-display: swap;
+        src: url('fonts/nunito-latin-variable.woff2') format('woff2');
+      }
+      :root {
+        --surface: #ffffff;
+        --raised: #f4f4f5;
+        --border: #e4e4e7;
+        --ink: #18181b;
+        --muted: #71717a;
+        --accent: #ad34fe;
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        --surface: #151517;
+        --raised: #232326;
+        --border: #303034;
+        --ink: #fafafa;
+        --muted: #a1a1a1;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--surface); }
+      body {
+        color: var(--ink);
+        font: 14px/1.45 'Verboo Nunito', system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: default;
+      }
+      #bar { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
+      #panel { padding: 14px 16px 0; }
+      #panel[hidden] { display: none; }
+      #answer {
+        max-height: 200px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        user-select: text;
+        -webkit-user-select: text;
+        cursor: text;
+      }
+      #answer:empty { display: none; }
+      #question { font-weight: 600; overflow-wrap: anywhere; }
+      #answer:not(:empty) + #ask { padding-top: 10px; }
+      #choices { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
+      #ask[hidden] { display: none; }
+      #row { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 10px 0 12px; }
+      #mark { width: 28px; height: 28px; flex: none; cursor: grab; }
+      #mark img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+      #text {
+        flex: 1;
+        min-width: 0;
+        height: 36px;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 15px;
+      }
+      #text::placeholder { color: var(--muted); }
+      button {
+        border: 0;
+        border-radius: 10px;
+        height: 32px;
+        padding: 0 14px;
+        background: var(--raised);
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+      }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      button.primary { background: var(--accent); color: #ffffff; }
+      button.icon { display: grid; place-items: center; width: 32px; padding: 0; flex: none; }
+      button.quiet { background: transparent; color: var(--muted); }
+      button[hidden] { display: none; }
+      button:disabled { opacity: 0.4; }
+      svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      #stop svg { fill: currentColor; stroke: none; }
+      #working { display: none; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); }
+      [data-status='working'] #working { display: block; animation: turn 0.9s linear infinite; }
+      @keyframes turn { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) { [data-status='working'] #working { animation-duration: 4s; } }
+    </style>
+  </head>
+  <body>
+    <main id="bar" data-status="idle">
+      <section id="panel" hidden>
+        <div id="answer" aria-live="polite"></div>
+        <div id="ask" role="alertdialog" aria-labelledby="question" hidden>
+          <div id="question"></div>
+          <div id="choices">
+            <button id="reject" type="button"></button>
+            <button id="allow" type="button" class="primary"></button>
+          </div>
+        </div>
+      </section>
+      <form id="row">
+        <div id="mark" data-tauri-drag-region><img src="verboo-mascot.png" alt="" draggable="false" /></div>
+        <input id="text" autocomplete="off" spellcheck="true" maxlength="4000" />
+        <span id="working" aria-hidden="true"></span>
+        <button id="stop" type="button" class="icon" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" /></svg></button>
+        <button id="send" type="submit" class="icon primary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+        <button id="show" type="button" class="icon quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" /></svg></button>
+        <button id="hide" type="button" class="icon quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+      </form>
+    </main>
+    <script src="computer-bar.js"></script>
+  </body>
+</html>

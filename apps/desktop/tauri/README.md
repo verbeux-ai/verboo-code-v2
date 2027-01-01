@@ -66,21 +66,21 @@ The sidebar starts with temporary storage. Persistent project stores are availab
 
 **Clear project browser data** signs sites out of the selected project by clearing the underlying store. Switching back to temporary storage closes the persistent guests. The saved store can be opened again by re-enabling the option.
 
-## Computer Use
+## Computer use
 
-Name an open app in a regular Desktop conversation on Linux, macOS or Windows. Computer Use is built in and starts the driver on the first approved request. On macOS, use the **Computer Use** menu to request Accessibility for input or Screen Capture for screenshots. Approve those permissions in macOS and reopen Verboo Code if the system asks. Screenshot analysis requires an image-capable model.
+On macOS and Windows, the computer button in the message box turns computer control on. The model can then open an application, look at its windows, and use the pointer and keyboard in them. It asks once for each application, and the permission lasts for that conversation until the user turns computer control off. Linux does not show the button. The selected model must accept images.
 
-Desktop supplies a native process flag for provider activation. The Host resolves the target before each approval and checks the same window again before dispatch. Listing windows, capturing content, and sending input each have a one-time approval in the conversation. Foreground delivery is an explicit action option. The provider serializes its operations, cancels pending work on unload, and projects images through the existing attachment store. Shell commands use the workspace executor and its approvals.
+Ctrl+Space opens a small bar over other applications. It sends a message to the current conversation, shows answers and permission questions, and has a stop button. The button's panel changes the shortcut. Escape stops the running work.
 
-The bundled native helper draws the Verboo cursor during supported interactions. The overlay belongs to the Computer Use session and disappears after inactivity. If the helper is unavailable, the embedded driver still processes approved actions.
+macOS requires Accessibility for input and Screen Recording for pictures, both granted to Verboo Code. The button's panel opens each request and shows what is missing.
 
-On Wayland, including XWayland windows, the provider uses AT-SPI to inspect accessible controls and send a background click or text to a control using its element token. Observe the window again to verify the result. A degraded accessibility tree is reported as a failed observation. Coordinate input and foreground delivery are unavailable in Wayland sessions. Window capture requires compositor support and reports an error when no image is available.
+Capture and input run inside the application process, in the [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate; no helper application or driver is installed. The [switch](../src-tauri/src/computer_use.rs) is enforced there: each time it changes, earlier permissions stop working. Terminals, system settings, password managers, and other assistants are never controlled. The [crate workflow](../../../.github/workflows/desktop-computer-use.yml) also clicks, types, and saves in Notepad on Windows. The [provider](../../../packages/computer-use/verboo-computer-use/README.md) owns the tool and its permission questions.
 
 ## Native distribution
 
 `pnpm run build:desktop` builds a Tauri application for the current host platform. It packs the workspace dependency and peer closure, preserves reviewed patches and build-script permissions, verifies the official standalone Node archive against its SHA-256, and runs real-profile smoke tests before invoking the Tauri bundler. Workspace package archives are discarded after the locked installation; only the installed dependency tree ships, so notarization never encounters unsigned copies inside build tarballs. The runtime contains no development home or model credentials. Outputs live under `apps/desktop/.desktop-build/tauri/target/release/bundle`.
 
-The build also creates the Chrome Native Messaging executable. Set the public repository variable `VERBOO_CHROME_EXTENSION_ID` to the published Chrome Web Store extension ID to enable registration in packaged builds. Development may use the ID assigned to the unpacked extension. Startup registers a per-user manifest and, on Windows, a Chrome registry entry when an ID is provided. The sidebar and Computer Use work independently of Chrome Native Messaging. The extension source and Web Store workflow live in the [verboo-code-browser-extension repository](https://github.com/verbeux-ai/verboo-code-browser-extension).
+The build also creates the Chrome Native Messaging executable. Set the public repository variable `VERBOO_CHROME_EXTENSION_ID` to the published Chrome Web Store extension ID to enable registration in packaged builds. Development may use the ID assigned to the unpacked extension. Startup registers a per-user manifest and, on Windows, a Chrome registry entry when an ID is provided. The sidebar and computer use work independently of Chrome Native Messaging. The extension source and Web Store workflow live in the [verboo-code-browser-extension repository](https://github.com/verbeux-ai/verboo-code-browser-extension).
 
 Linux desktop uses the official glibc Node runtime. Staging keeps the glibc system and FFI addons and host PTY prebuild before AppImage scans ELF dependencies, preserving the static Landlock launcher. Unused musl and foreign PTY binaries are excluded only from staging; source packages remain intact.
 
@@ -88,9 +88,7 @@ Windows packaging copies the [Microsoft Visual C++ redistributable DLLs](https:/
 
 The retained Electron installers and updater tests are legacy tools described in the [Electron reference](../README.md). Tauri runs its own updater instead of the Electron update service.
 
-Packaging includes the native Computer Use provider used by the Desktop overlay. The Python SDK's CLI closure carries the optional macOS Computer Use bundle.
-
-On Linux, the main chat uses an ephemeral WebView. Its loopback origin changes on every boot, while the Host profile, saved layout and opt-in project browser stores have their own storage. The standalone runtime indexes its own package manifest so the Desktop Computer Use provider is available alongside the CLI.
+On Linux, the main chat uses an ephemeral WebView. Its loopback origin changes on every boot, while the Host profile, saved layout and opt-in project browser stores have their own storage. The standalone runtime indexes its own package manifest.
 
 ## Updates
 
@@ -165,6 +163,7 @@ Release verification prepares byte-identical site and dashboard copies of every 
 ```sh
 node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/host.test.mjs
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo test --manifest-path apps/desktop/src-tauri/computer-use/Cargo.toml
 ```
 
 The bridge tests cover cached and asynchronous client mounting without Electron markers. The Node integration tests exercise the real profile's authenticated HTML and assets, repeated shutdown, startup failure and parent disconnection. Rust tests reject remote or malformed bootstrap URLs.

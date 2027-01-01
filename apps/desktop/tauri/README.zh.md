@@ -66,21 +66,22 @@ pnpm run start:desktop
 
 **清除项目浏览器数据**会清除选定项目的存储并退出网站。切回临时存储会关闭持久浏览器页面；重新启用选项可再次打开保存的存储。
 
-## Computer Use
+<a id="computer-use"></a>
+## 电脑控制
 
-在 Linux、macOS 或 Windows 的普通桌面会话中，指定已打开的应用。桌面版内置 Computer Use，并在首次批准请求时启动驱动。在 macOS 的 **Computer Use** 菜单中请求辅助功能权限来输入，或请求屏幕录制权限来截图。请在 macOS 中批准权限，并在系统提示时重新打开 Verboo Code。分析截图需要接受图像输入的模型。
+在 macOS 和 Windows 上，消息框中的电脑按钮用于开启电脑控制。之后模型可以打开应用、查看其窗口，并在其中使用指针和键盘。每个应用只询问一次，许可在该会话中有效，直到用户关闭电脑控制。Linux 不显示此按钮。所选模型必须接受图像输入。
 
-桌面端通过原生进程标记激活提供方。Host 在每次审批前解析目标，并在派发操作前复核同一个窗口。列出窗口、截图和发送输入均需在会话中一次性批准。前台输入需要在操作中明确选择。提供方串行执行操作，在卸载时取消待处理任务，并通过现有的附件存储交付图像。Shell 命令使用工作区执行器及其审批流程。
+按 Ctrl+Space 可在其他应用上方打开一个小条。它向当前会话发送消息，显示回答和许可问题，并提供停止按钮。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
 
-随应用分发的原生辅助进程会在支持的交互中绘制 Verboo 指针。覆盖层属于 Computer Use 会话，并会在一段时间无操作后隐藏。如果辅助进程不可用，嵌入式驱动仍会处理获批的操作。
+macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。按钮的面板可发起各项请求，并显示缺少的权限。
 
-在 Wayland 会话中（包括 XWayland 窗口），提供方通过 AT-SPI 检查可访问控件，并使用元素令牌向控件发送后台点击或文本输入。请再次观察窗口以核实结果。如果可访问性树降级，则会报告观察失败。Wayland 会话不支持坐标输入和前台输入。窗口截图需要合成器支持；未取得图像时会报告错误。
+截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的许可都会失效。终端、系统设置、密码管理器和其他助手始终不受控制。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows 的记事本中点击、输入并保存。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有工具及其许可问题。
 
 ## 原生分发
 
 `pnpm run build:desktop` 为当前主机平台构建 Tauri 应用。它打包工作区依赖与 peer 闭包，保留经过审核的补丁和构建脚本权限，使用 SHA-256 验证官方独立 Node 压缩包，并在调用 Tauri 打包器前运行真实配置冒烟测试。锁定依赖安装完成后会丢弃工作区包归档，只分发已安装的依赖树，避免公证扫描到构建 tarball 中未签名的副本。运行时不包含开发目录或模型凭据。产物位于 `apps/desktop/.desktop-build/tauri/target/release/bundle`。
 
-构建还会生成 Chrome Native Messaging 可执行文件。将公开仓库变量 `VERBOO_CHROME_EXTENSION_ID` 设置为已发布的 Chrome Web Store 扩展 ID，可在打包版启用注册。开发环境可使用未打包扩展的 ID。设置 ID 后，应用启动时会注册每用户清单，并在 Windows 上写入 Chrome 注册表项。侧栏浏览器和 Computer Use 独立于 Chrome Native Messaging。扩展源码与 Web Store 工作流位于 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)。
+构建还会生成 Chrome Native Messaging 可执行文件。将公开仓库变量 `VERBOO_CHROME_EXTENSION_ID` 设置为已发布的 Chrome Web Store 扩展 ID，可在打包版启用注册。开发环境可使用未打包扩展的 ID。设置 ID 后，应用启动时会注册每用户清单，并在 Windows 上写入 Chrome 注册表项。侧栏浏览器和电脑控制独立于 Chrome Native Messaging。扩展源码与 Web Store 工作流位于 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)。
 
 Linux 桌面使用官方 glibc Node 运行时。在 AppImage 扫描 ELF 依赖前，暂存目录会保留 glibc 系统和 FFI 插件、主机 PTY 预构建文件以及静态 Landlock launcher。未使用的 musl 和其他平台 PTY 二进制文件仅从暂存目录中移除，源代码包保持完整。
 
@@ -88,9 +89,7 @@ Windows 打包会从 Visual Studio C++ Build Tools 复制 [Microsoft Visual C++ 
 
 保留的 Electron 安装器和更新器测试属于[Electron 参考](../README.zh.md)描述的旧工具。Tauri 改用自带的更新器，不再连接 Electron 更新服务。
 
-桌面打包包含 Desktop overlay 使用的原生 Computer Use 提供器。Python SDK 的 CLI 依赖闭包包含可选的 macOS Computer Use bundle。
-
-在 Linux 上，主聊天窗口使用临时 WebView。其本地回环来源在每次启动时变化，Host 配置、已保存的布局和用户选择保留的项目浏览器数据各自存储。独立运行时索引自己的包清单，以便在 CLI 之外加载桌面的 Computer Use 提供器。
+在 Linux 上，主聊天窗口使用临时 WebView。其本地回环来源在每次启动时变化，Host 配置、已保存的布局和用户选择保留的项目浏览器数据各自存储。独立运行时索引自己的包清单。
 
 ## 更新
 
@@ -165,6 +164,7 @@ DMG 公证只上传一次，记录提交 ID 后，针对该请求轮询最多 20
 ```sh
 node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/host.test.mjs
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo test --manifest-path apps/desktop/src-tauri/computer-use/Cargo.toml
 ```
 
 桥接测试覆盖缓存和异步客户端挂载，并确认不设置 Electron 标记。Node 集成测试覆盖真实配置的认证 HTML 和资源、重复关闭、启动失败以及父进程断开。Rust 测试拒绝远程或无效的启动 URL。

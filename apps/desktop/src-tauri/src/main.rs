@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod card_setup;
+mod computer_bar;
+mod computer_use;
 mod host;
 mod locale;
 mod layout_storage;
@@ -441,10 +443,12 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(notifications::NativeNotifications::new())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state.clone())
         .manage(sidebar_browser::BrowserGuests::default())
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
+        .manage(computer_use::ComputerUse::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,
@@ -474,10 +478,20 @@ fn main() {
             update::update_retry,
             startup_retry,
             quit_after_hold,
-            quit_confirmation_response
+            quit_confirmation_response,
+            computer_use::computer_use_snapshot,
+            computer_use::computer_use_set,
+            computer_use::computer_use_shortcut,
+            computer_use::computer_use_permission,
+            computer_use::computer_use_finished,
+            computer_bar::computer_bar_toggle,
+            computer_bar::computer_bar_present,
+            computer_bar::computer_bar_send,
+            computer_bar::computer_bar_resize
         ])
         .setup(move |app| {
             update::install(&app.handle());
+            computer_use::restore(app.handle());
             if let Err(code) = native_messaging::register(&app.handle()) {
                 eprintln!("Verboo Code: {code}");
             }
@@ -667,7 +681,8 @@ fn main() {
                         }
                         Ok(HostEvent::Ready { url }) => break authenticated_url(&url),
                         Ok(HostEvent::Fatal { code }) => break Err(code),
-                        Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {
+                        Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }
+                            | HostEvent::ComputerRequest { .. } | HostEvent::ComputerCancel { .. }) => {
                             break Err("host_startup_failed".into());
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => break Err("host_ready_timeout".into()),
@@ -720,7 +735,10 @@ fn main() {
                 eprintln!("Verboo Code: tauri_host_ready");
                 update::spawn(&app);
                 for event in events {
-                    sidebar_agent::receive(&app, &state, event);
+                    match event {
+                        HostEvent::ComputerRequest { .. } | HostEvent::ComputerCancel { .. } => computer_use::receive(&app, event),
+                        event => sidebar_agent::receive(&app, &state, event),
+                    }
                 }
                 state.host_disconnected.store(true, Ordering::SeqCst);
                 if !state.quitting.load(Ordering::SeqCst) {
@@ -741,6 +759,7 @@ fn main() {
         .expect("Verboo Code: native application initialization failed");
     app.run(move |app, event| {
         if matches!(event, RunEvent::Exit) {
+            computer_use::stop(app);
             project_preview::stop_all(app);
             return;
         }

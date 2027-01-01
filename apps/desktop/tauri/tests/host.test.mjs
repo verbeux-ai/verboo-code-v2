@@ -204,7 +204,7 @@ test('serves authenticated application assets and disposes the same Host after r
   const { child, event, exit, events, browserRequests } = await start(t)
   const { url, computerUseProvider } = await event('ready')
   if (process.env.VERBOO_TEST_CLI_MANIFEST !== undefined)
-    assert.equal(computerUseProvider, 'cua-driver-native', 'the packaged Host must register Desktop Computer Use')
+    assert.equal(computerUseProvider, 'verboo', 'the packaged Host must register Desktop Computer Use')
   const origin = new URL(url).origin
   const unauthorized = await fetch(origin)
   assert.equal(unauthorized.status, 401)

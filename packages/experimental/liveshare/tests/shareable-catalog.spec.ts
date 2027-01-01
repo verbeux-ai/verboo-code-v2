@@ -111,9 +111,9 @@ describe('shareableViewerCatalog', () => {
 
   it('keeps experimental plugin namespaces and has no read/write filter', () => {
     const groups = shareableViewerCatalog(registry(
-      'forgePanel/follow', 'cuaAccess/applications', 'dynamicCordisRunner/invoke', 'mekGit/writeThing',
+      'forgePanel/follow', 'bridge/applications', 'dynamicCordisRunner/invoke', 'mekGit/writeThing',
     ), metadata({}))
-    expect(groups.map(group => group.plugin)).toEqual(['cuaAccess', 'dynamicCordisRunner', 'forgePanel', 'mekGit'])
+    expect(groups.map(group => group.plugin)).toEqual(['bridge', 'dynamicCordisRunner', 'forgePanel', 'mekGit'])
     expect(groups.flatMap(group => group.endpoints)).toContain('mekGit/writeThing')
   })
 

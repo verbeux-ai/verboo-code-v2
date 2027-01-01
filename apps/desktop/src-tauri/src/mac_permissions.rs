@@ -59,14 +59,31 @@ pub(crate) fn menu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
 }
 
 pub(crate) fn handle(app: &AppHandle, id: &str) -> bool {
-    let (allowed, settings) = match id {
-        ACCESSIBILITY => (request_accessibility(), "Privacy_Accessibility"),
-        CAPTURE => (
-            // Queried only when the user selects the native menu item.
+    match id {
+        ACCESSIBILITY => request(app, Permission::Input),
+        CAPTURE => request(app, Permission::Capture),
+        _ => return false,
+    }
+    true
+}
+
+/// One of the two decisions macOS keeps for the user.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Permission {
+    Input,
+    Capture,
+}
+
+/// Asks for a permission, and opens its settings page when macOS does not ask again.
+pub(crate) fn request(app: &AppHandle, permission: Permission) {
+    let (allowed, settings) = match permission {
+        Permission::Input => (request_accessibility(), "Privacy_Accessibility"),
+        Permission::Capture => (
+            // Queried only when the user asks for it.
             unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() },
             "Privacy_ScreenCapture",
         ),
-        _ => return false,
     };
     if !allowed
         && app
@@ -79,7 +96,6 @@ pub(crate) fn handle(app: &AppHandle, id: &str) -> bool {
     {
         eprintln!("Verboo Code: computer_use_permission_settings_unavailable");
     }
-    true
 }
 
 fn request_accessibility() -> bool {

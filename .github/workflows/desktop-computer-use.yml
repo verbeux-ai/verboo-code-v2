@@ -1,0 +1,78 @@
+name: Desktop computer control
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-computer-use.yml'
+      - 'apps/desktop/src-tauri/computer-use/**'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/desktop-computer-use.yml'
+      - 'apps/desktop/src-tauri/computer-use/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-computer-use-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The release workflow runs the same crate tests on macOS.
+  test:
+    name: Computer control / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: Linux
+          - runner: windows-latest
+            label: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/desktop/src-tauri/computer-use
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri/computer-use -> target
+      - name: Test the crate
+        run: cargo test --locked
+      - name: Control a real application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --locked --example live
+          $live = Join-Path $PWD 'target/debug/examples/live.exe'
+          $proof = Join-Path $env:RUNNER_TEMP 'proof'
+          New-Item -ItemType Directory -Force $proof | Out-Null
+          $note = Join-Path $proof 'note.txt'
+          Set-Content -LiteralPath $note -Value '' -NoNewline
+          Start-Process notepad.exe -ArgumentList "`"$note`""
+          Start-Sleep -Seconds 8
+          Set-Location $proof
+          & $live windows
+          $expected = 'Olá, Verboo 123'
+          $click = '{"kind":"click","at":{"size":{"width":100,"height":100},"x":50,"y":60},"button":"left","count":1}'
+          & $live do Notepad $click '{"kind":"text","text":"Olá, Verboo 123"}' '{"kind":"keys","keys":["ctrl","s"]}'
+          Start-Sleep -Seconds 2
+          $written = (Get-Content -LiteralPath $note -Raw -Encoding utf8).Trim()
+          if ($written -cne $expected) { throw "The note holds '$written' instead of '$expected'." }
+      - name: Keep the pictures
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: windows-computer-control
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore
+          retention-days: 7

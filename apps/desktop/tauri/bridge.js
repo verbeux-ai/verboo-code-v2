@@ -181,6 +181,20 @@
           return () => window.removeEventListener('verboo-sidebar-agent', onMessage)
         },
       }),
+      computerUse: Object.freeze({
+        read: () => invoke('computer_use_snapshot'),
+        set: on => invoke('computer_use_set', { on }),
+        setShortcut: shortcut => invoke('computer_use_shortcut', { shortcut }),
+        requestPermission: permission => invoke('computer_use_permission', { permission }),
+        finished: () => invoke('computer_use_finished'),
+        toggleBar: () => invoke('computer_bar_toggle'),
+        present: view => invoke('computer_bar_present', { view }),
+        subscribe(listener) {
+          const onMessage = event => listener(event.detail)
+          window.addEventListener('verboo-computer-use', onMessage)
+          return () => window.removeEventListener('verboo-computer-use', onMessage)
+        },
+      }),
       deviceInfo: () => invoke('desktop_info'),
       takeStartupDiagnostic: () => invoke('desktop_startup_take_diagnostic'),
       notificationPermission: () => invoke('desktop_notification_permission'),
