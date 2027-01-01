@@ -93,6 +93,9 @@ pub(crate) fn open(app: &AppHandle, closes: bool) {
         {
             let _ = bar.show();
             let _ = bar.set_focus();
+            // Windows gives the keyboard to the window, and the page in it gets it only from here.
+            #[cfg(windows)]
+            let _ = AsRef::<Webview>::as_ref(&bar).set_focus();
         }
         #[cfg(target_os = "linux")]
         if !verboo_computer_use::shares_screens() {
