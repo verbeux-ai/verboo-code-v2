@@ -108,6 +108,38 @@ pub unsafe fn release_keyboard(window: *mut std::ffi::c_void) {
     system::release_keyboard(window);
 }
 
+/// Records that screen recording was allowed while this process ran. The system
+/// tells that only to processes that start later.
+#[cfg(target_os = "macos")]
+pub fn confirm_capture() {
+    system::confirm_capture();
+}
+
+/// Shows a card beside the privacy page of System Settings, from which the user
+/// drags this application into the list. It answers false outside a bundle.
+///
+/// # Safety
+/// The caller is on the main thread.
+#[cfg(target_os = "macos")]
+pub unsafe fn show_guide(text: &str) -> bool {
+    system::show_guide(text)
+}
+
+/// Closes the card of [`show_guide`].
+///
+/// # Safety
+/// The caller is on the main thread.
+#[cfg(target_os = "macos")]
+pub unsafe fn hide_guide() {
+    system::hide_guide();
+}
+
+/// Whether the card still waits. The user can close it or System Settings.
+#[cfg(target_os = "macos")]
+pub fn guide_open() -> bool {
+    system::guide_open()
+}
+
 /// Rounds the corners of a window without a frame, where the system supports it.
 #[cfg(target_os = "windows")]
 pub fn round_corners(window: isize) {

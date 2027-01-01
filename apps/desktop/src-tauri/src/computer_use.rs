@@ -27,22 +27,16 @@ const SHORTCUTS: [&str; 4] = ["ctrl+space", "alt+space", "ctrl+shift+space", "ct
 const STOP: &str = "escape";
 /// Esc returns to the applications when the agent did nothing for this long.
 const RELEASE_STOP: Duration = Duration::from_secs(90);
-/// Time to answer one question of the system before it may be asked again.
-#[cfg(target_os = "macos")]
-const ANSWER: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Preferences {
     on: bool,
     shortcut: String,
-    /// macOS shows its own question about screen recording only once.
-    #[serde(default)]
-    asked_capture: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { on: false, shortcut: SHORTCUTS[0].into(), asked_capture: false }
+        Self { on: false, shortcut: SHORTCUTS[0].into() }
     }
 }
 
@@ -66,8 +60,6 @@ pub(crate) struct ComputerUse {
     stop_armed: AtomicBool,
     /// Counts operations, so that a delayed release of Esc notices newer ones.
     operations: AtomicU64,
-    /// The user is being asked for the permissions of the system.
-    asking: AtomicBool,
 }
 
 /// What the interface shows.
@@ -209,44 +201,9 @@ fn disarm_stop(app: &AppHandle, control: &ComputerUse) {
 /// Called when the user turns control on, opens the bar or gives a task that needs it.
 #[cfg(target_os = "macos")]
 pub(crate) fn ask_missing(app: &AppHandle) {
-    use crate::mac_permissions::{ask, request, Permission};
-    let control = app.state::<ComputerUse>();
-    let missing = || {
-        let access = computer::access();
-        if !access.input { Some(Permission::Input) } else if !access.capture { Some(Permission::Capture) } else { None }
-    };
-    if missing().is_none() || control.asking.swap(true, Ordering::SeqCst) {
-        return;
+    if !computer::guide_open() {
+        crate::mac_permissions::guide(app, &[Permission::Input, Permission::Capture]);
     }
-    let app = app.clone();
-    thread::spawn(move || {
-        let control = app.state::<ComputerUse>();
-        for permission in [Permission::Input, Permission::Capture] {
-            if missing() != Some(permission) || !control.switch().preferences.on {
-                continue;
-            }
-            let repeated = permission == Permission::Capture && std::mem::replace(&mut control.switch().preferences.asked_capture, true);
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if repeated {
-                    request(&handle, permission);
-                } else {
-                    ask(permission);
-                }
-            });
-            if permission == Permission::Capture {
-                let preferences = control.switch().preferences.clone();
-                let _ = save(&app, &preferences);
-            }
-            // The next question waits for the answer to this one.
-            let asked = std::time::Instant::now();
-            while missing() == Some(permission) && asked.elapsed() < ANSWER && control.switch().preferences.on {
-                thread::sleep(Duration::from_secs(1));
-            }
-            computer_bar::tell_main(&app, &json!({ "type": "access" }));
-        }
-        control.asking.store(false, Ordering::SeqCst);
-    });
 }
 
 /// Only macOS keeps permissions for this.
@@ -440,7 +397,7 @@ pub(crate) fn computer_use_permission(
 ) -> Result<(), String> {
     owned_main_view(&window, &host)?;
     #[cfg(target_os = "macos")]
-    crate::mac_permissions::request(window.app_handle(), permission);
+    crate::mac_permissions::guide(window.app_handle(), &[permission]);
     #[cfg(not(target_os = "macos"))]
     let _ = permission;
     Ok(())

@@ -400,6 +400,8 @@ fn open_externally(app: &tauri::AppHandle, url: &url::Url) {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    mac_permissions::answer_check();
     #[cfg(all(target_os = "macos", debug_assertions))]
     mac_development::adopt_identity();
     let state = Arc::new(HostState::default());

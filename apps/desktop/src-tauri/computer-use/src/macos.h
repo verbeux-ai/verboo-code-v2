@@ -3,6 +3,9 @@
 #include <stdint.h>
 
 void computer_access(bool *capture, bool *input);
+// The user allowed screen recording after this process started, which the
+// system does not tell a running process.
+void computer_confirm_capture(void);
 // JSON array of normal windows on screen, the front one first. The caller frees it.
 char *computer_windows(void);
 void computer_activate(int pid, double x, double y, double width, double height, const char *title);
@@ -29,3 +32,10 @@ bool computer_open_app(const char *path);
 void computer_float_panel(void *window);
 void computer_show_panel(void *window);
 void computer_release_keyboard(void *window);
+
+// A card beside the privacy page of System Settings with the application to drag
+// into it. Showing and hiding expect the main thread. False outside a bundle.
+bool computer_guide_show(const char *text);
+void computer_guide_hide(void);
+// Whether the card still waits; the user can close it or System Settings.
+bool computer_guide_open(void);

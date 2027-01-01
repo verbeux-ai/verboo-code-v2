@@ -8,6 +8,10 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
 extern "C" {
     fn computer_access(capture: *mut bool, input: *mut bool);
+    fn computer_confirm_capture();
+    fn computer_guide_show(text: *const c_char) -> bool;
+    fn computer_guide_hide();
+    fn computer_guide_open() -> bool;
     fn computer_windows() -> *mut c_char;
     fn computer_activate(pid: c_int, x: f64, y: f64, width: f64, height: f64, title: *const c_char);
     fn computer_screens() -> *mut c_char;
@@ -34,6 +38,22 @@ const DOWN: c_int = 2;
 const UP: c_int = 3;
 
 struct System;
+
+pub(crate) fn confirm_capture() {
+    unsafe { computer_confirm_capture() }
+}
+
+pub(crate) unsafe fn show_guide(text: &str) -> bool {
+    CString::new(text).is_ok_and(|text| computer_guide_show(text.as_ptr()))
+}
+
+pub(crate) unsafe fn hide_guide() {
+    computer_guide_hide();
+}
+
+pub(crate) fn guide_open() -> bool {
+    unsafe { computer_guide_open() }
+}
 
 pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
     Some(Box::new(System))

@@ -33,6 +33,8 @@ jobs:
             label: Windows
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
     defaults:
       run:
         working-directory: apps/desktop/src-tauri/computer-use
@@ -43,7 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/desktop/src-tauri/computer-use -> target
+          workspaces: apps/desktop/src-tauri/computer-use -> ../target
       - name: Test the crate
         run: cargo test --locked
       - name: Control a real application (X11)
@@ -52,7 +54,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb openbox mousepad xterm dbus-x11
           cargo build --locked --example live
-          live="$PWD/target/debug/examples/live"
+          live="$CARGO_TARGET_DIR/debug/examples/live"
           proof="$RUNNER_TEMP/proof"
           mkdir -p "$proof"
           cd "$proof"
@@ -81,7 +83,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --locked --example live
-          $live = Join-Path $PWD 'target/debug/examples/live.exe'
+          $live = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/live.exe'
           $proof = Join-Path $env:RUNNER_TEMP 'proof'
           New-Item -ItemType Directory -Force $proof | Out-Null
           $note = Join-Path $proof 'note.txt'

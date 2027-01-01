@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <unistd.h>
 #include "macos.h"
 
@@ -19,8 +20,12 @@ static void on_main(dispatch_block_t block) {
     if (pthread_main_np() != 0) block(); else dispatch_sync(dispatch_get_main_queue(), block);
 }
 
+static atomic_bool capture_confirmed = false;
+
+void computer_confirm_capture(void) { atomic_store(&capture_confirmed, true); }
+
 void computer_access(bool *capture, bool *input) {
-    *capture = CGPreflightScreenCaptureAccess();
+    *capture = atomic_load(&capture_confirmed) || CGPreflightScreenCaptureAccess();
     *input = AXIsProcessTrusted();
 }
 
