@@ -41,10 +41,9 @@ function permissionLabel(
   value: string,
   name: string,
   t: PermissionSelectProps['t'],
-  compact = false,
 ): string {
   if (value === AUTO_REVIEW) return t('auto.label')
-  return displayPermissionPreset(value, name, key => t(compact && key === 'preset.workspaceWrite' ? 'preset.workspaceWriteCompact' : key))
+  return displayPermissionPreset(value, name, t)
 }
 
 function optionBadge(value: string, t: PermissionSelectProps['t']): string | undefined {
@@ -100,7 +99,8 @@ export function PermissionSelect({
   const current = catalog.options.find(option => option.value === currentValue)
   const currentName = current?.name ?? currentValue
   const currentLabel = permissionLabel(currentValue, currentName, t)
-  const triggerLabel = compactComposer ? permissionLabel(currentValue, currentName, t, true) : currentLabel
+  const currentGlyph = permissionGlyph(currentValue)
+  const glyphOnly = compactComposer && currentGlyph !== undefined
   const busy = pick !== null || confirmation !== null
 
   const items: MenuEntry[] = catalog.options.map((option) => {
@@ -177,17 +177,19 @@ export function PermissionSelect({
             type="button"
             className={css.trigger}
             aria-label={t('mode', { name: currentLabel })}
-            title={current === undefined ? undefined : optionDescription(current, t)}
+            title={glyphOnly ? currentLabel : current === undefined ? undefined : optionDescription(current, t)}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
           >
-            {permissionGlyph(currentValue) !== undefined && (
-              <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
+            {currentGlyph !== undefined && <span className={css.triggerIcon} aria-hidden>{currentGlyph}</span>}
+            {!glyphOnly && (
+              <>
+                <span className={css.triggerLabel}>{currentLabel}</span>
+                <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
+                  <IconChevronDownOutlineRegular />
+                </span>
+              </>
             )}
-            <span className={css.triggerLabel}>{triggerLabel}</span>
-            <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
-              <IconChevronDownOutlineRegular />
-            </span>
           </button>
         }
       />

@@ -104,7 +104,7 @@ describe('PermissionSelect', () => {
         { value: '__proto__', name: '__proto__' },
       ],
     }
-    const { select } = setup({ catalog, compactComposer: true })
+    const { select } = setup({ catalog })
     expect(trigger().textContent).toBe('Project Files')
     fireEvent.click(trigger())
     expect(screen.getAllByRole('menuitem').map(item => item.textContent))
@@ -113,10 +113,20 @@ describe('PermissionSelect', () => {
     expect(select).not.toHaveBeenCalled()
   })
 
-  it('shortens the standard editing label in the compact toolbar', () => {
+  it('shows only the glyph in the compact toolbar and keeps the name of the mode', () => {
     setup({ compactComposer: true })
-    expect(trigger().textContent).toBe('编辑项目')
+    expect(trigger().textContent).toBe('')
+    expect(trigger().querySelectorAll('svg')).toHaveLength(1)
     expect(trigger().getAttribute('aria-label')).toContain('工作区内修改')
+    expect(trigger().title).toBe('工作区内修改')
+    cleanup()
+    // A mode of the host without a glyph keeps its name.
+    setup({
+      compactComposer: true,
+      selection: { currentValue: 'custom-mode' },
+      catalog: { defaultPreset: 'custom-mode', defaultOptions: [], options: [{ value: 'custom-mode', name: 'custom-mode' }] },
+    })
+    expect(trigger().textContent).toBe('Custom Mode')
   })
 
   it('closes an open menu on an outside pointer', () => {

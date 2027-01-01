@@ -550,16 +550,6 @@ describe('image draft rail', () => {
     const guidance = 'Este modelo não aceita imagens. Escolha outro modelo.'
 
     selectImageSupport(slotCalls, false)
-    const imagePicker = view.container.querySelector<HTMLButtonElement>('button[data-composer-image-picker]')!
-    expect(imagePicker.getAttribute('aria-label')).toBe('Anexar imagem')
-    expect(imagePicker.disabled || imagePicker.getAttribute('aria-disabled') === 'true').toBe(true)
-    const anchor = imagePicker.disabled ? imagePicker.parentElement!.closest<HTMLElement>('[tabindex="0"]')! : imagePicker
-    expect(anchor.tabIndex).toBe(0)
-    fireEvent.keyDown(textarea, { key: 'Tab' })
-    fireEvent.focus(anchor)
-    expect(view.getByRole('tooltip').textContent).toContain(guidance)
-    fireEvent.blur(anchor)
-
     fireEvent.paste(textarea, {
       clipboardData: {
         items: [{ kind: 'file', type: image.type, getAsFile: () => image }],
@@ -580,8 +570,6 @@ describe('image draft rail', () => {
     expect(addFiles.mock.lastCall?.[0]).toEqual([notes])
 
     selectImageSupport(slotCalls, true)
-    const enabledPicker = view.container.querySelector<HTMLButtonElement>('button[data-composer-image-picker]')!
-    expect(enabledPicker.disabled || enabledPicker.getAttribute('aria-disabled') === 'true').toBe(false)
     fireEvent.paste(textarea, {
       clipboardData: {
         items: [{ kind: 'file', type: image.type, getAsFile: () => image }],

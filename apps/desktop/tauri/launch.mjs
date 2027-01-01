@@ -1,6 +1,6 @@
 /** Build the shared artifacts and launch the Tauri development application. */
 import { spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareRuntime } from './prepare-runtime.mjs'
@@ -69,7 +69,9 @@ async function buildBrowserNativeHost(release, targetTriple) {
       child.once('exit', code => code === 0 ? resolve() : reject(new Error(`browser native host universal merge exited ${code}`)))
     })
   } else {
-    copyFileSync(await buildFor(targetTriple), packaged)
+    const built = await buildFor(targetTriple)
+    // A new copy makes Cargo compile the application again, and macOS keeps permissions only for the exact build.
+    if (!existsSync(packaged) || !readFileSync(built).equals(readFileSync(packaged))) copyFileSync(built, packaged)
   }
   if (process.platform !== 'win32') chmodSync(packaged, 0o755)
   return packaged

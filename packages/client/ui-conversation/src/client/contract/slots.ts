@@ -616,7 +616,7 @@ export interface ComposerBarInjected {
 
 /** Owner share of the named plan, permission, and model controls. */
 export interface InputControlOwnerProps {
-  /** Use the compact labels of an active desktop conversation if available. */
+  /** Use the compact form of the desktop: short names, and only the glyph of a permission mode that has one. */
   compactComposer?: boolean
   /** Whether the composer currently refuses interaction. */
   locked: boolean

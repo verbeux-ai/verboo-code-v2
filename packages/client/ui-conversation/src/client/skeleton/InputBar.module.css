@@ -565,7 +565,6 @@
 .compact .row {
   gap: 5px 8px;
   padding-top: 0;
-  --dsh-composer-permission-text: block;
 }
 
 .shortcutHints {
