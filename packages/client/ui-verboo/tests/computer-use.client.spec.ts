@@ -9,8 +9,8 @@ const off: ComputerUseState = {
   supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], shortcutTaken: false,
   captureAllowed: false, inputAllowed: false,
 }
-const idle: ComputerConversation = { running: false, text: 'Before', question: undefined }
-const working: ComputerConversation = { running: true, text: 'Opening Notes', question: undefined }
+const idle: ComputerConversation = { running: false, text: 'Before' }
+const working: ComputerConversation = { running: true, text: 'Opening Notes' }
 const appearance = {
   language: 'en', dark: true,
   labels: { placeholder: 'Ask', send: 'Send', stop: 'Stop', show: 'Show', hide: 'Hide', allow: 'Allow', reject: 'Reject' },
@@ -105,7 +105,6 @@ it('opens without any conversation and starts one with the first message', async
   looking.at = null
   tell({ type: 'opened' })
   tell({ type: 'stop' })
-  tell({ type: 'answer', key: 'question', allowed: true })
   expect(calls.stop).not.toHaveBeenCalled()
   tell({ type: 'submit', text: 'Write a note' })
   conversations.set(beta, working)
@@ -160,16 +159,4 @@ it('follows the conversation that uses the computer and gives Esc back when its 
   expect(bridge.finished).toHaveBeenCalledOnce()
   tell({ type: 'stop' })
   expect(calls.stop).toHaveBeenCalledOnce()
-})
-
-it('answers only the question that the bar shows', () => {
-  const answer = vi.fn()
-  const { conversations, views, tell } = fixture()
-  conversations.set(alpha, { ...working, question: { key: 'two', title: 'Control Notes?', answer } })
-  tell({ type: 'opened' })
-  expect(views[0]?.question).toEqual({ key: 'two', title: 'Control Notes?' })
-  tell({ type: 'answer', key: 'one', allowed: true })
-  expect(answer).not.toHaveBeenCalled()
-  tell({ type: 'answer', key: 'two', allowed: false })
-  expect(answer).toHaveBeenCalledExactlyOnceWith(false)
 })

@@ -1,10 +1,9 @@
 //! Windows: GDI capture and `SendInput`.
 //!
 //! Input events, their timing, the key table and the integrity check are
-//! derived from MiniSkydive's Python client (Apache-2.0), translated to Rust
-//! and limited to one application.
+//! derived from MiniSkydive's Python client (Apache-2.0), translated to Rust.
 use crate::{
-    engine::{Access, App, Button, Desktop, Point, Window},
+    engine::{Access, App, Button, Desktop, Point, Program, Window},
     picture::{Area, Pixels},
     Fault, Result,
 };
@@ -27,8 +26,9 @@ use windows_sys::{
                 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
             },
             Gdi::{
-                BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-                BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+                BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
+                ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HMONITOR,
+                SRCCOPY,
             },
         },
         Security::{
@@ -129,6 +129,22 @@ fn top_level() -> Vec<HWND> {
     list
 }
 
+unsafe extern "system" fn collect_screen(_: HMONITOR, _: HDC, area: *mut RECT, list: LPARAM) -> BOOL {
+    (*(list as *mut Vec<RECT>)).push(*area);
+    1
+}
+
+/// The screens, the main one first. Its corner is the origin of the desktop.
+fn screens() -> Vec<Window> {
+    let mut list: Vec<RECT> = Vec::new();
+    unsafe { EnumDisplayMonitors(null_mut(), null_mut(), Some(collect_screen), &raw mut list as LPARAM) };
+    list.sort_by_key(|area| ((area.left, area.top) != (0, 0), area.left, area.top));
+    (0..)
+        .zip(list)
+        .map(|(number, area)| Window::screen(number, area.left, area.top, area.right - area.left, area.bottom - area.top))
+        .collect()
+}
+
 fn wide(text: &[u16]) -> String {
     let end = text.iter().position(|unit| *unit == 0).unwrap_or(text.len());
     String::from_utf16_lossy(&text[..end])
@@ -171,6 +187,15 @@ fn program(pid: u32) -> Option<String> {
         let mut size = name.len() as u32;
         (unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) } != 0).then(|| wide(&name))
     })
+}
+
+/// The program that shows a window, named as its file is.
+fn owner(window: HWND) -> Program {
+    let pid = application(window);
+    let app_id = program(pid).unwrap_or_else(|| "unknown".into());
+    let app = app_id.rsplit('\\').next().unwrap_or_default();
+    let app = app.strip_suffix(".exe").or_else(|| app.strip_suffix(".EXE")).unwrap_or(app).to_owned();
+    Program { pid: pid as i32, app, app_id }
 }
 
 struct Inner {
@@ -260,7 +285,7 @@ fn notches(pixels: i32) -> i32 {
 
 fn key_code(name: &str) -> Option<u16> {
     const CODES: &[(&str, u16)] = &[
-        ("ctrl", 0x11), ("cmd", 0x11), ("alt", 0x12), ("shift", 0x10),
+        ("ctrl", 0x11), ("cmd", 0x11), ("alt", 0x12), ("shift", 0x10), ("super", 0x5B),
         ("enter", 0x0D), ("tab", 0x09), ("space", 0x20), ("backspace", 0x08), ("delete", 0x2E), ("escape", 0x1B),
         ("pageup", 0x21), ("pagedown", 0x22), ("end", 0x23), ("home", 0x24),
         ("left", 0x25), ("up", 0x26), ("right", 0x27), ("down", 0x28),
@@ -283,9 +308,9 @@ fn key_code(name: &str) -> Option<u16> {
     }
 }
 
-/// These keys share a code with the numeric keypad and need to be told apart.
+/// The navigation keys share a code with the numeric keypad and need to be told apart.
 fn extended(code: u16) -> u32 {
-    if matches!(code, 0x21..=0x28 | 0x2E) { KEYEVENTF_EXTENDEDKEY } else { 0 }
+    if matches!(code, 0x21..=0x28 | 0x2E | 0x5B) { KEYEVENTF_EXTENDEDKEY } else { 0 }
 }
 
 /// What other applications draw over the window. Overlays that let clicks
@@ -378,16 +403,12 @@ impl Desktop for System {
             {
                 continue;
             }
-            let pid = application(window);
-            // A window whose program cannot be read cannot be checked either.
-            let path = program(pid).unwrap_or_else(|| "unknown".into());
-            let app = path.rsplit('\\').next().unwrap_or_default();
-            let app = app.strip_suffix(".exe").or_else(|| app.strip_suffix(".EXE")).unwrap_or(app).to_owned();
+            let Program { pid, app, app_id } = owner(window);
             list.push(Window {
-                id: window as usize as u64, pid: pid as i32, app, app_id: path, title,
-                x: area.left, y: area.top, width, height,
+                id: window as usize as u64, pid, app, app_id, title, x: area.left, y: area.top, width, height, screen: false,
             });
         }
+        list.extend(screens());
         Ok(list)
     }
 
@@ -438,16 +459,19 @@ impl Desktop for System {
                 })
     }
 
-    fn owner_at(&self, at: Point) -> i32 {
+    fn front(&self) -> Option<Program> {
+        let front = unsafe { GetForegroundWindow() };
+        (!front.is_null()).then(|| owner(front))
+    }
+
+    fn owner_at(&self, at: Point) -> Option<Program> {
         let _physical = Physical::new();
-        unsafe {
-            let hit = WindowFromPoint(POINT { x: at.x.round() as i32, y: at.y.round() as i32 });
-            if hit.is_null() {
-                return 0;
-            }
-            let root = GetAncestor(hit, GA_ROOT);
-            application(if root.is_null() { hit } else { root }) as i32
+        let hit = unsafe { WindowFromPoint(POINT { x: at.x.round() as i32, y: at.y.round() as i32 }) };
+        if hit.is_null() {
+            return None;
         }
+        let root = unsafe { GetAncestor(hit, GA_ROOT) };
+        Some(owner(if root.is_null() { hit } else { root }))
     }
 
     /// Refuses a program that runs as administrator: Windows would discard the
@@ -497,8 +521,10 @@ impl Desktop for System {
             ReleaseDC(null_mut(), screen);
             Pixels { width: wide as usize, height: high as usize, data: data.ok_or(failed)? }
         };
-        for area in above(window) {
-            pixels.fill(area, [128; 3]);
+        if !window.screen {
+            for area in above(window) {
+                pixels.fill(area, [128; 3]);
+            }
         }
         Ok(pixels.shrink(width, height))
     }

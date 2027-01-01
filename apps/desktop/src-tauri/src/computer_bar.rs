@@ -1,8 +1,8 @@
 //! The floating bar: a small window of this application over every other one.
 //!
 //! The page inside it is local and knows nothing about conversations. It relays
-//! what the user writes or decides to the main window, which owns the
-//! conversation, and shows what the main window sends back.
+//! what the user writes to the main window, which owns the conversation, and
+//! shows what the main window sends back.
 
 use crate::{owned_main_view, HostState};
 use serde::Deserialize;
@@ -194,8 +194,6 @@ pub(crate) fn computer_bar_present(window: Webview, host: State<'_, Arc<HostStat
 pub(crate) enum Message {
     Ready,
     Submit { text: String },
-    Allow { key: String },
-    Reject { key: String },
     Stop,
     Show,
     Hide,
@@ -213,8 +211,6 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
         Message::Ready => json!({ "type": "opened" }),
         Message::Submit { text } if !text.trim().is_empty() && text.len() <= 16 * 1024 => json!({ "type": "submit", "text": text }),
         Message::Submit { .. } => return Err("computer_bar_text_invalid".into()),
-        Message::Allow { key } => json!({ "type": "answer", "key": key, "allowed": true }),
-        Message::Reject { key } => json!({ "type": "answer", "key": key, "allowed": false }),
         Message::Stop => json!({ "type": "stop" }),
         Message::Show => {
             if let Some(main) = app.get_window("main") {

@@ -16,6 +16,8 @@ const SETTLE: Duration = Duration::from_millis(220);
 const FRONT: Duration = Duration::from_millis(1500);
 /// How long an application may take to show its first window.
 const LAUNCH: Duration = Duration::from_secs(12);
+/// The same where the system does not tell which windows exist.
+const UNSEEN_LAUNCH: Duration = Duration::from_secs(3);
 /// One keyboard event carries at most this many UTF-16 units.
 const RUN: usize = 16;
 
@@ -26,7 +28,7 @@ pub struct Access {
     pub input: bool,
 }
 
-/// A visible window in desktop coordinates: points on macOS, pixels on Windows.
+/// A visible window, or a whole screen, in desktop coordinates: points on macOS, pixels elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
@@ -39,9 +41,32 @@ pub struct Window {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// A screen with everything on it. It belongs to no program.
+    #[serde(default)]
+    pub screen: bool,
 }
 
+/// The program that owns a window or receives the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Program {
+    pub pid: i32,
+    pub app: String,
+    pub app_id: String,
+}
+
+/// Window numbers of every system stay below this, so a screen never shares one.
+const SCREENS: u64 = 1 << 40;
+
 impl Window {
+    /// Describes a screen. `number` tells it from the other screens.
+    pub(crate) fn screen(number: u32, x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self {
+            id: SCREENS + u64::from(number), pid: 0, app: String::new(), app_id: String::new(), title: String::new(),
+            x, y, width, height, screen: true,
+        }
+    }
+
     /// The same window in the same place. A title changes while a document is edited or a page loads.
     fn same_place(&self, other: &Self) -> bool {
         (self.id, self.pid, &self.app, &self.app_id, self.x, self.y, self.width, self.height)
@@ -49,7 +74,7 @@ impl Window {
     }
 }
 
-/// A window with the decision whether the agent may ever control it.
+/// A window with the decision whether it stays with the user.
 #[derive(Clone, Debug, Serialize)]
 pub struct Listed {
     #[serde(flatten)]
@@ -124,16 +149,22 @@ pub(crate) struct Point {
 /// What each operating system provides. Positions are desktop coordinates.
 pub(crate) trait Desktop {
     fn access(&self) -> Access;
-    /// Normal visible windows, the front one first.
+    /// Normal visible windows, the front one first, and then the screens, the main one first.
     fn windows(&self) -> Result<Vec<Window>>;
+    /// Whether `windows` holds more than the screens.
+    fn lists_windows(&self) -> bool {
+        true
+    }
     /// Asks the system to bring a window forward; `focused` tells whether it did.
     fn activate(&self, window: &Window) -> Result<()>;
     fn focused(&self, window: &Window) -> bool;
-    /// The process whose window receives a click at a position.
-    fn owner_at(&self, at: Point) -> i32;
+    /// The program that receives the keyboard, where the system tells.
+    fn front(&self) -> Option<Program>;
+    /// The program whose window receives a click at a position; none for the desktop itself.
+    fn owner_at(&self, at: Point) -> Option<Program>;
     /// Fails when the system would discard input for the window.
     fn reachable(&self, window: &Window) -> Result<()>;
-    /// Draws the window and nothing of other applications.
+    /// Draws a window and nothing of other applications, or a screen as the user sees it.
     fn capture(&self, window: &Window, width: usize, height: usize) -> Result<Pixels>;
     /// Whether a covered window can be captured as it is.
     fn captures_behind(&self) -> bool;
@@ -161,8 +192,23 @@ pub(crate) struct Engine<D> {
 
 type Stop<'a> = &'a dyn Fn() -> bool;
 
+fn own(pid: i32) -> bool {
+    u32::try_from(pid).is_ok_and(|pid| pid == std::process::id())
+}
+
 fn forbidden(window: &Window) -> bool {
-    u32::try_from(window.pid).is_ok_and(|pid| pid == std::process::id()) || blocked(&window.app, &window.app_id)
+    !window.screen && (own(window.pid) || blocked(&window.app, &window.app_id))
+}
+
+/// Why input on a screen must not reach a program.
+fn refused(program: &Program) -> Option<Fault> {
+    if own(program.pid) {
+        Some(Fault("own_window"))
+    } else if blocked(&program.app, &program.app_id) {
+        Some(Fault("app_blocked"))
+    } else {
+        None
+    }
 }
 
 impl<D: Desktop> Engine<D> {
@@ -187,6 +233,8 @@ impl<D: Desktop> Engine<D> {
         Ok(app)
     }
 
+    /// Returns the window of the application, or the screen it opened on where
+    /// the system does not tell which windows exist.
     pub fn open(&self, app: &App, stop: Stop) -> Result<Window> {
         // The name is resolved again, so that an edited request cannot open something else.
         if self.find(&app.app)? != *app {
@@ -194,6 +242,12 @@ impl<D: Desktop> Engine<D> {
         }
         let before: Vec<u64> = self.desktop.windows()?.iter().map(|window| window.id).collect();
         self.desktop.open(app)?;
+        if !self.desktop.lists_windows() {
+            for _ in 0..UNSEEN_LAUNCH.as_millis() / 100 {
+                self.pause(Duration::from_millis(100), stop)?;
+            }
+            return self.desktop.windows()?.into_iter().find(|window| window.screen).ok_or(Fault("desktop_unavailable"));
+        }
         const STEP: Duration = Duration::from_millis(150);
         let mut waited = Duration::ZERO;
         loop {
@@ -202,7 +256,7 @@ impl<D: Desktop> Engine<D> {
             let list = self.desktop.windows()?;
             // Only macOS reports the same identifier for an application and its windows.
             let found = list.iter().find(|window| !window.app_id.is_empty() && window.app_id == app.app_id).or_else(|| {
-                list.iter().take(1).find(|window| !before.contains(&window.id) && self.desktop.focused(window))
+                list.iter().find(|window| !window.screen).filter(|window| !before.contains(&window.id) && self.desktop.focused(window))
             });
             if let Some(window) = found {
                 if forbidden(window) {
@@ -218,23 +272,23 @@ impl<D: Desktop> Engine<D> {
         }
     }
 
-    pub fn capture(&self, approved: &Window, stop: Stop) -> Result<View> {
+    pub fn capture(&self, seen: &Window, stop: Stop) -> Result<View> {
         if !self.desktop.access().capture {
             return Err(Fault("capture_not_allowed"));
         }
-        let target = if self.desktop.captures_behind() {
-            let now = self.current(approved)?;
+        let target = if seen.screen || self.desktop.captures_behind() {
+            let now = self.current(seen)?;
             if forbidden(&now) {
                 return Err(Fault("app_blocked"));
             }
             now
         } else {
-            self.prepare(approved, stop)?
+            self.prepare(seen, stop)?
         };
         self.observe(target, None)
     }
 
-    pub fn act(&self, approved: &Window, action: &Action, stop: Stop) -> Result<View> {
+    pub fn act(&self, seen: &Window, action: &Action, stop: Stop) -> Result<View> {
         let access = self.desktop.access();
         if !access.input {
             return Err(Fault("input_not_allowed"));
@@ -247,8 +301,8 @@ impl<D: Desktop> Engine<D> {
                 return Err(Fault("keys_reserved"));
             }
         }
-        let now = self.current(approved)?;
-        if !now.same_place(approved) {
+        let now = self.current(seen)?;
+        if !now.same_place(seen) {
             return Err(Fault("window_changed"));
         }
         let target = self.prepare(&now, stop)?;
@@ -276,10 +330,12 @@ impl<D: Desktop> Engine<D> {
                 Some(at)
             }
             Action::Keys { keys } => {
+                self.keyboard(&target)?;
                 self.desktop.keys(keys)?;
                 None
             }
             Action::Text { text } => {
+                self.keyboard(&target)?;
                 self.write(&target, text, stop)?;
                 None
             }
@@ -310,10 +366,14 @@ impl<D: Desktop> Engine<D> {
     }
 
     /// Brings the window forward and returns it only when nothing but its title changed.
+    /// A screen is used as it is.
     ///
     /// The user may have answered in the product window, which is then in front:
     /// input sent without this check would reach the wrong application.
     fn prepare(&self, window: &Window, stop: Stop) -> Result<Window> {
+        if window.screen {
+            return if stop() { Err(Fault("cancelled")) } else { Ok(window.clone()) };
+        }
         if forbidden(window) {
             return Err(Fault("app_blocked"));
         }
@@ -342,8 +402,9 @@ impl<D: Desktop> Engine<D> {
         Ok(now)
     }
 
-    /// Maps a capture position to the desktop and requires the approved application
-    /// to own what is there, which includes its menus and dialogs.
+    /// Maps a capture position to the desktop and requires the application of the
+    /// window to own what is there, which includes its menus and dialogs. On a
+    /// screen every program may own it except the ones that stay with the user.
     fn locate(&self, window: &Window, frame: &Frame) -> Result<Point> {
         let (width, height) = (f64::from(frame.size.width), f64::from(frame.size.height));
         if width < 1.0 || height < 1.0 || !(0.0..=width).contains(&frame.x) || !(0.0..=height).contains(&frame.y) {
@@ -357,10 +418,20 @@ impl<D: Desktop> Engine<D> {
             x: map(frame.x, width, window.x, window.width),
             y: map(frame.y, height, window.y, window.height),
         };
-        if self.desktop.owner_at(at) != window.pid {
+        let owner = self.desktop.owner_at(at);
+        if window.screen {
+            return owner.as_ref().and_then(refused).map_or(Ok(at), Err);
+        }
+        if owner.is_none_or(|owner| owner.pid != window.pid) {
             return Err(Fault("window_covered"));
         }
         Ok(at)
+    }
+
+    /// Input on a screen goes to whatever program is in front, which can be this one.
+    fn keyboard(&self, window: &Window) -> Result<()> {
+        let program = if window.screen { self.desktop.front() } else { None };
+        program.as_ref().and_then(refused).map_or(Ok(()), Err)
     }
 
     fn click(&self, at: Point, button: Button, count: u8) -> Result<()> {
@@ -400,8 +471,9 @@ impl<D: Desktop> Engine<D> {
 
     /// Types in short runs and stops as soon as another window has the keyboard.
     fn write(&self, window: &Window, text: &str, stop: Stop) -> Result<()> {
+        let program = self.desktop.front();
         for run in runs(&text.replace("\r\n", "\n")) {
-            if !self.desktop.focused(window) {
+            if !(if window.screen { self.desktop.front() == program } else { self.desktop.focused(window) }) {
                 return Err(Fault("typing_interrupted"));
             }
             match run {
@@ -474,25 +546,32 @@ mod tests {
         list: RefCell<Vec<Window>>,
         front: Cell<u64>,
         activates: bool,
-        owner: Cell<i32>,
+        owner: RefCell<Option<Program>>,
+        keyboard: RefCell<Option<Program>>,
         behind: bool,
         log: RefCell<Vec<String>>,
         steals_after: Cell<usize>,
         closes_on_click: bool,
+        lists: bool,
         access: Access,
     }
 
     fn window() -> Window {
         Window {
             id: 7, pid: 42, app: "Notes".into(), app_id: "com.example.notes".into(), title: "Untitled".into(),
-            x: 100, y: 50, width: 400, height: 200,
+            x: 100, y: 50, width: 400, height: 200, screen: false,
         }
+    }
+
+    fn program(pid: i32, app: &str) -> Option<Program> {
+        Some(Program { pid, app: app.into(), app_id: String::new() })
     }
 
     fn fake() -> Fake {
         Fake {
-            list: RefCell::new(vec![window()]), front: Cell::new(7), activates: true, owner: Cell::new(42), behind: true,
-            log: RefCell::default(), steals_after: Cell::new(usize::MAX), closes_on_click: false,
+            list: RefCell::new(vec![window()]), front: Cell::new(7), activates: true, owner: RefCell::new(program(42, "Notes")),
+            keyboard: RefCell::new(program(42, "Notes")), behind: true,
+            log: RefCell::default(), steals_after: Cell::new(usize::MAX), closes_on_click: false, lists: true,
             access: Access { capture: true, input: true },
         }
     }
@@ -512,13 +591,15 @@ mod tests {
             self.note("activate".into())
         }
         fn focused(&self, window: &Window) -> bool { self.front.get() == window.id }
-        fn owner_at(&self, _: Point) -> i32 { self.owner.get() }
+        fn front(&self) -> Option<Program> { self.keyboard.borrow().clone() }
+        fn owner_at(&self, _: Point) -> Option<Program> { self.owner.borrow().clone() }
         fn reachable(&self, _: &Window) -> Result<()> { Ok(()) }
         fn capture(&self, _: &Window, width: usize, height: usize) -> Result<Pixels> {
             self.note("capture".into())?;
             Ok(Pixels { width, height, data: vec![100; width * height * 4] })
         }
         fn captures_behind(&self) -> bool { self.behind }
+        fn lists_windows(&self) -> bool { self.lists }
         fn scale(&self, _: &Window) -> f64 { 2.0 }
         fn find(&self, name: &str) -> Result<App> {
             Ok(App { app: name.into(), app_id: format!("com.example.{}", name.to_lowercase()), target: "/x".into() })
@@ -534,7 +615,10 @@ mod tests {
         fn keys(&self, keys: &[String]) -> Result<()> { self.note(keys.join("+")) }
         fn text(&self, run: &str) -> Result<()> {
             let left = self.steals_after.get();
-            if left == 0 { self.front.set(99); }
+            if left == 0 {
+                self.front.set(99);
+                *self.keyboard.borrow_mut() = program(99, "Mail");
+            }
             self.steals_after.set(left.saturating_sub(1));
             self.note(format!("text {run}"))
         }
@@ -575,7 +659,7 @@ mod tests {
         let moved = fake();
         moved.list.borrow_mut()[0].x += 1;
         let covered = fake();
-        covered.owner.set(1);
+        *covered.owner.borrow_mut() = program(1, "Mail");
         let behind = Fake { activates: false, front: Cell::new(1), ..fake() };
         let gone = fake();
         gone.list.borrow_mut().clear();
@@ -598,7 +682,7 @@ mod tests {
 
     #[test]
     fn refuses_blocked_applications_and_its_own_process() {
-        for (pid, app) in [(42, "Terminal"), (std::process::id() as i32, "Anything")] {
+        for (pid, app) in [(42, "SecurityAgent"), (std::process::id() as i32, "Anything")] {
             let fake = fake();
             let target = Window { pid, app: app.into(), ..window() };
             *fake.list.borrow_mut() = vec![target.clone()];
@@ -616,7 +700,7 @@ mod tests {
         for frame in [at(-1.0, 0.0), at(0.0, 401.0), at(f64::NAN, 0.0)] {
             assert_eq!(act(&fake, Action::Move { at: frame }).unwrap_err(), Fault("outside_window"));
         }
-        let keys = vec!["cmd".into(), "space".into()];
+        let keys = vec!["ctrl".into(), "space".into()];
         assert_eq!(act(&fake, Action::Keys { keys }).unwrap_err(), Fault("keys_reserved"));
     }
 
@@ -656,14 +740,65 @@ mod tests {
     }
 
     #[test]
-    fn opens_the_application_that_was_approved() {
+    fn opens_the_application_that_was_found() {
         let fake = fake();
         let engine = Engine::new(&fake);
         let app = engine.find("Notes").unwrap();
         assert_eq!(engine.open(&app, &|| false).unwrap(), window());
         let other = App { target: "/other".into(), ..app };
         assert_eq!(engine.open(&other, &|| false).unwrap_err(), Fault("app_not_found"));
-        assert_eq!(engine.find("Terminal").unwrap_err(), Fault("app_blocked"));
+        assert_eq!(engine.find("Verboo Code").unwrap_err(), Fault("app_blocked"));
+    }
+
+    fn with_screen() -> (Fake, Window) {
+        let (fake, screen) = (fake(), Window::screen(1, 0, 0, 800, 400));
+        fake.list.borrow_mut().push(screen.clone());
+        (fake, screen)
+    }
+
+    #[test]
+    fn acts_on_a_screen_without_bringing_a_window_forward() {
+        let (fake, screen) = with_screen();
+        fake.front.set(1);
+        *fake.owner.borrow_mut() = None;
+        let view = Engine::new(&fake).act(&screen, &click(), &|| false).unwrap();
+        assert_eq!(view.window, Some(screen.clone()));
+        assert_eq!(*fake.log.borrow(), ["move 400 200", "Left down 1", "Left up 1", "capture"]);
+        assert!(!Engine::new(&fake).listed().unwrap()[1].blocked);
+    }
+
+    #[test]
+    fn keeps_input_on_a_screen_away_from_the_product_and_the_dialogs_of_the_system() {
+        let own = std::process::id() as i32;
+        let text = || Action::Text { text: "a".into() };
+        let keys = || Action::Keys { keys: vec!["enter".into()] };
+        for (pid, app, code) in [(own, "Anything", "own_window"), (9, "SecurityAgent", "app_blocked")] {
+            let (fake, screen) = with_screen();
+            *fake.owner.borrow_mut() = program(pid, app);
+            *fake.keyboard.borrow_mut() = program(pid, app);
+            for action in [click(), text(), keys()] {
+                assert_eq!(Engine::new(&fake).act(&screen, &action, &|| false).unwrap_err(), Fault(code));
+            }
+            assert!(fake.log.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn stops_typing_on_a_screen_when_another_program_takes_the_keyboard() {
+        let (fake, screen) = with_screen();
+        fake.steals_after.set(1);
+        let typed = Engine::new(&fake).act(&screen, &Action::Text { text: "a".repeat(64) }, &|| false);
+        assert_eq!(typed.unwrap_err(), Fault("typing_interrupted"));
+        assert_eq!(fake.log.borrow().len(), 2);
+    }
+
+    #[test]
+    fn answers_with_the_screen_where_windows_cannot_be_listed() {
+        let screen = Window::screen(1, 0, 0, 800, 400);
+        let fake = Fake { lists: false, ..fake() };
+        *fake.list.borrow_mut() = vec![screen.clone()];
+        let engine = Engine::new(&fake);
+        assert_eq!(engine.open(&engine.find("Notes").unwrap(), &|| false).unwrap(), screen);
     }
 
     #[test]

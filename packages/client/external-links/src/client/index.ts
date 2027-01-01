@@ -78,7 +78,7 @@ interface NativeCardSetup {
 
 /** Native state of computer control. */
 export interface ComputerUseState {
-  /** Whether this system can control applications at all. */
+  /** Whether this system can control the computer at all. */
   readonly supported: boolean
   readonly on: boolean
   /** Combination that opens the floating bar while control is on. */
@@ -95,14 +95,12 @@ export interface ComputerUseState {
 export interface ComputerBarView {
   readonly language: string
   readonly dark: boolean
-  readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'show' | 'hide' | 'allow' | 'reject', string>>
+  readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'show' | 'hide', string>>
   readonly status: 'idle' | 'working'
   /** Last answer of the conversation, as plain text. */
   readonly text: string
   /** Message that was not sent, which returns to an empty field. */
   readonly unsent?: string
-  /** Permission the agent waits for. */
-  readonly question?: { readonly key: string; readonly title: string }
 }
 
 /** What the native side reports: use of the computer and input in the bar. */
@@ -111,7 +109,6 @@ export type ComputerUseEvent =
   | { readonly type: 'active'; readonly sessionId: string }
   | { readonly type: 'stop' }
   | { readonly type: 'submit'; readonly text: string }
-  | { readonly type: 'answer'; readonly key: string; readonly allowed: boolean }
 
 /** Native switch, permissions and floating bar. */
 export interface NativeComputerUse {

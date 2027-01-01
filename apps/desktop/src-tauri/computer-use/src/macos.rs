@@ -1,6 +1,6 @@
 //! macOS: ScreenCaptureKit, accessibility and Quartz events, called through `macos.m`.
 use crate::{
-    engine::{Access, App, Button, Desktop, Point, Window},
+    engine::{Access, App, Button, Desktop, Point, Program, Window},
     picture::Pixels,
     Fault, Result,
 };
@@ -10,8 +10,9 @@ extern "C" {
     fn computer_access(capture: *mut bool, input: *mut bool);
     fn computer_windows() -> *mut c_char;
     fn computer_activate(pid: c_int, x: f64, y: f64, width: f64, height: f64, title: *const c_char);
-    fn computer_front() -> c_int;
-    fn computer_owner_at(x: f64, y: f64) -> c_int;
+    fn computer_screens() -> *mut c_char;
+    fn computer_front() -> *mut c_char;
+    fn computer_owner_at(x: f64, y: f64) -> *mut c_char;
     fn computer_scale(x: f64, y: f64, width: f64, height: f64) -> f64;
     fn computer_capture(pid: c_int, x: f64, y: f64, width: f64, height: f64, pixels_wide: c_int, pixels_high: c_int) -> *mut u8;
     fn computer_pointer(event: c_int, x: f64, y: f64, button: c_int, count: c_int) -> bool;
@@ -44,6 +45,15 @@ pub(crate) unsafe fn show_panel(window: *mut c_void) {
 
 pub(crate) unsafe fn release_keyboard(window: *mut c_void) {
     computer_release_keyboard(window);
+}
+
+#[derive(serde::Deserialize)]
+struct Screen {
+    number: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
 }
 
 fn sent(ok: bool) -> Result<()> {
@@ -87,7 +97,13 @@ impl Desktop for System {
     }
 
     fn windows(&self) -> Result<Vec<Window>> {
-        take(unsafe { computer_windows() }).ok_or(Fault("desktop_unavailable"))
+        let read = || {
+            let mut list: Vec<Window> = take(unsafe { computer_windows() })?;
+            let screens: Vec<Screen> = take(unsafe { computer_screens() })?;
+            list.extend(screens.iter().map(|screen| Window::screen(screen.number, screen.x, screen.y, screen.width, screen.height)));
+            Some(list)
+        };
+        read().ok_or(Fault("desktop_unavailable"))
     }
 
     fn activate(&self, window: &Window) -> Result<()> {
@@ -97,11 +113,9 @@ impl Desktop for System {
         Ok(())
     }
 
-    /// Requires the application in front and, among its windows, the approved one
-    /// first. A dialog inside the window belongs to it.
+    /// Requires the application in front and, among its windows, this one first. A dialog inside the window belongs to it.
     fn focused(&self, window: &Window) -> bool {
-        let front = unsafe { computer_front() };
-        front == window.pid
+        self.front().is_some_and(|front| front.pid == window.pid)
             && self.windows().is_ok_and(|list| {
                 list.iter()
                     .find(|item| item.pid == window.pid)
@@ -109,8 +123,12 @@ impl Desktop for System {
             })
     }
 
-    fn owner_at(&self, at: Point) -> i32 {
-        unsafe { computer_owner_at(at.x, at.y) }
+    fn front(&self) -> Option<Program> {
+        take(unsafe { computer_front() })
+    }
+
+    fn owner_at(&self, at: Point) -> Option<Program> {
+        take(unsafe { computer_owner_at(at.x, at.y) })
     }
 
     fn reachable(&self, _: &Window) -> Result<()> {
@@ -178,7 +196,7 @@ impl Desktop for System {
         let mut flags = 0;
         for key in held {
             flags |= match key.as_str() {
-                "cmd" => 1 << 20,
+                "cmd" | "super" => 1 << 20,
                 "ctrl" => 1 << 18,
                 "alt" => 1 << 19,
                 "shift" => 1 << 17,

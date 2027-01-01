@@ -5,9 +5,10 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { expect, it, vi } from 'vitest'
 import { computerTool } from '../src/tool.ts'
 
-const notes = { id: 7, pid: 42, app: 'Notes', appId: 'com.example.notes', title: 'Private draft', x: 100, y: 50, width: 400, height: 200 }
+const notes = { id: 7, pid: 42, app: 'Notes', appId: 'com.example.notes', title: 'Private draft', x: 100, y: 50, width: 400, height: 200, screen: false }
 const mail = { ...notes, id: 8, pid: 43, app: 'Mail', appId: 'com.example.mail', title: 'Salary' }
-const terminal = { ...notes, id: 9, pid: 44, app: 'Terminal', appId: 'com.apple.Terminal' }
+const password = { ...notes, id: 9, pid: 44, app: 'SecurityAgent', appId: 'com.apple.SecurityAgent' }
+const screen = { id: 1099511627777, pid: 0, app: '', appId: '', title: '', x: 0, y: 0, width: 1440, height: 900, screen: true }
 const view = { window: notes, image: { data: 'AAAA', width: 800, height: 400 } }
 
 type Command = Record<string, JsonValue>
@@ -15,7 +16,6 @@ type Command = Record<string, JsonValue>
 function setup(options: {
   on?: boolean
   modalities?: string[]
-  outcome?: string
   native?: (command: Command) => JsonValue | undefined
 } = {}) {
   const ctx = new Context()
@@ -27,15 +27,13 @@ function setup(options: {
     if (custom !== undefined) return custom
     switch (command.type) {
       case 'state': return { on: state.on, supported: true, epoch: state.epoch, shortcut: 'ctrl+space' }
-      case 'windows': return { windows: [notes, mail, terminal].map(window => ({ ...window, blocked: window === terminal })) }
+      case 'windows': return { windows: [notes, mail, password, screen].map(window => ({ ...window, blocked: window === password })) }
       case 'find': return { app: 'Notes', appId: 'com.example.notes', target: '/Applications/Notes.app' }
       case 'open': return notes
       default: return view
     }
   })
-  const approve = vi.fn(async () => options.outcome ?? 'allowed-once')
   ctx.provide('desktopComputer', { request })
-  ctx.provide('approval', { request: approve })
   ctx.provide('llm', { resolveModelInfo: async () => ({ inputModalities: options.modalities ?? ['text', 'image'] }) })
   const lifetime = new AbortController()
   const tool = computerTool(ctx, lifetime.signal)
@@ -43,72 +41,50 @@ function setup(options: {
     signal: new AbortController().signal, callId: ToolCallId('computer-test'),
     agent: { session: { id: session, requestHeader: () => undefined }, options: { provider: 'fixture', model: 'vision' } },
   } as ToolRunContext)
-  return { approve, lifetime, run, sent, state }
+  return { lifetime, run, sent, state }
 }
 
 const operations = (sent: Command[]) => sent.map(command => command.type).filter(type => type !== 'state')
 
 it('explains how to continue when computer control is off and sends nothing', async () => {
-  const { approve, run, sent } = setup({ on: false })
+  const { run, sent } = setup({ on: false })
   await expect(run({ action: 'windows' })).rejects.toThrow('Ask the user to turn it on')
   expect(operations(sent)).toEqual([])
-  expect(approve).not.toHaveBeenCalled()
 })
 
-it('lists applications without the titles of those the user has not allowed', async () => {
+it('lists every window and screen except what stays with the user', async () => {
   const { run } = setup()
-  const before = JSON.stringify(await run({ action: 'windows' }))
-  expect(before).toContain('Notes')
-  expect(before).not.toContain('Private draft')
-  expect(before).not.toContain('Terminal')
-  await run({ action: 'screenshot', window_id: 7 })
-  const after = JSON.stringify(await run({ action: 'windows' }))
-  expect(after).toContain('Private draft')
-  expect(after).not.toContain('Salary')
+  const text = JSON.stringify({
+    windows: [
+      { window_id: 7, app: 'Notes', title: 'Private draft', width: 400, height: 200 },
+      { window_id: 8, app: 'Mail', title: 'Salary', width: 400, height: 200 },
+      { window_id: screen.id, screen: true, width: 1440, height: 900 },
+    ],
+    order: 'front to back, then the screens',
+  })
+  expect(await run({ action: 'windows' })).toMatchObject({ content: [{ type: 'text', text }] })
 })
 
-it('asks once for each application and conversation until control is turned off', async () => {
-  const { approve, run, state } = setup()
+it('shows the main screen without a window and acts on it', async () => {
+  const { run, sent } = setup({ native: command => command.type === 'capture' ? { ...view, window: screen } : undefined })
+  expect(JSON.stringify(await run({ action: 'screenshot' }))).toContain(String(screen.id))
+  await run({ action: 'click', window_id: screen.id, x: 10, y: 10 })
+  expect(sent.at(-1)).toMatchObject({ type: 'act', window: screen })
+})
+
+it('needs a new picture after control was turned off and on again, and in another conversation', async () => {
+  const { run, state } = setup()
+  const click = { action: 'click', window_id: 7, x: 10, y: 10 }
   await run({ action: 'screenshot', window_id: 7 })
-  await run({ action: 'click', window_id: 7, x: 10, y: 10 })
-  expect(approve).toHaveBeenCalledTimes(1)
-  const displayReason: unknown = expect.objectContaining({ pt: expect.stringContaining('Notes') as unknown })
-  expect(approve).toHaveBeenCalledWith(expect.objectContaining({ displayReason }))
-  await run({ action: 'screenshot', window_id: 8 })
-  expect(approve).toHaveBeenCalledTimes(2)
-  await run({ action: 'screenshot', window_id: 7 }, 'two')
-  expect(approve).toHaveBeenCalledTimes(3)
+  await run(click)
+  await expect(run(click, 'two')).rejects.toThrow('Take a screenshot')
   state.epoch = 2
-  await run({ action: 'screenshot', window_id: 7 })
-  expect(approve).toHaveBeenCalledTimes(4)
-})
-
-it('neither captures nor acts after the user declines', async () => {
-  const { run, sent } = setup({ outcome: 'rejected' })
-  await expect(run({ action: 'screenshot', window_id: 7 })).rejects.toThrow('did not allow Notes')
-  expect(operations(sent)).toEqual(['windows'])
-})
-
-it('refuses an application that is never controlled without asking the user', async () => {
-  const { approve, run, sent } = setup()
-  await expect(run({ action: 'screenshot', window_id: 9 })).rejects.toThrow('never controlled')
-  expect(approve).not.toHaveBeenCalled()
-  expect(operations(sent)).toEqual(['windows'])
+  await expect(run(click)).rejects.toThrow('Take a screenshot')
 })
 
 it('explains that the system has no computer control', async () => {
   const { run } = setup({ native: () => ({ on: false, supported: false, epoch: 0, shortcut: '' }) })
   await expect(run({ action: 'windows' })).rejects.toThrow('not available on this system')
-})
-
-it('identifies an application without an identifier by its name', async () => {
-  const windows = [{ ...notes, appId: '', blocked: false }, { ...mail, appId: '', blocked: false }]
-  const { approve, run } = setup({ native: command => command.type === 'windows' ? { windows } : undefined })
-  await run({ action: 'screenshot', window_id: 7 })
-  await run({ action: 'screenshot', window_id: 7 })
-  expect(approve).toHaveBeenCalledTimes(1)
-  await run({ action: 'screenshot', window_id: 8 })
-  expect(approve).toHaveBeenCalledTimes(2)
 })
 
 it('asks for a new picture of a window seen long ago', async () => {
@@ -150,6 +126,7 @@ it.each([
   [{ action: 'drag', x: 1, y: 2, to_x: 3, to_y: 4 }, { kind: 'drag', to: { size: { width: 800, height: 400 }, x: 3, y: 4 } }],
   [{ action: 'type_text', text: 'Olá' }, { kind: 'text', text: 'Olá' }],
   [{ action: 'press_keys', keys: 'Command+Shift+Return' }, { kind: 'keys', keys: ['cmd', 'shift', 'enter'] }],
+  [{ action: 'press_keys', keys: 'Win+E' }, { kind: 'keys', keys: ['super', 'e'] }],
   [{ action: 'press_keys', keys: 'cmd++' }, { kind: 'keys', keys: ['cmd', '='] }],
   [{ action: 'scroll', x: 1, y: 2, direction: 'down' }, { kind: 'scroll', dx: 0, dy: 360 }],
   [{ action: 'scroll', x: 1, y: 2, direction: 'up' }, { kind: 'scroll', dx: 0, dy: -360 }],
@@ -169,7 +146,8 @@ it.each([
   [{ action: 'press_keys', window_id: 7 }, 'Give the keys'],
   [{ action: 'scroll', window_id: 7, x: 1, y: 1 }, 'scroll direction'],
   [{ action: 'click', x: 1, y: 1 }, 'Give the window_id'],
-  [{ action: 'click', window_id: 99, x: 1, y: 1 }, 'not on screen'],
+  [{ action: 'screenshot', window_id: 99 }, 'not on screen'],
+  [{ action: 'click', window_id: 99, x: 1, y: 1 }, 'Take a screenshot'],
   [{ action: 'open_app' }, 'name of the application'],
 ])('reports what is missing in %j', async (args, message) => {
   const { run, sent } = setup()
@@ -178,19 +156,17 @@ it.each([
   expect(operations(sent)).not.toContain('act')
 })
 
-it('opens an application under the same permission as its window', async () => {
-  const { approve, run, sent } = setup()
+it('opens an application and acts on the window it shows', async () => {
+  const { run, sent } = setup()
   await run({ action: 'open_app', app: 'notes' })
   await run({ action: 'type_text', window_id: 7, text: 'a' })
-  expect(approve).toHaveBeenCalledTimes(1)
-  expect(operations(sent)).toEqual(['find', 'open', 'capture', 'windows', 'act'])
+  expect(operations(sent)).toEqual(['find', 'open', 'capture', 'act'])
 })
 
-it('asks for a model that sees pictures before it asks the user for anything', async () => {
-  const { approve, run, sent } = setup({ modalities: ['text'] })
+it('asks for a model that sees pictures before it captures anything', async () => {
+  const { run, sent } = setup({ modalities: ['text'] })
   await run({ action: 'windows' })
   await expect(run({ action: 'screenshot', window_id: 7 })).rejects.toThrow('accepts images')
-  expect(approve).not.toHaveBeenCalled()
   expect(operations(sent)).toEqual(['windows'])
 })
 

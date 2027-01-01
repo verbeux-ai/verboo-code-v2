@@ -1,6 +1,6 @@
 //! Systems where the product does not control applications yet.
 use crate::{
-    engine::{Access, App, Button, Desktop, Point, Window},
+    engine::{Access, App, Button, Desktop, Point, Program, Window},
     picture::Pixels,
     Fault, Result,
 };
@@ -14,7 +14,8 @@ impl Desktop for System {
     fn windows(&self) -> Result<Vec<Window>> { Err(UNAVAILABLE) }
     fn activate(&self, _: &Window) -> Result<()> { Err(UNAVAILABLE) }
     fn focused(&self, _: &Window) -> bool { false }
-    fn owner_at(&self, _: Point) -> i32 { 0 }
+    fn front(&self) -> Option<Program> { None }
+    fn owner_at(&self, _: Point) -> Option<Program> { None }
     fn reachable(&self, _: &Window) -> Result<()> { Err(UNAVAILABLE) }
     fn capture(&self, _: &Window, _: usize, _: usize) -> Result<Pixels> { Err(UNAVAILABLE) }
     fn captures_behind(&self) -> bool { false }

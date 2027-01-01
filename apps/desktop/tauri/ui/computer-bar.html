@@ -49,11 +49,6 @@
         -webkit-user-select: text;
         cursor: text;
       }
-      #answer:empty { display: none; }
-      #question { font-weight: 600; overflow-wrap: anywhere; }
-      #answer:not(:empty) + #ask { padding-top: 10px; }
-      #choices { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
-      #ask[hidden] { display: none; }
       #row { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 10px 0 12px; }
       #mark { width: 28px; height: 28px; flex: none; cursor: grab; }
       #mark img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
@@ -97,13 +92,6 @@
     <main id="bar" data-status="idle">
       <section id="panel" hidden>
         <div id="answer" aria-live="polite"></div>
-        <div id="ask" role="alertdialog" aria-labelledby="question" hidden>
-          <div id="question"></div>
-          <div id="choices">
-            <button id="reject" type="button"></button>
-            <button id="allow" type="button" class="primary"></button>
-          </div>
-        </div>
       </section>
       <form id="row">
         <div id="mark" data-tauri-drag-region><img src="verboo-mascot.png" alt="" draggable="false" /></div>

@@ -1,6 +1,13 @@
 //! Drives one application from a terminal: `live windows`, `live find NAME`, `live open NAME`, `live do APP ACTION...`.
 //! Actions are the JSON the Host sends. They move the pointer and type in the named application.
-use verboo_computer_use::{act, access, capture, find_app, open_app, windows, Action, View};
+//! `screen` in place of APP names the main screen.
+use verboo_computer_use::{act, access, capture, find_app, open_app, windows, Action, View, Window};
+
+fn target(name: &str) -> Window {
+    let list = windows().expect("windows");
+    let item = list.into_iter().find(|item| if name == "screen" { item.window.screen } else { item.window.app.eq_ignore_ascii_case(name) });
+    item.expect("window").window
+}
 
 fn save(name: &str, view: &View) {
     use base64::Engine;
@@ -24,14 +31,10 @@ fn run() {
         ["find", name] => println!("{:?}", find_app(name)),
         ["open", name] => println!("{:?}", find_app(name).and_then(|app| open_app(&app, &stop))),
         ["capture", name] => {
-            let list = windows().expect("windows");
-            let item = list.iter().find(|item| item.window.app == *name).expect("window");
-            save("capture.jpg", &capture(&item.window, &stop).expect("capture"));
+            save("capture.jpg", &capture(&target(name), &stop).expect("capture"));
         }
         ["do", name, steps @ ..] => {
-            let list = windows().expect("windows");
-            let item = list.iter().find(|item| item.window.app == *name).expect("window");
-            let mut view = capture(&item.window, &stop).expect("capture");
+            let mut view = capture(&target(name), &stop).expect("capture");
             save("step-0.jpg", &view);
             for (index, step) in steps.iter().enumerate() {
                 let window = view.window.expect("window");

@@ -16,7 +16,7 @@ export interface DesktopComputer {
 
 const windowFields = {
   id: z.number(), pid: z.number(), app: z.string(), appId: z.string(), title: z.string(),
-  x: z.number(), y: z.number(), width: z.number(), height: z.number(),
+  x: z.number(), y: z.number(), width: z.number(), height: z.number(), screen: z.boolean(),
 }
 const windowSchema = z.object(windowFields)
 
@@ -32,9 +32,9 @@ export const replies = {
   }),
 } as const
 
-/** A visible window in desktop coordinates. */
+/** A visible window, or a whole screen, in desktop coordinates. */
 export type DesktopWindow = z.infer<typeof windowSchema>
-/** A window with the picture an operation returned. */
+/** A window or screen with the picture an operation returned. */
 export type DesktopView = z.infer<typeof replies.view>
 
 const failure = z.object({ error: z.string() })
@@ -45,7 +45,8 @@ const explanations: Record<string, string> = {
   desktop_unavailable: 'The desktop did not answer. Nothing was sent.',
   capture_not_allowed: 'macOS does not let Verboo Code record the screen yet. Ask the user to allow it with the computer button in the conversation and to reopen the app if macOS asks.',
   input_not_allowed: 'macOS does not let Verboo Code control the computer yet. Ask the user to allow accessibility with the computer button in the conversation.',
-  app_blocked: 'This application is never controlled: terminals, system settings, password managers and other assistants stay with the user. Use the workspace tools for commands, or ask the user to do this step.',
+  app_blocked: 'This stays with the user: it is Verboo Code itself or a dialog in which the system asks for a password or a permission. Ask the user to do this step.',
+  own_window: 'Verboo Code itself is at this position or has the keyboard. Nothing was sent. Act on the application through its own window_id, or click on it first.',
   app_not_found: 'No installed application has this name. Ask the user for the exact name.',
   app_not_opened: 'The system could not open this application.',
   app_without_window: 'The application opened without showing a window in time. List the windows again.',
@@ -54,22 +55,13 @@ const explanations: Record<string, string> = {
   window_not_in_front: 'The system did not bring this window to the front. Nothing was sent. Ask the user to click on it.',
   window_covered: 'Another application covers this position. Nothing was sent. Take a new screenshot or ask the user to move the other window.',
   window_elevated: 'This program runs as administrator and ignores input from Verboo Code. Ask the user to do this step.',
-  outside_window: 'The position is outside the last picture of the window.',
-  keys_reserved: 'This combination leaves the application or belongs to the system. Nothing was sent.',
+  outside_window: 'The position is outside the last picture.',
+  keys_reserved: 'This combination opens the Verboo bar, or locks or ends the session of the user. Nothing was sent.',
   unknown_key: 'Unknown key. Use names such as enter, tab, escape, left, pagedown, f5 or one character.',
   typing_interrupted: 'Another window took the keyboard while typing. Part of the text was typed. Take a screenshot before you continue.',
   capture_failed: 'The window could not be captured. An input may have been sent. List the windows and take a screenshot before acting again.',
   input_failed: 'The system refused the input. Take a screenshot before acting again.',
   cancelled: 'The operation was stopped. Take a screenshot before acting again.',
-}
-
-/**
- * Explain a refusal to the model.
- * @param code - reason given by the desktop application.
- * @returns the error that ends the call.
- */
-export function refusal(code: string): Error {
-  return new Error(explanations[code] ?? 'The desktop refused this operation. Take a screenshot before acting again.')
 }
 
 /**
@@ -80,6 +72,8 @@ export function refusal(code: string): Error {
  */
 export function readReply<T>(schema: z.ZodType<T>, value: JsonValue): T {
   const refused = failure.safeParse(value)
-  if (refused.success) throw refusal(refused.data.error)
+  if (refused.success) {
+    throw new Error(explanations[refused.data.error] ?? 'The desktop refused this operation. Take a screenshot before acting again.')
+  }
   return schema.parse(value)
 }

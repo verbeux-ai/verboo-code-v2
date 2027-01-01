@@ -1,6 +1,6 @@
 // The macOS calls behind macos.rs. Input events and the capture for macOS 13 are
 // derived from MiniSkydive's Swift client (Apache-2.0), translated to
-// Objective-C and limited to one application.
+// Objective-C.
 //
 // Calls arrive on a worker thread. The main thread never waits for that worker,
 // so the few AppKit calls that belong to the main thread may wait for it.
@@ -22,6 +22,11 @@ static void on_main(dispatch_block_t block) {
 void computer_access(bool *capture, bool *input) {
     *capture = CGPreflightScreenCaptureAccess();
     *input = AXIsProcessTrusted();
+}
+
+static char *json(id value) {
+    NSData *data = value == nil ? nil : [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    return data == nil ? NULL : strndup(data.bytes, data.length);
 }
 
 static NSArray<NSDictionary *> *visible_windows(void) {
@@ -64,9 +69,28 @@ char *computer_windows(void) {
                 @"height": @(lround(bounds.size.height)),
             }];
         }
-        NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:nil];
-        if (data == nil) return NULL;
-        return strndup(data.bytes, data.length);
+        return json(out);
+    }
+}
+
+char *computer_screens(void) {
+    @autoreleasepool {
+        CGDirectDisplayID displays[16];
+        uint32_t count = 0;
+        CGGetActiveDisplayList(16, displays, &count);
+        NSMutableArray *out = [NSMutableArray array];
+        for (uint32_t n = 0; n < count; n++) {
+            CGRect bounds = CGDisplayBounds(displays[n]);
+            NSDictionary *screen = @{
+                @"number": @(displays[n]),
+                @"x": @(lround(bounds.origin.x)),
+                @"y": @(lround(bounds.origin.y)),
+                @"width": @(lround(bounds.size.width)),
+                @"height": @(lround(bounds.size.height)),
+            };
+            [out insertObject:screen atIndex:CGDisplayIsMain(displays[n]) ? 0 : out.count];
+        }
+        return json(out);
     }
 }
 
@@ -131,15 +155,20 @@ void computer_activate(int pid, double x, double y, double width, double height,
     }
 }
 
-int computer_front(void) {
+static char *program(pid_t pid, NSString *name) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    return json(@{@"pid": @(pid), @"app": name ?: app.localizedName ?: @"", @"appId": app.bundleIdentifier ?: @""});
+}
+
+char *computer_front(void) {
     @autoreleasepool {
-        __block int pid = 0;
-        on_main(^{ pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier; });
-        return pid;
+        __block NSRunningApplication *app = nil;
+        on_main(^{ app = NSWorkspace.sharedWorkspace.frontmostApplication; });
+        return app == nil ? NULL : program(app.processIdentifier, app.localizedName);
     }
 }
 
-int computer_owner_at(double x, double y) {
+char *computer_owner_at(double x, double y) {
     @autoreleasepool {
         // AppKit measures from the bottom of the first screen, the window server from its top.
         double height = CGDisplayBounds(CGMainDisplayID()).size.height;
@@ -147,13 +176,14 @@ int computer_owner_at(double x, double y) {
         on_main(^{
             number = [NSWindow windowNumberAtPoint:NSMakePoint(x, height - y) belowWindowWithWindowNumber:0];
         });
-        if (number <= 0) return 0;
+        if (number <= 0) return NULL;
         for (NSDictionary *window in visible_windows()) {
             if ([window[(__bridge NSString *)kCGWindowNumber] integerValue] == number) {
-                return [window[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+                return program([window[(__bridge NSString *)kCGWindowOwnerPID] intValue],
+                               window[(__bridge NSString *)kCGWindowOwnerName]);
             }
         }
-        return 0;
+        return NULL;
     }
 }
 
@@ -256,12 +286,22 @@ uint8_t *computer_capture(int pid, double x, double y, double width, double heig
         CGDirectDisplayID wanted = display_of(bounds);
         SCDisplay *display = nil;
         for (SCDisplay *item in content.displays) if (item.displayID == wanted) display = item;
-        NSMutableArray<SCRunningApplication *> *apps = [NSMutableArray array];
-        for (SCRunningApplication *item in content.applications) if (item.processID == pid) [apps addObject:item];
-        if (display == nil || apps.count == 0) return NULL;
-
-        // Only the approved application is drawn: its window, menus and dialogs.
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display includingApplications:apps exceptingWindows:@[]];
+        if (display == nil) return NULL;
+        SCContentFilter *filter = nil;
+        if (pid == 0) {
+            // The floating bar lets clicks through while the agent acts, so it is not drawn.
+            NSMutableArray<SCWindow *> *bars = [NSMutableArray array];
+            for (SCWindow *item in content.windows) {
+                if (item.owningApplication.processID == getpid() && item.windowLayer > 0) [bars addObject:item];
+            }
+            filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:bars];
+        } else {
+            NSMutableArray<SCRunningApplication *> *apps = [NSMutableArray array];
+            for (SCRunningApplication *item in content.applications) if (item.processID == pid) [apps addObject:item];
+            if (apps.count == 0) return NULL;
+            // Only the application is drawn: its window, menus and dialogs.
+            filter = [[SCContentFilter alloc] initWithDisplay:display includingApplications:apps exceptingWindows:@[]];
+        }
         SCStreamConfiguration *configuration = [SCStreamConfiguration new];
         configuration.sourceRect = CGRectOffset(bounds, -display.frame.origin.x, -display.frame.origin.y);
         configuration.width = (size_t)pixels_wide;
@@ -393,9 +433,7 @@ char *computer_find_app(const char *text) {
         if (identifier == nil) return NULL;
         NSString *name = [files displayNameAtPath:best.path];
         if ([name.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame) name = name.stringByDeletingPathExtension;
-        NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"app": name, @"appId": identifier, @"target": best.path}
-                                                       options:0 error:nil];
-        return data == nil ? NULL : strndup(data.bytes, data.length);
+        return json(@{@"app": name, @"appId": identifier, @"target": best.path});
     }
 }
 

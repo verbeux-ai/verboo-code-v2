@@ -20,9 +20,6 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   }
 }
 
-/** Tool whose permission the bar can answer; every other question needs the details of the conversation. */
-const toolName = 'desktop_computer_use'
-
 /**
  * Read what the last turn answered so far.
  * @param binding - open conversation.
@@ -60,16 +57,10 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
       const binding = ctx.sessions.binding(id)
       const status = ctx.uiSession.sessionStatus.getSnapshot().get(id)
       if (binding === undefined && status === undefined) return undefined
-      const pending = status?.pendingInteraction
-      const own = pending?.kind === 'approval' && pending.toolName === toolName ? pending : undefined
       return {
         running: status?.running === true,
-        text: pending !== undefined && own === undefined ? t('computerBarWaiting') : lastAnswer(binding),
-        question: own && {
-          key: own.key,
-          title: own.displayReason === undefined ? own.reason ?? t('computerTitle') : ctx.locale.resolveText(own.displayReason),
-          answer: (allowed) => { if (own.answerable) void own.answer(allowed ? 'allowed-once' : 'rejected') },
-        },
+        // A question needs the details that only the conversation shows.
+        text: status?.pendingInteraction === undefined ? lastAnswer(binding) : t('computerBarWaiting'),
       }
     },
     watch: (id) => {
@@ -121,7 +112,7 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
       dark: ctx.theme.getTheme().active.colorScheme === 'dark',
       labels: {
         placeholder: t('computerBarPlaceholder'), send: t('computerBarSend'), stop: t('computerBarStop'), show: t('computerBarShow'),
-        hide: t('computerBarHide'), allow: t('computerAllow'), reject: t('computerReject'),
+        hide: t('computerBarHide'),
       },
     }),
   })

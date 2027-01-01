@@ -115,28 +115,12 @@ it('shows the answer of the running turn as it arrives', async () => {
   expect(f.views).toHaveLength(last)
 })
 
-it('answers a permission of computer control and leaves every other question to the conversation', async () => {
+it('leaves every question to the conversation', async () => {
   const f = await fixture()
   f.tell({ type: 'opened' })
-  const named = new PendingApproval(alpha, {
-    toolName: 'desktop_computer_use', reason: 'audit', displayReason: { en: 'Control Notes?' },
-  })
-  f.status(alpha, true, named)
-  expect(f.views.at(-1)?.question).toEqual({ key: named.key, title: 'Control Notes?' })
-  f.tell({ type: 'answer', key: named.key, allowed: true })
-  f.tell({ type: 'answer', key: named.key, allowed: false })
-  await expect(named.result).resolves.toBe('allowed-once')
-  for (const [request, title] of [[{ reason: 'audit' }, 'audit'], [{}, en.computerTitle]] as const) {
-    const plain = new PendingApproval(alpha, { toolName: 'desktop_computer_use', ...request })
-    f.status(alpha, true, plain)
-    expect(f.views.at(-1)?.question?.title).toBe(title)
-    f.tell({ type: 'answer', key: plain.key, allowed: false })
-    await expect(plain.result).resolves.toBe('rejected')
-  }
-  for (const other of [new PendingApproval(alpha, { toolName: 'bash' }), { kind: 'question', key: 'q' }]) {
-    f.status(alpha, true, other)
+  for (const pending of [new PendingApproval(alpha, { toolName: 'bash' }), { kind: 'question', key: 'q' }]) {
+    f.status(alpha, true, pending)
     expect(f.views.at(-1)).toMatchObject({ text: en.computerBarWaiting })
-    expect(f.views.at(-1)).not.toHaveProperty('question')
   }
 })
 

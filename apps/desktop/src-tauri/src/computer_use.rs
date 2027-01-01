@@ -1,7 +1,8 @@
-//! Lets the agent of a conversation see and control other applications.
+//! Lets the agent of a conversation see and control the computer.
 //!
-//! This module is the authority for the switch: while it is off, and after it
-//! was turned off and on again, earlier requests of the Host are refused. Every
+//! This module is the authority for the switch, which is the user's permission
+//! for the whole computer: while it is off, and after it was turned off and on
+//! again, earlier requests of the Host are refused. Every
 //! operation runs on its own thread; the main thread never waits for one.
 
 use crate::{computer_bar, host::HostEvent, owned_main_view, HostState};
@@ -51,7 +52,7 @@ struct Switch {
 #[derive(Default)]
 pub(crate) struct ComputerUse {
     switch: Mutex<Switch>,
-    /// Changes whenever control is turned on or off, which ends every permission.
+    /// Changes whenever control is turned on or off, which ends every earlier request.
     epoch: AtomicU64,
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// There is one pointer and one keyboard.
@@ -323,7 +324,7 @@ pub(crate) fn computer_use_snapshot(
     Ok(control.snapshot())
 }
 
-/// Turns control on or off. Turning it off ends every permission and operation at once.
+/// Turns control on or off. Turning it off ends every operation at once.
 #[tauri::command]
 pub(crate) fn computer_use_set(
     window: Webview,

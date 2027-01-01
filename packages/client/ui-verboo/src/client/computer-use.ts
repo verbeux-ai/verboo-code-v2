@@ -8,7 +8,6 @@ export interface ComputerConversation {
   readonly running: boolean
   /** Last answer as plain text, or why the conversation waits. */
   readonly text: string
-  readonly question: { readonly key: string; readonly title: string; answer(allowed: boolean): void } | undefined
 }
 
 /** Conversation services used by the bar; the composition supplies them. */
@@ -39,6 +38,7 @@ const shownText = 1200
 
 /** Window-wide owner of the switch and of the conversation behind the bar. */
 export class ComputerUse {
+  /** What the composer control shows. */
   readonly state = createSnapshotStore<ComputerUseSnapshot>({ native: null, failed: false })
   /** Conversation that received the last message of the bar; null while the bar follows the focused one. */
   private bound: SessionId | null = null
@@ -60,13 +60,22 @@ export class ComputerUse {
   /** Read the native state again, for example after a permission was granted outside the application. */
   readonly refresh = (): void => { this.update(this.native.read()) }
 
-  /** @param on - whether conversations may control applications. */
+  /**
+   * Turn computer control on or off.
+   * @param on - whether conversations may control the computer.
+   */
   readonly set = (on: boolean): void => { this.update(this.native.set(on)) }
 
-  /** @param shortcut - one of the offered combinations. */
+  /**
+   * Choose the combination that opens the bar.
+   * @param shortcut - one of the offered combinations.
+   */
   readonly setShortcut = (shortcut: string): void => { this.update(this.native.setShortcut(shortcut)) }
 
-  /** @param permission - decision that macOS keeps for the user. */
+  /**
+   * Ask the system for a permission and read the state again.
+   * @param permission - decision that the system keeps for the user.
+   */
   readonly requestPermission = (permission: 'input' | 'capture'): void => {
     this.update(this.native.requestPermission(permission).then(() => this.native.read()))
   }
@@ -84,7 +93,6 @@ export class ComputerUse {
     const id = this.target()
     this.host.watch(id)
     const conversation = id === null ? undefined : this.host.read(id)
-    const question = conversation?.question
     const working = conversation?.running === true
     // The bar opens empty: an answer from before belongs to the conversation.
     const text = this.refusal?.reason ?? (working || id === this.bound ? conversation?.text ?? '' : '')
@@ -93,7 +101,6 @@ export class ComputerUse {
       status: working ? 'working' : 'idle',
       text: text.length > shownText ? `…${text.slice(-shownText)}` : text,
       ...(this.refusal === undefined ? {} : { unsent: this.refusal.text }),
-      ...(question === undefined ? {} : { question: { key: question.key, title: question.title } }),
     }
     const serialized = JSON.stringify(view)
     if (serialized === this.presented) return
@@ -123,12 +130,6 @@ export class ComputerUse {
       case 'stop': {
         const id = this.target()
         if (id !== null && this.host.read(id)?.running === true) this.request(this.host.stop(id))
-        return
-      }
-      case 'answer': {
-        const id = this.target()
-        const question = id === null ? undefined : this.host.read(id)?.question
-        if (question?.key === event.key) question.answer(event.allowed)
         return
       }
       case 'submit':
