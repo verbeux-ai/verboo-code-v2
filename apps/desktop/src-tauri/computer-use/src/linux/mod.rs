@@ -1,11 +1,25 @@
-//! Linux: X11 sessions.
+//! Linux: X11 sessions directly, and Wayland sessions through the portals of the desktop.
 mod applications;
 mod keys;
+mod wayland;
 mod x11;
 
 use crate::engine::Desktop;
 
+pub(crate) use wayland::{prepare, release, request_access};
+
+/// Whether the session shares whole screens and hides which windows exist. A
+/// Wayland session usually offers X11 as well, which shows only old applications.
+pub(crate) fn shares_screens() -> bool {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    set("WAYLAND_DISPLAY").is_some() || set("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland")
+}
+
 /// Connects to the desktop of the session, or none when it offers no way to control it.
 pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
-    x11::X11::open().map(|desktop| Box::new(desktop) as Box<dyn Desktop>)
+    if shares_screens() {
+        wayland::Wayland::open().map(|desktop| Box::new(desktop) as Box<dyn Desktop>)
+    } else {
+        x11::X11::open().map(|desktop| Box::new(desktop) as Box<dyn Desktop>)
+    }
 }

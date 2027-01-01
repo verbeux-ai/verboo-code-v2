@@ -1,6 +1,7 @@
 //! Drives one application from a terminal: `live windows`, `live find NAME`, `live open NAME`, `live do APP ACTION...`.
 //! Actions are the JSON the Host sends. They move the pointer and type in the named application.
-//! `screen` in place of APP names the main screen.
+//! `screen` in place of APP names the main screen. On a Wayland desktop `live share` asks for the screen first,
+//! and VERBOO_SCREEN_CHOICE names the file that keeps the answer.
 use verboo_computer_use::{act, access, capture, find_app, open_app, windows, Action, View, Window};
 
 fn target(name: &str) -> Window {
@@ -21,6 +22,10 @@ fn save(name: &str, view: &View) {
 fn run() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let stop = || false;
+    #[cfg(target_os = "linux")]
+    if let Some(file) = std::env::var_os("VERBOO_SCREEN_CHOICE") {
+        verboo_computer_use::prepare(file.into(), Box::new(|| println!("the user ended sharing")));
+    }
     println!("{:?}", access());
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["windows"] => {
@@ -45,6 +50,8 @@ fn run() {
                 save(&format!("step-{}.jpg", index + 1), &view);
             }
         }
+        #[cfg(target_os = "linux")]
+        ["share"] => println!("shared: {}", verboo_computer_use::request_access()),
         _ => println!("windows | find NAME | open NAME | capture APP | do APP ACTION..."),
     }
 }

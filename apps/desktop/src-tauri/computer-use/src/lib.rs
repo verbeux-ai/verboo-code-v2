@@ -140,6 +140,34 @@ pub fn guide_open() -> bool {
     system::guide_open()
 }
 
+/// Whether the desktop shares whole screens and tells nothing about windows. The
+/// windows of this application are then part of what the agent sees and reaches.
+pub fn shares_screens() -> bool {
+    #[cfg(target_os = "linux")]
+    return system::shares_screens();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Names the file that keeps the answer of the user for a shared screen, and who
+/// hears that the user ended sharing in the desktop.
+#[cfg(target_os = "linux")]
+pub fn prepare(choice: std::path::PathBuf, interrupted: Box<dyn Fn() + Send + Sync>) {
+    system::prepare(choice, interrupted);
+}
+
+/// Shows the question of the desktop and waits for the answer of the user.
+#[cfg(target_os = "linux")]
+pub fn request_access() -> bool {
+    system::request_access()
+}
+
+/// Ends sharing until the next use.
+#[cfg(target_os = "linux")]
+pub fn release() {
+    system::release();
+}
+
 /// Rounds the corners of a window without a frame, where the system supports it.
 #[cfg(target_os = "windows")]
 pub fn round_corners(window: isize) {
