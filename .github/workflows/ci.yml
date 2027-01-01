@@ -126,9 +126,11 @@ jobs:
       # disposal cases in subprocess-local and bash-sandbox exceeded 5000ms on
       # the hosted image (run 34449848541) while the same commit stayed inside
       # the budget on the in-house pool; the lane is green with this value
-      # (run 34457655892). The Windows coverage lane grants the same budget for
-      # the same reason.
-      DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+      # (run 34457655892). Standard four-core GitHub machines need more: both
+      # attempts of run 53056120667 exceeded 90000ms in whole-repository schema
+      # extraction while unrelated suites took about 1.5 times as long as in
+      # run 52644734526. The Windows coverage lane uses the same two values.
+      DSH_COVERAGE_TEST_TIMEOUT_MS: ${{ vars.DSH_CI_FAILOVER_LINUX == 'github' && '150000' || '90000' }}
       # A gate failure aborts the sibling gate instead of waiting out its
       # multi-minute instrumented run.
       DSH_GATE_FAIL_FAST: '1'

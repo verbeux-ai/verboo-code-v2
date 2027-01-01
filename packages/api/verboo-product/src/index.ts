@@ -28,6 +28,7 @@ import { CloudProjects } from './cloud-projects.ts'
 import { CloudSessions } from './cloud-sessions.ts'
 import { aborted } from './cloud-streams.ts'
 import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
+import { serverUsage, USAGE_MS, usageCommand } from './vps-usage.ts'
 import type { AgentBilling } from './agent-billing.ts'
 export type { AgentBilling, PreparedAgentPlanChange } from './agent-billing.ts'
 import {
@@ -55,7 +56,7 @@ import type {
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
   CloudConflictChoice, CloudPlaces, CloudServerAction, CloudServerId, CloudServers, CloudSwitch, CloudSwitchOptions,
-  ServerCommand, ServerRunResult, ServerUpload,
+  ServerCommand, ServerRunResult, ServerUpload, ServerUsageResult,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -2044,6 +2045,33 @@ export class VerbooProduct extends TypertRemoteService {
       await this.cloudServers.control(id, action, confirmName ?? undefined, signal)
       return null
     })
+  }
+
+  /**
+   * Change how the account calls an owned server.
+   * @param id - server from the latest read.
+   * @param name - new name.
+   * @param signal - caller cancellation.
+   * @returns whether the backend stored the name.
+   */
+  @Remote
+  renameServer(id: CloudServerId, name: string, signal: AbortSignal): Promise<Result<null>> {
+    return this.result(async () => {
+      await this.cloudServers.rename(id, name, signal)
+      return null
+    })
+  }
+
+  /**
+   * Measure what an owned server is using, over a connection of its own.
+   * @param id - server from the latest read.
+   * @param signal - caller cancellation.
+   * @returns processor share, memory and disk, or a fixed reason.
+   */
+  @Remote
+  async getServerUsage(id: CloudServerId, signal: AbortSignal): Promise<ServerUsageResult> {
+    const run = await this.runOnServer(id, usageCommand, AbortSignal.any([signal, AbortSignal.timeout(USAGE_MS)]))
+    return run.ok ? serverUsage(run.data) : run
   }
 
   /**

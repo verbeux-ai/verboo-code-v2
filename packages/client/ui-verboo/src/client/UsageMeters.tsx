@@ -1,8 +1,9 @@
-/** One usage ball per provider beside the sidebar account control, with its number on hover and its details on click. */
+/** One usage ball per pinned server and per provider beside the account, with its number on hover and its details on click. */
 import mascot from './assets/verboo-mascot.png'
 import { CodexUsage, type CodexUsageProps } from './CodexUsage.tsx'
-import type { SidebarProps } from './contracts.ts'
+import type { ServerPins, SidebarProps } from './contracts.ts'
 import { CreditsMeter, type CreditsProps } from './Credits.tsx'
+import { ServerBalls } from './ServerUsage.tsx'
 import { speedHint, speedText, useLiveSpeed } from './live-speed.ts'
 import { staminaAddress } from './stamina-resource.ts'
 import { recentStamina, selectStaminaForModel } from './stamina-selection.ts'
@@ -11,16 +12,17 @@ import { exactPercent, shortPercent } from './usage-percent.ts'
 import css from './UsageMeters.module.css'
 
 /** Sidebar observations the two readings need, plus the sidebar layout. */
-export type UsageMetersProps = CodexUsageProps & CreditsProps & Pick<SidebarProps, 'useSessions' | 'useStaminaModel' | 'refreshStamina' | 'usageSpeed'>
+export type UsageMetersProps = CodexUsageProps & CreditsProps & Pick<SidebarProps, 'useSessions' | 'useStaminaModel' | 'refreshStamina' | 'refreshServerUsage' | 'usageSpeed'> & ServerPins
 
 /**
- * Place the external subscription's reading first, then the Verboo credits and the group's stamina.
+ * Place the servers that the user keeps here first, then the external subscription's reading, the Verboo credits and the group's stamina.
  * @param props - account observations and the sidebar layout.
  * @returns the readings that exist; an empty group occupies no space.
  */
 export function UsageMeters(props: UsageMetersProps) {
   return (
     <div className={css.meters} data-usage-meters data-wide={props.wide}>
+      <ServerBalls {...props} />
       <CodexUsage {...props} />
       <CreditsMeter {...props} />
       <StaminaMeter {...props} />

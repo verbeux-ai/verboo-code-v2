@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import thinkingBoo from './assets/boo-thinking.svg'
 import sadBoo from './assets/boo-sad.svg'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ProductError } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { ProductProps } from './contracts.ts'
 import { Glyph } from './Glyph.tsx'
@@ -19,9 +20,8 @@ export function PageHead({ title, description, t, onRefresh, onClose }: {
     <header className={css.pageHead}>
       <div><h1>{title}</h1><p>{description}</p></div>
       <div className={css.pageActions}>
-        {onRefresh && <button className={css.secondary} onClick={onRefresh}>
-          <Glyph name="rotate-cw" size={16} />{t('refresh')}
-        </button>}
+        {onRefresh && <Button variant="outline" size="sm" className={connectionsCss.action}
+          icon={<Glyph name="rotate-cw" size={14} />} onClick={onRefresh}>{t('refresh')}</Button>}
         {onClose && <button type="button" className={css.iconButton} aria-label={t('close')} onClick={onClose}>
           <Glyph name="x" size={18} />
         </button>}

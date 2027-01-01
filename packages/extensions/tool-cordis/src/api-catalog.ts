@@ -5073,6 +5073,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the backend queued the command.',
       },
       {
+        signature: '@Remote renameServer(id: CloudServerId, name: string, signal: AbortSignal): Promise<Result<null>>',
+        description: 'Change how the account calls an owned server.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'name', description: 'new name.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether the backend stored the name.',
+      },
+      {
+        signature: '@Remote async getServerUsage(id: CloudServerId, signal: AbortSignal): Promise<ServerUsageResult>',
+        description: 'Measure what an owned server is using, over a connection of its own.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'processor share, memory and disk, or a fixed reason.',
+      },
+      {
         signature: '@Remote async switchCloud( path: string, sessionId: SessionId | null, server: CloudServerId | null, how: CloudSwitchOptions, signal: AbortSignal, ): Promise<CloudSwitch>',
         description: 'Make a project work on an owned server, or on this computer again.',
         parameters: [{ name: 'path', description: 'project path on this computer.' }, { name: 'sessionId', description: 'open conversation of the project, which moves at once, or null. The others move when they are used.' }, { name: 'server', description: 'owned server, or null for this computer.' }, { name: 'how', description: 'what the user already decided.' }, { name: 'signal', description: 'leaves while files are still being copied, which goes on until `abandonCloud`.' }],
@@ -9613,6 +9625,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ServerUpload',
     declaration: 'export interface ServerUpload {\n    root: string;\n    files: readonly string[];\n    directory: string;\n}',
+  },
+  {
+    name: 'ServerUsage',
+    declaration: 'export interface ServerUsage {\n    cpu: {\n        percent: number;\n        cores: number;\n    };\n    memory: {\n        usedBytes: number;\n        totalBytes: number;\n    };\n    disk: {\n        usedBytes: number;\n        totalBytes: number;\n    };\n}',
+  },
+  {
+    name: 'ServerUsageResult',
+    declaration: 'export type ServerUsageResult = {\n    ok: true;\n    data: ServerUsage;\n} | {\n    ok: false;\n    code: ServerRunError;\n};',
   },
   {
     name: 'Session',

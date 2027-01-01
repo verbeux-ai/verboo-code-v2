@@ -31,6 +31,8 @@ export interface Config {
   firstUseTourSeen: boolean
   /** Whether the tip about working in the cloud was closed on this profile. */
   cloudTipDismissed: boolean
+  /** Servers whose readings stay in the sidebar on this profile, keyed by server ID. */
+  pinnedServers: Record<string, boolean>
   /** Minimum width in CSS pixels of a split conversation pane. */
   minimumPaneWidth: number
   /** Minimum height in CSS pixels of a split conversation pane. */
@@ -47,6 +49,8 @@ export interface Config {
   usageWindowsRefreshIntervalMs: number
   /** Interval in milliseconds between visible credit balance reads; each one locks the account's wallet on the server. */
   creditsRefreshIntervalMs: number
+  /** Interval in milliseconds between visible readings of a server; each one runs a command there. */
+  serverUsageRefreshIntervalMs: number
   /** Opt-in raw stamina percentage and server timestamp; never generation rates. */
   staminaDebug?: boolean
   /** Maximum duration in milliseconds of a browser authorization or billing handoff. */
@@ -63,6 +67,7 @@ export const ConfigFields = {
   collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),
   cloudTipDismissed: Schema.boolean().default(false),
+  pinnedServers: Schema.dict(Schema.boolean()).default({}),
   minimumPaneWidth: Schema.number().min(320).max(800).default(360),
   minimumPaneHeight: Schema.number().min(240).max(600).default(280),
   refreshIntervalMs: Schema.number().min(1000).max(30000).default(5000),
@@ -75,6 +80,7 @@ export const ConfigFields = {
   })).default({}),
   usageWindowsRefreshIntervalMs: Schema.number().min(1000).max(60000).default(15000),
   creditsRefreshIntervalMs: Schema.number().min(5000).max(600000).default(60000),
+  serverUsageRefreshIntervalMs: Schema.number().min(2000).max(600000).default(8000),
   staminaDebug: Schema.boolean().default(false),
   handoffTimeoutMs: Schema.number().min(10000).max(600000).default(180000),
 }

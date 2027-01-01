@@ -7,7 +7,7 @@ import { ConfigFields, type Config as BrowserConfig, type ConversationWidth } fr
 export interface Config extends Omit<
   BrowserConfig,
   'staminaDebug' | 'paneLayout' | 'minimalist' | 'conversationWidth' | 'firstUseTourSeen' | 'cloudTipDismissed' |
-  'collapsedProjectFolders' | 'staminaUpgradeHistory'
+  'collapsedProjectFolders' | 'pinnedServers' | 'staminaUpgradeHistory'
 > {
   /** Changing conversation appearance preserves mounted editors and running work. */
   minimalist: Volatile<boolean>
@@ -20,6 +20,8 @@ export interface Config extends Omit<
   firstUseTourSeen: Volatile<boolean>
   /** Closing the tip never reloads the product. */
   cloudTipDismissed: Volatile<boolean>
+  /** Pinning a server never reloads the product. */
+  pinnedServers: Volatile<BrowserConfig['pinnedServers']>
   /** Persist upgrade frequency without restarting the product. */
   staminaUpgradeHistory: Volatile<BrowserConfig['staminaUpgradeHistory']>
   /** Opt-in diagnostics exposed through the shared configuration form. */
@@ -36,6 +38,7 @@ export const Config = Schema.object({
   collapsedProjectFolders: ConfigFields.collapsedProjectFolders.volatile(),
   firstUseTourSeen: ConfigFields.firstUseTourSeen.volatile(),
   cloudTipDismissed: ConfigFields.cloudTipDismissed.volatile(),
+  pinnedServers: ConfigFields.pinnedServers.volatile(),
   staminaUpgradeHistory: ConfigFields.staminaUpgradeHistory.volatile(),
 })
 export function apply(): void {}

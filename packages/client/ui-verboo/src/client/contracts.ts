@@ -16,12 +16,14 @@ import type { CreditsInjected } from './Credits.tsx'
 import type { DesktopUpdateState } from './update-source.ts'
 import type {
   BillingSubscriptionId,
+  CloudServerId,
   ConnectionId,
   CreditWallet,
   Plan,
   PurchaseAttemptId,
   Subscription,
   PlanId,
+  ServerUsage,
   StaminaStatus,
   UsageWindowsStatus,
   SpeedFrame,
@@ -115,6 +117,8 @@ export interface ProductInjected {
   /** Re-read the stored Claude Console sign-in and open the dialog that manages it. */
   openClaudeDialog(): void
   refreshStamina(): void
+  /** Read again every server whose meters are on screen. */
+  refreshServerUsage(): void
   connect(slug: string, label: string): Promise<boolean>
   reopenConnection(id: ConnectionId): void
   disconnect(id: ConnectionId): Promise<boolean>
@@ -151,9 +155,17 @@ export interface ProductInjected {
 export type ProductProps = PropsLocale<'verboo'> & InjectFace<ProductInjected>
 /** Product capabilities and the central page renderer. */
 export type PageProps = ProductProps & PropsRuntime<'main'>
+/** Servers whose readings stay in the sidebar, and the command that changes one. */
+export interface ServerPinsInjected {
+  hooks: { pinnedServers: HostObservable<ConfigFormSnapshot<Pick<Config, 'pinnedServers'>>> }
+  /** Keep the reading of a server in the sidebar, or take it out; resolves to whether the choice was stored. */
+  pinServer(id: CloudServerId, pinned: boolean): Promise<boolean>
+}
+/** Pins as a component receives them. */
+export type ServerPins = InjectFace<ServerPinsInjected>
 /** Product capabilities and the navigation renderer. */
 export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderSlots<'sidebar.footer.row'>
-  & InjectFace<ExecutionInjected & CreditsInjected & {
+  & ServerPins & InjectFace<ExecutionInjected & CreditsInjected & {
     hooks: {
       desktopUpdate: HostObservable<DesktopUpdateState>
       navigationSearch: HostObservable<boolean>
@@ -208,6 +220,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'verboo-usage-windows': UsageWindowsStatus[]
     /** Pay-as-you-go balance of the account encoded in this address. */
     'verboo-credits': CreditWallet
+    /** What one server of the account encoded in this address is using. */
+    'verboo-server-usage': ServerUsage
     /** Usage reading of the external subscription serving the account's ChatGPT route. */
     'verboo-subscription-usage': SubscriptionUsage
   }

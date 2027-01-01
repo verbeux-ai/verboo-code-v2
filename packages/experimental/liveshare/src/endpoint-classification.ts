@@ -108,6 +108,8 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'verboo/getProfileSettings': 'owner-only',
   'verboo/getServers': 'owner-only',
   'verboo/controlServer': 'owner-only',
+  'verboo/renameServer': 'owner-only',
+  'verboo/getServerUsage': 'owner-only',
   'verboo/serversURL': 'owner-only',
   'verboo/switchCloud': 'owner-only',
   'verboo/watchCloud': 'owner-only',

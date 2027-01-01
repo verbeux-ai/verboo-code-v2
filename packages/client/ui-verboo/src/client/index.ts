@@ -1,7 +1,7 @@
 /** Product composition uses the Harness's public services and typed slots. */
 // The Desktop bridge's global declaration is owned by the link service that routes through it.
 import type {} from '@deepseek-ai/dsh-client-external-links/client'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import { focusedBinding } from './panes/focused-binding.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -24,7 +24,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type { FirstUseInjected, OpenAiStatus, ProductInjected, PreferenceSnapshot } from './contracts.ts'
+import type { FirstUseInjected, OpenAiStatus, ProductInjected, PreferenceSnapshot, ServerPinsInjected } from './contracts.ts'
 import { en, pt, zh, ja, es, fr, de, ru } from './locales.ts'
 import { Config } from '../config.ts'
 import type {} from '@deepseek-ai/dsh-host-verboo-analytics/remote'
@@ -50,6 +50,7 @@ import { createStaminaResource, staminaAddress } from './stamina-resource.ts'
 import { createUsageWindowsResource } from './usage-windows-resource.ts'
 import { CreditTopups } from './credit-topup.ts'
 import { CreditsDock, type CreditsInjected } from './Credits.tsx'
+import { createAccountResource } from './account-resource.ts'
 import { createCreditsResource } from './credits-resource.ts'
 import { createSubscriptionUsageResource } from './subscription-usage-resource.ts'
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
@@ -70,7 +71,7 @@ import { ExecutionStatus } from './Execution.tsx'
 import { tokens, icons } from './theme.ts'
 import { Sidebar, Leading, PanelIcon } from './Sidebar.tsx'
 import { Onboarding } from './Onboarding.tsx'
-import { FirstMessageSuggestion, Hero, RunningIndicator } from './Hero.tsx'
+import { Hero, RunningIndicator } from './Hero.tsx'
 import { FirstUseTour } from './FirstUseTour.tsx'
 import { AssistantMark } from './Brand.tsx'
 import { PlanPage } from './Plans.tsx'
@@ -81,7 +82,7 @@ import { ConnectionSuggestion, type ConnectionSuggestionInjected } from './Conne
 import { observeConnectionSuggestions } from './connection-suggestions.ts'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { BillingInjected } from './contracts.ts'
-import type { BillingSubscriptionId, CloudPlaces, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { BillingSubscriptionId, CloudPlaces, CloudServerId, Result } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { PreferencesPage, Feedback } from './Pages.tsx'
 import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type PluginsInjected } from './Plugins.tsx'
 import { installPanes } from './panes/install.ts'
@@ -660,6 +661,22 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     signal => background.run(() => ctx.remote.verboo.getCredits(signal), signal), model.state, config.creditsRefreshIntervalMs,
   )
   ctx.effect(() => ctx.resources.register(credits.provider), 'Verboo: account credits')
+  // One at a time and apart from the other reads, which a server that does not answer would keep waiting.
+  const serverReads = new BackgroundReads(1)
+  const serverUsage = createAccountResource(
+    'verboo-server-usage',
+    (signal, id) => serverReads.run(() => ctx.remote.verboo.getServerUsage(id as CloudServerId, signal), signal),
+    model.state, config.serverUsageRefreshIntervalMs,
+  )
+  ctx.effect(() => ctx.resources.register(serverUsage.provider), 'Verboo: usage of the servers')
+  const pinned = ctx.configForms.get<Pick<Config, 'pinnedServers'>>('ui-verboo')
+  const pins: ServerPinsInjected = {
+    hooks: { pinnedServers: pinned },
+    pinServer: (id, pin) => {
+      const path = ['pinnedServers', id]
+      return pinned.mutate(pin ? [{ op: 'set', path, value: true }] : [{ op: 'unset', path }]).catch(() => false)
+    },
+  }
   const creditTopups = new CreditTopups({
     start: amount => trackFeatureOperation('checkout', () => billingResult(ctx.remote.verboo.startCreditTopup(amount)), result => result.ok),
     status: (id, signal) => billingResult(ctx.remote.verboo.getCreditTopup(id, signal)),
@@ -1140,6 +1157,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
   const face = (): ProductInjected => ({
     hooks: { product: model.state, preferences, navigation: navigationEntries, externalStatus, claudeStatus },
     refreshStamina: () => { stamina.refresh() },
+    refreshServerUsage: () => { serverUsage.refresh() },
     beginOpenAiSignIn: openAiSignIn,
     completeOpenAiSignIn,
     openAiStatus,
@@ -1596,6 +1614,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
           return {
             ...product,
             ...paid,
+            ...pins,
             keyedHooks: { projectCloud: cloud.of }, toggleCloud: cloud.toggle, openCloud: cloud.details,
             dismissCloudTip: () => {
               // The tip stays closed in this window even when the choice cannot be saved.
@@ -1614,7 +1633,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             pauseDesktopUpdate: (paused: boolean) => desktopUpdate.setPaused(paused),
             cancelDesktopUpdate: () => desktopUpdate.cancel(),
             retryDesktopUpdate: () => desktopUpdate.retry(),
-            hooks: { ...product.hooks, ...paid.hooks, desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure, cloudTip,
+            hooks: {
+              ...product.hooks, ...paid.hooks, ...pins.hooks,
+              desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure, cloudTip,
               staminaModel: focusedStaminaModel, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
@@ -1719,22 +1740,6 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.inject('conversation.chat.node', () =>
       ctx.slots.register({ name: 'conversation.chat.node', key: 'model-retry', priority: -100 }, OmittedDiagnostic),
     )
-    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-      name: 'conversation.input.dock', id: 'verboo.first-message', locale: 'verboo',
-      inject: sessionId => ({
-        hooks: { product: model.state, sessionList: ctx.sessions.list },
-        fillFirstMessage: (text: string) => {
-          if (ctx.fiber.state !== FiberState.ACTIVE) return
-          const binding = ctx.sessions.binding(sessionId)
-          const scope = ctx.sessions.scope(sessionId)
-          if (!binding || !scope || !binding.session.getSnapshot().blank) return
-          const input = ctx.conversation.input
-          if (input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'keep' }) === 'applied') {
-            input.for(scope).focus()
-          }
-        },
-      }),
-    }, FirstMessageSuggestion))
   }
   ctx.slots.inject('conversation.chat.running.indicator', () =>
     ctx.slots.register(
@@ -1898,13 +1903,20 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
     )
-    const serversFace = (): ProductInjected & ServersActions => ({
+    const serversFace = (): ProductInjected & ServersActions & ServerPinsInjected => ({
       ...face(),
+      ...pins,
+      hooks: { ...face().hooks, ...pins.hooks },
       loadServers: () => { void model.loadServers() },
       controlServer: async (server, action) => {
         const sent = await ctx.remote.verboo.controlServer(server.id, action, action === 'reinstall' ? server.name : null)
         await model.loadServers()
         return sent.ok && sent.value.ok
+      },
+      renameServer: async (server, name) => {
+        const stored = await ctx.remote.verboo.renameServer(server.id, name)
+        await model.loadServers()
+        return stored.ok && stored.value.ok
       },
       openServersSite: () => {
         navigation.reserve()

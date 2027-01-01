@@ -1,14 +1,14 @@
 .trigger {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--dsh-composer-control-inner-gap, 4px);
   min-width: 0;
   max-width: var(--dsh-composer-permission-max-width, 220px);
-  height: 28px;
-  padding: 0 4px 0 8px;
+  height: var(--dsh-composer-control-size, 28px);
+  padding-inline: var(--dsh-composer-control-padding, 8px 4px);
   border: none;
   /* Rounded chip chrome, matching the sibling model trigger. */
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsh-composer-control-radius, var(--dsw-radius-sm));
   outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -41,8 +41,8 @@
 /* The shared 16px glyphs render one step smaller on the exposed trigger;
    the dropdown rows keep the full 16px. */
 .triggerIcon svg {
-  width: 14px;
-  height: 14px;
+  width: var(--dsh-composer-glyph-size, 14px);
+  height: var(--dsh-composer-glyph-size, 14px);
 }
 
 .triggerLabel {

@@ -127,11 +127,18 @@ async function waterShare(liquid: Locator): Promise<number> {
 }
 
 function contrastRatio(foreground: string, background: string): number {
+  // color-mix() computes to color(srgb …) with channels from 0 to 1, and may leave the color translucent.
+  const read = (color: string) => {
+    const [red, green, blue, alpha = 1] = color.match(/[\d.]+/g)?.map(Number) ?? []
+    if (red === undefined || green === undefined || blue === undefined) throw new Error(`Unexpected computed color: ${color}`)
+    const scale = color.startsWith('color(srgb') ? 1 : 255
+    return { channels: [red / scale, green / scale, blue / scale], alpha }
+  }
+  const surface = read(background).channels
   const luminance = (color: string) => {
-    const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number)
-    if (channels?.length !== 3) throw new Error(`Unexpected computed color: ${color}`)
-    const linear = channels.map((channel) => {
-      const value = channel / 255
+    const { channels, alpha } = read(color)
+    const linear = channels.map((channel, index) => {
+      const value = channel * alpha + surface[index]! * (1 - alpha)
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
     })
     return linear[0]! * 0.2126 + linear[1]! * 0.7152 + linear[2]! * 0.0722
@@ -668,9 +675,9 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
         const outline = await ring.boundingBox()
         const selector = await model.boundingBox()
         return button !== null && water !== null && outline !== null && selector !== null
-          && button.width === 36 && button.height === 36
-          && outline.width === 36 && outline.height === 36
-          && water.width === 30 && water.height === 30
+          && button.width === 32 && button.height === 32
+          && outline.width === 32 && outline.height === 32
+          && water.width === 26 && water.height === 26
           && selector.x + selector.width <= button.x
           && button.x + button.width <= width && button.y + button.height <= 960
       }).toBe(true)
@@ -685,7 +692,7 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
           add: [add.x + add.width / 2 - box.x, box.bottom - add.y - add.height / 2],
           send: [box.right - send.x - send.width / 2, box.bottom - send.y - send.height / 2],
         }
-      })).toEqual({ radius: ['22px', '22px'], add: [22, 22], send: [22, 22] })
+      })).toEqual({ radius: ['24px', '24px'], add: [24, 24], send: [24, 24] })
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect(await waterShare(liquid)).toBeCloseTo(0.5, 2)
       await editor.fill('Unsent fixture draft')
@@ -736,8 +743,9 @@ describe.skipIf(MODE === 'record')('Verboo stamina in the built application', ()
             return { arc: arc && getComputedStyle(arc).stroke, surface: getComputedStyle(node).backgroundColor,
               mark: style.backgroundColor, artwork: style.maskImage, size: mark.getBoundingClientRect().width }
           })
-          // The mark and the ring share one neutral color; the official artwork supplies the outline.
-          expect(rest.arc).toBe(level === 0 ? null : rest.mark)
+          // The ring wears the brand color around a neutral mark; the official artwork supplies the outline.
+          expect(rest.arc).toBe(level === 0 ? null : 'rgb(173, 52, 254)')
+          if (rest.arc) expect(contrastRatio(rest.arc, rest.surface)).toBeGreaterThanOrEqual(3)
           expect(contrastRatio(rest.mark, rest.surface)).toBeGreaterThanOrEqual(3)
           expect(rest.artwork).toContain('verboo-mascot')
           expect(rest.size).toBe(14)

@@ -1037,13 +1037,9 @@ async function runQa() {
     await waitForEvent('product_authenticated_observed', event => event.name === 'product_authenticated_observed')
     await page.setViewportSize({ width: 1366, height: 900 })
     await page.getByRole('button', { name: 'Agora não', exact: true }).click()
-    const suggestion = page.getByRole('button', { name: 'Experimente uma primeira mensagem', exact: true })
-    await suggestion.click()
     const composer = page.locator('[data-composer-card] [contenteditable=true]')
-    const draft = await composer.innerText()
-    if (!draft.includes('Como você pode me ajudar com este projeto?') || state.modelRequests.length > 0) {
-      throw new Error('The first message was not prepared as an editable draft')
-    }
+    await composer.click()
+    await composer.pressSequentially('Como você pode me ajudar com este projeto?')
     await capture('first-message.png')
     await composer.press('Enter')
     await page.getByText('QA primeira resposta', { exact: true }).first().waitFor()
@@ -1055,7 +1051,7 @@ async function runQa() {
         productEvents.filter(event => event.feature === 'desktop_startup_recovered_timeout').length !== 1) {
       throw new Error('The reopening repeated authorization or the startup diagnostic')
     }
-    console.log('Desktop sign-in QA passed: browser recovery, OAuth, prefilled draft, automatic model, first reply and product events.')
+    console.log('Desktop sign-in QA passed: browser recovery, OAuth, automatic model, first reply and product events.')
     return
   }
   const signInLabel = 'Entrar com Verboo'

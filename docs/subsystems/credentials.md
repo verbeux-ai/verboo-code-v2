@@ -845,6 +845,23 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote controlServer( id: CloudServerId, action: CloudServerAction, confirmName: string | null, signal: AbortSignal, ): Promise<Result<null>>
 
 /**
+ * Change how the account calls an owned server.
+ * @param id - server from the latest read.
+ * @param name - new name.
+ * @param signal - caller cancellation.
+ * @returns whether the backend stored the name.
+ */
+@Remote renameServer(id: CloudServerId, name: string, signal: AbortSignal): Promise<Result<null>>
+
+/**
+ * Measure what an owned server is using, over a connection of its own.
+ * @param id - server from the latest read.
+ * @param signal - caller cancellation.
+ * @returns processor share, memory and disk, or a fixed reason.
+ */
+@Remote async getServerUsage(id: CloudServerId, signal: AbortSignal): Promise<ServerUsageResult>
+
+/**
  * Make a project work on an owned server, or on this computer again.
  * @param path - project path on this computer.
  * @param sessionId - open conversation of the project, which moves at once, or null. The others move when they are used.

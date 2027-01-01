@@ -4,10 +4,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ComponentProps } from 'react'
 import type { PreparingToolCall, ToolResultNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
-import type { CloudServer, CloudServerId, CloudServers } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { CloudServer, CloudServerId, CloudServers, ServerUsage } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { AccountCredentialRevision, AccountUserId } from '@deepseek-ai/dsh-deepseek-account/types'
+import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { Config } from '../src/config.ts'
 import type { PreferenceSnapshot } from '../src/client/contracts.ts'
 import { ServersPage } from '../src/client/Servers.tsx'
 import { ServerToolRow } from '../src/client/ServerToolRow.tsx'
+import { ServerBalls } from '../src/client/ServerUsage.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
 import { pt } from '../src/client/locales.ts'
 
@@ -29,16 +33,42 @@ const preferences: PreferenceSnapshot = {
   canSetConversationWidth: false, locale: 'pt-BR', languages: [],
 }
 
-function show(servers: CloudServers | null, failed = false) {
-  const state = { ...initialProductSnapshot(), servers, serversFailed: failed }
-  const actions = { loadServers: vi.fn(), controlServer: vi.fn(async () => true), openServersSite: vi.fn() }
-  const props: ComponentProps<typeof ServersPage> = {
-    t: t as ComponentProps<typeof ServersPage>['t'], ...actions,
-    useProduct: select => select(state),
-    usePreferences: select => select(preferences),
-  }
-  return { ...actions, ...render(<ServersPage {...props} />) }
+const GB = 1024 ** 3
+const usage: ServerUsage = {
+  cpu: { percent: 64, cores: 2 }, memory: { usedBytes: 0.6 * GB, totalBytes: 3 * GB }, disk: { usedBytes: 27.5e9, totalBytes: 32.5e9 },
 }
+type PageOnly = ComponentProps<typeof ServersPage>
+/** One reading as the resource gives it; a failure names its reason. */
+interface Reading { value?: ServerUsage; failed?: string }
+
+function observed(servers: CloudServers | null, options: { failed?: boolean; reading?: Reading; pinned?: Record<string, boolean> } = {}) {
+  const state = { ...initialProductSnapshot(), servers, serversFailed: options.failed === true,
+    view: { status: 'credential-stored' as const, attempt: null, credentialRevision: 'fixture' as AccountCredentialRevision, links: { usageUrl: '', topUpUrl: '' } },
+    profile: { id: 'owner' as AccountUserId, name: 'Fixture', contact: null } }
+  const { value, failed } = options.reading ?? { value: usage }
+  const failure = failed === undefined ? undefined : { code: 'verboo/account-read-unavailable', details: { reason: failed } }
+  const read = vi.fn((_address: string) => ({ status: failure === undefined ? 'live' : 'failed', value, failure }))
+  const pins = { status: 'ready', value: { pinnedServers: options.pinned ?? {} } } as ConfigFormSnapshot<Pick<Config, 'pinnedServers'>>
+  const actions = { pinServer: vi.fn<PageOnly['pinServer']>(async () => true), refreshServerUsage: vi.fn() }
+  return { read, actions, props: {
+    ...actions, t: t as PageOnly['t'],
+    useProduct: (select => select(state)) as PageOnly['useProduct'],
+    usePreferences: (select => select(preferences)) as PageOnly['usePreferences'],
+    usePinnedServers: (select => select(pins)) as PageOnly['usePinnedServers'],
+    useResource: read as PageOnly['useResource'],
+  } }
+}
+
+function show(servers: CloudServers | null, failed = false, options: { reading?: Reading; pinned?: Record<string, boolean> } = {}) {
+  const { read, props, actions: shared } = observed(servers, { failed, ...options })
+  const actions = {
+    loadServers: vi.fn(), controlServer: vi.fn(async () => true), renameServer: vi.fn(async () => true), openServersSite: vi.fn(),
+  }
+  return { ...actions, ...shared, read, ...render(<ServersPage {...props} {...actions} />) }
+}
+
+const meter = (name: string) => screen.getByRole('meter', { name })
+const pin = () => screen.getByRole('switch', { name: pt.serverPin })
 
 it('shows the address, resources and paid period, and refreshes only while visible', () => {
   const view = show(account([shop]))
@@ -123,6 +153,118 @@ it('distinguishes loading, a failed first read and a stale reading', () => {
   show(account([shop]), true)
   expect(screen.getByText('Loja')).toBeTruthy()
   expect(screen.getByRole('alert').textContent).toContain(pt.serversFailed)
+})
+
+it('shows memory, processor and disk against what was contracted', () => {
+  const view = show(account([shop]))
+  expect(view.read).toHaveBeenCalledWith(`dsh-resource://verboo-server-usage/fixture/owner/${shop.id}`)
+  expect([pt.serverMemory, pt.serverCpu, pt.serverDisk].map(name => meter(name).getAttribute('aria-valuetext'))).toEqual([
+    '20%, 0,6 GB de 3 GB', '64%, 2 vCPU', '91%, 27,5 GB de 30 GB, 2,5 GB livres',
+  ])
+  expect(meter(pt.serverDisk).closest('li')?.dataset.level).toBe('critical')
+  expect(meter(pt.serverCpu).closest('li')?.dataset.level).toBeUndefined()
+  fireEvent.click(screen.getByRole('button', { name: pt.refresh }))
+  expect(view.refreshServerUsage).toHaveBeenCalledOnce()
+  expect(view.loadServers).toHaveBeenCalledTimes(2)
+})
+
+it('uses the measured disk without a plan and never shows more than the total', () => {
+  const at = (usedBytes: number) => ({ reading: { value: { ...usage, disk: { usedBytes, totalBytes: 32.5e9 } } } })
+  const view = show(account([{ ...shop, plan: null }]), false, at(13e9))
+  expect(meter(pt.serverDisk).getAttribute('aria-valuetext')).toBe('40%, 13 GB de 32,5 GB, 19,5 GB livres')
+  view.unmount()
+  show(account([shop]), false, at(31e9))
+  expect(meter(pt.serverDisk).getAttribute('aria-valuetext')).toBe('100%, 30 GB de 30 GB, 0 GB livres')
+})
+
+it('keeps the last reading marked as old, and shows no number before the first', () => {
+  const old = show(account([shop]), false, { reading: { value: usage, failed: 'server_unreachable' } })
+  expect(screen.getByText(pt.serverUsageStale)).toBeTruthy()
+  expect(meter(pt.serverCpu).getAttribute('aria-valuetext')).toContain('64%')
+  expect(old.container.querySelector('[data-verboo-server-meters]')?.hasAttribute('data-stale')).toBe(true)
+  old.unmount()
+  show(account([shop]), false, { reading: { failed: 'server_unreachable' } }).unmount()
+  show(account([shop]), false, { reading: {} })
+  expect(screen.queryByText(pt.serverUsageFailed)).toBeNull()
+  expect(meter(pt.serverCpu).getAttribute('aria-valuetext')).toBe('–')
+})
+
+it('measures only a server that is on', () => {
+  expect(show(account([{ ...shop, status: 'stopped' }])).read).not.toHaveBeenCalled()
+  expect(screen.queryByRole('meter')).toBeNull()
+  expect(pin()).toBeTruthy()
+})
+
+it('gives a server another name, and says when it was not saved', async () => {
+  const view = show(account([shop]))
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: `${pt.serverRename}: Loja` }))
+    return within(screen.getByRole('dialog', { name: pt.serverRename }))
+  }
+  fireEvent.click(open().getByRole('button', { name: pt.cancel }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  open()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const dialog = open()
+  const field = dialog.getByRole<HTMLInputElement>('textbox', { name: pt.serverName })
+  expect([field.value, field.maxLength]).toEqual(['Loja', 60])
+  fireEvent.change(field, { target: { value: '  ' } })
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: pt.save }).disabled).toBe(true)
+  fireEvent.submit(field.form!)
+  expect(view.renameServer).not.toHaveBeenCalled()
+  fireEvent.change(field, { target: { value: ' Loja nova ' } })
+  view.renameServer.mockResolvedValueOnce(false)
+  await act(async () => { fireEvent.submit(field.form!) })
+  expect(view.renameServer).toHaveBeenLastCalledWith(shop, 'Loja nova')
+  expect(dialog.getByRole('alert').textContent).toBe(pt.serverRenameFailed)
+  await act(async () => { fireEvent.submit(field.form!) })
+  expect(view.renameServer).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps a server in the sidebar, and says when the choice was not saved', async () => {
+  const view = show(account([shop]))
+  expect(pin().getAttribute('aria-checked')).toBe('false')
+  view.pinServer.mockResolvedValueOnce(false)
+  await act(async () => { fireEvent.click(pin()) })
+  expect(view.pinServer).toHaveBeenLastCalledWith(shop.id, true)
+  expect(screen.getByRole('alert').textContent).toBe(pt.actionFailed)
+  await act(async () => { fireEvent.click(pin()) })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('shows one ball for each pinned server of the account, with memory around the processor', async () => {
+  const other = { ...shop, id: '00000000-0000-4000-8000-000000000602' as CloudServerId, name: 'Site' }
+  const off = { ...shop, id: '00000000-0000-4000-8000-000000000603' as CloudServerId, name: 'Novo', status: 'creating' as const }
+  const pinned = { [shop.id]: true, [other.id]: false, [off.id]: true, gone: true }
+  const { props, actions, read } = observed(account([shop, other, off]), { pinned })
+  const view = render(<ServerBalls {...props} wide={false} />)
+  const balls = view.container.querySelectorAll<HTMLElement>('[data-usage-meter="server"]')
+  expect(balls).toHaveLength(1)
+  expect(read).toHaveBeenCalledOnce()
+  expect([...balls[0]!.querySelectorAll<SVGElement>('[data-usage-arc]')].map(arc => Math.round(Number(arc.dataset.usageArc)))).toEqual([20, 64])
+  expect(balls[0]!.querySelector('[data-usage-value]')?.textContent).toBe('64%')
+  expect(balls[0]!.getAttribute('aria-label')).toBe('Loja · Memória 20% · CPU 64% · Disco 91%')
+  fireEvent.click(balls[0]!)
+  expect(screen.getAllByRole('meter')).toHaveLength(3)
+  fireEvent.click(screen.getByRole('button', { name: pt.refresh }))
+  expect(actions.refreshServerUsage).toHaveBeenCalledOnce()
+  await act(async () => { fireEvent.click(pin()) })
+  expect(actions.pinServer).toHaveBeenCalledExactlyOnceWith(shop.id, false)
+})
+
+it('empties the ball of a server that is off, and shows none before the servers are known', () => {
+  const pinned = { [shop.id]: true }
+  const { props } = observed(account([{ ...shop, status: 'stopped' }]), { pinned, reading: { value: usage, failed: 'server_stopped' } })
+  const view = render(<ServerBalls {...props} wide />)
+  const ball = view.container.querySelector<HTMLElement>('[data-usage-meter="server"]')!
+  expect(ball.querySelector('[data-usage-arc]')).toBeNull()
+  expect(ball.getAttribute('aria-label')).toContain(pt.serverStopped)
+  fireEvent.click(ball)
+  expect(screen.getByText(pt.serverStopped)).toBeTruthy()
+  view.unmount()
+  expect(render(<ServerBalls {...observed(null, { pinned }).props} wide />).container.childElementCount).toBe(0)
 })
 
 it.each([

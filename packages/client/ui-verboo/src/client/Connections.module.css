@@ -29,6 +29,10 @@
   margin-bottom: 24px;
 }
 
+@media (max-width: 767px) {
+  .content { padding-inline: 20px; }
+}
+
 :global([data-platform='darwin']) .heading {
   padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px));
 }
@@ -58,7 +62,7 @@
 
 .actions { gap: 8px; }
 
-.heading .action {
+header .action {
   height: 32px;
   padding: 0 12px;
   border-radius: var(--dsw-radius-lg);
@@ -138,7 +142,7 @@
 }
 
 @media (pointer: coarse) {
-  .heading .action,
+  header .action,
   .content .search { height: 44px; }
 
   .tabs button,

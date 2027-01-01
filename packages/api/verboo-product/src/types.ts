@@ -438,6 +438,19 @@ export type ServerRunError =
 export type ServerRunResult =
   | { ok: true; data: ServerRun }
   | { ok: false; code: ServerRunError }
+/** What the customer's environment on a server is using. */
+export interface ServerUsage {
+  /** Share of all processors over the last second, from 0 through 100. */
+  cpu: { percent: number; cores: number }
+  /** Memory of programs, without the files that the system keeps in memory while there is room. */
+  memory: { usedBytes: number; totalBytes: number }
+  /** Whole disk of the server, which is a little larger than the plan states. */
+  disk: { usedBytes: number; totalBytes: number }
+}
+/** One reading of a server, or a fixed reason for its absence. */
+export type ServerUsageResult =
+  | { ok: true; data: ServerUsage }
+  | { ok: false; code: ServerRunError }
 
 /** How the files of one project are doing between this computer and its server. */
 export interface CloudFilesState {
