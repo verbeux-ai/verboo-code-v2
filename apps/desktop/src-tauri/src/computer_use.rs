@@ -69,6 +69,8 @@ pub(crate) struct ComputerUse {
     operations: AtomicU64,
     /// Counts messages of the user, which end a wait for them.
     answers: AtomicU64,
+    /// The count when the last operation ended. The agent reads those messages before its next one.
+    heard: AtomicU64,
 }
 
 /// What the interface shows.
@@ -279,8 +281,6 @@ pub(crate) fn stop(app: &AppHandle) {
 
 fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::Result<Value> {
     let control = app.state::<ComputerUse>();
-    // A message that was written before the request reached the agent already.
-    let answers = control.answers.load(Ordering::SeqCst);
     let encode = |value: serde_json::Result<Value>| value.map_err(|_| computer::Fault("desktop_unavailable"));
     let epoch = match &command {
         Command::State => {
@@ -355,12 +355,14 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
         }
         Command::Wait { window, at, .. } => {
             arm_stop(app, &control);
-            let answered = || control.answers.load(Ordering::SeqCst) != answers;
+            let heard = control.heard.load(Ordering::SeqCst);
+            let answered = || control.answers.load(Ordering::SeqCst) != heard;
             let waited = computer::wait(window.as_ref(), at.as_ref(), &answered, &stop, &cue);
             computer_balloon::hide(app);
             waited.and_then(|waited| encode(serde_json::to_value(waited)))
         }
     };
+    control.heard.store(control.answers.load(Ordering::SeqCst), Ordering::SeqCst);
     release_stop_later(app, &control);
     if matches!(&result, Err(computer::Fault("capture_not_allowed" | "input_not_allowed"))) {
         ask_missing(app);

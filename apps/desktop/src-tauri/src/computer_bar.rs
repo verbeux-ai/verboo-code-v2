@@ -6,7 +6,7 @@
 
 use crate::{
     computer_balloon,
-    floating_window::{fit, script, FloatingWindow},
+    floating_window::{fit, later, script, FloatingWindow},
     owned_main_view, HostState,
 };
 use serde::Deserialize;
@@ -61,9 +61,7 @@ pub(crate) fn toggle(app: &AppHandle) {
 
 /// Opens the bar; `closes` hides it when the user already writes in it.
 pub(crate) fn open(app: &AppHandle, closes: bool) {
-    let app = app.clone();
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    later(app, move |handle| {
         let bar = match handle.get_webview_window(LABEL) {
             Some(bar) => bar,
             None => match WINDOW.build(&handle) {

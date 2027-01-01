@@ -4,7 +4,7 @@
 //! A Wayland desktop does not let an application place a window, so the bar
 //! shows these texts there.
 
-use crate::floating_window::{fit, script, FloatingWindow};
+use crate::floating_window::{fit, later, script, FloatingWindow};
 use serde_json::json;
 use std::{
     sync::{
@@ -87,13 +87,12 @@ pub(crate) fn say(app: &AppHandle, text: &str, asks: bool) {
         spoken.words += 1;
         (spoken.text, spoken.asks, spoken.size) = (text, asks, None);
     }
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if handle.get_webview_window(WINDOW.label).is_none() && WINDOW.build(&handle).is_err() {
+    later(app, |app| {
+        if app.get_webview_window(WINDOW.label).is_none() && WINDOW.build(&app).is_err() {
             eprintln!("Verboo Code: computer_balloon_unavailable");
             return;
         }
-        present(&handle);
+        present(&app);
     });
 }
 

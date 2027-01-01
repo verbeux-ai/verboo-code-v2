@@ -19,7 +19,7 @@ export const expect = (holds, what) => { if (!holds) throw new Error(what) }
 /** Resolve when `read` returns something, and fail with `what` after a while. */
 export async function until(read, what, seconds = 15) {
   for (let left = seconds * 10; left > 0; left--) {
-    const value = read()
+    const value = await read()
     if (value) return value
     await wait(100)
   }
@@ -95,7 +95,7 @@ export async function request(command, seconds = 30) {
 /** Evaluate a Python expression about `image`, a picture in the directory of the test. */
 export function look(name, expression) {
   const program = `import sys; from PIL import Image; image = Image.open(sys.argv[1]).convert("RGB"); print(int(${expression}))`
-  return Number(execFileSync('python3', ['-c', program, join(proof, name)]))
+  return Number(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', program, join(proof, name)]))
 }
 
 /** Wait until the page can call native commands. */

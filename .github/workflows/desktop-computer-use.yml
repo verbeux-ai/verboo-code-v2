@@ -166,8 +166,13 @@ jobs:
       - name: Test the application
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- --skip shutdown_disposes_the_real_profile
       - name: Build the application
-        if: runner.os == 'Linux'
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Use the bar and the balloon on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow==12.0.0
+          apps/desktop/tauri/tests/computer/windows.ps1 apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop.exe (Join-Path $env:RUNNER_TEMP 'proof/windows')
       - name: Use the bar and the balloon on an X11 desktop
         if: runner.os == 'Linux'
         run: dbus-run-session -- apps/desktop/tauri/tests/computer/x11.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/x11"
@@ -175,9 +180,9 @@ jobs:
         if: runner.os == 'Linux'
         run: dbus-run-session -- apps/desktop/tauri/tests/computer/wayland.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/wayland"
       - uses: actions/upload-artifact@v7.0.1
-        if: always() && runner.os == 'Linux'
+        if: always()
         with:
-          name: desktop-application-Linux
+          name: desktop-application-${{ matrix.label }}
           path: ${{ runner.temp }}/proof
           if-no-files-found: ignore
           retention-days: 7

@@ -164,8 +164,10 @@ export class ComputerUse {
   private words(id: SessionId | null, conversation: ComputerConversation | undefined): string {
     if (conversation === undefined) return ''
     if (id === this.using) return this.balloons ? '' : conversation.waits ? conversation.text : this.said.text
+    // A question stays in the bar after its balloon left, because the user answers it there.
+    if (id === this.told) return /[?？]$/u.test(brief(conversation.text)) ? conversation.text : ''
     // The bar opens empty: an answer from before belongs to the conversation.
-    return id !== this.told && (conversation.running || id === this.bound) ? conversation.text : ''
+    return conversation.running || id === this.bound ? conversation.text : ''
   }
 
   /** A conversation that works keeps the bar until it ends, wherever the user looks. */

@@ -70,6 +70,16 @@ impl FloatingWindow {
     }
 }
 
+/// Runs on the main thread after the command or event that is handled there now.
+/// Windows would wait forever for a window that is built inside a command.
+pub(crate) fn later(app: &AppHandle, work: impl FnOnce(AppHandle) + Send + 'static) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || work(handle));
+    });
+}
+
 /// Gives a floating window its only possible size.
 pub(crate) fn fit(window: &WebviewWindow, width: f64, height: f64) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]

@@ -189,6 +189,9 @@ it('speaks beside the pointer and keeps the bar empty while the computer is used
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('Done. The note is saved.', true)
   expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
+  conversations.set(alpha, { ...idle, text: 'The message is ready. **May I send it?**' })
+  computer.sync()
+  expect(views.at(-1)?.text).toBe('The message is ready. May I send it?')
   // A later turn without the computer answers in the bar again.
   conversations.set(alpha, { ...working, text: 'It is sunny' })
   computer.sync()
