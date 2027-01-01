@@ -17,6 +17,8 @@ use std::{
 
 const NAME: &str = "Verboo Code Dev";
 const IDENTIFIER: &str = "ai.verbeux.verboo-code.dev";
+const REGISTER: &str =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
 extern "C" {
     /// Private to the system, and the only way to leave the identity of the terminal.
@@ -96,9 +98,14 @@ fn bundle(executable: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::other("codesign"));
     }
     // macOS keeps a permission for the exact build. What it remembers of the
-    // previous one would look granted in its settings and have no effect.
+    // previous one would look granted in its settings and have no effect. It
+    // forgets that only for an application it knows, which a new bundle is not.
+    let _ = Command::new(REGISTER).arg("-f").arg(&root).output();
     for service in ["Accessibility", "ScreenCapture"] {
-        let _ = Command::new("/usr/bin/tccutil").args(["reset", service, IDENTIFIER]).output();
+        let reset = Command::new("/usr/bin/tccutil").args(["reset", service, IDENTIFIER]).output();
+        if !reset.is_ok_and(|reset| reset.status.success()) {
+            eprintln!("Verboo Code: development_permission_reset_failed");
+        }
     }
     Ok(inner)
 }
