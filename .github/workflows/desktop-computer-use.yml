@@ -4,12 +4,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/desktop-computer-use.yml'
-      - 'apps/desktop/src-tauri/computer-use/**'
+      - 'apps/desktop/src-tauri/**'
   push:
     branches: [master, feat/native-computer-use]
     paths:
       - '.github/workflows/desktop-computer-use.yml'
-      - 'apps/desktop/src-tauri/computer-use/**'
+      - 'apps/desktop/src-tauri/**'
   workflow_dispatch:
 
 permissions:
@@ -46,13 +46,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri/computer-use -> ../target
+      - name: Linux desktops and headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev \
+            xvfb openbox mousepad xterm dbus-x11 \
+            gnome-shell gnome-text-editor xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber python3-dbus
       - name: Test the crate
         run: cargo test --locked
       - name: Control a real application (X11)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox mousepad xterm dbus-x11
           cargo build --locked --example live
           live="$CARGO_TARGET_DIR/debug/examples/live"
           proof="$RUNNER_TEMP/proof"
@@ -76,6 +81,11 @@ jobs:
           sleep 1
           written="$(cat note.txt)"
           if [ "$written" != "$expected" ]; then echo "The note holds '$written' instead of '$expected'."; exit 1; fi
+      - name: Control a real application (Wayland)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --example live
+          dbus-run-session -- tests/wayland/run.sh "$CARGO_TARGET_DIR/debug/examples/live" "$RUNNER_TEMP/proof/wayland"
       - name: Control a real application
         if: runner.os == 'Windows'
         shell: pwsh
@@ -106,3 +116,37 @@ jobs:
           path: ${{ runner.temp }}/proof
           if-no-files-found: ignore
           retention-days: 7
+
+  # The release builds the application for these systems; a change of the shared code must not wait for it.
+  application:
+    name: Desktop application / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: Linux
+          - runner: windows-latest
+            label: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          shared-key: desktop-application
+      - name: Linux headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev libpipewire-0.3-dev pkg-config
+      - name: Create the resource directories
+        shell: bash
+        run: mkdir -p apps/desktop/.desktop-build/tauri/{runtime,native-host} && touch apps/desktop/.desktop-build/tauri/{runtime,native-host}/.gitkeep
+      - name: Test the application
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

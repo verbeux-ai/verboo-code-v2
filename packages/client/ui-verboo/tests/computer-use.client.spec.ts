@@ -6,7 +6,7 @@ import { ComputerUse, type ComputerConversation, type ComputerUseHost } from '..
 const alpha = 'alpha' as SessionId
 const beta = 'beta' as SessionId
 const off: ComputerUseState = {
-  supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], shortcutTaken: false,
+  supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], stop: 'escape', shortcutTaken: false,
   captureAllowed: false, inputAllowed: false,
 }
 const idle: ComputerConversation = { running: false, text: 'Before' }

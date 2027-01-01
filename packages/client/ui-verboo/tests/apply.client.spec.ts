@@ -2709,7 +2709,7 @@ test('offers computer control only where the desktop application has it', async 
   const seat = (client: TestClient) =>
     client.ctx.slots.entries('conversation.input.left').find(entry => entry.options.id === 'verboo.computer-use')
   const control = {
-    supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space'], shortcutTaken: false, captureAllowed: true, inputAllowed: true,
+    supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space'], stop: 'escape', shortcutTaken: false, captureAllowed: true, inputAllowed: true,
   }
   const native = {
     read: vi.fn().mockResolvedValue(control), set: vi.fn().mockResolvedValue({ ...control, on: true }),

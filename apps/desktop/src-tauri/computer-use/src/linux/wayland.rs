@@ -162,7 +162,12 @@ async fn share(number: u64) -> std::result::Result<Shared, ashpd::Error> {
     }
     keep_choice(answer.restore_token());
     let mut shared = Shared { number, remote, session: Arc::new(session), clipboard: clipboard.filter(|_| answer.is_clipboard_enabled()), screens: Vec::new() };
-    for (index, stream) in (0..).zip(answer.streams()) {
+    // Desktops count positions and sizes in different units when a screen is
+    // enlarged, so the screens stand side by side here, the main one first.
+    let mut streams: Vec<_> = (0..).zip(answer.streams()).collect();
+    streams.sort_by_key(|(_, stream)| stream.position().unwrap_or_default() != (0, 0));
+    let mut left = 0;
+    for (index, stream) in streams {
         let connection = screens.open_pipe_wire_remote(&shared.session, Default::default()).await?;
         // The C side owns the connection from here on, also when it fails.
         let cast = NonNull::new(unsafe { computer_cast_open(connection.into_raw_fd(), stream.pipe_wire_node_id()) }).map(Cast);
@@ -170,11 +175,10 @@ async fn share(number: u64) -> std::result::Result<Shared, ashpd::Error> {
             let _ = shared.session.close().await;
             return Err(ashpd::Error::NoResponse);
         };
-        let (x, y) = stream.position().unwrap_or_default();
         let (width, height) = stream.size().unwrap_or((wide as i32, high as i32));
-        shared.screens.push(Screen { node: stream.pipe_wire_node_id(), window: Window::screen(index, x, y, width, height), cast });
+        shared.screens.push(Screen { node: stream.pipe_wire_node_id(), window: Window::screen(index, left, 0, width, height), cast });
+        left += width;
     }
-    shared.screens.sort_by_key(|screen| (screen.window.x, screen.window.y) != (0, 0));
     // The desktop creates its keyboard with the first key, and the application in
     // front loses what is typed until it knows that keyboard.
     for state in [KeyState::Pressed, KeyState::Released] {
@@ -185,7 +189,7 @@ async fn share(number: u64) -> std::result::Result<Shared, ashpd::Error> {
 }
 
 /// Waits for an item for a limited time.
-fn next<T>(stream: &mut (impl futures_util::Stream<Item = T> + Unpin), wait: Duration) -> Option<T> {
+pub(super) fn next<T>(stream: &mut (impl futures_util::Stream<Item = T> + Unpin), wait: Duration) -> Option<T> {
     block_on(async {
         match futures_util::future::select(stream.next(), pin!(async_io::Timer::after(wait))).await {
             Either::Left((item, _)) => item,

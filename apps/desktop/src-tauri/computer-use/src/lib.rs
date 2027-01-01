@@ -149,6 +149,14 @@ pub fn shares_screens() -> bool {
     false
 }
 
+/// Whether a Wayland desktop hands combinations of keys to applications.
+pub fn listens() -> bool {
+    #[cfg(target_os = "linux")]
+    return system::listens();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 /// Names the file that keeps the answer of the user for a shared screen, and who
 /// hears that the user ended sharing in the desktop.
 #[cfg(target_os = "linux")]
@@ -160,6 +168,15 @@ pub fn prepare(choice: std::path::PathBuf, interrupted: Box<dyn Fn() + Send + Sy
 #[cfg(target_os = "linux")]
 pub fn request_access() -> bool {
     system::request_access()
+}
+
+#[cfg(target_os = "linux")]
+pub use system::Listening;
+
+/// Lets the desktop call `pressed` for a combination such as `ctrl+space`, until the result is dropped.
+#[cfg(target_os = "linux")]
+pub fn listen(description: &str, shortcut: &str, pressed: Box<dyn Fn() + Send>) -> Listening {
+    system::listen(description, shortcut, pressed)
 }
 
 /// Ends sharing until the next use.

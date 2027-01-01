@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const on: ComputerUseState = {
-  supported: true, on: true, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], shortcutTaken: false,
+  supported: true, on: true, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], stop: 'escape', shortcutTaken: false,
   captureAllowed: true, inputAllowed: true,
 }
 
@@ -87,4 +87,16 @@ it('writes shortcuts the way each system does', () => {
   expect(shortcutLabel('ctrl+shift+space', true, 'Space')).toBe('⌃ ⇧ Space')
   expect(shortcutLabel('ctrl+alt+space', false, 'Space')).toBe('Ctrl + Alt + Space')
   expect(shortcutLabel('ctrl+k', false, 'Space')).toBe('Ctrl + k')
+})
+
+it('asks once for a shared screen and tells where it is stopped', () => {
+  const { computer } = show({ ...on, shortcuts: [], stop: 'desktop', captureAllowed: false, inputAllowed: false })
+  open(en.computerOn)
+  expect(screen.getByText(en.computerShare)).toBeTruthy()
+  expect(screen.getByText(en.computerShareHint)).toBeTruthy()
+  expect(screen.queryByText(en.computerInput)).toBeNull()
+  expect(screen.queryByText(en.computerShortcut)).toBeNull()
+  expect(screen.getByText(en.computerStopDesktop)).toBeTruthy()
+  press(en.computerPermit)
+  expect(computer.requestPermission).toHaveBeenCalledExactlyOnceWith('capture')
 })

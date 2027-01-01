@@ -42,7 +42,7 @@ export function ComputerUseControl({ useComputerUse, computer, t }: ComputerUseC
   useEffect(() => {
     if (!open) return
     refresh()
-    // macOS permissions change in its settings, while this window is in the background.
+    // Permissions change in the settings of the system, while this window is in the background.
     window.addEventListener('focus', refresh)
     return () => { window.removeEventListener('focus', refresh) }
   }, [open, refresh])
@@ -61,6 +61,7 @@ export function ComputerUseControl({ useComputerUse, computer, t }: ComputerUseC
   }, [open])
   if (state === null) return null
   const mac = /Mac/u.test(navigator.platform)
+  const shared = state.stop === 'desktop'
   const label = state.on ? t('computerOn') : t('computerOff')
   return (
     <>
@@ -77,13 +78,14 @@ export function ComputerUseControl({ useComputerUse, computer, t }: ComputerUseC
           </div>
           <p className={css.text}>{t('computerDescription')}</p>
           {failed && <p className={css.warning} role="alert">{t('computerFailed')}</p>}
+          {state.on && !state.captureAllowed && shared && <p className={css.text}>{t('computerShareHint')}</p>}
           {state.on && !state.captureAllowed && (
             <div className={css.row}>
-              <span>{t('computerCapture')}</span>
+              <span>{t(shared ? 'computerShare' : 'computerCapture')}</span>
               <button type="button" className={css.action} onClick={() => { computer.requestPermission('capture') }}>{t('computerPermit')}</button>
             </div>
           )}
-          {state.on && !state.inputAllowed && (
+          {state.on && !state.inputAllowed && !shared && (
             <div className={css.row}>
               <span>{t('computerInput')}</span>
               <button type="button" className={css.action} onClick={() => { computer.requestPermission('input') }}>{t('computerPermit')}</button>
@@ -95,16 +97,18 @@ export function ComputerUseControl({ useComputerUse, computer, t }: ComputerUseC
                 <span>{t('computerBar')}</span>
                 <button type="button" className={css.action} onClick={() => { setOpen(false); computer.toggleBar() }}>{t('computerBarOpen')}</button>
               </div>
-              <label className={css.row}>
-                <span>{t('computerShortcut')}</span>
-                <select className={css.select} value={state.shortcut} onChange={(event) => { computer.setShortcut(event.target.value) }}>
-                  {state.shortcuts.map(shortcut => (
-                    <option key={shortcut} value={shortcut}>{shortcutLabel(shortcut, mac, t('computerSpace'))}</option>
-                  ))}
-                </select>
-              </label>
+              {state.shortcuts.length > 0 && (
+                <label className={css.row}>
+                  <span>{t('computerShortcut')}</span>
+                  <select className={css.select} value={state.shortcut} onChange={(event) => { computer.setShortcut(event.target.value) }}>
+                    {state.shortcuts.map(shortcut => (
+                      <option key={shortcut} value={shortcut}>{shortcutLabel(shortcut, mac, t('computerSpace'))}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {state.shortcutTaken && <p className={css.warning} role="status">{t('computerShortcutTaken')}</p>}
-              <p className={css.text}>{t('computerStop')}</p>
+              <p className={css.text}>{t(shared ? 'computerStopDesktop' : 'computerStop')}</p>
             </>
           )}
         </MenuSurface>,

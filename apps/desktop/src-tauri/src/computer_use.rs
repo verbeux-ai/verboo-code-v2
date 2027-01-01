@@ -27,6 +27,10 @@ const SHORTCUTS: [&str; 4] = ["ctrl+space", "alt+space", "ctrl+shift+space", "ct
 const STOP: &str = "escape";
 /// Esc returns to the applications when the agent did nothing for this long.
 const RELEASE_STOP: Duration = Duration::from_secs(90);
+/// The main window returns when the agent thinks for longer than this, so that
+/// the user sees a question of the conversation.
+#[cfg(target_os = "linux")]
+const COME_BACK: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Preferences {
@@ -69,7 +73,10 @@ pub(crate) struct Snapshot {
     supported: bool,
     on: bool,
     shortcut: String,
-    shortcuts: [&'static str; 4],
+    /// Empty where a program cannot take a combination of keys for itself.
+    shortcuts: &'static [&'static str],
+    /// What stops the agent: the key `escape`, or the sign of the `desktop` for a shared screen.
+    stop: &'static str,
     shortcut_taken: bool,
     capture_allowed: bool,
     input_allowed: bool,
@@ -100,7 +107,7 @@ impl ComputerUse {
         self.switch().preferences.on && self.epoch.load(Ordering::SeqCst) == epoch
     }
 
-    fn cancel_all(&self) {
+    pub(crate) fn cancel_all(&self) {
         for cancelled in self.running().values() {
             cancelled.store(true, Ordering::SeqCst);
         }
@@ -113,7 +120,8 @@ impl ComputerUse {
             supported: computer::supported(),
             on: switch.preferences.on,
             shortcut: switch.preferences.shortcut.clone(),
-            shortcuts: SHORTCUTS,
+            shortcuts: if computer::shares_screens() && !computer::listens() { &[] } else { &SHORTCUTS },
+            stop: if computer::shares_screens() { "desktop" } else { STOP },
             shortcut_taken: switch.shortcut_taken,
             capture_allowed: access.capture,
             input_allowed: access.input,
@@ -136,6 +144,18 @@ fn save(app: &AppHandle, preferences: &Preferences) -> Result<(), String> {
 
 /// Applies the saved choice when the application starts.
 pub(crate) fn restore(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        crate::shared_screen::prepare(app);
+        // The services of the desktop may take a while to answer after a login.
+        let app = app.clone();
+        thread::spawn(move || apply_saved(&app));
+    }
+    #[cfg(not(target_os = "linux"))]
+    apply_saved(app);
+}
+
+fn apply_saved(app: &AppHandle) {
     if !computer::supported() {
         return;
     }
@@ -156,10 +176,16 @@ fn register_shortcut(app: &AppHandle) {
     if switch.registered == wanted {
         return;
     }
-    if let Some(old) = switch.registered.take() {
+    if let Some(old) = switch.registered.take().filter(|_| !computer::shares_screens()) {
         let _ = app.global_shortcut().unregister(old.as_str());
     }
     switch.shortcut_taken = false;
+    #[cfg(target_os = "linux")]
+    if computer::shares_screens() {
+        crate::shared_screen::listen(app, wanted.as_deref());
+        switch.registered = wanted;
+        return;
+    }
     let Some(wanted) = wanted else { return };
     let registered = app.global_shortcut().on_shortcut(wanted.as_str(), |app, _, event| {
         if event.state == ShortcutState::Pressed {
@@ -176,7 +202,7 @@ fn register_shortcut(app: &AppHandle) {
 
 /// Makes Esc stop the agent, whatever application is in front.
 fn arm_stop(app: &AppHandle, control: &ComputerUse) {
-    if control.stop_armed.swap(true, Ordering::SeqCst) {
+    if control.stop_armed.swap(true, Ordering::SeqCst) || computer::shares_screens() {
         return;
     }
     let armed = app.global_shortcut().on_shortcut(STOP, |app, _, event| {
@@ -193,6 +219,12 @@ fn arm_stop(app: &AppHandle, control: &ComputerUse) {
 
 fn disarm_stop(app: &AppHandle, control: &ComputerUse) {
     if control.stop_armed.swap(false, Ordering::SeqCst) {
+        #[cfg(target_os = "linux")]
+        if computer::shares_screens() {
+            computer::release();
+            crate::shared_screen::come_back(app);
+            return;
+        }
         let _ = app.global_shortcut().unregister(STOP);
     }
 }
@@ -206,8 +238,13 @@ pub(crate) fn ask_missing(app: &AppHandle) {
     }
 }
 
-/// Only macOS keeps permissions for this.
-#[cfg(not(target_os = "macos"))]
+/// A Wayland desktop asks for the screen; X11 and Windows ask nothing.
+#[cfg(target_os = "linux")]
+pub(crate) fn ask_missing(app: &AppHandle) {
+    crate::shared_screen::ask(app);
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn ask_missing(_: &AppHandle) {}
 
 /// Ends every operation; used when control is turned off and when the application exits.
@@ -239,6 +276,10 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
     if stop() {
         return Err(refused());
     }
+    #[cfg(target_os = "linux")]
+    if computer::shares_screens() && computer::access().capture && !matches!(command, Command::Find { .. } | Command::Windows { .. }) {
+        crate::shared_screen::leave(app);
+    }
     let result = match command {
         Command::State => unreachable!("answered above"),
         Command::Windows { .. } => encode(computer::windows().map(|windows| serde_json::to_value(json!({ "windows": windows })))?),
@@ -253,7 +294,7 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
         }
         Command::Act { window, action, .. } => {
             // A registered Esc would stop the agent instead of reaching the application.
-            let escape = matches!(&action, computer::Action::Keys { keys } if keys.iter().any(|key| key == STOP));
+            let escape = !computer::shares_screens() && matches!(&action, computer::Action::Keys { keys } if keys.iter().any(|key| key == STOP));
             if escape {
                 disarm_stop(app, &control);
             } else {
@@ -284,8 +325,15 @@ fn release_stop_later(app: &AppHandle, control: &ComputerUse) {
     let operation = control.operations.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     thread::spawn(move || {
-        thread::sleep(RELEASE_STOP);
         let control = app.state::<ComputerUse>();
+        #[cfg(target_os = "linux")]
+        if computer::shares_screens() {
+            thread::sleep(COME_BACK);
+            if control.operations.load(Ordering::SeqCst) == operation {
+                crate::shared_screen::come_back(&app);
+            }
+        }
+        thread::sleep(RELEASE_STOP);
         if control.operations.load(Ordering::SeqCst) == operation {
             disarm_stop(&app, &control);
         }
@@ -330,7 +378,7 @@ pub(crate) fn receive(app: &AppHandle, event: HostEvent) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn computer_use_snapshot(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -341,7 +389,7 @@ pub(crate) fn computer_use_snapshot(
 }
 
 /// Turns control on or off. Turning it off ends every operation at once.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn computer_use_set(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -367,7 +415,7 @@ pub(crate) fn computer_use_set(
     Ok(control.snapshot())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn computer_use_shortcut(
     window: Webview,
     host: State<'_, Arc<HostState>>,
@@ -388,7 +436,7 @@ pub(crate) fn computer_use_shortcut(
     Ok(control.snapshot())
 }
 
-/// Asks macOS for one of the two permissions. Other systems have none.
+/// Asks macOS for one of the two permissions, or a Wayland desktop for both.
 #[tauri::command]
 pub(crate) fn computer_use_permission(
     window: Webview,
@@ -399,7 +447,10 @@ pub(crate) fn computer_use_permission(
     #[cfg(target_os = "macos")]
     crate::mac_permissions::guide(window.app_handle(), &[permission]);
     #[cfg(not(target_os = "macos"))]
-    let _ = permission;
+    {
+        let (Permission::Input | Permission::Capture) = permission;
+        ask_missing(window.app_handle());
+    }
     Ok(())
 }
 
@@ -416,7 +467,7 @@ pub(crate) enum Permission {
 }
 
 /// The turn that used the computer ended, so Esc belongs to the applications again.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn computer_use_finished(
     window: Webview,
     host: State<'_, Arc<HostState>>,

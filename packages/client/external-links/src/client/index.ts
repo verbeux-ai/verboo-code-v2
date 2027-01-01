@@ -83,10 +83,13 @@ export interface ComputerUseState {
   readonly on: boolean
   /** Combination that opens the floating bar while control is on. */
   readonly shortcut: string
+  /** Empty where a program cannot take a combination for itself. */
   readonly shortcuts: readonly string[]
+  /** What stops the agent: the Esc key, or the sign of the desktop for a shared screen. */
+  readonly stop: 'escape' | 'desktop'
   /** Another program already owns the combination. */
   readonly shortcutTaken: boolean
-  /** macOS permissions; always granted on other systems. */
+  /** Permissions of macOS, or the shared screen of a Wayland desktop, which grants both at once. */
   readonly captureAllowed: boolean
   readonly inputAllowed: boolean
 }

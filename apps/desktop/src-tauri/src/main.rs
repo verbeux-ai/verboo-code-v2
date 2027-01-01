@@ -13,6 +13,8 @@ mod mac_development;
 mod menu;
 mod native_messaging;
 mod notifications;
+#[cfg(target_os = "linux")]
+mod shared_screen;
 mod sidebar_browser;
 mod sidebar_agent;
 mod project_preview;
@@ -495,6 +497,8 @@ fn main() {
         ])
         .setup(move |app| {
             update::install(&app.handle());
+            #[cfg(target_os = "linux")]
+            app.manage(shared_screen::SharedScreen::default());
             computer_use::restore(app.handle());
             if let Err(code) = native_messaging::register(&app.handle()) {
                 eprintln!("Verboo Code: {code}");

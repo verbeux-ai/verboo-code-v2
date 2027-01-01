@@ -51,7 +51,17 @@ fn run() {
             }
         }
         #[cfg(target_os = "linux")]
-        ["share"] => println!("shared: {}", verboo_computer_use::request_access()),
+        ["listen", shortcut, seconds] => {
+            println!("the desktop offers combinations: {}", verboo_computer_use::listens());
+            let _listening = verboo_computer_use::listen("Verboo Code", shortcut, Box::new(|| println!("pressed")));
+            std::thread::sleep(std::time::Duration::from_secs(seconds.parse().expect("seconds")));
+        }
+        #[cfg(target_os = "linux")]
+        ["share", wait @ ..] => {
+            println!("shared: {}", verboo_computer_use::request_access());
+            let seconds = wait.first().map_or(0, |wait| wait.parse().expect("seconds"));
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+        }
         _ => println!("windows | find NAME | open NAME | capture APP | do APP ACTION..."),
     }
 }

@@ -1,11 +1,14 @@
 //! Linux: X11 sessions directly, and Wayland sessions through the portals of the desktop.
 mod applications;
 mod keys;
+mod shortcut;
 mod wayland;
 mod x11;
 
 use crate::engine::Desktop;
 
+pub use shortcut::Listening;
+pub(crate) use shortcut::{listen, listens};
 pub(crate) use wayland::{prepare, release, request_access};
 
 /// Whether the session shares whole screens and hides which windows exist. A
