@@ -2,15 +2,16 @@
 # Controls a real application on a GNOME Wayland desktop without a screen.
 # Usage: dbus-run-session -- run.sh LIVE_EXAMPLE PROOF_DIRECTORY
 set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
 live=$1 proof=$2
-user() { python3 "$(dirname "$0")/user.py" "$@"; }
+user() { python3 "$here/user.py" "$@"; }
 fail() { echo "$1"; user picture="$proof/failure.png" || true; exit 1; }
 until_line() { for _ in $(seq 60); do grep -q "$1" "$2" && return; sleep 0.25; done; cat "$2"; fail "'$1' did not appear."; }
 
 mkdir -p "$proof"
 export XDG_RUNTIME_DIR; XDG_RUNTIME_DIR="$(mktemp -d)"
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo LANG=C.UTF-8
-export VERBOO_SCREEN_CHOICE="$proof/choice"
+export VERBOO_SCREEN_CHOICE="$XDG_RUNTIME_DIR/choice"
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 gsettings set org.gnome.desktop.interface enable-animations false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version 99

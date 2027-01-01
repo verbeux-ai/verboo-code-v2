@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Computer-use providers let models observe and operate a desktop. This group contains the shared registry that prevents multiple providers from being enabled in one composition. It also contains the provider that Verboo Code Desktop ships on macOS and Windows.
+Computer-use providers let models observe and operate a desktop. This group contains the shared registry that prevents multiple providers from being enabled in one composition. It also contains the provider that Verboo Code Desktop ships on macOS, Windows, and Linux.
 
 ## Table of Contents
 

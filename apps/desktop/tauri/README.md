@@ -68,13 +68,15 @@ The sidebar starts with temporary storage. Persistent project stores are availab
 
 ## Computer use
 
-On macOS and Windows, the computer button in the message box turns computer control on. The model can then open an application, look at its windows, and use the pointer and keyboard in them. It asks once for each application, and the permission lasts for that conversation until the user turns computer control off. Linux does not show the button. The selected model must accept images.
+The computer button in the message box turns computer control on. The model can then open applications, look at windows and screens, and use the pointer and keyboard in all of them until the user turns computer control off. Nothing else asks for permission, and a command typed into a terminal window runs outside the command sandbox. A Linux desktop without X11 or a Wayland screen-sharing service does not show the button. The selected model must accept images.
 
-Ctrl+Space opens a small bar over other applications. It sends a message to the current conversation, shows answers and permission questions, and has a stop button. The button's panel changes the shortcut. Escape stops the running work.
+Ctrl+Space opens a small bar over other applications. It sends a message to the current conversation with Enter, shows the answer, and has one control, which closes the bar or stops the work. Drag the bar to move it. The button's panel changes the shortcut. Escape stops the running work.
 
-macOS requires Accessibility for input and Screen Recording for pictures, both granted to Verboo Code. The button's panel opens each request and shows what is missing.
+macOS requires Accessibility for input and Screen Recording for pictures, both granted to Verboo Code. Turning computer control on asks for what is missing: it opens the list in System Settings and shows a card whose icon the user drags into that list. macOS keeps these permissions for each application and signature, so `pnpm run dev:desktop` runs as **Verboo Code Dev** with its own entries, and a new native build needs them again.
 
-Capture and input run inside the application process, in the [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate; no helper application or driver is installed. The [switch](../src-tauri/src/computer_use.rs) is enforced there: each time it changes, earlier permissions stop working. Terminals, system settings, password managers, and other assistants are never controlled. The [crate workflow](../../../.github/workflows/desktop-computer-use.yml) also clicks, types, and saves in Notepad on Windows. The [provider](../../../packages/computer-use/verboo-computer-use/README.md) owns the tool and its permission questions.
+A Wayland desktop asks the user to choose a screen and to allow remote interaction; the answer is kept for later starts. The desktop shows its own sign while the screen is shared, and ending the sharing there stops the work, because Escape is not available to applications. The windows of Verboo Code leave the screen while the model acts. The shortcut works where the desktop offers the `GlobalShortcuts` portal; elsewhere the panel opens the bar. Building on Linux needs `libpipewire-0.3-dev`; the application loads the library when it shares a screen.
+
+Capture and input run inside the application process, in the [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate; no helper application or driver is installed. The [switch](../src-tauri/src/computer_use.rs) is enforced there: each time it changes, earlier requests stop working. Verboo Code itself and the dialogs in which the system asks for a password or a permission are never controlled. The [crate workflow](../../../.github/workflows/desktop-computer-use.yml) also clicks, types, and saves in a real application on Windows, X11, and GNOME with Wayland. The [provider](../../../packages/computer-use/verboo-computer-use/README.md) owns the tool.
 
 ## Native distribution
 

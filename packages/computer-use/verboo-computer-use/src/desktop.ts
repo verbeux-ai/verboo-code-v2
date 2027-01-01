@@ -43,8 +43,8 @@ const failure = z.object({ error: z.string() })
 const explanations: Record<string, string> = {
   turned_off: 'The user turned computer control off. Stop, and continue only if they turn it on again.',
   desktop_unavailable: 'The desktop did not answer. Nothing was sent.',
-  capture_not_allowed: 'macOS does not let Verboo Code record the screen yet. Ask the user to allow it with the computer button in the conversation and to reopen the app if macOS asks.',
-  input_not_allowed: 'macOS does not let Verboo Code control the computer yet. Ask the user to allow accessibility with the computer button in the conversation.',
+  capture_not_allowed: 'The system does not let Verboo Code see the screen yet. Ask the user to allow it with the computer button in the conversation and to reopen the app if the system asks.',
+  input_not_allowed: 'The system does not let Verboo Code use the pointer and keyboard yet. Ask the user to allow it with the computer button in the conversation.',
   app_blocked: 'This stays with the user: it is Verboo Code itself or a dialog in which the system asks for a password or a permission. Ask the user to do this step.',
   own_window: 'Verboo Code itself is at this position or has the keyboard. Nothing was sent. Act on the application through its own window_id, or click on it first.',
   app_not_found: 'No installed application has this name. Ask the user for the exact name.',

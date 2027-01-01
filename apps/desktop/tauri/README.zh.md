@@ -69,13 +69,15 @@ pnpm run start:desktop
 <a id="computer-use"></a>
 ## 电脑控制
 
-在 macOS 和 Windows 上，消息框中的电脑按钮用于开启电脑控制。之后模型可以打开应用、查看其窗口，并在其中使用指针和键盘。每个应用只询问一次，许可在该会话中有效，直到用户关闭电脑控制。Linux 不显示此按钮。所选模型必须接受图像输入。
+消息框中的电脑按钮用于开启电脑控制。之后模型可以打开应用、查看窗口和屏幕，并在其中使用指针和键盘，直到用户关闭电脑控制。不再询问其他许可；在终端窗口中输入的命令在命令沙箱之外运行。既没有 X11 也没有 Wayland 屏幕共享服务的 Linux 桌面不显示此按钮。所选模型必须接受图像输入。
 
-按 Ctrl+Space 可在其他应用上方打开一个小条。它向当前会话发送消息，显示回答和许可问题，并提供停止按钮。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
+按 Ctrl+Space 可在其他应用上方打开一个小条。按 Enter 向当前会话发送消息，小条显示回答，并提供一个用于关闭小条或停止工作的控件。拖动小条可移动它。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
 
-macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。按钮的面板可发起各项请求，并显示缺少的权限。
+macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。开启电脑控制时会请求缺少的权限：打开系统设置中的列表，并显示一张卡片，用户将其中的图标拖入该列表。macOS 按应用和签名保存这些权限，因此 `pnpm run dev:desktop` 以 **Verboo Code Dev** 的身份运行并拥有自己的条目，新的原生构建需要重新授权。
 
-截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的许可都会失效。终端、系统设置、密码管理器和其他助手始终不受控制。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows 的记事本中点击、输入并保存。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有工具及其许可问题。
+Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。桌面提供 `GlobalShortcuts` 门户时快捷键可用；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
+
+截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框始终不受控制。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
 
 ## 原生分发
 

@@ -1,5 +1,5 @@
 ---
-description: "The Verboo Code desktop tool that lets a conversation see and control the applications its user allows."
+description: "The Verboo Code desktop tool that lets a conversation see and control the computer while its user keeps the switch on."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Registers `desktop_computer_use`, which lists windows, opens an application, and clicks, types, scrolls, or drags in one window at a time. Each application needs the user's permission once; the permission lasts for that conversation until the user turns computer control off. The Verboo Code desktop application owns the switch and the native input, so the tool refuses to run anywhere else. The selected model must accept images.
+Registers `desktop_computer_use`, which lists windows and screens, opens an application, and clicks, types, scrolls, or drags in one window or screen at a time. The switch of the desktop application is the permission for the whole computer; the tool asks nothing else. The Verboo Code desktop application owns the switch and the native input, so the tool refuses to run anywhere else. The selected model must accept images.
 
 ## Table of Contents
 
@@ -45,12 +45,12 @@ The package has no configuration. It reads `ctx.desktopComputer` on each call be
 | Source | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Provider registration, tool registration, and teardown |
-| [`src/tool.ts`](src/tool.ts) | Arguments, permission for each application, and results |
+| [`src/tool.ts`](src/tool.ts) | Arguments, remembered pictures, and results |
 | [`src/desktop.ts`](src/desktop.ts) | Requests to the desktop application, reply validation, and explanations of its refusals |
 
-Each call first reads the switch and its `epoch`. Turning computer control off or on changes the epoch, which discards the permissions and pictures this tool remembers. The desktop application compares the epoch again on every operation, so a remembered permission cannot outlive the switch.
+Each call first reads the switch and its `epoch`. Turning computer control off or on changes the epoch, which discards the pictures this tool remembers. The desktop application compares the epoch again on every operation, so a request from before a change never runs.
 
-An action applies to the window of the last picture. The desktop application brings that window forward and refuses when it moved, changed size, or is covered at the target position. One operation runs at a time. Cancellation and unloading stop it and release pressed keys and buttons.
+An action applies to the window or screen of the last picture. The desktop application brings a window forward and refuses when it moved, changed size, or is covered at the target position. A screen accepts any position that does not belong to Verboo Code or to a dialog of the system. One operation runs at a time. Cancellation and unloading stop it and release pressed keys and buttons.
 
 </details>
 
@@ -60,7 +60,7 @@ An action applies to the window of the last picture. The desktop application bri
 ## Further Exploration
 
 - [Computer use](../../../docs/subsystems/computer-use.md) — ownership and platform support.
-- [Verboo Code Desktop](../../../apps/desktop/tauri/README.md#computer-use) — the switch, macOS permissions, the bar, and native input.
+- [Verboo Code Desktop](../../../apps/desktop/tauri/README.md#computer-use) — the switch, system permissions, the bar, and native input.
 - [Shared registration](../computer-use/README.md) — the exclusive provider slot.
 
 -----
@@ -72,7 +72,7 @@ An action applies to the window of the last picture. The desktop application bri
 
 #### What the model sees
 
-One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). Window titles appear only after permission for their application. Every action returns the window's identity and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next.
+One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). The list holds the title of every visible window and each screen. Every action returns the identity of the window or screen and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next.
 
 #### Token effect
 
@@ -86,10 +86,10 @@ The definition is constant while the provider is loaded. Results append to the c
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Steps inside an allowed application** — the permission covers the application. The tool description tells the model to ask before sending, paying, or deleting; no code recognizes those steps.
+- **Consequential steps** — the switch covers every step. The tool description tells the model to ask before sending, paying, or deleting; no code recognizes those steps.
 - **Shared pointer and keyboard** — input uses the user's own pointer and keyboard, and the target window comes to the front.
-- **Blocked applications** — terminals, system settings, password managers, and other assistants are never controlled.
-- **Linux** — the desktop application has no native input there and does not offer the switch.
+- **Terminals** — a command typed into a terminal window runs outside the command sandbox.
+- **Wayland** — the desktop shares whole screens and reports no windows, so the tool lists only screens. Text outside ASCII goes through the clipboard and replaces its content; a terminal that does not paste with Ctrl+V does not receive it.
 
 <a id="dev-note"></a>
 ### Dev Note

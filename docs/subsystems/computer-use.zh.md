@@ -2,19 +2,21 @@
 
 [English](computer-use.md) | 中文
 
-计算机操作让模型通过配置的提供方查看并控制本地桌面上的应用。Verboo Code 桌面版在 macOS 和 Windows 上自带一个提供方；其他组合没有提供方。
+计算机操作让模型通过配置的提供方查看并控制本地桌面上的应用。Verboo Code 桌面版在 macOS、Windows 和 Linux 上自带一个提供方；其他组合没有提供方。
 
 ## 在 Verboo Code 桌面版中使用
 
-消息框中的电脑按钮用于开启和关闭电脑控制。首次请求每个应用时会征求许可，该许可在此会话中有效，直到用户关闭电脑控制。按 Ctrl+Space 可在其他应用上方打开一个小条：它向会话发送消息，显示回答和许可问题，并可停止正在进行的工作。
+消息框中的电脑按钮用于开启和关闭电脑控制。该开关是唯一的许可：开启期间，所有会话都可以使用整台电脑，任何应用都不再询问。按 Ctrl+Space 可在其他应用上方打开一个小条。它向会话发送消息，显示回答，并可停止正在进行的工作。
 
 | 所有者 | 职责 |
 |---|---|
 | [`dsh-computer-use`](../../packages/computer-use/computer-use/README.zh.md) | 每个组合只注册一个提供方 |
-| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.zh.md) | `desktop_computer_use` 工具、应用许可和记录的图片 |
-| [桌面应用](../../apps/desktop/tauri/README.zh.md#computer-use) | 开关、macOS 权限、小条、窗口截图、指针和键盘 |
+| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.zh.md) | `desktop_computer_use` 工具及其记录的图片 |
+| [桌面应用](../../apps/desktop/tauri/README.zh.md#computer-use) | 开关、系统权限、小条、图片、指针和键盘 |
 
-由桌面应用决定请求能否执行。关闭电脑控制会使所有许可失效，并停止正在执行的操作；模型无法自行开启。
+由桌面应用决定请求能否执行。关闭电脑控制会停止正在执行的操作，并拒绝之后的所有操作；模型无法自行开启。Verboo Code 自身以及系统请求密码或权限的对话框始终由用户处理。
+
+在终端窗口中的输入会在[命令沙箱](sandbox.zh.md)之外执行命令，因为终端是用户的普通应用。如果会话必须留在沙箱内，请关闭电脑控制。
 
 ## 生命周期和桌面共享
 
@@ -24,7 +26,14 @@
 
 ## 结果和平台要求
 
-工具使用常规执行流程和 Session 日志。每个操作都返回窗口图片，因此工具需要接受图像输入的模型。macOS 会向用户请求辅助功能和屏幕录制权限。Linux 没有提供方。
+工具使用常规执行流程和 Session 日志。每个操作都返回窗口或屏幕的图片，因此工具需要接受图像输入的模型。
+
+| 系统 | 系统权限 | 目标 | 用户如何停止 |
+|---|---|---|---|
+| macOS | 辅助功能和屏幕录制 | 窗口和屏幕 | Esc、小条或开关 |
+| Windows | 无 | 窗口和屏幕 | Esc、小条或开关 |
+| 使用 X11 的 Linux | 无 | 窗口和屏幕 | Esc、小条或开关 |
+| 使用 Wayland 的 Linux | 桌面的屏幕共享询问 | 仅屏幕 | 桌面的共享标志或开关 |
 
 [提供方注册决策](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.zh.md)和[桌面控制决策](../../.agents/notes/implemented/architecture/2027-01-01-desktop-computer-control.zh.md)记录了理由。
 

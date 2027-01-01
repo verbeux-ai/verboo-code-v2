@@ -148,5 +148,6 @@ jobs:
       - name: Create the resource directories
         shell: bash
         run: mkdir -p apps/desktop/.desktop-build/tauri/{runtime,native-host} && touch apps/desktop/.desktop-build/tauri/{runtime,native-host}/.gitkeep
+      # The skipped test starts the real profile, which needs the built product; the release workflow builds it and runs every test.
       - name: Test the application
-        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- --skip shutdown_disposes_the_real_profile

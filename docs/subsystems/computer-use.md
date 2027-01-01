@@ -2,19 +2,21 @@
 
 English | [中文](computer-use.zh.md)
 
-Computer use lets a model see and control applications on the local desktop through a configured provider. Verboo Code Desktop ships one on macOS and Windows; other compositions have none.
+Computer use lets a model see and control applications on the local desktop through a configured provider. Verboo Code Desktop ships one on macOS, Windows, and Linux; other compositions have none.
 
 ## Use it in Verboo Code Desktop
 
-The computer button in the message box turns computer control on and off. The first request for each application asks for permission, which lasts for that conversation until the user turns computer control off. Ctrl+Space opens a small bar over other applications: it sends messages to the conversation, shows its answers and permission questions, and stops its work.
+The computer button in the message box turns computer control on and off. This switch is the only permission: while it is on, every conversation may use the whole computer, and no application asks again. Ctrl+Space opens a small bar over other applications. It sends messages to the conversation, shows its answers, and stops its work.
 
 | Owner | Responsibility |
 |---|---|
 | [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) | One provider registration for each composition |
-| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.md) | The `desktop_computer_use` tool, application permission, and recorded pictures |
-| [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, macOS permissions, the bar, window capture, pointer and keyboard |
+| [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.md) | The `desktop_computer_use` tool and its recorded pictures |
+| [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, system permissions, the bar, pictures, pointer and keyboard |
 
-The desktop application decides whether any request runs. Turning computer control off invalidates every permission and stops the running operation; the model has no way to turn it on.
+The desktop application decides whether any request runs. Turning computer control off stops the running operation and refuses every later one; the model has no way to turn it on. Verboo Code itself and the dialogs in which the system asks for a password or a permission always stay with the user.
+
+Input in a terminal window runs commands outside the [command sandbox](sandbox.md), because the terminal is an ordinary application of the user. Turn computer control off when a conversation must stay inside the sandbox.
 
 ## Lifetime and desktop sharing
 
@@ -24,7 +26,14 @@ The provider runs one operation at a time. A registration does not reserve the d
 
 ## Results and platform requirements
 
-Tools use the normal execution pipeline and Session log. Every action returns a picture of the window, so the tool requires a model that accepts images. macOS asks the user for Accessibility and Screen Recording. Linux has no provider.
+Tools use the normal execution pipeline and Session log. Every action returns a picture of the window or screen, so the tool requires a model that accepts images.
+
+| System | Permission of the system | Targets | How the user stops it |
+|---|---|---|---|
+| macOS | Accessibility and Screen Recording | Windows and screens | Esc, the bar, or the switch |
+| Windows | None | Windows and screens | Esc, the bar, or the switch |
+| Linux with X11 | None | Windows and screens | Esc, the bar, or the switch |
+| Linux with Wayland | The screen-sharing question of the desktop | Screens only | The sharing sign of the desktop, or the switch |
 
 The [provider registration decision](../../.agents/notes/implemented/architecture/2026-09-12-computer-use-provider-registration.md) and the [desktop control decision](../../.agents/notes/implemented/architecture/2027-01-01-desktop-computer-control.md) record the rationale.
 

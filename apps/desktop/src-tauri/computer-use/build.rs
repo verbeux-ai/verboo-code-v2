@@ -42,6 +42,7 @@ fn macos() {
         "CoreImage",
         "CoreMedia",
         "CoreVideo",
+        "QuartzCore",
         "ScreenCaptureKit",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");

@@ -1,8 +1,8 @@
-/** Desktop replies and the user's permission for the recorded run; no application is touched. */
+/** Desktop replies for the recorded run; no application is touched. */
 export const name = 'desktop-fixture'
 export const inject = ['computerUse', 'tools', 'llm']
 
-const notes = { id: 7, pid: 42, app: 'Notes', appId: 'com.example.notes', title: 'Shopping list', x: 0, y: 0, width: 8, height: 4 }
+const notes = { id: 7, pid: 42, app: 'Notes', appId: 'com.example.notes', title: 'Shopping list', x: 0, y: 0, width: 8, height: 4, screen: false }
 const replies = {
   state: { on: true, supported: true, epoch: 1, shortcut: 'ctrl+space' },
   windows: { windows: [{ ...notes, blocked: false }] },
@@ -12,6 +12,5 @@ const view = { window: notes, image: { data: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA
 /** Mount the provider behind the recorded desktop transport. */
 export async function apply(ctx) {
   ctx.provide('desktopComputer', { request: async (_session, command) => replies[command.type] ?? view })
-  ctx.on('approval/request', (request, next) => request.toolName === 'desktop_computer_use' ? Promise.resolve('allowed-once') : next())
   await ctx.plugin(await import('@deepseek-ai/dsh-verboo-computer-use'))
 }
