@@ -5,6 +5,7 @@
 use crate::{
     engine::{Access, App, Button, Desktop, Point, Program, Window},
     picture::{Area, Pixels},
+    shared::{match_name, notches},
     Fault, Result,
 };
 use serde::Deserialize;
@@ -58,7 +59,11 @@ use windows_sys::{
     },
 };
 
-pub(crate) struct System;
+struct System;
+
+pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
+    Some(Box::new(System))
+}
 
 /// Every position is a physical pixel, whatever the scaling of each monitor.
 struct Physical(DPI_AWARENESS_CONTEXT);
@@ -278,11 +283,6 @@ fn place(at: Point) -> Result<()> {
     )])
 }
 
-/// Converts a distance in pixels to steps of a mouse wheel.
-fn notches(pixels: i32) -> i32 {
-    pixels.signum() * (pixels.saturating_abs() / 60).clamp(1, 20)
-}
-
 fn key_code(name: &str) -> Option<u16> {
     const CODES: &[(&str, u16)] = &[
         ("ctrl", 0x11), ("cmd", 0x11), ("alt", 0x12), ("shift", 0x10), ("super", 0x5B),
@@ -368,18 +368,6 @@ fn start_menu() -> Result<Vec<Start>> {
         .map_err(|_| Fault("desktop_unavailable"))?;
     let text = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(text.trim().trim_start_matches('\u{feff}')).map_err(|_| Fault("desktop_unavailable"))
-}
-
-/// 3 for the whole name, 2 for its start, 1 for a part, so that "Chrome" finds Google Chrome.
-fn match_name(candidate: &str, wanted: &str) -> u8 {
-    let plain = |text: &str| text.chars().filter(|character| !character.is_whitespace()).collect::<String>().to_lowercase();
-    let (name, wanted) = (plain(candidate), plain(wanted));
-    match name.find(&wanted) {
-        _ if name == wanted => 3,
-        Some(0) => 2,
-        Some(_) => 1,
-        None => 0,
-    }
 }
 
 impl Desktop for System {
@@ -622,22 +610,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn turns_distances_into_wheel_steps() {
-        assert_eq!([0, 1, 60, 300, -300, i32::MIN].map(notches), [0, 1, 1, 5, -5, -20]);
-    }
-
-    #[test]
     fn knows_named_and_printed_keys() {
         assert_eq!(key_code("enter"), Some(0x0D));
         assert_eq!(key_code("a"), Some(0x41));
         assert_eq!(key_code("7"), Some(0x37));
         assert_eq!(key_code("hyper"), None);
         assert_eq!(extended(0x25), KEYEVENTF_EXTENDEDKEY);
-    }
-
-    #[test]
-    fn prefers_the_whole_name() {
-        assert!(match_name("Paint", "paint") > match_name("Paint 3D", "paint"));
-        assert!(match_name("Google Chrome", "chrome") > match_name("Paint", "chrome"));
     }
 }

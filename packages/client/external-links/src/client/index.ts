@@ -95,7 +95,7 @@ export interface ComputerUseState {
 export interface ComputerBarView {
   readonly language: string
   readonly dark: boolean
-  readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'show' | 'hide', string>>
+  readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'hide' | 'hideKey', string>>
   readonly status: 'idle' | 'working'
   /** Last answer of the conversation, as plain text. */
   readonly text: string
@@ -107,6 +107,8 @@ export interface ComputerBarView {
 export type ComputerUseEvent =
   | { readonly type: 'opened' }
   | { readonly type: 'active'; readonly sessionId: string }
+  /** The user answered a permission question of the system. */
+  | { readonly type: 'access' }
   | { readonly type: 'stop' }
   | { readonly type: 'submit'; readonly text: string }
 

@@ -4,11 +4,14 @@
 //! what the user writes to the main window, which owns the conversation, and
 //! shows what the main window sends back.
 
-use crate::{owned_main_view, HostState};
+use crate::{navigation::packaged_page, owned_main_view, HostState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::Duration,
 };
 use tauri::{
@@ -46,6 +49,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .permission("computer-bar")
         .permission("core:window:allow-start-dragging");
     app.add_capability(capability)?;
+    let development = app.config().build.dev_url.clone();
     let bar = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("computer-bar.html".into()))
         .title("Verboo Code")
         .inner_size(WIDTH, HEIGHT)
@@ -60,11 +64,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .accept_first_mouse(true)
         // Windows captures the screen, and the bar is not part of the application below it.
         .content_protected(cfg!(windows))
-        .on_navigation(|url| {
-            let local = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
-            local && url.path() == "/computer-bar.html"
-        })
+        .on_navigation(move |url| packaged_page(url, "/computer-bar.html", development.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
     crate::menu::hide_window_bar(&bar);
@@ -126,6 +126,7 @@ pub(crate) fn toggle(app: &AppHandle) {
         }
         let _ = bar.eval("window.dispatchEvent(new Event('verboo-computer-bar-open'))");
         tell_main(&handle, &json!({ "type": "opened" }));
+        crate::computer_use::ask_missing(&handle);
     });
 }
 
@@ -195,7 +196,6 @@ pub(crate) enum Message {
     Ready,
     Submit { text: String },
     Stop,
-    Show,
     Hide,
 }
 
@@ -212,14 +212,6 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
         Message::Submit { text } if !text.trim().is_empty() && text.len() <= 16 * 1024 => json!({ "type": "submit", "text": text }),
         Message::Submit { .. } => return Err("computer_bar_text_invalid".into()),
         Message::Stop => json!({ "type": "stop" }),
-        Message::Show => {
-            if let Some(main) = app.get_window("main") {
-                let _ = main.unminimize();
-                let _ = main.show();
-                let _ = main.set_focus();
-            }
-            return Ok(());
-        }
         Message::Hide => {
             hide(app);
             return Ok(());
@@ -229,9 +221,19 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
     Ok(())
 }
 
-/// Follows the height of the page; the bar grows upwards from where it is.
+fn in_upper_half(top: i32, height: u32, screen_top: i32, screen_height: u32) -> bool {
+    (top - screen_top) * 2 + (height as i32) < screen_height as i32
+}
+
+/// Whether the open bar grows towards the bottom of the screen. It is decided
+/// while the bar has its smallest height, so that closing an answer undoes the
+/// movement that opening it caused.
+#[derive(Default)]
+pub(crate) struct Growth(AtomicBool);
+
+/// Follows the height of the page and answers whether the bar grows downwards.
 #[tauri::command]
-pub(crate) fn computer_bar_resize(window: WebviewWindow, height: f64) -> Result<(), String> {
+pub(crate) fn computer_bar_resize(window: WebviewWindow, growth: State<'_, Growth>, height: f64) -> Result<bool, String> {
     owned_bar(&window)?;
     if !height.is_finite() {
         return Err("computer_bar_height_invalid".into());
@@ -240,10 +242,31 @@ pub(crate) fn computer_bar_resize(window: WebviewWindow, height: f64) -> Result<
     let failed = |_| "computer_bar_unavailable".to_string();
     let scale = window.scale_factor().map_err(failed)?;
     let (size, at) = (window.inner_size().map_err(failed)?, window.outer_position().map_err(failed)?);
-    let change = (height * scale).round() as i32 - size.height as i32;
-    if change == 0 {
-        return Ok(());
+    if size.height as i32 <= (HEIGHT * scale).round() as i32 {
+        let monitor = window.current_monitor().map_err(failed)?;
+        growth.0.store(monitor.is_some_and(|monitor| in_upper_half(at.y, size.height, monitor.position().y, monitor.size().height)), Ordering::SeqCst);
     }
-    window.set_size(LogicalSize::new(WIDTH, height)).map_err(failed)?;
-    window.set_position(PhysicalPosition::new(at.x, at.y - change)).map_err(failed)
+    let down = growth.0.load(Ordering::SeqCst);
+    let change = (height * scale).round() as i32 - size.height as i32;
+    if change != 0 {
+        window.set_size(LogicalSize::new(WIDTH, height)).map_err(failed)?;
+        if !down {
+            window.set_position(PhysicalPosition::new(at.x, at.y - change)).map_err(failed)?;
+        }
+    }
+    Ok(down)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grows_away_from_the_nearest_edge_of_its_screen() {
+        assert!(in_upper_half(100, 56, 0, 900));
+        assert!(!in_upper_half(772, 56, 0, 900));
+        // A screen above the main one has negative positions.
+        assert!(in_upper_half(-1000, 56, -1080, 1080));
+        assert!(!in_upper_half(-200, 56, -1080, 1080));
+    }
 }

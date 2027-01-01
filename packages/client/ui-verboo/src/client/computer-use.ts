@@ -124,6 +124,9 @@ export class ComputerUse {
         if (this.bound !== null && this.host.read(this.bound)?.running !== true) this.bound = null
         this.refusal = undefined
         break
+      case 'access':
+        this.refresh()
+        return
       case 'active':
         this.using = event.sessionId as SessionId
         break

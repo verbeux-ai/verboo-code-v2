@@ -33,7 +33,11 @@ const DRAG: c_int = 1;
 const DOWN: c_int = 2;
 const UP: c_int = 3;
 
-pub(crate) struct System;
+struct System;
+
+pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
+    Some(Box::new(System))
+}
 
 pub(crate) unsafe fn float_panel(window: *mut c_void) {
     computer_float_panel(window);

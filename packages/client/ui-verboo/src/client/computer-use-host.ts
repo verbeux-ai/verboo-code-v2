@@ -111,8 +111,8 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
       language: ctx.locale.getLocale().active,
       dark: ctx.theme.getTheme().active.colorScheme === 'dark',
       labels: {
-        placeholder: t('computerBarPlaceholder'), send: t('computerBarSend'), stop: t('computerBarStop'), show: t('computerBarShow'),
-        hide: t('computerBarHide'),
+        placeholder: t('computerBarPlaceholder'), send: t('computerBarSend'), stop: t('computerBarStop'),
+        hide: t('computerBarHide'), hideKey: t('computerBarHideKey'),
       },
     }),
   })

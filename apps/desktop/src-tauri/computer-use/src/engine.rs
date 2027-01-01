@@ -2,6 +2,7 @@
 use crate::{
     picture::Pixels,
     policy::{blocked, reserved},
+    shared::match_name,
     Fault, Result,
 };
 use base64::Engine as _;
@@ -16,7 +17,9 @@ const SETTLE: Duration = Duration::from_millis(220);
 const FRONT: Duration = Duration::from_millis(1500);
 /// How long an application may take to show its first window.
 const LAUNCH: Duration = Duration::from_secs(12);
-/// The same where the system does not tell which windows exist.
+/// An application that shows nothing new for this long had its window in front already.
+const ALREADY_OPEN: Duration = Duration::from_secs(3);
+/// The same as `LAUNCH` where the system does not tell which windows exist.
 const UNSEEN_LAUNCH: Duration = Duration::from_secs(3);
 /// One keyboard event carries at most this many UTF-16 units.
 const RUN: usize = 16;
@@ -186,8 +189,8 @@ pub(crate) trait Desktop {
     }
 }
 
-pub(crate) struct Engine<D> {
-    desktop: D,
+pub(crate) struct Engine<'a> {
+    desktop: Box<dyn Desktop + 'a>,
 }
 
 type Stop<'a> = &'a dyn Fn() -> bool;
@@ -211,8 +214,8 @@ fn refused(program: &Program) -> Option<Fault> {
     }
 }
 
-impl<D: Desktop> Engine<D> {
-    pub fn new(desktop: D) -> Self {
+impl<'a> Engine<'a> {
+    pub fn new(desktop: Box<dyn Desktop + 'a>) -> Self {
         Self { desktop }
     }
 
@@ -240,7 +243,8 @@ impl<D: Desktop> Engine<D> {
         if self.find(&app.app)? != *app {
             return Err(Fault("app_not_found"));
         }
-        let before: Vec<u64> = self.desktop.windows()?.iter().map(|window| window.id).collect();
+        let front = |list: &[Window]| list.first().filter(|window| !window.screen).cloned();
+        let before = front(&self.desktop.windows()?);
         self.desktop.open(app)?;
         if !self.desktop.lists_windows() {
             for _ in 0..UNSEEN_LAUNCH.as_millis() / 100 {
@@ -255,16 +259,20 @@ impl<D: Desktop> Engine<D> {
             waited += STEP;
             let list = self.desktop.windows()?;
             // Only macOS reports the same identifier for an application and its windows.
-            let found = list.iter().find(|window| !window.app_id.is_empty() && window.app_id == app.app_id).or_else(|| {
-                list.iter().find(|window| !window.screen).filter(|window| !before.contains(&window.id) && self.desktop.focused(window))
+            // Elsewhere it is the window that came to the front, or the one that
+            // already was there when an application that runs is opened again.
+            let found = list.iter().find(|window| !window.app_id.is_empty() && window.app_id == app.app_id).cloned().or_else(|| {
+                let changed = |window: &Window| before.as_ref().is_none_or(|before| before.id != window.id);
+                let named = |window: &Window| waited >= ALREADY_OPEN && (match_name(&window.app, &app.app) > 0 || match_name(&app.app, &window.app) > 0);
+                front(&list).filter(|window| (changed(window) || named(window)) && self.desktop.focused(window))
             });
             if let Some(window) = found {
-                if forbidden(window) {
+                if forbidden(&window) {
                     return Err(Fault("app_blocked"));
                 }
                 // The first window of some applications is a splash screen that moves.
                 self.desktop.sleep(SETTLE);
-                return self.current(window).or_else(|_| Ok(window.clone()));
+                return self.current(&window).or(Ok(window));
             }
             if waited >= LAUNCH {
                 return Err(Fault("app_without_window"));
@@ -625,8 +633,12 @@ mod tests {
         fn sleep(&self, _: Duration) {}
     }
 
+    fn engine(fake: &Fake) -> Engine<'_> {
+        Engine::new(Box::new(fake))
+    }
+
     fn act(fake: &Fake, action: Action) -> Result<View> {
-        Engine::new(fake).act(&window(), &action, &|| false)
+        engine(fake).act(&window(), &action, &|| false)
     }
 
     fn at(x: f64, y: f64) -> Frame {
@@ -686,7 +698,7 @@ mod tests {
             let fake = fake();
             let target = Window { pid, app: app.into(), ..window() };
             *fake.list.borrow_mut() = vec![target.clone()];
-            let engine = Engine::new(&fake);
+            let engine = engine(&fake);
             assert_eq!(engine.act(&target, &click(), &|| false).unwrap_err(), Fault("app_blocked"));
             assert_eq!(engine.capture(&target, &|| false).unwrap_err(), Fault("app_blocked"));
             assert!(engine.listed().unwrap()[0].blocked);
@@ -710,7 +722,7 @@ mod tests {
         let calls = Cell::new(0);
         let stop = || { calls.set(calls.get() + 1); calls.get() > 3 };
         let drag = Action::Drag { from: at(10.0, 10.0), to: at(100.0, 100.0) };
-        assert_eq!(Engine::new(&fake).act(&window(), &drag, &stop).unwrap_err(), Fault("cancelled"));
+        assert_eq!(engine(&fake).act(&window(), &drag, &stop).unwrap_err(), Fault("cancelled"));
         assert_eq!(fake.log.borrow().last().unwrap(), "Left up 1");
     }
 
@@ -732,17 +744,17 @@ mod tests {
     #[test]
     fn captures_a_covered_window_only_where_the_system_can() {
         let fake = Fake { front: Cell::new(1), ..fake() };
-        Engine::new(&fake).capture(&window(), &|| false).unwrap();
+        engine(&fake).capture(&window(), &|| false).unwrap();
         assert_eq!(*fake.log.borrow(), ["capture"]);
         let fake = Fake { front: Cell::new(1), behind: false, ..self::fake() };
-        Engine::new(&fake).capture(&window(), &|| false).unwrap();
+        engine(&fake).capture(&window(), &|| false).unwrap();
         assert_eq!(*fake.log.borrow(), ["activate", "capture"]);
     }
 
     #[test]
     fn opens_the_application_that_was_found() {
         let fake = fake();
-        let engine = Engine::new(&fake);
+        let engine = engine(&fake);
         let app = engine.find("Notes").unwrap();
         assert_eq!(engine.open(&app, &|| false).unwrap(), window());
         let other = App { target: "/other".into(), ..app };
@@ -761,10 +773,10 @@ mod tests {
         let (fake, screen) = with_screen();
         fake.front.set(1);
         *fake.owner.borrow_mut() = None;
-        let view = Engine::new(&fake).act(&screen, &click(), &|| false).unwrap();
+        let view = engine(&fake).act(&screen, &click(), &|| false).unwrap();
         assert_eq!(view.window, Some(screen.clone()));
         assert_eq!(*fake.log.borrow(), ["move 400 200", "Left down 1", "Left up 1", "capture"]);
-        assert!(!Engine::new(&fake).listed().unwrap()[1].blocked);
+        assert!(!engine(&fake).listed().unwrap()[1].blocked);
     }
 
     #[test]
@@ -777,7 +789,7 @@ mod tests {
             *fake.owner.borrow_mut() = program(pid, app);
             *fake.keyboard.borrow_mut() = program(pid, app);
             for action in [click(), text(), keys()] {
-                assert_eq!(Engine::new(&fake).act(&screen, &action, &|| false).unwrap_err(), Fault(code));
+                assert_eq!(engine(&fake).act(&screen, &action, &|| false).unwrap_err(), Fault(code));
             }
             assert!(fake.log.borrow().is_empty());
         }
@@ -787,9 +799,18 @@ mod tests {
     fn stops_typing_on_a_screen_when_another_program_takes_the_keyboard() {
         let (fake, screen) = with_screen();
         fake.steals_after.set(1);
-        let typed = Engine::new(&fake).act(&screen, &Action::Text { text: "a".repeat(64) }, &|| false);
+        let typed = engine(&fake).act(&screen, &Action::Text { text: "a".repeat(64) }, &|| false);
         assert_eq!(typed.unwrap_err(), Fault("typing_interrupted"));
         assert_eq!(fake.log.borrow().len(), 2);
+    }
+
+    #[test]
+    fn finds_the_window_of_an_application_that_already_is_in_front() {
+        let fake = fake();
+        fake.list.borrow_mut()[0].app_id = "/usr/bin/notes".into();
+        let engine = engine(&fake);
+        assert_eq!(engine.open(&engine.find("Notes").unwrap(), &|| false).unwrap().id, 7);
+        assert_eq!(engine.open(&engine.find("Mail").unwrap(), &|| false).unwrap_err(), Fault("app_without_window"));
     }
 
     #[test]
@@ -797,7 +818,7 @@ mod tests {
         let screen = Window::screen(1, 0, 0, 800, 400);
         let fake = Fake { lists: false, ..fake() };
         *fake.list.borrow_mut() = vec![screen.clone()];
-        let engine = Engine::new(&fake);
+        let engine = engine(&fake);
         assert_eq!(engine.open(&engine.find("Notes").unwrap(), &|| false).unwrap(), screen);
     }
 

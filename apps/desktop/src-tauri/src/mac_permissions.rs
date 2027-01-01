@@ -68,24 +68,29 @@ pub(crate) fn handle(app: &AppHandle, id: &str) -> bool {
 }
 
 /// One of the two decisions macOS keeps for the user.
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Permission {
     Input,
     Capture,
 }
 
+/// Shows the question of macOS, which has its own button for the settings.
+pub(crate) fn ask(permission: Permission) -> bool {
+    match permission {
+        Permission::Input => request_accessibility(),
+        // Queried only when the user wants to use it.
+        Permission::Capture => unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() },
+    }
+}
+
 /// Asks for a permission, and opens its settings page when macOS does not ask again.
 pub(crate) fn request(app: &AppHandle, permission: Permission) {
-    let (allowed, settings) = match permission {
-        Permission::Input => (request_accessibility(), "Privacy_Accessibility"),
-        Permission::Capture => (
-            // Queried only when the user asks for it.
-            unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() },
-            "Privacy_ScreenCapture",
-        ),
+    let settings = match permission {
+        Permission::Input => "Privacy_Accessibility",
+        Permission::Capture => "Privacy_ScreenCapture",
     };
-    if !allowed
+    if !ask(permission)
         && app
             .opener()
             .open_url(

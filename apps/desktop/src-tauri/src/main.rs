@@ -8,6 +8,8 @@ mod locale;
 mod layout_storage;
 #[cfg(target_os = "macos")]
 mod mac_permissions;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod mac_development;
 mod menu;
 mod native_messaging;
 mod notifications;
@@ -344,17 +346,14 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
         };
         let config = serde_json::json!({ "code": safe_code, "canRetry": stopped });
         let script = format!("window.__VERBOO_STARTUP_ERROR__ = {config};");
+        let development = app.config().build.dev_url.clone();
         let recovery = app.add_capability(capability).and_then(|_| {
             WebviewWindowBuilder::new(&app, "startup-error", WebviewUrl::App("startup-error.html".into()))
                 .title("Verboo Code")
                 .inner_size(720.0, 600.0)
                 .min_inner_size(480.0, 500.0)
                 .initialization_script(&script)
-                .on_navigation(|url| {
-                    let local = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
-                    local && url.path() == "/startup-error.html" && url.query().is_none() && url.fragment().is_none()
-                })
+                .on_navigation(move |url| navigation::packaged_page(url, "/startup-error.html", development.as_ref()))
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()
         });
@@ -401,6 +400,8 @@ fn open_externally(app: &tauri::AppHandle, url: &url::Url) {
 }
 
 fn main() {
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mac_development::adopt_identity();
     let state = Arc::new(HostState::default());
     let setup_state = state.clone();
     let window_state = state.clone();
@@ -449,6 +450,7 @@ fn main() {
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
         .manage(computer_use::ComputerUse::default())
+        .manage(computer_bar::Growth::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,

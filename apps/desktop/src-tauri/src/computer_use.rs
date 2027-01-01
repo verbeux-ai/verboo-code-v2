@@ -27,16 +27,22 @@ const SHORTCUTS: [&str; 4] = ["ctrl+space", "alt+space", "ctrl+shift+space", "ct
 const STOP: &str = "escape";
 /// Esc returns to the applications when the agent did nothing for this long.
 const RELEASE_STOP: Duration = Duration::from_secs(90);
+/// Time to answer one question of the system before it may be asked again.
+#[cfg(target_os = "macos")]
+const ANSWER: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Preferences {
     on: bool,
     shortcut: String,
+    /// macOS shows its own question about screen recording only once.
+    #[serde(default)]
+    asked_capture: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { on: false, shortcut: SHORTCUTS[0].into() }
+        Self { on: false, shortcut: SHORTCUTS[0].into(), asked_capture: false }
     }
 }
 
@@ -60,6 +66,8 @@ pub(crate) struct ComputerUse {
     stop_armed: AtomicBool,
     /// Counts operations, so that a delayed release of Esc notices newer ones.
     operations: AtomicU64,
+    /// The user is being asked for the permissions of the system.
+    asking: AtomicBool,
 }
 
 /// What the interface shows.
@@ -110,7 +118,7 @@ impl ComputerUse {
         let access = computer::access();
         let switch = self.switch();
         Snapshot {
-            supported: computer::SUPPORTED,
+            supported: computer::supported(),
             on: switch.preferences.on,
             shortcut: switch.preferences.shortcut.clone(),
             shortcuts: SHORTCUTS,
@@ -136,7 +144,7 @@ fn save(app: &AppHandle, preferences: &Preferences) -> Result<(), String> {
 
 /// Applies the saved choice when the application starts.
 pub(crate) fn restore(app: &AppHandle) {
-    if !computer::SUPPORTED {
+    if !computer::supported() {
         return;
     }
     let saved = preferences_file(app)
@@ -197,6 +205,54 @@ fn disarm_stop(app: &AppHandle, control: &ComputerUse) {
     }
 }
 
+/// Asks for what the system still withholds, one permission after the other.
+/// Called when the user turns control on, opens the bar or gives a task that needs it.
+#[cfg(target_os = "macos")]
+pub(crate) fn ask_missing(app: &AppHandle) {
+    use crate::mac_permissions::{ask, request, Permission};
+    let control = app.state::<ComputerUse>();
+    let missing = || {
+        let access = computer::access();
+        if !access.input { Some(Permission::Input) } else if !access.capture { Some(Permission::Capture) } else { None }
+    };
+    if missing().is_none() || control.asking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        let control = app.state::<ComputerUse>();
+        for permission in [Permission::Input, Permission::Capture] {
+            if missing() != Some(permission) || !control.switch().preferences.on {
+                continue;
+            }
+            let repeated = permission == Permission::Capture && std::mem::replace(&mut control.switch().preferences.asked_capture, true);
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if repeated {
+                    request(&handle, permission);
+                } else {
+                    ask(permission);
+                }
+            });
+            if permission == Permission::Capture {
+                let preferences = control.switch().preferences.clone();
+                let _ = save(&app, &preferences);
+            }
+            // The next question waits for the answer to this one.
+            let asked = std::time::Instant::now();
+            while missing() == Some(permission) && asked.elapsed() < ANSWER && control.switch().preferences.on {
+                thread::sleep(Duration::from_secs(1));
+            }
+            computer_bar::tell_main(&app, &json!({ "type": "access" }));
+        }
+        control.asking.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Only macOS keeps permissions for this.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn ask_missing(_: &AppHandle) {}
+
 /// Ends every operation; used when control is turned off and when the application exits.
 pub(crate) fn stop(app: &AppHandle) {
     let control = app.state::<ComputerUse>();
@@ -211,7 +267,7 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
         Command::State => {
             let switch = control.switch();
             return Ok(json!({
-                "supported": computer::SUPPORTED,
+                "supported": computer::supported(),
                 "on": switch.preferences.on,
                 "epoch": control.epoch.load(Ordering::SeqCst),
                 "shortcut": switch.preferences.shortcut,
@@ -257,6 +313,9 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
         }
     };
     release_stop_later(app, &control);
+    if matches!(&result, Err(computer::Fault("capture_not_allowed" | "input_not_allowed"))) {
+        ask_missing(app);
+    }
     result.map_err(|fault| if fault.0 == "cancelled" { refused() } else { fault })
 }
 
@@ -333,14 +392,16 @@ pub(crate) fn computer_use_set(
     on: bool,
 ) -> Result<Snapshot, String> {
     owned_main_view(&window, &host)?;
-    if on && !computer::SUPPORTED {
+    if on && !computer::supported() {
         return Err("computer_use_unsupported".into());
     }
     let app = window.app_handle();
     control.switch().preferences.on = on;
     stop(app);
     register_shortcut(app);
-    if !on {
+    if on {
+        ask_missing(app);
+    } else {
         disarm_stop(app, &control);
         computer_bar::hide(app);
     }

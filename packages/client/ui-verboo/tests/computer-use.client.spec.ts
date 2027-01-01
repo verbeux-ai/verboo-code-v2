@@ -13,7 +13,7 @@ const idle: ComputerConversation = { running: false, text: 'Before' }
 const working: ComputerConversation = { running: true, text: 'Opening Notes' }
 const appearance = {
   language: 'en', dark: true,
-  labels: { placeholder: 'Ask', send: 'Send', stop: 'Stop', show: 'Show', hide: 'Hide', allow: 'Allow', reject: 'Reject' },
+  labels: { placeholder: 'Ask', send: 'Send', stop: 'Stop', hide: 'Close', hideKey: 'esc' },
 }
 
 function fixture() {
@@ -45,7 +45,7 @@ function fixture() {
 const settled = () => new Promise(resolve => setTimeout(resolve))
 
 it('reads and changes the native switch, and is absent where the system has none', async () => {
-  const { computer, bridge, unsubscribe } = fixture()
+  const { computer, bridge, tell, unsubscribe } = fixture()
   await settled()
   expect(computer.state.getSnapshot()).toEqual({ native: off, failed: false })
   computer.set(true)
@@ -59,6 +59,10 @@ it('reads and changes the native switch, and is absent where the system has none
   await settled()
   expect(bridge.requestPermission).toHaveBeenCalledExactlyOnceWith('capture')
   expect(computer.state.getSnapshot().native?.captureAllowed).toBe(true)
+  bridge.read.mockResolvedValue({ ...off, captureAllowed: true, inputAllowed: true })
+  tell({ type: 'access' })
+  await settled()
+  expect(computer.state.getSnapshot().native?.inputAllowed).toBe(true)
   bridge.read.mockResolvedValue({ ...off, supported: false })
   computer.refresh()
   await settled()

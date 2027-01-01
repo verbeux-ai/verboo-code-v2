@@ -1,9 +1,10 @@
-//! Shows one application window to the agent and sends it the user's pointer and keyboard.
+//! Shows a window or a screen to the agent and sends it the user's pointer and keyboard.
 //!
-//! Input goes to the real pointer and keyboard of the computer. Every action
-//! therefore brings the approved window forward, checks that it is still where
-//! the agent saw it and that its application owns the position, acts, and
-//! returns a new capture with a mark where the pointer acted.
+//! Input goes to the real pointer and keyboard of the computer. An action on a
+//! window therefore brings it forward, checks that it is still where the agent
+//! saw it and that its application owns the position, acts, and returns a new
+//! capture with a mark where the pointer acted. An action on a screen goes to
+//! whatever is there, except to this product and the dialogs of the system.
 //!
 //! The observe, act and correct cycle, the input timing and parts of both
 //! system clients are derived from MiniSkydive (Apache-2.0).
@@ -11,6 +12,7 @@
 mod engine;
 mod picture;
 mod policy;
+mod shared;
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
@@ -18,9 +20,18 @@ mod system;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod system;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[path = "unsupported.rs"]
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
 mod system;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+mod system {
+    pub(crate) fn desktop() -> Option<Box<dyn crate::engine::Desktop>> {
+        None
+    }
+}
+
+use engine::Engine;
+use std::sync::OnceLock;
 
 pub use engine::{Access, Action, App, Button, Frame, Listed, Picture, Size, View, Window};
 
@@ -30,37 +41,44 @@ pub struct Fault(pub &'static str);
 
 pub type Result<T> = std::result::Result<T, Fault>;
 
-/// Whether this build can control applications.
-pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+fn engine() -> Result<Engine<'static>> {
+    system::desktop().map(Engine::new).ok_or(Fault("desktop_unavailable"))
+}
 
-/// Permissions the system asks the user for. Windows has none.
+/// Whether the session of the user can be controlled at all.
+pub fn supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| system::desktop().is_some())
+}
+
+/// What the system lets this process do. Only some systems ask the user.
 pub fn access() -> Access {
-    engine::Desktop::access(&system::System)
+    system::desktop().map_or(Access { capture: false, input: false }, |desktop| desktop.access())
 }
 
-/// Normal windows on screen, the front one first.
+/// Normal windows on screen, the front one first, and then the screens.
 pub fn windows() -> Result<Vec<Listed>> {
-    engine::Engine::new(system::System).listed()
+    engine()?.listed()
 }
 
-/// Captures an approved window as it is now.
+/// Captures a window or a screen as it is now.
 pub fn capture(window: &Window, stop: &dyn Fn() -> bool) -> Result<View> {
-    engine::Engine::new(system::System).capture(window, stop)
+    engine()?.capture(window, stop)
 }
 
-/// Sends one input to an approved window and captures the effect.
+/// Sends one input to a window or a screen and captures the effect.
 pub fn act(window: &Window, action: &Action, stop: &dyn Fn() -> bool) -> Result<View> {
-    engine::Engine::new(system::System).act(window, action, stop)
+    engine()?.act(window, action, stop)
 }
 
 /// Finds an installed application by the name a person would use.
 pub fn find_app(name: &str) -> Result<App> {
-    engine::Engine::new(system::System).find(name)
+    engine()?.find(name)
 }
 
 /// Opens an application and waits for its window to come forward.
 pub fn open_app(app: &App, stop: &dyn Fn() -> bool) -> Result<Window> {
-    engine::Engine::new(system::System).open(app, stop)
+    engine()?.open(app, stop)
 }
 
 /// Turns a window into one that takes the keyboard while the application behind it stays in front.

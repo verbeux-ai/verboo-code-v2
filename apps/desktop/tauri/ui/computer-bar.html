@@ -38,7 +38,10 @@
         cursor: default;
       }
       #bar { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
-      #panel { padding: 14px 16px 0; }
+      /* In the upper half of the screen the answer opens below the field. */
+      #bar[data-grows='down'] { flex-direction: column-reverse; }
+      #panel { padding: 14px 18px 2px; }
+      [data-grows='down'] #panel { padding: 2px 18px 14px; }
       #panel[hidden] { display: none; }
       #answer {
         max-height: 200px;
@@ -49,9 +52,8 @@
         -webkit-user-select: text;
         cursor: text;
       }
-      #row { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 10px 0 12px; }
-      #mark { width: 28px; height: 28px; flex: none; cursor: grab; }
-      #mark img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+      #row { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 12px 0 14px; }
+      #mark { width: 28px; height: 28px; flex: none; object-fit: contain; pointer-events: none; }
       #text {
         flex: 1;
         min-width: 0;
@@ -61,46 +63,57 @@
         background: transparent;
         color: inherit;
         font: inherit;
-        font-size: 15px;
+        font-size: 16px;
       }
+      #text:placeholder-shown { cursor: default; }
       #text::placeholder { color: var(--muted); }
-      button {
-        border: 0;
-        border-radius: 10px;
+      /* The one control: a key that closes the empty bar or sends the text, and a stop button during the work. */
+      #action {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 32px;
         height: 32px;
-        padding: 0 14px;
-        background: var(--raised);
-        color: var(--ink);
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--muted);
         font: inherit;
-        font-weight: 600;
       }
-      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-      button.primary { background: var(--accent); color: #ffffff; }
-      button.icon { display: grid; place-items: center; width: 32px; padding: 0; flex: none; }
-      button.quiet { background: transparent; color: var(--muted); }
-      button[hidden] { display: none; }
-      button:disabled { opacity: 0.4; }
-      svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-      #stop svg { fill: currentColor; stroke: none; }
-      #working { display: none; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); }
-      [data-status='working'] #working { display: block; animation: turn 0.9s linear infinite; }
+      #action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #action > * { display: none; }
+      #key { min-width: 24px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-align: center; }
+      #action:not([data-action='stop']) { width: auto; }
+      #action:not([data-action='stop']) #key { display: block; }
+      #action:not([data-action='stop']):hover #key { color: var(--ink); }
+      #action[data-action='stop'] { color: var(--ink); }
+      #action[data-action='stop'] #square { display: block; width: 11px; height: 11px; border-radius: 3px; background: currentColor; }
+      #action[data-action='stop']::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border: 2px solid var(--border);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: turn 0.9s linear infinite;
+      }
+      #action[data-action='stop']:hover { background: var(--raised); }
       @keyframes turn { to { transform: rotate(1turn); } }
-      @media (prefers-reduced-motion: reduce) { [data-status='working'] #working { animation-duration: 4s; } }
+      @media (prefers-reduced-motion: reduce) { #action[data-action='stop']::before { animation-duration: 4s; } }
     </style>
   </head>
   <body>
-    <main id="bar" data-status="idle">
-      <section id="panel" hidden>
-        <div id="answer" aria-live="polite"></div>
-      </section>
+    <main id="bar" data-grows="up">
+      <section id="panel" hidden><div id="answer" aria-live="polite"></div></section>
       <form id="row">
-        <div id="mark" data-tauri-drag-region><img src="verboo-mascot.png" alt="" draggable="false" /></div>
-        <input id="text" autocomplete="off" spellcheck="true" maxlength="4000" />
-        <span id="working" aria-hidden="true"></span>
-        <button id="stop" type="button" class="icon" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" /></svg></button>
-        <button id="send" type="submit" class="icon primary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
-        <button id="show" type="button" class="icon quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" /></svg></button>
-        <button id="hide" type="button" class="icon quiet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+        <img id="mark" src="verboo-mascot.png" alt="" draggable="false" />
+        <input id="text" autocomplete="off" spellcheck="true" maxlength="4000" placeholder=" " />
+        <button id="action" type="button" data-action="hide">
+          <span id="key" aria-hidden="true"></span>
+          <span id="square" aria-hidden="true"></span>
+        </button>
       </form>
     </main>
     <script src="computer-bar.js"></script>
