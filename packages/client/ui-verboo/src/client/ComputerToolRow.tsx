@@ -13,6 +13,7 @@ const steps = new Map<unknown, Key>([
   ['click', 'computerClicked'], ['double_click', 'computerClicked'], ['right_click', 'computerClicked'],
   ['move', 'computerPointed'], ['drag', 'computerDragged'], ['type_text', 'computerTyped'],
   ['press_keys', 'computerPressed'], ['scroll', 'computerScrolled'],
+  ['wait_for_user', 'computerWaited'],
 ])
 
 function field(text: string | undefined, name: string): unknown {

@@ -32,38 +32,41 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--surface); }
       body {
         color: var(--ink);
-        font: 14px/1.45 'Verboo Nunito', system-ui, sans-serif;
+        font: 13px/1.4 'Verboo Nunito', system-ui, sans-serif;
         user-select: none;
         -webkit-user-select: none;
         cursor: default;
       }
-      #bar { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
-      /* In the upper half of the screen the answer opens below the field. */
+      #bar { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+      /* Linux does not round the window itself. */
+      [data-square] #bar { border-radius: 0; }
+      /* In the upper half of the screen the text opens below the field. */
       #bar[data-grows='down'] { flex-direction: column-reverse; }
-      #panel { padding: 14px 18px 2px; }
-      [data-grows='down'] #panel { padding: 2px 18px 14px; }
+      #panel { padding: 10px 14px 0; }
+      [data-grows='down'] #panel { padding: 0 14px 10px; }
       #panel[hidden] { display: none; }
       #answer {
-        max-height: 200px;
-        overflow-y: auto;
-        white-space: pre-wrap;
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
         overflow-wrap: anywhere;
         user-select: text;
         -webkit-user-select: text;
         cursor: text;
       }
-      #row { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 12px 0 14px; }
-      #mark { width: 28px; height: 28px; flex: none; object-fit: contain; pointer-events: none; }
+      #row { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 8px 0 10px; }
+      #mark { width: 22px; height: 22px; flex: none; object-fit: contain; pointer-events: none; }
       #text {
         flex: 1;
         min-width: 0;
-        height: 36px;
+        height: 30px;
         border: 0;
         outline: 0;
         background: transparent;
         color: inherit;
         font: inherit;
-        font-size: 16px;
+        font-size: 14px;
       }
       #text:placeholder-shown { cursor: default; }
       #text::placeholder { color: var(--muted); }
@@ -73,8 +76,8 @@
         display: grid;
         place-items: center;
         flex: none;
-        width: 32px;
-        height: 32px;
+        width: 28px;
+        height: 28px;
         padding: 0;
         border: 0;
         border-radius: 50%;
@@ -84,12 +87,12 @@
       }
       #action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       #action > * { display: none; }
-      #key { min-width: 24px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-align: center; }
+      #key { min-width: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-align: center; }
       #action:not([data-action='stop']) { width: auto; }
       #action:not([data-action='stop']) #key { display: block; }
       #action:not([data-action='stop']):hover #key { color: var(--ink); }
       #action[data-action='stop'] { color: var(--ink); }
-      #action[data-action='stop'] #square { display: block; width: 11px; height: 11px; border-radius: 3px; background: currentColor; }
+      #action[data-action='stop'] #square { display: block; width: 10px; height: 10px; border-radius: 3px; background: currentColor; }
       #action[data-action='stop']::before {
         content: '';
         position: absolute;
@@ -99,6 +102,8 @@
         border-radius: 50%;
         animation: turn 0.9s linear infinite;
       }
+      /* While the user has to do something nothing works, so nothing turns. */
+      [data-status='waiting'] #action[data-action='stop']::before { border-top-color: var(--border); animation: none; }
       #action[data-action='stop']:hover { background: var(--raised); }
       @keyframes turn { to { transform: rotate(1turn); } }
       @media (prefers-reduced-motion: reduce) { #action[data-action='stop']::before { animation-duration: 4s; } }

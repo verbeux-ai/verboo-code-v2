@@ -70,6 +70,15 @@ pub(crate) fn leave(app: &AppHandle) {
     }
 }
 
+/// Shows the bar alone, which tells what the user has to do. The main window
+/// stays away from the applications.
+pub(crate) fn ask_in_bar(app: &AppHandle) {
+    // The picture that the wait compares with already holds the bar and its text.
+    let drawn = if computer_bar::exists(app) { LEAVING * 3 } else { LEAVING * 8 };
+    computer_bar::open(app, false);
+    thread::sleep(drawn);
+}
+
 /// Brings back the windows that left for the agent.
 pub(crate) fn come_back(app: &AppHandle) {
     let screen = app.state::<SharedScreen>();

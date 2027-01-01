@@ -57,11 +57,9 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
       const binding = ctx.sessions.binding(id)
       const status = ctx.uiSession.sessionStatus.getSnapshot().get(id)
       if (binding === undefined && status === undefined) return undefined
-      return {
-        running: status?.running === true,
-        // A question needs the details that only the conversation shows.
-        text: status?.pendingInteraction === undefined ? lastAnswer(binding) : t('computerBarWaiting'),
-      }
+      const waits = status?.pendingInteraction !== undefined
+      // A question needs the details that only the conversation shows.
+      return { running: status?.running === true, waits, text: waits ? t('computerBarWaiting') : lastAnswer(binding) }
     },
     watch: (id) => {
       const binding = id === null ? undefined : ctx.sessions.binding(id)
@@ -90,7 +88,9 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
         const conversation = ctx.sessions.retain(target, { source: 'verbooComputer' })
         try {
           const { session } = await conversation.ready
-          const result = await session.prompt([{ type: 'text', text }], 'queue')
+          // During the work the agent reads the message before its next step.
+          const running = ctx.uiSession.sessionStatus.getSnapshot().get(target)?.running === true
+          const result = await session.prompt([{ type: 'text', text }], running ? 'steer' : 'queue')
           return result.ok ? { sent: target } : { refused: t('computerSendFailed') }
         } finally {
           conversation.release()

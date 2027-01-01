@@ -15,6 +15,7 @@ use x11rb::{
     protocol::{
         randr::ConnectionExt as _,
         res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
+        screensaver::ConnectionExt as _,
         shape::{ConnectionExt as _, SK},
         xkb::{ConnectionExt as _, ID},
         xproto::{
@@ -104,6 +105,26 @@ fn modifier(name: &str) -> bool {
     matches!(name, "ctrl" | "cmd" | "shift" | "alt" | "super")
 }
 
+/// Gives the keyboard to a window of this application that the user just opened
+/// with the shortcut. Window managers refuse it to a program in the background.
+/// Waits for the window to appear, so it does not belong on the main thread.
+pub fn take_keyboard(window: u32) {
+    /// The window manager did not show the window yet, or is about to answer.
+    const PAUSE: Duration = Duration::from_millis(40);
+    let Some(desktop) = X11::open() else { return };
+    let mut asked = 0;
+    for _ in 0..25 {
+        if desktop.active() == Some(window) {
+            return;
+        }
+        if asked < 3 && desktop.clients().contains(&window) {
+            asked += 1;
+            let _ = desktop.front_for_user(window);
+        }
+        std::thread::sleep(PAUSE);
+    }
+}
+
 impl X11 {
     /// Connects to the display of the session; none when there is no usable one.
     pub fn open() -> Option<Self> {
@@ -116,6 +137,14 @@ impl X11 {
         let atoms = Atoms::new(&connection).ok()?.reply().ok()?;
         connection.xtest_get_version(2, 2).ok()?.reply().ok()?;
         (wide && masks.iter().all(|mask| *mask != 0)).then_some(Self { connection, root, masks, atoms, borrowed: RefCell::default() })
+    }
+
+    /// Asks the window manager for the keyboard as the user does.
+    fn front_for_user(&self, window: u32) -> Reply<()> {
+        // 2 marks a request of the user, which window managers do not refuse.
+        let event = ClientMessageEvent::new(32, window, self.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
+        self.connection.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)?.check()?;
+        Ok(())
     }
 
     fn numbers(&self, window: u32, name: u32) -> Vec<u32> {
@@ -409,14 +438,8 @@ impl Desktop for X11 {
     }
 
     fn activate(&self, window: &Window) -> Result<()> {
-        let ask = || -> Reply<()> {
-            let id = u32::try_from(window.id)?;
-            // 2 marks a request of the user, which window managers do not refuse.
-            let event = ClientMessageEvent::new(32, id, self.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
-            self.connection.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)?.check()?;
-            Ok(())
-        };
-        ask().map_err(|_| Fault("window_not_in_front"))
+        let asked = u32::try_from(window.id).map_err(Into::into).and_then(|id| self.front_for_user(id));
+        asked.map_err(|_| Fault("window_not_in_front"))
     }
 
     /// Accepts the window and the dialogs of the same application over it.
@@ -474,6 +497,16 @@ impl Desktop for X11 {
 
     fn open(&self, app: &App) -> Result<()> {
         applications::open(app)
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        let at = self.connection.query_pointer(self.root).ok()?.reply().ok()?;
+        Some(Point { x: at.root_x.into(), y: at.root_y.into() })
+    }
+
+    fn idle(&self) -> Option<Duration> {
+        let asked = self.connection.screensaver_query_info(self.root).ok()?.reply().ok()?;
+        Some(Duration::from_millis(asked.ms_since_user_input.into()))
     }
 
     fn move_to(&self, at: Point) -> Result<()> {

@@ -6,7 +6,9 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 /** What the bar needs to know about one conversation. */
 export interface ComputerConversation {
   readonly running: boolean
-  /** Last answer as plain text, or why the conversation waits. */
+  /** A question of the conversation waits for the user there. */
+  readonly waits: boolean
+  /** Last answer in Markdown, or why the conversation waits. */
   readonly text: string
 }
 
@@ -33,8 +35,30 @@ export interface ComputerUseSnapshot {
   readonly failed: boolean
 }
 
-/** Longest answer shown in the bar; the conversation holds the rest. */
-const shownText = 1200
+/** Most characters of an answer over the applications; the conversation holds the rest. */
+const shownText = 140
+
+/**
+ * Shorten an answer to what a person reads at a glance over their applications.
+ * @param markdown - answer of the conversation.
+ * @returns whole sentences as plain text, or the question at the end of a long answer.
+ */
+export function brief(markdown: string): string {
+  const text = markdown
+    .replace(/```[\s\S]*?(?:```|$)/gu, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gmu, '')
+    .replace(/\*\*|__|~~|`/gu, '')
+    .replace(/(?<![\w*])[*_]([^*_\n]+)[*_](?![\w*])/gu, '$1')
+    .replace(/\s+/gu, ' ').trim()
+  if (text.length <= shownText) return text
+  const question = /[^.!?。！？]*[?？]$/u.exec(text)?.[0].trim()
+  if (question !== undefined && question.length <= shownText) return question
+  // A character outside the basic plane takes two units, which stay together.
+  const start = text.slice(0, shownText - 1).replace(/[\uD800-\uDBFF]$/u, '')
+  const sentences = /^.*(?:[.!?](?=\s)|[。！？])/u.exec(start)?.[0]
+  return sentences ?? `${start.slice(0, start.lastIndexOf(' ') + 1 || undefined).trimEnd()}…`
+}
 
 /** Window-wide owner of the switch and of the conversation behind the bar. */
 export class ComputerUse {
@@ -44,6 +68,13 @@ export class ComputerUse {
   private bound: SessionId | null = null
   /** Conversation that used the computer in its current turn. */
   private using: SessionId | null = null
+  /** What its agent said last, and whether the user has to do that. */
+  private said: { readonly text: string; readonly asks: boolean } = { text: '', asks: false }
+  /** A question of that conversation waits for the user. */
+  private waits = false
+  private stopped = false
+  /** Conversation whose last turn ended in a balloon, so the bar does not repeat it. */
+  private told: SessionId | null = null
   private refusal: { readonly text: string; readonly reason: string } | undefined
   private opened = false
   private presented = ''
@@ -85,27 +116,56 @@ export class ComputerUse {
 
   /** Bring the bar up to date after a conversation, the language or the theme changed. */
   readonly sync = (): void => {
-    if (this.using !== null && this.host.read(this.using)?.running !== true) {
-      this.using = null
-      this.request(this.native.finished())
-    }
+    this.follow()
     if (!this.opened) return
     const id = this.target()
     this.host.watch(id)
     const conversation = id === null ? undefined : this.host.read(id)
     const working = conversation?.running === true
-    // The bar opens empty: an answer from before belongs to the conversation.
-    const text = this.refusal?.reason ?? (working || id === this.bound ? conversation?.text ?? '' : '')
+    const waits = working && (conversation.waits || id === this.using && this.said.asks)
     const view: ComputerBarView = {
       ...this.host.appearance(),
-      status: working ? 'working' : 'idle',
-      text: text.length > shownText ? `…${text.slice(-shownText)}` : text,
+      status: waits ? 'waiting' : working ? 'working' : 'idle',
+      text: brief(this.refusal?.reason ?? this.words(id, conversation)),
       ...(this.refusal === undefined ? {} : { unsent: this.refusal.text }),
     }
     const serialized = JSON.stringify(view)
     if (serialized === this.presented) return
     this.presented = serialized
     this.request(this.native.present(view))
+  }
+
+  /** Tell the user beside the pointer how the turn that uses the computer waits or ended. */
+  private follow(): void {
+    const { using } = this
+    if (using === null) {
+      if (this.told !== null && this.host.read(this.told)?.running === true) this.told = null
+      return
+    }
+    const conversation = this.host.read(using)
+    if (conversation?.running !== true) {
+      this.request(this.native.finished())
+      if (this.balloons) {
+        this.request(this.native.say(this.stopped ? '' : brief(conversation?.text ?? ''), true))
+        this.told = using
+      }
+      this.using = null
+      this.said = { text: '', asks: false }
+      this.waits = this.stopped = false
+    } else if (conversation.waits !== this.waits) {
+      this.waits = conversation.waits
+      if (this.balloons) this.request(this.native.say(this.waits ? conversation.text : '', false))
+    }
+  }
+
+  private get balloons(): boolean { return this.state.getSnapshot().native?.balloons === true }
+
+  /** What the bar says about a conversation, unless a balloon says it. */
+  private words(id: SessionId | null, conversation: ComputerConversation | undefined): string {
+    if (conversation === undefined) return ''
+    if (id === this.using) return this.balloons ? '' : conversation.waits ? conversation.text : this.said.text
+    // The bar opens empty: an answer from before belongs to the conversation.
+    return id !== this.told && (conversation.running || id === this.bound) ? conversation.text : ''
   }
 
   /** A conversation that works keeps the bar until it ends, wherever the user looks. */
@@ -128,11 +188,15 @@ export class ComputerUse {
         this.refresh()
         return
       case 'active':
+      case 'asked':
         this.using = event.sessionId as SessionId
+        this.said = { text: event.text, asks: event.type === 'asked' }
         break
       case 'stop': {
         const id = this.target()
-        if (id !== null && this.host.read(id)?.running === true) this.request(this.host.stop(id))
+        if (id === null || this.host.read(id)?.running !== true) return
+        this.stopped = id === this.using
+        this.request(this.host.stop(id))
         return
       }
       case 'submit':
@@ -144,7 +208,10 @@ export class ComputerUse {
 
   private async submit(text: string): Promise<void> {
     const outcome = await this.host.send(this.target(), text)
-    if ('sent' in outcome) this.bound = outcome.sent
+    if ('sent' in outcome) {
+      this.bound = outcome.sent
+      this.request(this.native.answered())
+    }
     this.refusal = 'refused' in outcome ? { text, reason: outcome.refused } : undefined
     this.sync()
   }

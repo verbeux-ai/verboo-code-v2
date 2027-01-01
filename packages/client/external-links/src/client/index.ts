@@ -92,6 +92,8 @@ export interface ComputerUseState {
   /** Permissions of macOS, or the shared screen of a Wayland desktop, which grants both at once. */
   readonly captureAllowed: boolean
   readonly inputAllowed: boolean
+  /** Whether short texts appear beside the pointer; otherwise the bar shows them. */
+  readonly balloons: boolean
 }
 
 /** What the floating bar shows of the conversation it belongs to. */
@@ -99,8 +101,9 @@ export interface ComputerBarView {
   readonly language: string
   readonly dark: boolean
   readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'hide' | 'hideKey', string>>
-  readonly status: 'idle' | 'working'
-  /** Last answer of the conversation, as plain text. */
+  /** While the agent waits for the user, nothing works. */
+  readonly status: 'idle' | 'working' | 'waiting'
+  /** Short plain text over the field; empty when there is nothing to say. */
   readonly text: string
   /** Message that was not sent, which returns to an empty field. */
   readonly unsent?: string
@@ -109,7 +112,10 @@ export interface ComputerBarView {
 /** What the native side reports: use of the computer and input in the bar. */
 export type ComputerUseEvent =
   | { readonly type: 'opened' }
-  | { readonly type: 'active'; readonly sessionId: string }
+  /** The agent uses the computer; `text` is what it says about the step, or empty. */
+  | { readonly type: 'active'; readonly sessionId: string; readonly text: string }
+  /** The agent waits until the user did the step in `text`. */
+  | { readonly type: 'asked'; readonly sessionId: string; readonly text: string }
   /** The user answered a permission question of the system. */
   | { readonly type: 'access' }
   | { readonly type: 'stop' }
@@ -124,6 +130,14 @@ export interface NativeComputerUse {
   requestPermission(permission: 'input' | 'capture'): Promise<void>
   /** The turn that used the computer ended, so Esc belongs to the applications again. */
   finished(): Promise<void>
+  /** The conversation received a message of the user, which ends a wait for them. */
+  answered(): Promise<void>
+  /**
+   * Show a short text beside the pointer, where the system has balloons.
+   * @param text - plain text; empty hides the balloon.
+   * @param ended - the turn is over, so the text leaves after the time to read it.
+   */
+  say(text: string, ended: boolean): Promise<void>
   toggleBar(): Promise<void>
   present(view: ComputerBarView): Promise<void>
   /** @param listener - receives native events. @returns listener disposer. */

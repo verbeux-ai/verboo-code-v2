@@ -4,7 +4,10 @@ use crate::{
     picture::Pixels,
     Fault, Result,
 };
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::{
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    time::Duration,
+};
 
 extern "C" {
     fn computer_access(capture: *mut bool, input: *mut bool);
@@ -21,11 +24,14 @@ extern "C" {
     fn computer_capture(pid: c_int, x: f64, y: f64, width: f64, height: f64, pixels_wide: c_int, pixels_high: c_int) -> *mut u8;
     fn computer_pointer(event: c_int, x: f64, y: f64, button: c_int, count: c_int) -> bool;
     fn computer_scroll(dx: c_int, dy: c_int) -> bool;
+    fn computer_pointer_at(x: *mut f64, y: *mut f64) -> bool;
+    fn computer_idle() -> f64;
     fn computer_key(code: u16, flags: u64) -> bool;
     fn computer_text(text: *const u16, length: usize) -> bool;
     fn computer_find_app(name: *const c_char) -> *mut c_char;
     fn computer_open_app(path: *const c_char) -> bool;
-    fn computer_float_panel(window: *mut c_void);
+    fn computer_float_panel(window: *mut c_void, keyboard: bool, radius: f64);
+    fn computer_show_quietly(window: *mut c_void);
     fn computer_show_panel(window: *mut c_void);
     fn computer_release_keyboard(window: *mut c_void);
     fn free(pointer: *mut c_void);
@@ -59,8 +65,12 @@ pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
     Some(Box::new(System))
 }
 
-pub(crate) unsafe fn float_panel(window: *mut c_void) {
-    computer_float_panel(window);
+pub(crate) unsafe fn float_panel(window: *mut c_void, keyboard: bool, radius: f64) {
+    computer_float_panel(window, keyboard, radius);
+}
+
+pub(crate) unsafe fn show_quietly(window: *mut c_void) {
+    computer_show_quietly(window);
 }
 
 pub(crate) unsafe fn show_panel(window: *mut c_void) {
@@ -192,6 +202,15 @@ impl Desktop for System {
     fn open(&self, app: &App) -> Result<()> {
         let path = text(&app.target)?;
         if unsafe { computer_open_app(path.as_ptr()) } { Ok(()) } else { Err(Fault("app_not_opened")) }
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        let (mut x, mut y) = (0.0, 0.0);
+        unsafe { computer_pointer_at(&mut x, &mut y) }.then_some(Point { x, y })
+    }
+
+    fn idle(&self) -> Option<Duration> {
+        Duration::try_from_secs_f64(unsafe { computer_idle() }).ok()
     }
 
     fn move_to(&self, at: Point) -> Result<()> {

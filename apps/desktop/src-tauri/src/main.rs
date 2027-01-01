@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod card_setup;
+mod computer_balloon;
 mod computer_bar;
 mod computer_use;
+mod floating_window;
 mod host;
 mod locale;
 mod layout_storage;
@@ -459,6 +461,7 @@ fn main() {
         .manage(project_preview::ProjectPreviews::default())
         .manage(computer_use::ComputerUse::default())
         .manage(computer_bar::Growth::default())
+        .manage(computer_balloon::Balloon::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,
@@ -494,6 +497,9 @@ fn main() {
             computer_use::computer_use_shortcut,
             computer_use::computer_use_permission,
             computer_use::computer_use_finished,
+            computer_use::computer_use_say,
+            computer_use::computer_use_answered,
+            computer_balloon::computer_balloon_fit,
             computer_bar::computer_bar_toggle,
             computer_bar::computer_bar_present,
             computer_bar::computer_bar_send,

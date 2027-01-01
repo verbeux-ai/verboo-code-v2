@@ -118,10 +118,11 @@ function requestComputer(sessionId, command, signal) {
     }
     const cancel = () => { send({ type: 'computer-cancel', id }) }
     const abort = () => { cancel() }
+    // A wait for the user ends by itself after ten minutes.
     const timeout = setTimeout(() => {
       cancel()
       settle(() => { reject(new Error('The desktop did not answer. Take a screenshot before acting again.')) })
-    }, 60_000)
+    }, command.type === 'wait' ? 660_000 : 60_000)
     signal.addEventListener('abort', abort, { once: true })
     computerRequests.set(id, (result) => { settle(() => { signal.aborted ? reject(signal.reason) : resolve(result) }) })
     send({ type: 'computer-request', id, sessionId, command })

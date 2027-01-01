@@ -19,6 +19,10 @@ const windowFields = {
   x: z.number(), y: z.number(), width: z.number(), height: z.number(), screen: z.boolean(),
 }
 const windowSchema = z.object(windowFields)
+const viewFields = {
+  window: windowSchema.nullable(),
+  image: z.object({ data: z.string(), width: z.number(), height: z.number() }).nullable(),
+}
 
 /** Reply schemas by operation name. */
 export const replies = {
@@ -26,10 +30,9 @@ export const replies = {
   windows: z.object({ windows: z.array(z.object({ ...windowFields, blocked: z.boolean() })) }),
   find: z.object({ app: z.string(), appId: z.string(), target: z.string() }),
   open: windowSchema,
-  view: z.object({
-    window: windowSchema.nullable(),
-    image: z.object({ data: z.string(), width: z.number(), height: z.number() }).nullable(),
-  }),
+  view: z.object(viewFields),
+  /** The screen changed, the user wrote a message, or nothing happened in time. */
+  wait: z.object({ ...viewFields, ended: z.enum(['changed', 'message', 'nothing']) }),
 } as const
 
 /** A visible window, or a whole screen, in desktop coordinates. */
@@ -45,16 +48,16 @@ const explanations: Record<string, string> = {
   desktop_unavailable: 'The desktop did not answer. Nothing was sent.',
   capture_not_allowed: 'The system does not let Verboo Code see the screen yet. Ask the user to allow it with the computer button in the conversation and to reopen the app if the system asks.',
   input_not_allowed: 'The system does not let Verboo Code use the pointer and keyboard yet. Ask the user to allow it with the computer button in the conversation.',
-  app_blocked: 'This stays with the user: it is Verboo Code itself or a dialog in which the system asks for a password or a permission. Ask the user to do this step.',
+  app_blocked: 'This stays with the user: it is Verboo Code itself or a dialog in which the system asks for a password or a permission. Use wait_for_user for this step.',
   own_window: 'Verboo Code itself is at this position or has the keyboard. Nothing was sent. Act on the application through its own window_id, or click on it first.',
   app_not_found: 'No installed application has this name. Ask the user for the exact name.',
   app_not_opened: 'The system could not open this application.',
   app_without_window: 'The application opened without showing a window in time. List the windows again.',
   window_gone: 'This window is not on screen anymore. List the windows again.',
   window_changed: 'The window moved or changed its size after the last picture. Nothing was sent. Take a new screenshot.',
-  window_not_in_front: 'The system did not bring this window to the front. Nothing was sent. Ask the user to click on it.',
-  window_covered: 'Another application covers this position. Nothing was sent. Take a new screenshot or ask the user to move the other window.',
-  window_elevated: 'This program runs as administrator and ignores input from Verboo Code. Ask the user to do this step.',
+  window_not_in_front: 'The system did not bring this window to the front. Nothing was sent. Use wait_for_user and ask for a click on it.',
+  window_covered: 'Another application covers this position. Nothing was sent. Take a new screenshot, or use wait_for_user to have the other window moved.',
+  window_elevated: 'This program runs as administrator and ignores input from Verboo Code. Use wait_for_user for this step.',
   outside_window: 'The position is outside the last picture.',
   keys_reserved: 'This combination opens the Verboo bar, or locks or ends the session of the user. Nothing was sent.',
   unknown_key: 'Unknown key. Use names such as enter, tab, escape, left, pagedown, f5 or one character.',

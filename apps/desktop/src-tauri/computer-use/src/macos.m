@@ -362,6 +362,20 @@ bool computer_scroll(int dx, int dy) {
     return post(event);
 }
 
+bool computer_pointer_at(double *x, double *y) {
+    CGEventRef event = CGEventCreate(NULL);
+    if (event == NULL) return false;
+    CGPoint at = CGEventGetLocation(event);
+    CFRelease(event);
+    *x = at.x;
+    *y = at.y;
+    return true;
+}
+
+double computer_idle(void) {
+    return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+}
+
 bool computer_key(uint16_t code, uint64_t flags) {
     for (int down = 1; down >= 0; down--) {
         CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down == 1);
@@ -474,11 +488,20 @@ bool computer_open_app(const char *path) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-void computer_float_panel(void *handle) {
+// Only shows something. AppKit never picks it when another window gives the keyboard up.
+@interface VerbooQuietPanel : NSPanel
+@end
+
+@implementation VerbooQuietPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+void computer_float_panel(void *handle, bool keyboard, double radius) {
     NSWindow *window = (__bridge NSWindow *)handle;
     // The window library creates a plain window. A panel has the same storage.
     if (class_getInstanceSize(NSPanel.class) > class_getInstanceSize(window.class)) return;
-    object_setClass(window, VerbooFloatingPanel.class);
+    object_setClass(window, keyboard ? VerbooFloatingPanel.class : VerbooQuietPanel.class);
     NSPanel *panel = (NSPanel *)window;
     panel.styleMask |= NSWindowStyleMaskNonactivatingPanel;
     panel.floatingPanel = YES;
@@ -492,7 +515,7 @@ void computer_float_panel(void *handle) {
     panel.backgroundColor = NSColor.clearColor;
     panel.hasShadow = YES;
     panel.contentView.wantsLayer = YES;
-    panel.contentView.layer.cornerRadius = 16;
+    panel.contentView.layer.cornerRadius = radius;
     panel.contentView.layer.cornerCurve = kCACornerCurveContinuous;
     panel.contentView.layer.masksToBounds = YES;
 }
@@ -503,6 +526,10 @@ void computer_release_keyboard(void *handle) {
     // Leaving the screen is what hands the keyboard back to the application in front.
     [window orderOut:nil];
     [window orderFrontRegardless];
+}
+
+void computer_show_quietly(void *handle) {
+    [(__bridge NSWindow *)handle orderFrontRegardless];
 }
 
 void computer_show_panel(void *handle) {

@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const on: ComputerUseState = {
   supported: true, on: true, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], stop: 'escape', shortcutTaken: false,
-  captureAllowed: true, inputAllowed: true,
+  captureAllowed: true, inputAllowed: true, balloons: true,
 }
 
 function show(native: ComputerUseState | null, failed = false) {

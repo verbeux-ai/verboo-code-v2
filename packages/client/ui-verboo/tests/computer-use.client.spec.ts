@@ -1,16 +1,16 @@
 import { expect, it, vi } from 'vitest'
 import type { ComputerBarView, ComputerUseEvent, ComputerUseState, NativeComputerUse } from '@deepseek-ai/dsh-client-external-links/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { ComputerUse, type ComputerConversation, type ComputerUseHost } from '../src/client/computer-use.ts'
+import { brief, ComputerUse, type ComputerConversation, type ComputerUseHost } from '../src/client/computer-use.ts'
 
 const alpha = 'alpha' as SessionId
 const beta = 'beta' as SessionId
 const off: ComputerUseState = {
   supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], stop: 'escape', shortcutTaken: false,
-  captureAllowed: false, inputAllowed: false,
+  captureAllowed: false, inputAllowed: false, balloons: true,
 }
-const idle: ComputerConversation = { running: false, text: 'Before' }
-const working: ComputerConversation = { running: true, text: 'Opening Notes' }
+const idle: ComputerConversation = { running: false, waits: false, text: 'Before' }
+const working: ComputerConversation = { running: true, waits: false, text: 'Opening Notes' }
 const appearance = {
   language: 'en', dark: true,
   labels: { placeholder: 'Ask', send: 'Send', stop: 'Stop', hide: 'Close', hideKey: 'esc' },
@@ -28,6 +28,8 @@ function fixture() {
     setShortcut: vi.fn<NativeComputerUse['setShortcut']>(shortcut => Promise.resolve({ ...off, shortcut })),
     requestPermission: vi.fn<NativeComputerUse['requestPermission']>().mockResolvedValue(),
     finished: vi.fn<NativeComputerUse['finished']>().mockResolvedValue(),
+    answered: vi.fn<NativeComputerUse['answered']>().mockResolvedValue(),
+    say: vi.fn<NativeComputerUse['say']>().mockResolvedValue(),
     toggleBar: vi.fn<NativeComputerUse['toggleBar']>().mockResolvedValue(),
     present: vi.fn<NativeComputerUse['present']>((view) => { views.push(view); return Promise.resolve() }),
     subscribe: (listener: typeof tell) => { tell = listener; return unsubscribe },
@@ -97,15 +99,15 @@ it('stays silent until the bar opens, then shows each change once', () => {
   expect(calls.watch).toHaveBeenLastCalledWith(alpha)
   computer.sync()
   expect(views).toHaveLength(1)
-  conversations.set(alpha, { ...working, text: 'x'.repeat(1300) })
+  conversations.set(alpha, { ...working, text: `${'word '.repeat(40)}.` })
   computer.sync()
-  expect(views[1]).toEqual({ ...appearance, status: 'working', text: `…${'x'.repeat(1200)}` })
+  expect(views[1]).toEqual({ ...appearance, status: 'working', text: `${'word '.repeat(27).trim()}…` })
   tell({ type: 'opened' })
   expect(views).toHaveLength(3)
 })
 
 it('opens without any conversation and starts one with the first message', async () => {
-  const { looking, calls, conversations, views, tell } = fixture()
+  const { bridge, looking, calls, conversations, views, tell } = fixture()
   looking.at = null
   tell({ type: 'opened' })
   tell({ type: 'stop' })
@@ -114,6 +116,7 @@ it('opens without any conversation and starts one with the first message', async
   conversations.set(beta, working)
   await settled()
   expect(calls.send).toHaveBeenCalledExactlyOnceWith(null, 'Write a note')
+  expect(bridge.answered).toHaveBeenCalledOnce()
   expect(views.at(-1)).toEqual({ ...appearance, status: 'working', text: 'Opening Notes' })
 })
 
@@ -153,7 +156,7 @@ it('returns a message that was not sent with the reason', async () => {
 it('follows the conversation that uses the computer and gives Esc back when its turn ends', () => {
   const { computer, bridge, conversations, calls, tell } = fixture()
   conversations.set(beta, working)
-  tell({ type: 'active', sessionId: beta })
+  tell({ type: 'active', sessionId: beta, text: '' })
   tell({ type: 'stop' })
   expect(calls.stop).toHaveBeenCalledExactlyOnceWith(beta)
   expect(bridge.finished).not.toHaveBeenCalled()
@@ -163,4 +166,78 @@ it('follows the conversation that uses the computer and gives Esc back when its 
   expect(bridge.finished).toHaveBeenCalledOnce()
   tell({ type: 'stop' })
   expect(calls.stop).toHaveBeenCalledOnce()
+})
+
+it('speaks beside the pointer and keeps the bar empty while the computer is used', async () => {
+  const { computer, bridge, conversations, views, tell } = fixture()
+  await settled()
+  tell({ type: 'opened' })
+  tell({ type: 'submit', text: 'Write a note' })
+  await settled()
+  conversations.set(alpha, working)
+  tell({ type: 'active', sessionId: alpha, text: 'Opening Notes' })
+  expect(views.at(-1)).toMatchObject({ status: 'working', text: '' })
+  tell({ type: 'asked', sessionId: alpha, text: 'Type your password' })
+  expect(views.at(-1)).toMatchObject({ status: 'waiting', text: '' })
+  conversations.set(alpha, { running: true, waits: true, text: 'Answer in the conversation' })
+  computer.sync()
+  expect(bridge.say).toHaveBeenLastCalledWith('Answer in the conversation', false)
+  conversations.set(alpha, working)
+  computer.sync()
+  expect(bridge.say).toHaveBeenLastCalledWith('', false)
+  conversations.set(alpha, { ...idle, text: '**Done.** The note is saved.' })
+  computer.sync()
+  expect(bridge.say).toHaveBeenLastCalledWith('Done. The note is saved.', true)
+  expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
+  // A later turn without the computer answers in the bar again.
+  conversations.set(alpha, { ...working, text: 'It is sunny' })
+  computer.sync()
+  expect(views.at(-1)?.text).toBe('It is sunny')
+  expect(bridge.say).toHaveBeenCalledTimes(3)
+})
+
+it('removes the balloon when the user stopped the turn or its conversation is gone', async () => {
+  const { computer, bridge, conversations, tell } = fixture()
+  await settled()
+  conversations.set(alpha, working)
+  tell({ type: 'active', sessionId: alpha, text: 'Opening Notes' })
+  tell({ type: 'stop' })
+  conversations.set(alpha, { ...idle, text: 'I was about to' })
+  computer.sync()
+  expect(bridge.say).toHaveBeenLastCalledWith('', true)
+  conversations.set(beta, working)
+  tell({ type: 'active', sessionId: beta, text: '' })
+  conversations.delete(beta)
+  computer.sync()
+  expect(bridge.say).toHaveBeenLastCalledWith('', true)
+})
+
+it('says everything in the bar where the system has no balloons', async () => {
+  const { computer, bridge, conversations, views, tell } = fixture()
+  bridge.read.mockResolvedValue({ ...off, balloons: false })
+  computer.refresh()
+  await settled()
+  conversations.set(alpha, working)
+  tell({ type: 'asked', sessionId: alpha, text: 'Type your password' })
+  tell({ type: 'opened' })
+  expect(views.at(-1)).toMatchObject({ status: 'waiting', text: 'Type your password' })
+  conversations.set(alpha, { running: true, waits: true, text: 'Answer in the conversation' })
+  computer.sync()
+  expect(views.at(-1)).toMatchObject({ status: 'waiting', text: 'Answer in the conversation' })
+  conversations.set(alpha, idle)
+  computer.sync()
+  expect(bridge.finished).toHaveBeenCalledOnce()
+  expect(bridge.say).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['Done.', 'Done.'],
+  ['## Result\n\n- **Saved** `note_one.txt` in [Notes](https://example.com)\n- _Closed_ it', 'Result Saved note_one.txt in Notes Closed it'],
+  ['```sh\nls\n```\nListed.', 'Listed.'],
+  [`The note is saved. ${'It has many lines and '.repeat(10)}ends.`, 'The note is saved.'],
+  [`${'I wrote the message. '.repeat(12)}May I send it?`, 'May I send it?'],
+  [`${'x'.repeat(200)}?`, `${'x'.repeat(139)}…`],
+  ['\u{1f600}'.repeat(141), `${'\u{1f600}'.repeat(69)}…`],
+])('shortens %j', (markdown, text) => {
+  expect(brief(markdown)).toBe(text)
 })

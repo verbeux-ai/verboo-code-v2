@@ -4,7 +4,11 @@
 //! what the user writes to the main window, which owns the conversation, and
 //! shows what the main window sends back.
 
-use crate::{navigation::packaged_page, owned_main_view, HostState};
+use crate::{
+    computer_balloon,
+    floating_window::{fit, script, FloatingWindow},
+    owned_main_view, HostState,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -14,22 +18,16 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{
-    ipc::CapabilityBuilder, webview::NewWindowResponse, AppHandle, LogicalSize, Manager, PhysicalPosition, State, Webview,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, PhysicalPosition, State, Webview, WebviewWindow};
 
 const LABEL: &str = "computer-bar";
-const WIDTH: f64 = 560.0;
-const HEIGHT: f64 = 56.0;
-const MAX_HEIGHT: f64 = 340.0;
+const WIDTH: f64 = 380.0;
+const HEIGHT: f64 = 44.0;
+/// Room for a short text over the field.
+const MAX_HEIGHT: f64 = 132.0;
+const WINDOW: FloatingWindow = FloatingWindow { label: LABEL, width: WIDTH, height: HEIGHT, keyboard: true, radius: 14.0, background: None };
 /// Distance between the bar and the bottom of the work area.
 const MARGIN: f64 = 72.0;
-
-fn script(event: &str, message: &Value) -> Option<String> {
-    let payload = serde_json::to_string(&message.to_string()).ok()?;
-    Some(format!("window.dispatchEvent(new CustomEvent('{event}', {{ detail: JSON.parse({payload}) }}));"))
-}
 
 /// Sends an event to the main window, and only to the document of this application.
 pub(crate) fn tell_main(app: &AppHandle, message: &Value) {
@@ -40,61 +38,6 @@ pub(crate) fn tell_main(app: &AppHandle, message: &Value) {
     if let Some(script) = script("verboo-computer-use", message) {
         let _ = window.eval(format!("if (location.origin === {origin}) {script}"));
     }
-}
-
-fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let capability = CapabilityBuilder::new("computer-bar")
-        .local(true)
-        .window(LABEL)
-        .permission("computer-bar")
-        .permission("core:window:allow-start-dragging");
-    app.add_capability(capability)?;
-    let development = app.config().build.dev_url.clone();
-    let bar = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("computer-bar.html".into()))
-        .title("Verboo Code")
-        .inner_size(WIDTH, HEIGHT)
-        // GTK gives a window without resizing the size that its page prefers.
-        .resizable(cfg!(target_os = "linux"))
-        .maximizable(false)
-        .minimizable(false)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .focused(false)
-        .accept_first_mouse(true)
-        // Windows captures the screen, and the bar is not part of the application below it.
-        .content_protected(cfg!(windows))
-        .on_navigation(move |url| packaged_page(url, "/computer-bar.html", development.as_ref()))
-        .on_new_window(|_, _| NewWindowResponse::Deny);
-    #[cfg(target_os = "linux")]
-    let bar = crate::packaged_window::own_state(bar, app, LABEL)?;
-    let bar = bar.build()?;
-    fit(&bar, HEIGHT)?;
-    // Linux shows a hidden menu again together with its window.
-    #[cfg(target_os = "linux")]
-    bar.remove_menu()?;
-    #[cfg(not(target_os = "linux"))]
-    crate::menu::hide_window_bar(&bar);
-    #[cfg(target_os = "macos")]
-    unsafe {
-        verboo_computer_use::float_panel(bar.ns_window()?);
-    }
-    #[cfg(windows)]
-    verboo_computer_use::round_corners(bar.hwnd()?.0 as isize);
-    place(app, &bar);
-    Ok(bar)
-}
-
-/// Gives the bar its only possible size.
-fn fit(bar: &WebviewWindow, height: f64) -> tauri::Result<()> {
-    let size = LogicalSize::new(WIDTH, height);
-    #[cfg(target_os = "linux")]
-    {
-        let (width, height) = (Some(tauri::PixelUnit::Logical(WIDTH.into())), Some(tauri::PixelUnit::Logical(height.into())));
-        bar.set_size_constraints(tauri::WindowSizeConstraints { min_width: width, min_height: height, max_width: width, max_height: height })?;
-    }
-    bar.set_size(size)
 }
 
 /// Puts the bar at the bottom of the monitor the user is working on.
@@ -113,13 +56,21 @@ fn place(app: &AppHandle, bar: &WebviewWindow) {
 
 /// Opens the bar ready for typing, or closes it when it is open.
 pub(crate) fn toggle(app: &AppHandle) {
+    open(app, true);
+}
+
+/// Opens the bar; `closes` hides it when the user already writes in it.
+pub(crate) fn open(app: &AppHandle, closes: bool) {
     let app = app.clone();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let bar = match handle.get_webview_window(LABEL) {
             Some(bar) => bar,
-            None => match build(&handle) {
-                Ok(bar) => bar,
+            None => match WINDOW.build(&handle) {
+                Ok(bar) => {
+                    place(&handle, &bar);
+                    bar
+                }
                 Err(_) => {
                     eprintln!("Verboo Code: computer_bar_unavailable");
                     return;
@@ -127,7 +78,9 @@ pub(crate) fn toggle(app: &AppHandle) {
             },
         };
         if bar.is_visible().unwrap_or(false) && bar.is_focused().unwrap_or(false) {
-            let _ = bar.hide();
+            if closes {
+                let _ = bar.hide();
+            }
             return;
         }
         // A monitor that was unplugged takes the position of the bar with it.
@@ -143,9 +96,33 @@ pub(crate) fn toggle(app: &AppHandle) {
             let _ = bar.show();
             let _ = bar.set_focus();
         }
+        #[cfg(target_os = "linux")]
+        if !verboo_computer_use::shares_screens() {
+            take_keyboard(bar.clone());
+        }
         let _ = bar.eval("window.dispatchEvent(new Event('verboo-computer-bar-open'))");
         tell_main(&handle, &json!({ "type": "opened" }));
         crate::computer_use::ask_missing(&handle);
+    });
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn exists(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some()
+}
+
+/// X11 window managers leave the keyboard where it was when a shortcut opens a window.
+#[cfg(target_os = "linux")]
+fn take_keyboard(bar: WebviewWindow) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    std::thread::spawn(move || {
+        let id = bar.window_handle().ok().and_then(|handle| match handle.as_raw() {
+            RawWindowHandle::Xlib(window) => u32::try_from(window.window).ok(),
+            _ => None,
+        });
+        if let Some(id) = id {
+            verboo_computer_use::take_keyboard(id);
+        }
     });
 }
 
@@ -242,9 +219,15 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
     let app = window.app_handle();
     let relayed = match message {
         Message::Ready => json!({ "type": "opened" }),
-        Message::Submit { text } if !text.trim().is_empty() && text.len() <= 16 * 1024 => json!({ "type": "submit", "text": text }),
+        Message::Submit { text } if !text.trim().is_empty() && text.len() <= 16 * 1024 => {
+            computer_balloon::hide(app);
+            json!({ "type": "submit", "text": text })
+        }
         Message::Submit { .. } => return Err("computer_bar_text_invalid".into()),
-        Message::Stop => json!({ "type": "stop" }),
+        Message::Stop => {
+            computer_balloon::hide(app);
+            json!({ "type": "stop" })
+        }
         Message::Hide => {
             hide(app);
             return Ok(());
@@ -282,7 +265,7 @@ pub(crate) fn computer_bar_resize(window: WebviewWindow, growth: State<'_, Growt
     let down = growth.0.load(Ordering::SeqCst);
     let change = (height * scale).round() as i32 - size.height as i32;
     if change != 0 {
-        fit(&window, height).map_err(failed)?;
+        fit(&window, WIDTH, height).map_err(failed)?;
         if !down {
             window.set_position(PhysicalPosition::new(at.x, at.y - change)).map_err(failed)?;
         }
@@ -296,10 +279,10 @@ mod tests {
 
     #[test]
     fn grows_away_from_the_nearest_edge_of_its_screen() {
-        assert!(in_upper_half(100, 56, 0, 900));
-        assert!(!in_upper_half(772, 56, 0, 900));
+        assert!(in_upper_half(100, 44, 0, 900));
+        assert!(!in_upper_half(772, 44, 0, 900));
         // A screen above the main one has negative positions.
-        assert!(in_upper_half(-1000, 56, -1080, 1080));
-        assert!(!in_upper_half(-200, 56, -1080, 1080));
+        assert!(in_upper_half(-1000, 44, -1080, 1080));
+        assert!(!in_upper_half(-200, 44, -1080, 1080));
     }
 }

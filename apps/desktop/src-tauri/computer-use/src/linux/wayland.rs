@@ -105,6 +105,8 @@ static STATE: Mutex<State> = Mutex::new(State { shared: None, opened: 0 });
 /// Held while the desktop asks the user, which can take minutes. The state stays
 /// free meanwhile, so that the interface can tell that access is missing.
 static OPENING: Mutex<()> = Mutex::new(());
+/// Where the pointer was sent last. The desktop does not tell where the user moved it.
+static POINTER: Mutex<Option<Point>> = Mutex::new(None);
 /// File that lets the desktop restore the choice of the user without asking again.
 static CHOICE: OnceLock<PathBuf> = OnceLock::new();
 static INTERRUPTED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -403,6 +405,14 @@ impl Desktop for Wayland {
         applications::open(app)
     }
 
+    fn pointer(&self) -> Option<Point> {
+        *POINTER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn idle(&self) -> Option<Duration> {
+        None
+    }
+
     fn move_to(&self, at: Point) -> Result<()> {
         self.with(|shared| {
             let holds = |screen: &&Screen| {
@@ -413,7 +423,9 @@ impl Desktop for Wayland {
             let (x, y) = (at.x - f64::from(screen.window.x), at.y - f64::from(screen.window.y));
             block_on(shared.remote.notify_pointer_motion_absolute(&shared.session, screen.node, x, y, Default::default()))
                 .map_err(|_| Fault("input_failed"))
-        })
+        })?;
+        *POINTER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(at);
+        Ok(())
     }
 
     fn drag_to(&self, at: Point) -> Result<()> {

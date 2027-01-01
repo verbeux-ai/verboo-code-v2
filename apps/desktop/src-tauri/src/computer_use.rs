@@ -7,7 +7,7 @@
 //! On Linux the commands of the interface also leave the main thread, because
 //! they ask the desktop and may wait for its answer.
 
-use crate::{computer_bar, host::HostEvent, owned_main_view, HostState};
+use crate::{computer_balloon, computer_bar, host::HostEvent, owned_main_view, HostState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -67,6 +67,8 @@ pub(crate) struct ComputerUse {
     stop_armed: AtomicBool,
     /// Counts operations, so that a delayed release of Esc notices newer ones.
     operations: AtomicU64,
+    /// Counts messages of the user, which end a wait for them.
+    answers: AtomicU64,
 }
 
 /// What the interface shows.
@@ -83,6 +85,8 @@ pub(crate) struct Snapshot {
     shortcut_taken: bool,
     capture_allowed: bool,
     input_allowed: bool,
+    /// Whether the words of the agent appear beside the pointer; otherwise the bar shows them.
+    balloons: bool,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +98,17 @@ enum Command {
     Open { epoch: u64, app: computer::App },
     Capture { epoch: u64, window: computer::Window },
     Act { epoch: u64, window: computer::Window, action: computer::Action },
+    /// Ends when the user did the step that the words ask for.
+    Wait { epoch: u64, window: Option<computer::Window>, at: Option<computer::Frame> },
+}
+
+/// A command with what the agent says about it.
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    say: String,
+    #[serde(flatten)]
+    command: Command,
 }
 
 impl ComputerUse {
@@ -128,6 +143,7 @@ impl ComputerUse {
             shortcut_taken: switch.shortcut_taken,
             capture_allowed: access.capture,
             input_allowed: access.input,
+            balloons: computer_balloon::available(),
         }
     }
 }
@@ -214,6 +230,7 @@ fn arm_stop(app: &AppHandle, control: &ComputerUse) {
     let armed = app.global_shortcut().on_shortcut(STOP, |app, _, event| {
         if event.state == ShortcutState::Pressed {
             app.state::<ComputerUse>().cancel_all();
+            computer_balloon::hide(app);
             computer_bar::tell_main(app, &json!({ "type": "stop" }));
         }
     });
@@ -262,6 +279,8 @@ pub(crate) fn stop(app: &AppHandle) {
 
 fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::Result<Value> {
     let control = app.state::<ComputerUse>();
+    // A message that was written before the request reached the agent already.
+    let answers = control.answers.load(Ordering::SeqCst);
     let encode = |value: serde_json::Result<Value>| value.map_err(|_| computer::Fault("desktop_unavailable"));
     let epoch = match &command {
         Command::State => {
@@ -274,7 +293,7 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
             }));
         }
         Command::Windows { epoch } | Command::Find { epoch, .. } | Command::Open { epoch, .. }
-        | Command::Capture { epoch, .. } | Command::Act { epoch, .. } => *epoch,
+        | Command::Capture { epoch, .. } | Command::Act { epoch, .. } | Command::Wait { epoch, .. } => *epoch,
     };
     let stop = || cancelled.load(Ordering::SeqCst) || !control.admitted(epoch);
     let _desktop = control.desktop.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -282,10 +301,29 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
     if stop() {
         return Err(refused());
     }
+    // An earlier operation must not release Esc in the middle of this one.
+    control.operations.fetch_add(1, Ordering::SeqCst);
+    #[cfg(target_os = "linux")]
+    let asks = matches!(command, Command::Wait { .. });
     #[cfg(target_os = "linux")]
     if computer::shares_screens() && computer::access().capture && !matches!(command, Command::Find { .. } | Command::Windows { .. }) {
         crate::shared_screen::leave(app);
+        if asks {
+            crate::shared_screen::ask_in_bar(app);
+        }
     }
+    let cue = |cue: computer::Cue| match cue {
+        computer::Cue::Pointer { x, y } => computer_balloon::follow(app, x, y),
+        #[cfg(target_os = "linux")]
+        computer::Cue::Looking | computer::Cue::Looked => {
+            if asks && computer::shares_screens() {
+                crate::shared_screen::leave(app);
+            }
+            computer_balloon::keep_out_of_picture(app, cue == computer::Cue::Looking);
+        }
+        #[cfg(not(target_os = "linux"))]
+        computer::Cue::Looking | computer::Cue::Looked => {}
+    };
     let result = match command {
         Command::State => unreachable!("answered above"),
         Command::Windows { .. } => encode(computer::windows().map(|windows| serde_json::to_value(json!({ "windows": windows })))?),
@@ -296,7 +334,7 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
         }
         Command::Capture { window, .. } => {
             arm_stop(app, &control);
-            computer::capture(&window, &stop).and_then(|view| encode(serde_json::to_value(view)))
+            computer::capture(&window, &stop, &cue).and_then(|view| encode(serde_json::to_value(view)))
         }
         Command::Act { window, action, .. } => {
             // A registered Esc would stop the agent instead of reaching the application.
@@ -308,12 +346,19 @@ fn run(app: &AppHandle, command: Command, cancelled: &AtomicBool) -> computer::R
             }
             // The bar lies over the applications and must take neither the click nor the text.
             let yielded = computer_bar::step_aside(app);
-            let view = computer::act(&window, &action, &stop);
+            let view = computer::act(&window, &action, &stop, &cue);
             drop(yielded);
             if escape {
                 arm_stop(app, &control);
             }
             view.and_then(|view| encode(serde_json::to_value(view)))
+        }
+        Command::Wait { window, at, .. } => {
+            arm_stop(app, &control);
+            let answered = || control.answers.load(Ordering::SeqCst) != answers;
+            let waited = computer::wait(window.as_ref(), at.as_ref(), &answered, &stop, &cue);
+            computer_balloon::hide(app);
+            waited.and_then(|waited| encode(serde_json::to_value(waited)))
         }
     };
     release_stop_later(app, &control);
@@ -342,6 +387,7 @@ fn release_stop_later(app: &AppHandle, control: &ComputerUse) {
         thread::sleep(RELEASE_STOP);
         if control.operations.load(Ordering::SeqCst) == operation {
             disarm_stop(&app, &control);
+            computer_balloon::hide(&app);
         }
     });
 }
@@ -359,14 +405,24 @@ pub(crate) fn receive(app: &AppHandle, event: HostEvent) {
     let control = app.state::<ComputerUse>();
     match event {
         HostEvent::ComputerRequest { id, session_id, command } => {
-            let Ok(command) = serde_json::from_value::<Command>(command) else {
+            let Ok(Request { say, command }) = serde_json::from_value::<Request>(command) else {
                 answer(app, id, json!({ "error": "invalid_request" }));
                 return;
             };
             let cancelled = Arc::new(AtomicBool::new(false));
             control.running().insert(id.clone(), cancelled.clone());
-            if matches!(command, Command::Open { .. } | Command::Capture { .. } | Command::Act { .. }) {
-                computer_bar::tell_main(app, &json!({ "type": "active", "sessionId": session_id }));
+            let asks = matches!(command, Command::Wait { .. });
+            if !matches!(command, Command::State) && (asks || !say.is_empty() || !matches!(command, Command::Windows { .. } | Command::Find { .. })) {
+                let kind = if asks { "asked" } else { "active" };
+                computer_bar::tell_main(app, &json!({ "type": kind, "sessionId": session_id, "text": say }));
+            }
+            let speaks = !say.is_empty() && match &command {
+                Command::State => false,
+                Command::Windows { epoch } | Command::Find { epoch, .. } | Command::Open { epoch, .. }
+                | Command::Capture { epoch, .. } | Command::Act { epoch, .. } | Command::Wait { epoch, .. } => control.admitted(*epoch),
+            };
+            if speaks {
+                computer_balloon::say(app, &say, asks);
             }
             let app = app.clone();
             thread::spawn(move || {
@@ -417,6 +473,7 @@ pub(crate) fn computer_use_set(
     } else {
         disarm_stop(app, &control);
         computer_bar::hide(app);
+        computer_balloon::hide(app);
     }
     let preferences = control.switch().preferences.clone();
     save(app, &preferences)?;
@@ -488,6 +545,24 @@ pub(crate) fn computer_use_finished(
     Ok(())
 }
 
+/// The conversation received a message of the user, which ends a wait for them.
+#[tauri::command]
+pub(crate) fn computer_use_answered(window: Webview, host: State<'_, Arc<HostState>>, control: State<'_, ComputerUse>) -> Result<(), String> {
+    owned_main_view(&window, &host)?;
+    control.answers.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Shows words of the conversation beside the pointer. Those of a turn that
+/// ended leave by themselves; without words the balloon leaves at once.
+#[tauri::command]
+pub(crate) fn computer_use_say(window: Webview, host: State<'_, Arc<HostState>>, text: String, ended: bool) -> Result<(), String> {
+    owned_main_view(&window, &host)?;
+    let app = window.app_handle();
+    if ended { computer_balloon::conclude(app, &text) } else { computer_balloon::say(app, &text, true) }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,10 +602,14 @@ mod tests {
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "scroll", "at": at, "dx": 0, "dy": -360 } }),
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "keys", "keys": ["cmd", "c"] } }),
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "text", "text": "Olá" } }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "move", "at": at }, "say": "Abrindo o menu" }),
+            json!({ "type": "wait", "epoch": 1, "window": window, "at": at, "say": "Digite sua senha" }),
+            json!({ "type": "wait", "epoch": 1, "say": "Digite sua senha" }),
         ] {
-            assert!(serde_json::from_value::<Command>(command.clone()).is_ok(), "{command}");
+            let request = serde_json::from_value::<Request>(command.clone());
+            assert!(request.is_ok_and(|request| request.say == command["say"].as_str().unwrap_or_default()), "{command}");
         }
-        assert!(serde_json::from_value::<Command>(json!({ "type": "act", "epoch": 1 })).is_err());
+        assert!(serde_json::from_value::<Request>(json!({ "type": "act", "epoch": 1 })).is_err());
     }
 
     #[test]

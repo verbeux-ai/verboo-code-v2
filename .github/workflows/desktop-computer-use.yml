@@ -5,13 +5,15 @@ on:
     paths:
       - '.github/workflows/desktop-computer-use.yml'
       - 'apps/desktop/src-tauri/**'
-      - 'apps/desktop/tauri/tests/wayland/**'
+      - 'apps/desktop/tauri/tests/computer/**'
+      - 'apps/desktop/tauri/ui/computer-*'
   push:
     branches: [master, feat/native-computer-use]
     paths:
       - '.github/workflows/desktop-computer-use.yml'
       - 'apps/desktop/src-tauri/**'
-      - 'apps/desktop/tauri/tests/wayland/**'
+      - 'apps/desktop/tauri/tests/computer/**'
+      - 'apps/desktop/tauri/ui/computer-*'
   workflow_dispatch:
 
 permissions:
@@ -110,6 +112,14 @@ jobs:
           Start-Sleep -Seconds 2
           $written = (Get-Content -LiteralPath $note -Raw -Encoding utf8).Trim()
           if ($written -cne $expected) { throw "The note holds '$written' instead of '$expected'." }
+          # The agent waits while the user writes, and notices it without being told.
+          $waiting = Start-Process $live -ArgumentList 'wait', 'Notepad' -PassThru -NoNewWindow -RedirectStandardOutput waited.txt
+          Start-Sleep -Seconds 4
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.SendKeys]::SendWait(' Ana')
+          if (-not $waiting.WaitForExit(30000)) { $waiting.Kill(); throw 'The wait did not end.' }
+          Get-Content waited.txt
+          if (-not (Select-String -LiteralPath waited.txt -Pattern 'Changed' -Quiet)) { throw 'The wait ended for another reason.' }
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7.0.1
@@ -147,6 +157,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libgtk-3-dev \
             libayatana-appindicator3-dev libpipewire-0.3-dev pkg-config dbus-x11 \
+            xvfb openbox mousepad xdotool x11-utils \
             gnome-shell gnome-text-editor xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber python3-dbus python3-pil
       - name: Create the resource directories
         shell: bash
@@ -154,11 +165,15 @@ jobs:
       # The skipped test starts the real profile, which needs the built product; the release workflow builds it and runs every test.
       - name: Test the application
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- --skip shutdown_disposes_the_real_profile
+      - name: Build the application
+        if: runner.os == 'Linux'
+        run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Use the bar and the balloon on an X11 desktop
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- apps/desktop/tauri/tests/computer/x11.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/x11"
       - name: Share the screen of a Wayland desktop
         if: runner.os == 'Linux'
-        run: |
-          cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-          dbus-run-session -- apps/desktop/tauri/tests/wayland/run.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof"
+        run: dbus-run-session -- apps/desktop/tauri/tests/computer/wayland.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/wayland"
       - uses: actions/upload-artifact@v7.0.1
         if: always() && runner.os == 'Linux'
         with:

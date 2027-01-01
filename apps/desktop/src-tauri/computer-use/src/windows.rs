@@ -36,23 +36,26 @@ use windows_sys::{
             GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
             TOKEN_QUERY,
         },
-        System::Threading::{
-            AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
-            QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        System::{
+            SystemInformation::GetTickCount,
+            Threading::{
+                AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+                QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
             Input::KeyboardAndMouse::{
-                SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+                GetLastInputInfo, LASTINPUTINFO, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
                 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
                 MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
                 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
             },
             WindowsAndMessaging::{
-                BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow,
+                BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
                 GetSystemMetrics, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-                SetForegroundWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WHEEL_DELTA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                 WS_EX_TRANSPARENT,
             },
         },
@@ -78,6 +81,16 @@ impl Drop for Physical {
     fn drop(&mut self) {
         if !self.0.is_null() {
             unsafe { SetThreadDpiAwarenessContext(self.0) };
+        }
+    }
+}
+
+pub(crate) fn show_quietly(window: isize, visible: bool) {
+    let window = window as HWND;
+    unsafe {
+        ShowWindow(window, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if visible {
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
         }
     }
 }
@@ -546,6 +559,19 @@ impl Desktop for System {
             .spawn()
             .map(drop)
             .map_err(|_| Fault("app_not_opened"))
+    }
+
+    fn pointer(&self) -> Option<Point> {
+        let _physical = Physical::new();
+        let mut at = POINT { x: 0, y: 0 };
+        (unsafe { GetCursorPos(&mut at) } != 0).then(|| Point { x: at.x.into(), y: at.y.into() })
+    }
+
+    fn idle(&self) -> Option<Duration> {
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // Both clocks start again together after 49 days.
+        (unsafe { GetLastInputInfo(&mut last) } != 0)
+            .then(|| Duration::from_millis(unsafe { GetTickCount() }.wrapping_sub(last.dwTime).into()))
     }
 
     fn move_to(&self, at: Point) -> Result<()> {

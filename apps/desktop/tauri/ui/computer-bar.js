@@ -29,13 +29,11 @@
     document.documentElement.dataset.theme = view.dark ? 'dark' : 'light'
     document.documentElement.lang = view.language
     labels = view.labels
-    working = view.status === 'working'
+    working = view.status !== 'idle'
+    bar.dataset.status = view.status
     text.placeholder = labels.placeholder
     text.setAttribute('aria-label', labels.placeholder)
-    if (answer.textContent !== view.text) {
-      answer.textContent = view.text
-      answer.scrollTop = answer.scrollHeight
-    }
+    answer.textContent = view.text
     panel.hidden = view.text === ''
     if (view.unsent !== undefined && text.value === '') text.value = view.unsent
     settle()
@@ -48,6 +46,7 @@
     settle()
   }
 
+  document.documentElement.toggleAttribute('data-square', navigator.userAgent.includes('Linux'))
   window.addEventListener('verboo-computer-bar', event => { present(event.detail) })
   window.addEventListener('verboo-computer-bar-open', () => { text.focus(); text.select() })
   text.addEventListener('input', settle)

@@ -73,6 +73,7 @@ async function fixture() {
   const native: NativeComputerUse = {
     read: () => Promise.reject(failing), set: () => Promise.reject(failing), setShortcut: () => Promise.reject(failing),
     requestPermission: () => Promise.resolve(), finished: () => Promise.resolve(), toggleBar: () => Promise.resolve(),
+    answered: () => Promise.resolve(), say: () => Promise.resolve(),
     present: (view) => { views.push(view); return Promise.resolve() },
     subscribe: (listener) => { tell = listener; return () => { tell = () => {} } },
   }
@@ -133,6 +134,10 @@ it('sends to the focused conversation and keeps it open until it received the me
   expect(f.prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Write a note' }], 'queue')
   expect(f.release).toHaveBeenCalledOnce()
   expect(f.connectWorkspace).not.toHaveBeenCalled()
+  f.status(alpha, true)
+  f.tell({ type: 'submit', text: 'In blue' })
+  await settled()
+  expect(f.prompt).toHaveBeenLastCalledWith([{ type: 'text', text: 'In blue' }], 'steer')
 })
 
 it('starts a conversation in the first project when none is open', async () => {
@@ -174,7 +179,7 @@ it('stops a subagent together with the conversation that started it', async () =
   const child = 'child' as SessionId
   f.parents.set(child, beta)
   f.status(child, true)
-  f.tell({ type: 'active', sessionId: child })
+  f.tell({ type: 'active', sessionId: child, text: '' })
   f.tell({ type: 'stop' })
   await settled()
   expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ sessionId: beta })

@@ -13,6 +13,7 @@ mod engine;
 mod picture;
 mod policy;
 mod shared;
+mod wait;
 
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
@@ -33,7 +34,8 @@ mod system {
 use engine::Engine;
 use std::sync::OnceLock;
 
-pub use engine::{Access, Action, App, Button, Frame, Listed, Picture, Size, View, Window};
+pub use engine::{Access, Action, App, Button, Cue, Frame, Listed, Picture, Size, View, Window};
+pub use wait::{Ended, Waited};
 
 /// A stable code the Host turns into an explanation for the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +43,8 @@ pub struct Fault(pub &'static str);
 
 pub type Result<T> = std::result::Result<T, Fault>;
 
-fn engine() -> Result<Engine<'static>> {
-    system::desktop().map(Engine::new).ok_or(Fault("desktop_unavailable"))
+fn engine(cue: &dyn Fn(Cue)) -> Result<Engine<'_>> {
+    system::desktop().map(|desktop| Engine::new(desktop, cue)).ok_or(Fault("desktop_unavailable"))
 }
 
 /// Whether the session of the user can be controlled at all.
@@ -58,36 +60,66 @@ pub fn access() -> Access {
 
 /// Normal windows on screen, the front one first, and then the screens.
 pub fn windows() -> Result<Vec<Listed>> {
-    engine()?.listed()
+    engine(&|_| {})?.listed()
 }
 
 /// Captures a window or a screen as it is now.
-pub fn capture(window: &Window, stop: &dyn Fn() -> bool) -> Result<View> {
-    engine()?.capture(window, stop)
+pub fn capture(window: &Window, stop: &dyn Fn() -> bool, cue: &dyn Fn(Cue)) -> Result<View> {
+    engine(cue)?.capture(window, stop)
 }
 
 /// Sends one input to a window or a screen and captures the effect.
-pub fn act(window: &Window, action: &Action, stop: &dyn Fn() -> bool) -> Result<View> {
-    engine()?.act(window, action, stop)
+pub fn act(window: &Window, action: &Action, stop: &dyn Fn() -> bool, cue: &dyn Fn(Cue)) -> Result<View> {
+    engine(cue)?.act(window, action, stop)
+}
+
+/// Waits until the user did a step that was asked of them, and notices that by
+/// itself. The pointer moves to `at`, a position in the last capture of `window`.
+/// `answered` tells that the user wrote a message instead.
+pub fn wait(
+    window: Option<&Window>, at: Option<&Frame>, answered: &dyn Fn() -> bool, stop: &dyn Fn() -> bool, cue: &dyn Fn(Cue),
+) -> Result<Waited> {
+    engine(cue)?.wait(window, at, answered, stop)
+}
+
+/// Where the pointer is in desktop coordinates, where the system tells.
+pub fn pointer() -> Option<(f64, f64)> {
+    system::desktop()?.pointer().map(|at| (at.x, at.y))
 }
 
 /// Finds an installed application by the name a person would use.
 pub fn find_app(name: &str) -> Result<App> {
-    engine()?.find(name)
+    engine(&|_| {})?.find(name)
 }
 
 /// Opens an application and waits for its window to come forward.
 pub fn open_app(app: &App, stop: &dyn Fn() -> bool) -> Result<Window> {
-    engine()?.open(app, stop)
+    engine(&|_| {})?.open(app, stop)
 }
 
-/// Turns a window into one that takes the keyboard while the application behind it stays in front.
+/// Keeps a window over the other applications without activating the product.
+/// With `keyboard` it can receive the keys while the application behind it stays in front.
 ///
 /// # Safety
 /// `window` is a live `NSWindow`, and the caller is on the main thread.
 #[cfg(target_os = "macos")]
-pub unsafe fn float_panel(window: *mut std::ffi::c_void) {
-    system::float_panel(window);
+pub unsafe fn float_panel(window: *mut std::ffi::c_void, keyboard: bool, radius: f64) {
+    system::float_panel(window, keyboard, radius);
+}
+
+/// Shows a floating window that never receives the keyboard.
+///
+/// # Safety
+/// `window` was given to [`float_panel`], and the caller is on the main thread.
+#[cfg(target_os = "macos")]
+pub unsafe fn show_quietly(window: *mut std::ffi::c_void) {
+    system::show_quietly(window);
+}
+
+/// Shows or hides a window over the others without giving it the keyboard.
+#[cfg(target_os = "windows")]
+pub fn show_quietly(window: isize, visible: bool) {
+    system::show_quietly(window, visible);
 }
 
 /// Shows a floating window and gives it the keyboard without activating the product.
@@ -178,6 +210,9 @@ pub use system::Listening;
 pub fn listen(description: &str, shortcut: &str, pressed: Box<dyn Fn() + Send>) -> Listening {
     system::listen(description, shortcut, pressed)
 }
+
+#[cfg(target_os = "linux")]
+pub use system::take_keyboard;
 
 /// Ends sharing until the next use.
 #[cfg(target_os = "linux")]

@@ -187,6 +187,8 @@
         setShortcut: shortcut => invoke('computer_use_shortcut', { shortcut }),
         requestPermission: permission => invoke('computer_use_permission', { permission }),
         finished: () => invoke('computer_use_finished'),
+        answered: () => invoke('computer_use_answered'),
+        say: (text, ended) => invoke('computer_use_say', { text, ended }),
         toggleBar: () => invoke('computer_bar_toggle'),
         present: view => invoke('computer_bar_present', { view }),
         subscribe(listener) {

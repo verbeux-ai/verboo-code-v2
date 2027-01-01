@@ -11,6 +11,6 @@ const view = { window: notes, image: { data: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA
 
 /** Mount the provider behind the recorded desktop transport. */
 export async function apply(ctx) {
-  ctx.provide('desktopComputer', { request: async (_session, command) => replies[command.type] ?? view })
+  ctx.provide('desktopComputer', { request: async (_session, command) => replies[command.type] ?? (command.type === 'wait' ? { ...view, ended: 'changed' } : view) })
   await ctx.plugin(await import('@deepseek-ai/dsh-verboo-computer-use'))
 }

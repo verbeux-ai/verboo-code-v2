@@ -71,13 +71,15 @@ pnpm run start:desktop
 
 消息框中的电脑按钮用于开启电脑控制。之后模型可以打开应用、查看窗口和屏幕，并在其中使用指针和键盘，直到用户关闭电脑控制。不再询问其他许可；在终端窗口中输入的命令在命令沙箱之外运行。既没有 X11 也没有 Wayland 屏幕共享服务的 Linux 桌面不显示此按钮。所选模型必须接受图像输入。
 
-按 Ctrl+Space 可在其他应用上方打开一个小条。按 Enter 向当前会话发送消息，小条显示回答，并提供一个用于关闭小条或停止工作的控件。拖动小条可移动它。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
+按 Ctrl+Space 可在其他应用上方打开一个小条。按 Enter 向当前会话发送消息；小条有一个用于关闭小条或停止工作的控件。拖动小条可移动它。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
+
+模型使用电脑时，指针平滑移动到每个位置，旁边的气泡显示一句短句；完整回答保留在会话中。气泡既不接收点击也不占用键盘，也不会出现在图片中。只有用户能完成某个步骤时，气泡会提出请求。随后应用观察屏幕和最近一次输入的时间，出现变化后无需确认即继续。屏幕变化不代表批准：发送、付款和删除仍需等待回答。在小条中发送消息也会结束等待。不使用电脑的任务，其回答以缩短的形式显示在小条中。
 
 macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。开启电脑控制时会请求缺少的权限：打开系统设置中的列表，并显示一张卡片，用户将其中的图标拖入该列表。macOS 按应用和签名保存这些权限，因此 `pnpm run dev:desktop` 以 **Verboo Code Dev** 的身份运行并拥有自己的条目，新的原生构建需要重新授权。
 
-Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。小条在何处打开以及是否保持在其他窗口上方也由桌面决定。桌面具有 `GlobalShortcuts` 门户时提供快捷键，该门户可能分配其他按键；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
+Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。小条在何处打开以及是否保持在其他窗口上方也由桌面决定。应用在那里无法把窗口放在指针旁边，因此短句显示在小条中；需要用户操作时，小条会打开。桌面具有 `GlobalShortcuts` 门户时提供快捷键，该门户可能分配其他按键；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
 
-截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框会被拒绝；Wayland 除外，因为它不说明某个位置属于哪个程序。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存，并在该 GNOME 桌面上[运行桌面应用](tests/wayland/run.sh)。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
+截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框会被拒绝；Wayland 除外，因为它不说明某个位置属于哪个程序。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存，并在 [X11](tests/computer/x11.sh) 和该 [GNOME 桌面](tests/computer/wayland.sh)上运行桌面应用。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
 
 ## 原生分发
 

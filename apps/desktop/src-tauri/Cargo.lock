@@ -4823,6 +4823,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-web-kit",
  "png",
+ "raw-window-handle",
  "reqwest",
  "semver",
  "serde",

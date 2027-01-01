@@ -10,6 +10,7 @@ use crate::engine::Desktop;
 pub use shortcut::Listening;
 pub(crate) use shortcut::{listen, listens};
 pub(crate) use wayland::{prepare, release, request_access};
+pub use x11::take_keyboard;
 
 /// Whether the session shares whole screens and hides which windows exist. A
 /// Wayland session usually offers X11 as well, which shows only old applications.

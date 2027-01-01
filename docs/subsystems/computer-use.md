@@ -6,13 +6,13 @@ Computer use lets a model see and control applications on the local desktop thro
 
 ## Use it in Verboo Code Desktop
 
-The computer button in the message box turns computer control on and off. This switch is the only permission: while it is on, every conversation may use the whole computer, and no application asks again. Ctrl+Space opens a small bar over other applications. It sends messages to the conversation, shows its answers, and stops its work.
+The computer button in the message box turns computer control on and off. This switch is the only permission: while it is on, every conversation may use the whole computer, and no application asks again. Ctrl+Space opens a small bar over other applications. It sends messages to the conversation and stops its work. The pointer moves visibly, and a small balloon beside it says in one short sentence what the model does. When a step belongs to the user, the balloon asks for it and the work continues by itself once the screen shows a change.
 
 | Owner | Responsibility |
 |---|---|
 | [`dsh-computer-use`](../../packages/computer-use/computer-use/README.md) | One provider registration for each composition |
 | [`dsh-verboo-computer-use`](../../packages/computer-use/verboo-computer-use/README.md) | The `desktop_computer_use` tool and its recorded pictures |
-| [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, system permissions, the bar, pictures, pointer and keyboard |
+| [Desktop application](../../apps/desktop/tauri/README.md#computer-use) | The switch, system permissions, the bar, the balloon, pictures, pointer and keyboard |
 
 The desktop application decides whether any request runs. Turning computer control off stops the running operation and refuses every later one; the model has no way to turn it on. Verboo Code itself and the dialogs in which the system asks for a password or a permission stay with the user. Wayland is the exception: it does not tell which program a position belongs to, so such a dialog on a shared screen receives input like any other window, and Verboo Code only hides its own windows.
 

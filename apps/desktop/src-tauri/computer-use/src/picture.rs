@@ -51,6 +51,25 @@ impl Pixels {
         }
     }
 
+    /// The average brightness of squares of eight pixels, in rows.
+    pub fn tiles(&self) -> Vec<u8> {
+        const SIDE: usize = 8;
+        let across = self.width.div_ceil(SIDE);
+        let mut tiles = Vec::with_capacity(across * self.height.div_ceil(SIDE));
+        for rows in self.data.chunks(self.width * 4 * SIDE) {
+            let mut sums = vec![(0u32, 0u32); across];
+            for row in rows.chunks_exact(self.width * 4) {
+                for (x, pixel) in row.chunks_exact(4).enumerate() {
+                    let (sum, count) = &mut sums[x / SIDE];
+                    *sum += u32::from(pixel[0]) + u32::from(pixel[1]) + u32::from(pixel[2]);
+                    *count += 3;
+                }
+            }
+            tiles.extend(sums.iter().map(|(sum, count)| (sum / count) as u8));
+        }
+        tiles
+    }
+
     /// Averages the source pixels that fall in each pixel of a smaller picture.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn shrink(self, width: usize, height: usize) -> Self {
@@ -102,6 +121,13 @@ mod tests {
     fn at(picture: &Pixels, x: usize, y: usize) -> [u8; 3] {
         let start = (y * picture.width + x) * 4;
         picture.data[start..start + 3].try_into().unwrap()
+    }
+
+    #[test]
+    fn averages_squares_of_a_picture() {
+        let mut pixels = Pixels { width: 10, height: 9, data: vec![0; 10 * 9 * 4] };
+        pixels.fill(Area { left: 0, top: 0, right: 4, bottom: 8 }, [200; 3]);
+        assert_eq!(pixels.tiles(), [100, 0, 0, 0]);
     }
 
     #[test]

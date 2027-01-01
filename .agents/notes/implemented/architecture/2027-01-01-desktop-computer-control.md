@@ -22,6 +22,10 @@ On Wayland, the desktop shares a screen and its input through its portals after 
 
 The bar opened by the shortcut is a second window of the same application. The main window owns the conversation; the bar only sends messages and shows state.
 
+The user follows the work on the screen instead of reading a transcript. The real pointer glides to its target, and a balloon beside it holds one sentence that the model gives with the action. The sentence is an argument of the tool, so it is recorded with the call and needs no second request. Long answers stay in the conversation.
+
+A step that only the user can do is an operation that waits. It ends after the user acted and the picture changed, and returns a new picture, so the model judges the result and the user confirms nothing. The end of a wait never counts as the answer to a question about a consequential step.
+
 ## Alternatives considered
 
 **A separate assistant application.** It would isolate native failures but adds an installation, a second identity in the system permissions, and another product for the user to understand.
@@ -33,6 +37,10 @@ The bar opened by the shortcut is a second window of the same application. The m
 **Recognizing payments, sending, and deletion in code.** Buttons and pages have no reliable marker for these steps. The tool description asks the model to confirm them.
 
 **Accessibility actions without the real pointer.** They keep the user's pointer free, but support varies by application and a silent failure looks like success. Pointer input with a returned picture behaves the same everywhere.
+
+**A drawn second pointer.** It would leave the user's pointer where it is but suggests that both can work at the same time, while the input moves the real one.
+
+**A button to confirm a finished step.** It interrupts the user in the application where the step happens, and the picture already shows the result.
 
 **Command-line input tools on Linux.** They need an installation by the user, and some need access to input devices as an administrator.
 

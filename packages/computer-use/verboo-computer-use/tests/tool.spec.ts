@@ -207,3 +207,32 @@ it('is unavailable outside a conversation and outside the desktop application', 
   const agent = { session: { id: 'one' } }
   await expect(tool.execute({ action: 'windows' }, { ...exec, agent } as ToolRunContext)).rejects.toThrow('desktop application')
 })
+
+it('speaks once for each action, in a short line', async () => {
+  const { run, sent } = setup()
+  await run({ action: 'open_app', app: 'Notes', say: ' Opening\n Notes ' })
+  expect(sent.filter(command => command.type !== 'state').map(command => command.say)).toEqual(['Opening Notes', undefined, undefined])
+  await run({ action: 'click', window_id: 7, x: 1, y: 1, say: 'word '.repeat(60) })
+  expect(sent.at(-1)?.say).toBe(`${'word '.repeat(23).trim()}…`)
+})
+
+it('waits until the user did the step and shows the result', async () => {
+  const ended = { now: 'changed' }
+  const { run, sent } = setup({ native: command => command.type === 'wait' ? { ...view, ended: ended.now } : undefined })
+  await expect(run({ action: 'wait_for_user' })).rejects.toThrow('Say what the user has to do')
+  const say = 'Type your password'
+  const first = JSON.stringify(await run({ action: 'wait_for_user', say }))
+  expect(first).toContain('not an approval')
+  expect(first).toContain('window_id')
+  expect(sent.at(-1)).toEqual({ type: 'wait', epoch: 1, say })
+  // The picture of the wait is the newest one of this window.
+  await run({ action: 'wait_for_user', say, window_id: 7, x: 400, y: 200 })
+  expect(sent.at(-1)).toEqual({ type: 'wait', epoch: 1, say, window: notes, at: { size: { width: 800, height: 400 }, x: 400, y: 200 } })
+  await run({ action: 'wait_for_user', say, window_id: 7, x: 400 })
+  expect(sent.at(-1)).toEqual({ type: 'wait', epoch: 1, say, window: notes })
+  await expect(run({ action: 'wait_for_user', say, window_id: 8 })).rejects.toThrow('before you point at it')
+  ended.now = 'message'
+  expect(JSON.stringify(await run({ action: 'wait_for_user', say }))).toContain('wrote a message')
+  ended.now = 'nothing'
+  expect(JSON.stringify(await run({ action: 'wait_for_user', say }))).toContain('ten minutes')
+})

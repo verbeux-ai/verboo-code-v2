@@ -1,8 +1,9 @@
 //! Drives one application from a terminal: `live windows`, `live find NAME`, `live open NAME`, `live do APP ACTION...`.
 //! Actions are the JSON the Host sends. They move the pointer and type in the named application.
+//! `live wait APP` ends when the person at the computer changed something.
 //! `screen` in place of APP names the main screen. On a Wayland desktop `live share` asks for the screen first,
 //! and VERBOO_SCREEN_CHOICE names the file that keeps the answer.
-use verboo_computer_use::{act, access, capture, find_app, open_app, windows, Action, View, Window};
+use verboo_computer_use::{act, access, capture, find_app, open_app, wait, windows, Action, View, Window};
 
 fn target(name: &str) -> Window {
     let list = windows().expect("windows");
@@ -36,19 +37,26 @@ fn run() {
         ["find", name] => println!("{:?}", find_app(name)),
         ["open", name] => println!("{:?}", find_app(name).and_then(|app| open_app(&app, &stop))),
         ["capture", name] => {
-            save("capture.jpg", &capture(&target(name), &stop).expect("capture"));
+            save("capture.jpg", &capture(&target(name), &stop, &|_| {}).expect("capture"));
         }
         ["do", name, steps @ ..] => {
-            let mut view = capture(&target(name), &stop).expect("capture");
+            let mut view = capture(&target(name), &stop, &|_| {}).expect("capture");
             save("step-0.jpg", &view);
             for (index, step) in steps.iter().enumerate() {
                 let window = view.window.expect("window");
                 let action: Action = serde_json::from_str(step).expect("action");
                 let started = std::time::Instant::now();
-                view = act(&window, &action, &stop).unwrap_or_else(|fault| panic!("step {}: {}", index + 1, fault.0));
+                view = act(&window, &action, &stop, &|_| {}).unwrap_or_else(|fault| panic!("step {}: {}", index + 1, fault.0));
                 println!("step {} in {:?}", index + 1, started.elapsed());
                 save(&format!("step-{}.jpg", index + 1), &view);
             }
+        }
+        ["wait", name] => {
+            let started = std::time::Instant::now();
+            println!("waiting");
+            let waited = wait(Some(&target(name)), None, &|| false, &stop, &|_| {}).expect("wait");
+            println!("{:?} after {:?}", waited.ended, started.elapsed());
+            save("waited.jpg", &waited.view);
         }
         #[cfg(target_os = "linux")]
         ["listen", shortcut, seconds] => {
@@ -62,7 +70,7 @@ fn run() {
             let seconds = wait.first().map_or(0, |wait| wait.parse().expect("seconds"));
             std::thread::sleep(std::time::Duration::from_secs(seconds));
         }
-        _ => println!("windows | find NAME | open NAME | capture APP | do APP ACTION..."),
+        _ => println!("windows | find NAME | open NAME | capture APP | do APP ACTION... | wait APP"),
     }
 }
 

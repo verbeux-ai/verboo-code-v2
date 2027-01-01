@@ -7,10 +7,19 @@ use crate::{
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 /// The longest edge keeps small text readable at a size models accept.
 const MAX_EDGE: f64 = 1470.0;
+/// The pointer moves this often on its way, so that the user can follow it.
+const GLIDE_STEP: Duration = Duration::from_millis(8);
+/// Steps of a short and of a long way: from about a fifth to half of a second.
+const GLIDE_LEAST: f64 = 16.0;
+const GLIDE_MOST: f64 = 56.0;
 /// Lets the application draw the effect of an action before it is captured.
 const SETTLE: Duration = Duration::from_millis(220);
 /// How long the system may take to bring a window forward.
@@ -149,6 +158,17 @@ pub(crate) struct Point {
     pub y: f64,
 }
 
+/// What the product shows to the user while an operation runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cue {
+    /// The pointer reached this position in desktop coordinates.
+    Pointer { x: f64, y: f64 },
+    /// A capture starts, where windows of this process would cover the picture.
+    Looking,
+    /// The capture ended.
+    Looked,
+}
+
 /// What each operating system provides. Positions are desktop coordinates.
 pub(crate) trait Desktop {
     fn access(&self) -> Access;
@@ -176,6 +196,10 @@ pub(crate) trait Desktop {
     fn find(&self, name: &str) -> Result<App>;
     fn open(&self, app: &App) -> Result<()>;
 
+    /// Where the pointer is, or where it was sent last when the system does not tell.
+    fn pointer(&self) -> Option<Point>;
+    /// The time since the last key, button or movement, where the system tells.
+    fn idle(&self) -> Option<Duration>;
     fn move_to(&self, at: Point) -> Result<()>;
     fn drag_to(&self, at: Point) -> Result<()>;
     fn button(&self, at: Point, button: Button, down: bool, count: u8) -> Result<()>;
@@ -187,19 +211,25 @@ pub(crate) trait Desktop {
     fn sleep(&self, time: Duration) {
         std::thread::sleep(time);
     }
+    /// A clock that only moves forward.
+    fn clock(&self) -> Duration {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed()
+    }
 }
 
 pub(crate) struct Engine<'a> {
-    desktop: Box<dyn Desktop + 'a>,
+    pub(crate) desktop: Box<dyn Desktop + 'a>,
+    cue: &'a dyn Fn(Cue),
 }
 
-type Stop<'a> = &'a dyn Fn() -> bool;
+pub(crate) type Stop<'a> = &'a dyn Fn() -> bool;
 
-fn own(pid: i32) -> bool {
+pub(crate) fn own(pid: i32) -> bool {
     u32::try_from(pid).is_ok_and(|pid| pid == std::process::id())
 }
 
-fn forbidden(window: &Window) -> bool {
+pub(crate) fn forbidden(window: &Window) -> bool {
     !window.screen && (own(window.pid) || blocked(&window.app, &window.app_id))
 }
 
@@ -215,8 +245,8 @@ fn refused(program: &Program) -> Option<Fault> {
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(desktop: Box<dyn Desktop + 'a>) -> Self {
-        Self { desktop }
+    pub fn new(desktop: Box<dyn Desktop + 'a>, cue: &'a dyn Fn(Cue)) -> Self {
+        Self { desktop, cue }
     }
 
     pub fn listed(&self) -> Result<Vec<Listed>> {
@@ -316,23 +346,20 @@ impl<'a> Engine<'a> {
         let target = self.prepare(&now, stop)?;
         let mark = match action {
             Action::Click { at, button, count } => {
-                let at = self.locate(&target, at)?;
+                let at = self.reach(&target, at, stop)?;
                 self.click(at, *button, (*count).clamp(1, 3))?;
                 Some(at)
             }
-            Action::Move { at } => {
-                let at = self.locate(&target, at)?;
-                self.desktop.move_to(at)?;
-                Some(at)
-            }
+            Action::Move { at } => Some(self.reach(&target, at, stop)?),
             Action::Drag { from, to } => {
-                let (from, to) = (self.locate(&target, from)?, self.locate(&target, to)?);
+                self.locate(&target, to)?;
+                let from = self.reach(&target, from, stop)?;
+                let to = self.locate(&target, to)?;
                 self.drag(from, to, stop)?;
                 Some(to)
             }
             Action::Scroll { at, dx, dy } => {
-                let at = self.locate(&target, at)?;
-                self.desktop.move_to(at)?;
+                let at = self.reach(&target, at, stop)?;
                 self.desktop.sleep(Duration::from_millis(15));
                 self.desktop.scroll(*dx, *dy)?;
                 Some(at)
@@ -356,7 +383,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn pause(&self, time: Duration, stop: Stop) -> Result<()> {
+    pub(crate) fn pause(&self, time: Duration, stop: Stop) -> Result<()> {
         if stop() {
             return Err(Fault("cancelled"));
         }
@@ -365,7 +392,7 @@ impl<'a> Engine<'a> {
     }
 
     /// The window as it is now.
-    fn current(&self, window: &Window) -> Result<Window> {
+    pub(crate) fn current(&self, window: &Window) -> Result<Window> {
         self.desktop
             .windows()?
             .into_iter()
@@ -410,10 +437,8 @@ impl<'a> Engine<'a> {
         Ok(now)
     }
 
-    /// Maps a capture position to the desktop and requires the application of the
-    /// window to own what is there, which includes its menus and dialogs. On a
-    /// screen every program may own it except the ones that stay with the user.
-    fn locate(&self, window: &Window, frame: &Frame) -> Result<Point> {
+    /// Maps a capture position to the desktop.
+    pub(crate) fn map(window: &Window, frame: &Frame) -> Result<Point> {
         let (width, height) = (f64::from(frame.size.width), f64::from(frame.size.height));
         if width < 1.0 || height < 1.0 || !(0.0..=width).contains(&frame.x) || !(0.0..=height).contains(&frame.y) {
             return Err(Fault("outside_window"));
@@ -422,10 +447,17 @@ impl<'a> Engine<'a> {
         let map = |value: f64, of: f64, start: i32, size: i32| {
             f64::from(start) + (value / of * f64::from(size)).min(f64::from(size) - 1.0)
         };
-        let at = Point {
+        Ok(Point {
             x: map(frame.x, width, window.x, window.width),
             y: map(frame.y, height, window.y, window.height),
-        };
+        })
+    }
+
+    /// Maps a capture position and requires the application of the window to own
+    /// what is there, which includes its menus and dialogs. On a screen every
+    /// program may own it except the ones that stay with the user.
+    fn locate(&self, window: &Window, frame: &Frame) -> Result<Point> {
+        let at = Self::map(window, frame)?;
         let owner = self.desktop.owner_at(at);
         if window.screen {
             return owner.as_ref().and_then(refused).map_or(Ok(at), Err);
@@ -442,8 +474,45 @@ impl<'a> Engine<'a> {
         program.as_ref().and_then(refused).map_or(Ok(()), Err)
     }
 
+    /// Moves the pointer to a capture position where the user can follow it. What
+    /// is there is checked again on arrival, because moving over other parts of
+    /// the screen can open something.
+    fn reach(&self, window: &Window, frame: &Frame, stop: Stop) -> Result<Point> {
+        let at = self.locate(window, frame)?;
+        self.glide(self.desktop.pointer(), at, stop, &|at| self.desktop.move_to(at))?;
+        self.locate(window, frame)
+    }
+
+    /// Takes the pointer along a slightly bent path that starts and ends slowly.
+    pub(crate) fn glide(&self, from: Option<Point>, to: Point, stop: Stop, go: &dyn Fn(Point) -> Result<()>) -> Result<()> {
+        let arrive = || {
+            go(to)?;
+            (self.cue)(Cue::Pointer { x: to.x, y: to.y });
+            Ok(())
+        };
+        let Some(from) = from else { return arrive() };
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let distance = dx.hypot(dy);
+        if distance < 2.0 {
+            return arrive();
+        }
+        let steps = (GLIDE_LEAST + distance.sqrt() * 1.2).min(GLIDE_MOST).round();
+        let bend = (distance * 0.05).min(28.0) / distance;
+        for n in 1..steps as u32 {
+            let time = f64::from(n) / steps;
+            let part = time.powi(3) * (time * (time * 6.0 - 15.0) + 10.0);
+            let aside = (std::f64::consts::PI * part).sin() * bend;
+            let at = Point { x: from.x + dx * part + dy * aside, y: from.y + dy * part - dx * aside };
+            // Only the destination has to exist: the path may cross a gap between two screens.
+            if go(at).is_ok() {
+                (self.cue)(Cue::Pointer { x: at.x, y: at.y });
+            }
+            self.pause(GLIDE_STEP, stop)?;
+        }
+        arrive()
+    }
+
     fn click(&self, at: Point, button: Button, count: u8) -> Result<()> {
-        self.desktop.move_to(at)?;
         self.desktop.sleep(Duration::from_millis(15));
         for n in 1..=count {
             if n > 1 {
@@ -459,22 +528,17 @@ impl<'a> Engine<'a> {
     }
 
     fn drag(&self, from: Point, to: Point, stop: Stop) -> Result<()> {
-        self.desktop.move_to(from)?;
         self.desktop.sleep(Duration::from_millis(20));
-        let mut last = from;
+        let last = Cell::new(from);
         let moved = self.desktop.button(from, Button::Left, true, 1).and_then(|()| {
             self.desktop.sleep(Duration::from_millis(25));
-            const STEPS: u32 = 16;
-            for n in 1..=STEPS {
-                let part = f64::from(n) / f64::from(STEPS);
-                last = Point { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
-                self.desktop.drag_to(last)?;
-                self.pause(Duration::from_millis(12), stop)?;
-            }
-            Ok(())
+            self.glide(Some(from), to, stop, &|at| {
+                last.set(at);
+                self.desktop.drag_to(at)
+            })
         });
         // The button is released whatever happened, where the pointer is.
-        moved.and(self.desktop.button(last, Button::Left, false, 1))
+        moved.and(self.desktop.button(last.get(), Button::Left, false, 1))
     }
 
     /// Types in short runs and stops as soon as another window has the keyboard.
@@ -494,10 +558,13 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn observe(&self, window: Window, mark: Option<Point>) -> Result<View> {
+    pub(crate) fn observe(&self, window: Window, mark: Option<Point>) -> Result<View> {
         let scale = self.desktop.scale(&window);
-        let (width, height) = fit(f64::from(window.width) * scale, f64::from(window.height) * scale);
-        let mut pixels = self.desktop.capture(&window, width, height)?;
+        let (width, height) = fit(f64::from(window.width) * scale, f64::from(window.height) * scale, MAX_EDGE);
+        (self.cue)(Cue::Looking);
+        let pixels = self.desktop.capture(&window, width, height);
+        (self.cue)(Cue::Looked);
+        let mut pixels = pixels?;
         if let Some(mark) = mark {
             let place = |value: f64, start: i32, size: i32, pixels: usize| {
                 ((value - f64::from(start)) / f64::from(size) * pixels as f64).round() as i32
@@ -516,8 +583,8 @@ impl<'a> Engine<'a> {
 }
 
 /// Limits the longest edge without enlarging a small window.
-fn fit(width: f64, height: f64) -> (usize, usize) {
-    let ratio = (MAX_EDGE / width.max(height).max(1.0)).min(1.0);
+pub(crate) fn fit(width: f64, height: f64, edge: f64) -> (usize, usize) {
+    let ratio = (edge / width.max(height).max(1.0)).min(1.0);
     let size = |value: f64| ((value * ratio).round() as usize).max(2);
     (size(width), size(height))
 }
@@ -548,7 +615,8 @@ fn runs(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
+    use crate::wait::Ended;
+    use std::cell::RefCell;
 
     struct Fake {
         list: RefCell<Vec<Window>>,
@@ -562,6 +630,11 @@ mod tests {
         closes_on_click: bool,
         lists: bool,
         access: Access,
+        pointer: Cell<Option<Point>>,
+        time: Cell<Duration>,
+        input: Cell<Duration>,
+        /// The brightness of the screen at a time.
+        shade: fn(Duration) -> u8,
     }
 
     fn window() -> Window {
@@ -580,7 +653,8 @@ mod tests {
             list: RefCell::new(vec![window()]), front: Cell::new(7), activates: true, owner: RefCell::new(program(42, "Notes")),
             keyboard: RefCell::new(program(42, "Notes")), behind: true,
             log: RefCell::default(), steals_after: Cell::new(usize::MAX), closes_on_click: false, lists: true,
-            access: Access { capture: true, input: true },
+            access: Access { capture: true, input: true }, pointer: Cell::new(None),
+            time: Cell::default(), input: Cell::default(), shade: |_| 100,
         }
     }
 
@@ -604,7 +678,7 @@ mod tests {
         fn reachable(&self, _: &Window) -> Result<()> { Ok(()) }
         fn capture(&self, _: &Window, width: usize, height: usize) -> Result<Pixels> {
             self.note("capture".into())?;
-            Ok(Pixels { width, height, data: vec![100; width * height * 4] })
+            Ok(Pixels { width, height, data: vec![(self.shade)(self.time.get()); width * height * 4] })
         }
         fn captures_behind(&self) -> bool { self.behind }
         fn lists_windows(&self) -> bool { self.lists }
@@ -613,6 +687,9 @@ mod tests {
             Ok(App { app: name.into(), app_id: format!("com.example.{}", name.to_lowercase()), target: "/x".into() })
         }
         fn open(&self, _: &App) -> Result<()> { self.note("open".into()) }
+        fn pointer(&self) -> Option<Point> { self.pointer.get() }
+        fn idle(&self) -> Option<Duration> { Some(self.time.get().saturating_sub(self.input.get())) }
+        fn clock(&self) -> Duration { self.time.get() }
         fn move_to(&self, at: Point) -> Result<()> { self.note(format!("move {} {}", at.x, at.y)) }
         fn drag_to(&self, _: Point) -> Result<()> { self.note("drag".into()) }
         fn button(&self, _: Point, button: Button, down: bool, count: u8) -> Result<()> {
@@ -630,11 +707,11 @@ mod tests {
             self.steals_after.set(left.saturating_sub(1));
             self.note(format!("text {run}"))
         }
-        fn sleep(&self, _: Duration) {}
+        fn sleep(&self, time: Duration) { self.time.set(self.time.get() + time); }
     }
 
     fn engine(fake: &Fake) -> Engine<'_> {
-        Engine::new(Box::new(fake))
+        Engine::new(Box::new(fake), &|_| {})
     }
 
     fn act(fake: &Fake, action: Action) -> Result<View> {
@@ -656,6 +733,67 @@ mod tests {
         assert_eq!(*fake.log.borrow(), ["move 300 150", "Left down 1", "Left up 1", "capture"]);
         let image = view.image.unwrap();
         assert_eq!((image.width, image.height), (800, 400));
+    }
+
+    #[test]
+    fn takes_the_pointer_to_its_target_where_the_user_can_follow_it() {
+        let fake = Fake { pointer: Cell::new(Some(Point { x: 0.0, y: 0.0 })), ..fake() };
+        let shown = RefCell::new(Vec::new());
+        let cue = |cue| shown.borrow_mut().push(cue);
+        Engine::new(Box::new(&fake), &cue).act(&window(), &click(), &|| false).unwrap();
+        let shown = shown.borrow();
+        let way: Vec<(f64, f64)> = shown.iter().filter_map(|cue| match cue { Cue::Pointer { x, y } => Some((*x, *y)), _ => None }).collect();
+        assert!(way.len() > 20, "{}", way.len());
+        assert_eq!(way.last(), Some(&(300.0, 150.0)));
+        let steps: Vec<f64> = way.windows(2).map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1)).collect();
+        // It starts and ends slowly and never jumps.
+        assert!(steps[0] < 2.0 && steps[steps.len() - 1] < 2.0);
+        assert!(steps.iter().all(|step| *step < 30.0));
+        assert_eq!(shown[shown.len() - 2..], [Cue::Looking, Cue::Looked]);
+    }
+
+    #[test]
+    fn checks_the_target_again_when_the_pointer_arrives() {
+        let fake = Fake { pointer: Cell::new(Some(Point { x: 0.0, y: 0.0 })), ..fake() };
+        let cue = |cue| if matches!(cue, Cue::Pointer { x, .. } if x > 200.0) { *fake.owner.borrow_mut() = program(1, "Menu") };
+        let clicked = Engine::new(Box::new(&fake), &cue).act(&window(), &click(), &|| false);
+        assert_eq!(clicked.unwrap_err(), Fault("window_covered"));
+        assert!(!fake.log.borrow().iter().any(|entry| entry.contains("down")));
+    }
+
+    #[test]
+    fn stops_on_the_way_to_the_target() {
+        let fake = Fake { pointer: Cell::new(Some(Point { x: 0.0, y: 0.0 })), ..fake() };
+        let stop = || fake.time.get() > Duration::from_millis(100);
+        assert_eq!(engine(&fake).act(&window(), &click(), &stop).unwrap_err(), Fault("cancelled"));
+        assert!(!fake.log.borrow().iter().any(|entry| entry.contains("down")));
+    }
+
+    #[test]
+    fn notices_that_the_user_did_the_step() {
+        let (mut fake, screen) = with_screen();
+        fake.shade = |time| if time > Duration::from_secs(5) { 200 } else { 100 };
+        let waited = engine(&fake).wait(Some(&window()), Some(&at(400.0, 200.0)), &|| false, &|| false).unwrap();
+        assert_eq!((waited.ended, waited.view.window), (Ended::Changed, Some(window())));
+        assert!(fake.time.get() < Duration::from_secs(9), "{:?}", fake.time.get());
+        assert_eq!(fake.log.borrow()[0], "move 300 150");
+        assert!(!fake.log.borrow().iter().any(|entry| entry.contains("down")));
+        // The window is gone, so the answer is the screen.
+        fake.time.set(Duration::ZERO);
+        let gone = Window { id: 8, ..window() };
+        assert_eq!(engine(&fake).wait(Some(&gone), None, &|| false, &|| false).unwrap().view.window, Some(screen));
+    }
+
+    #[test]
+    fn ends_a_wait_for_a_message_a_stop_or_nothing() {
+        let (fake, screen) = with_screen();
+        let waited = engine(&fake).wait(None, None, &|| fake.time.get() > Duration::from_secs(2), &|| false).unwrap();
+        assert_eq!((waited.ended, waited.view.window), (Ended::Message, Some(screen)));
+        let stopped = engine(&fake).wait(None, None, &|| false, &|| fake.time.get() > Duration::from_secs(4));
+        assert_eq!(stopped.unwrap_err(), Fault("cancelled"));
+        let slow = || { fake.time.set(fake.time.get() + Duration::from_secs(20)); false };
+        assert_eq!(engine(&fake).wait(None, None, &slow, &|| false).unwrap().ended, Ended::Nothing);
+        assert!(fake.time.get() > Duration::from_secs(600));
     }
 
     #[test]
@@ -720,7 +858,7 @@ mod tests {
     fn releases_the_button_when_a_drag_is_stopped() {
         let fake = fake();
         let calls = Cell::new(0);
-        let stop = || { calls.set(calls.get() + 1); calls.get() > 3 };
+        let stop = || { calls.set(calls.get() + 1); calls.get() > 8 };
         let drag = Action::Drag { from: at(10.0, 10.0), to: at(100.0, 100.0) };
         assert_eq!(engine(&fake).act(&window(), &drag, &stop).unwrap_err(), Fault("cancelled"));
         assert_eq!(fake.log.borrow().last().unwrap(), "Left up 1");
@@ -833,7 +971,7 @@ mod tests {
 
     #[test]
     fn keeps_small_windows_and_limits_large_ones() {
-        assert_eq!(fit(800.0, 600.0), (800, 600));
-        assert_eq!(fit(2940.0, 1470.0), (1470, 735));
+        assert_eq!(fit(800.0, 600.0, MAX_EDGE), (800, 600));
+        assert_eq!(fit(2940.0, 1470.0, MAX_EDGE), (1470, 735));
     }
 }
