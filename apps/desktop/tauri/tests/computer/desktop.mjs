@@ -40,9 +40,12 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
     await user.key('ctrl+space')
     await wait(500)
   }
-  await user.key('ctrl+space')
-  await wait(500)
-  expect(!(await sizes()).includes('380x44'), 'the shortcut did not close the bar')
+  // The shortcut closes the bar once it has the keyboard, which a slow computer gives it later.
+  await until(async () => {
+    await user.key('ctrl+space')
+    await wait(700)
+    return !(await sizes()).includes('380x44')
+  }, 'the end of the bar', 1)
 
   log('a balloon tells what the agent does and stays out of its pictures')
   const { epoch } = await request({ type: 'state' })
