@@ -1,14 +1,22 @@
-//! Shows a window or a screen to the agent and sends it the user's pointer and keyboard.
+//! Shows a window or a screen to the agent and sends it pointer and keyboard input.
 //!
-//! Input goes to the real pointer and keyboard of the computer. An action on a
-//! window therefore brings it forward, checks that it is still where the agent
-//! saw it and that its application owns the position, acts, and returns a new
-//! capture with a mark where the pointer acted. An action on a screen goes to
-//! whatever is there, except to this product and the dialogs of the system.
+//! The agent has a pointer of its own, which this product draws, and the one of
+//! the user stays where it is. macOS delivers pointer input to one application.
+//! Windows and X11 only have the pointer of the user for that, and so has macOS
+//! for a drag and for the parts of the system such as the Dock: the pointer goes
+//! there for the moment of the input and comes back. On a Wayland desktop the
+//! agent moves the pointer of the user.
+//!
+//! The keyboard is the one of the computer. An action on a window therefore
+//! brings it forward, checks that it is still where the agent saw it and that its
+//! application owns the position, acts, and returns a new capture with a mark
+//! where the pointer acted. An action on a screen goes to whatever is there,
+//! except to this product and the dialogs of the system.
 //!
 //! The observe, act and correct cycle, the input timing and parts of both
 //! system clients are derived from MiniSkydive (Apache-2.0).
 
+mod arrow;
 mod engine;
 mod picture;
 mod policy;
@@ -19,7 +27,7 @@ mod wait;
 #[path = "macos.rs"]
 mod system;
 #[cfg(target_os = "windows")]
-#[path = "windows.rs"]
+#[path = "windows/mod.rs"]
 mod system;
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
@@ -29,10 +37,12 @@ mod system {
     pub(crate) fn desktop() -> Option<Box<dyn crate::engine::Desktop>> {
         None
     }
+    pub(crate) fn show_pointer(_: crate::engine::Point, _: f64) {}
+    pub(crate) fn hide_pointer() {}
 }
 
-use engine::Engine;
-use std::sync::OnceLock;
+use engine::{Engine, Point};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 pub use engine::{Access, Action, App, Button, Cue, Frame, Listed, Picture, Size, View, Window};
 pub use wait::{Ended, Waited};
@@ -43,8 +53,11 @@ pub struct Fault(pub &'static str);
 
 pub type Result<T> = std::result::Result<T, Fault>;
 
+/// Where the agent left its pointer; none while it does not use the computer.
+static AGENT: Mutex<Option<Point>> = Mutex::new(None);
+
 fn engine(cue: &dyn Fn(Cue)) -> Result<Engine<'_>> {
-    system::desktop().map(|desktop| Engine::new(desktop, cue)).ok_or(Fault("desktop_unavailable"))
+    system::desktop().map(|desktop| Engine::new(desktop, cue, &AGENT)).ok_or(Fault("desktop_unavailable"))
 }
 
 /// Whether the session of the user can be controlled at all.
@@ -74,7 +87,7 @@ pub fn act(window: &Window, action: &Action, stop: &dyn Fn() -> bool, cue: &dyn 
 }
 
 /// Waits until the user did a step that was asked of them, and notices that by
-/// itself. The pointer moves to `at`, a position in the last capture of `window`.
+/// itself. The pointer of the agent shows `at`, a position in the last capture of `window`.
 /// `answered` tells that the user wrote a message instead.
 pub fn wait(
     window: Option<&Window>, at: Option<&Frame>, answered: &dyn Fn() -> bool, stop: &dyn Fn() -> bool, cue: &dyn Fn(Cue),
@@ -82,9 +95,31 @@ pub fn wait(
     engine(cue)?.wait(window, at, answered, stop)
 }
 
-/// Where the pointer is in desktop coordinates, where the system tells.
+/// Where the pointer of the agent is in desktop coordinates. It starts at the one of the user.
 pub fn pointer() -> Option<(f64, f64)> {
-    system::desktop()?.pointer().map(|at| (at.x, at.y))
+    let mut agent = AGENT.lock().unwrap_or_else(PoisonError::into_inner);
+    if agent.is_none() {
+        *agent = system::desktop()?.pointer();
+    }
+    agent.map(|at| (at.x, at.y))
+}
+
+/// Draws the pointer of the agent over everything, with its tip at a position in
+/// desktop coordinates. It takes neither clicks nor keys. `scale` enlarges it
+/// where coordinates are pixels. Called on the main thread. A Wayland desktop
+/// does not let an application place a window, and nothing is drawn there.
+pub fn show_pointer(x: f64, y: f64, scale: f64) {
+    system::show_pointer(Point { x, y }, scale);
+}
+
+/// Removes the drawn pointer until it is shown again. Called on the main thread.
+pub fn hide_pointer() {
+    system::hide_pointer();
+}
+
+/// The agent ended its use of the computer. Its pointer starts at the one of the user again.
+pub fn forget_pointer() {
+    *AGENT.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Finds an installed application by the name a person would use.

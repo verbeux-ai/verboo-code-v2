@@ -62,7 +62,7 @@ pub(crate) struct ComputerUse {
     /// Changes whenever control is turned on or off, which ends every earlier request.
     epoch: AtomicU64,
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// There is one pointer and one keyboard.
+    /// There is one keyboard, and the agent has one pointer.
     desktop: Mutex<()>,
     stop_armed: AtomicBool,
     /// Counts operations, so that a delayed release of Esc notices newer ones.
@@ -232,7 +232,7 @@ fn arm_stop(app: &AppHandle, control: &ComputerUse) {
     let armed = app.global_shortcut().on_shortcut(STOP, |app, _, event| {
         if event.state == ShortcutState::Pressed {
             app.state::<ComputerUse>().cancel_all();
-            computer_balloon::hide(app);
+            computer_balloon::leave(app);
             computer_bar::tell_main(app, &json!({ "type": "stop" }));
         }
     });
@@ -389,7 +389,7 @@ fn release_stop_later(app: &AppHandle, control: &ComputerUse) {
         thread::sleep(RELEASE_STOP);
         if control.operations.load(Ordering::SeqCst) == operation {
             disarm_stop(&app, &control);
-            computer_balloon::hide(&app);
+            computer_balloon::leave(&app);
         }
     });
 }
@@ -475,7 +475,7 @@ pub(crate) fn computer_use_set(
     } else {
         disarm_stop(app, &control);
         computer_bar::hide(app);
-        computer_balloon::hide(app);
+        computer_balloon::leave(app);
     }
     let preferences = control.switch().preferences.clone();
     save(app, &preferences)?;
@@ -544,6 +544,7 @@ pub(crate) fn computer_use_finished(
 ) -> Result<(), String> {
     owned_main_view(&window, &host)?;
     disarm_stop(window.app_handle(), &control);
+    computer_balloon::finish(window.app_handle());
     Ok(())
 }
 

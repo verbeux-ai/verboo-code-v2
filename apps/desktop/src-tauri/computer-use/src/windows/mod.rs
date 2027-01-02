@@ -54,13 +54,17 @@ use windows_sys::{
             WindowsAndMessaging::{
                 BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
                 GetSystemMetrics, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-                SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
                 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WHEEL_DELTA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                 WS_EX_TRANSPARENT,
             },
         },
     },
 };
+
+mod arrow;
+
+pub(crate) use arrow::{hide_pointer, show_pointer};
 
 struct System;
 
@@ -279,8 +283,9 @@ fn send(events: &[INPUT]) -> Result<()> {
     if count as usize == events.len() { Ok(()) } else { Err(Fault("input_failed")) }
 }
 
-/// Moves the pointer, counted from 0 to 65535 over all monitors.
-fn place(at: Point) -> Result<()> {
+/// Moves the pointer, counted from 0 to 65535 over all monitors, and acts there.
+/// Windows does not put a movement of the user between the two.
+fn place(at: Point, then: &[INPUT]) -> Result<()> {
     let _physical = Physical::new();
     let metric = |index| f64::from(unsafe { GetSystemMetrics(index) });
     let (width, height) = (metric(SM_CXVIRTUALSCREEN), metric(SM_CYVIRTUALSCREEN));
@@ -288,12 +293,13 @@ fn place(at: Point) -> Result<()> {
         return Err(Fault("input_failed"));
     }
     let part = |value: f64, size: f64| (value * 65535.0 / (size - 1.0)).clamp(0.0, 65535.0).round() as i32;
-    send(&[mouse(
+    let movement = mouse(
         MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
         part(at.x.round() - metric(SM_XVIRTUALSCREEN), width),
         part(at.y.round() - metric(SM_YVIRTUALSCREEN), height),
         0,
-    )])
+    );
+    send(&[&[movement], then].concat())
 }
 
 fn key_code(name: &str) -> Option<u16> {
@@ -561,6 +567,11 @@ impl Desktop for System {
             .map_err(|_| Fault("app_not_opened"))
     }
 
+    fn put_back(&self, at: Point) {
+        let _physical = Physical::new();
+        unsafe { SetCursorPos(at.x as i32, at.y as i32) };
+    }
+
     fn pointer(&self) -> Option<Point> {
         let _physical = Physical::new();
         let mut at = POINT { x: 0, y: 0 };
@@ -575,23 +586,23 @@ impl Desktop for System {
     }
 
     fn move_to(&self, at: Point) -> Result<()> {
-        place(at)
+        place(at, &[])
     }
 
     fn drag_to(&self, at: Point) -> Result<()> {
-        place(at)
+        place(at, &[])
     }
 
-    fn button(&self, _: Point, button: Button, down: bool, _: u8) -> Result<()> {
+    fn button(&self, at: Point, button: Button, down: bool, _: u8) -> Result<()> {
         let (press, release) = match button {
             Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
             Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
             Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
         };
-        send(&[mouse(if down { press } else { release }, 0, 0, 0)])
+        place(at, &[mouse(if down { press } else { release }, 0, 0, 0)])
     }
 
-    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+    fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<()> {
         let mut events = Vec::new();
         // A positive wheel turns away from the user, which shows what is above.
         if dy != 0 {
@@ -600,7 +611,7 @@ impl Desktop for System {
         if dx != 0 {
             events.push(mouse(MOUSEEVENTF_HWHEEL, 0, 0, notches(dx) * WHEEL_DELTA as i32));
         }
-        if events.is_empty() { Ok(()) } else { send(&events) }
+        if events.is_empty() { Ok(()) } else { place(at, &events) }
     }
 
     fn keys(&self, keys: &[String]) -> Result<()> {

@@ -90,7 +90,7 @@ The definition is constant while the provider is loaded. Results append to the c
 
 - **Consequential steps** — the switch covers every step. The tool description tells the model to ask before sending, paying, or deleting; no code recognizes those steps.
 - **Waiting for the user** — the end of a wait means that the screen changed, not that the step succeeded. A video or another program can end it early; the model then looks at the picture and waits again.
-- **Shared pointer and keyboard** — input uses the user's own pointer and keyboard, and the target window comes to the front.
+- **Shared keyboard and focus** — typing uses the keyboard of the computer, and the target window comes to the front. The pointer is separate; [Verboo Code Desktop](../../../apps/desktop/tauri/README.md#computer-use) lists the input that borrows the one of the user for a moment.
 - **Terminals** — a command typed into a terminal window runs outside the command sandbox.
 - **Wayland** — the desktop shares whole screens and reports no windows, so the tool lists only screens and cannot recognize the password and permission dialogs of the system on them. Text outside ASCII goes through the clipboard and replaces its content; a terminal that does not paste with Ctrl+V does not receive it.
 

@@ -161,35 +161,35 @@ pub(crate) fn guide(app: &AppHandle, permissions: &[Permission]) {
 fn instruction(permission: Permission) -> &'static str {
     let (input, capture) = match crate::locale::language().as_str() {
         "pt" => (
-            "Para usar seu mouse e teclado, arraste o Verboo para a lista acima e ative.",
+            "Para clicar e digitar por você, arraste o Verboo para a lista acima e ative.",
             "Para ver a tela, arraste o Verboo para a lista acima e ative.",
         ),
         "es" => (
-            "Para usar tu ratón y teclado, arrastra Verboo a la lista de arriba y actívalo.",
+            "Para hacer clic y escribir por ti, arrastra Verboo a la lista de arriba y actívalo.",
             "Para ver la pantalla, arrastra Verboo a la lista de arriba y actívalo.",
         ),
         "fr" => (
-            "Pour utiliser votre souris et votre clavier, faites glisser Verboo dans la liste ci-dessus et activez-le.",
+            "Pour cliquer et écrire à votre place, faites glisser Verboo dans la liste ci-dessus et activez-le.",
             "Pour voir l’écran, faites glisser Verboo dans la liste ci-dessus et activez-le.",
         ),
         "de" => (
-            "Ziehe Verboo in die Liste oben und aktiviere es, damit es Maus und Tastatur verwenden kann.",
+            "Ziehe Verboo in die Liste oben und aktiviere es, damit es für dich klicken und schreiben kann.",
             "Ziehe Verboo in die Liste oben und aktiviere es, damit es den Bildschirm sehen kann.",
         ),
         "ja" => (
-            "マウスとキーボードを使うには、Verbooを上のリストにドラッグしてオンにしてください。",
+            "代わりにクリックや入力をするには、Verbooを上のリストにドラッグしてオンにしてください。",
             "画面を見るには、Verbooを上のリストにドラッグしてオンにしてください。",
         ),
         "zh" => (
-            "若要使用鼠标和键盘，请将 Verboo 拖到上方列表中并开启。",
+            "若要替您点击和输入，请将 Verboo 拖到上方列表中并开启。",
             "若要查看屏幕，请将 Verboo 拖到上方列表中并开启。",
         ),
         "ru" => (
-            "Чтобы использовать мышь и клавиатуру, перетащите Verboo в список выше и включите.",
+            "Чтобы нажимать и печатать за вас, перетащите Verboo в список выше и включите.",
             "Чтобы видеть экран, перетащите Verboo в список выше и включите.",
         ),
         _ => (
-            "To use your mouse and keyboard, drag Verboo to the list above and turn it on.",
+            "To click and type for you, drag Verboo to the list above and turn it on.",
             "To see the screen, drag Verboo to the list above and turn it on.",
         ),
     };

@@ -499,6 +499,10 @@ impl Desktop for X11 {
         applications::open(app)
     }
 
+    fn put_back(&self, at: Point) {
+        let _ = self.move_to(at);
+    }
+
     fn pointer(&self) -> Option<Point> {
         let at = self.connection.query_pointer(self.root).ok()?.reply().ok()?;
         Some(Point { x: at.root_x.into(), y: at.root_y.into() })
@@ -517,19 +521,22 @@ impl Desktop for X11 {
         self.move_to(at)
     }
 
-    fn button(&self, _: Point, button: Button, down: bool, _: u8) -> Result<()> {
+    /// Names the position again, because the user may have moved the pointer meanwhile.
+    fn button(&self, at: Point, button: Button, down: bool, _: u8) -> Result<()> {
         let number = match button {
             Button::Left => 1,
             Button::Middle => 2,
             Button::Right => 3,
         };
+        self.move_to(at)?;
         self.event(if down { BUTTON_PRESS_EVENT } else { BUTTON_RELEASE_EVENT }, number, None)
     }
 
-    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+    fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<()> {
         for (steps, back, forward) in [(notches(dy), 4, 5), (notches(dx), 6, 7)] {
             for _ in 0..steps.abs() {
                 let wheel = if steps < 0 { back } else { forward };
+                self.move_to(at)?;
                 self.event(BUTTON_PRESS_EVENT, wheel, None).and(self.event(BUTTON_RELEASE_EVENT, wheel, None))?;
                 self.sleep(BETWEEN_KEYS);
             }

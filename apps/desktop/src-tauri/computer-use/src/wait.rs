@@ -130,8 +130,7 @@ impl Engine<'_> {
             return Err(Fault("capture_not_allowed"));
         }
         if let (Some(window), Some(at), true) = (seen, at, access.input) {
-            let at = Self::map(window, at)?;
-            self.glide(self.desktop.pointer(), at, stop, &|at| self.desktop.move_to(at))?;
+            self.travel(Self::map(window, at)?, stop)?;
         }
         let start = self.desktop.clock();
         let mut notice = Notice::new(self.tiles()?, self.dialog(), self.desktop.pointer(), start);

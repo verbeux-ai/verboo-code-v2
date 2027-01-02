@@ -1,11 +1,14 @@
 //! macOS: ScreenCaptureKit, accessibility and Quartz events, called through `macos.m`.
 use crate::{
+    arrow,
     engine::{Access, App, Button, Desktop, Point, Program, Window},
     picture::Pixels,
     Fault, Result,
 };
 use std::{
+    cell::Cell,
     ffi::{c_char, c_int, c_void, CStr, CString},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -22,9 +25,13 @@ extern "C" {
     fn computer_owner_at(x: f64, y: f64) -> *mut c_char;
     fn computer_scale(x: f64, y: f64, width: f64, height: f64) -> f64;
     fn computer_capture(pid: c_int, x: f64, y: f64, width: f64, height: f64, pixels_wide: c_int, pixels_high: c_int) -> *mut u8;
-    fn computer_pointer(event: c_int, x: f64, y: f64, button: c_int, count: c_int) -> bool;
-    fn computer_scroll(dx: c_int, dy: c_int) -> bool;
+    fn computer_aim(x: f64, y: f64, target: *mut Target) -> bool;
+    fn computer_pointer(target: *const Target, event: c_int, x: f64, y: f64, button: c_int, count: c_int) -> bool;
+    fn computer_scroll(target: *const Target, x: f64, y: f64, dx: c_int, dy: c_int) -> bool;
     fn computer_pointer_at(x: *mut f64, y: *mut f64) -> bool;
+    fn computer_pointer_back(x: f64, y: f64);
+    fn computer_arrow_show(pixels: *const u8, side: c_int, x: f64, y: f64, width: f64);
+    fn computer_arrow_hide();
     fn computer_idle() -> f64;
     fn computer_key(code: u16, flags: u64) -> bool;
     fn computer_text(text: *const u16, length: usize) -> bool;
@@ -43,7 +50,42 @@ const DRAG: c_int = 1;
 const DOWN: c_int = 2;
 const UP: c_int = 3;
 
-struct System;
+/// The window that receives pointer input; `pointer_target` in macos.h.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Target {
+    pid: c_int,
+    window: i64,
+    x: f64,
+    y: f64,
+    height: f64,
+}
+
+#[derive(Default)]
+struct System {
+    /// None while input goes through the pointer of the user.
+    target: Cell<Option<Target>>,
+}
+
+impl System {
+    fn pointer_event(&self, event: c_int, at: Point, button: c_int, count: c_int) -> Result<()> {
+        let target = self.target.get();
+        let target = target.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        sent(unsafe { computer_pointer(target, event, at.x, at.y, button, count) })
+    }
+}
+
+pub(crate) fn show_pointer(at: Point, _: f64) {
+    /// Sharp on every display.
+    const DETAIL: f64 = 3.0;
+    static ARROW: OnceLock<Pixels> = OnceLock::new();
+    let arrow = ARROW.get_or_init(|| arrow::arrow(DETAIL));
+    unsafe { computer_arrow_show(arrow.data.as_ptr(), arrow.width as c_int, at.x - arrow::TIP, at.y - arrow::TIP, arrow::SIDE) }
+}
+
+pub(crate) fn hide_pointer() {
+    unsafe { computer_arrow_hide() }
+}
 
 pub(crate) fn confirm_capture() {
     unsafe { computer_confirm_capture() }
@@ -62,7 +104,7 @@ pub(crate) fn guide_open() -> bool {
 }
 
 pub(crate) fn desktop() -> Option<Box<dyn Desktop>> {
-    Some(Box::new(System))
+    Some(Box::new(System::default()))
 }
 
 pub(crate) unsafe fn float_panel(window: *mut c_void, keyboard: bool, radius: f64) {
@@ -213,12 +255,23 @@ impl Desktop for System {
         Duration::try_from_secs_f64(unsafe { computer_idle() }).ok()
     }
 
+    /// A drag can start one of the system, which follows the pointer of the user.
+    fn aim(&self, at: Point, drag: bool) -> bool {
+        let mut target = Target::default();
+        self.target.set((!drag && unsafe { computer_aim(at.x, at.y, &mut target) }).then_some(target));
+        self.target.get().is_some()
+    }
+
+    fn put_back(&self, at: Point) {
+        unsafe { computer_pointer_back(at.x, at.y) }
+    }
+
     fn move_to(&self, at: Point) -> Result<()> {
-        sent(unsafe { computer_pointer(MOVE, at.x, at.y, 0, 1) })
+        self.pointer_event(MOVE, at, 0, 1)
     }
 
     fn drag_to(&self, at: Point) -> Result<()> {
-        sent(unsafe { computer_pointer(DRAG, at.x, at.y, 0, 1) })
+        self.pointer_event(DRAG, at, 0, 1)
     }
 
     fn button(&self, at: Point, button: Button, down: bool, count: u8) -> Result<()> {
@@ -227,11 +280,13 @@ impl Desktop for System {
             Button::Right => 1,
             Button::Middle => 2,
         };
-        sent(unsafe { computer_pointer(if down { DOWN } else { UP }, at.x, at.y, number, c_int::from(count)) })
+        self.pointer_event(if down { DOWN } else { UP }, at, number, c_int::from(count))
     }
 
-    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
-        sent(unsafe { computer_scroll(dx, dy) })
+    fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<()> {
+        let target = self.target.get();
+        let target = target.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        sent(unsafe { computer_scroll(target, at.x, at.y, dx, dy) })
     }
 
     fn keys(&self, keys: &[String]) -> Result<()> {

@@ -405,6 +405,13 @@ impl Desktop for Wayland {
         applications::open(app)
     }
 
+    /// The desktop shares its only pointer and does not tell where the user moved it.
+    fn own_pointer(&self) -> bool {
+        false
+    }
+
+    fn put_back(&self, _: Point) {}
+
     fn pointer(&self) -> Option<Point> {
         *POINTER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -445,7 +452,7 @@ impl Desktop for Wayland {
         })
     }
 
-    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+    fn scroll(&self, _: Point, dx: i32, dy: i32) -> Result<()> {
         for (axis, steps) in [(Axis::Vertical, notches(dy)), (Axis::Horizontal, notches(dx))] {
             for _ in 0..steps.abs() {
                 self.with(|shared| {

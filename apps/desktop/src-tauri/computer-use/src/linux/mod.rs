@@ -1,5 +1,6 @@
 //! Linux: X11 sessions directly, and Wayland sessions through the portals of the desktop.
 mod applications;
+mod arrow;
 mod keys;
 mod shortcut;
 mod wayland;
@@ -7,6 +8,7 @@ mod x11;
 
 use crate::engine::Desktop;
 
+pub(crate) use arrow::{hide_pointer, show_pointer};
 pub use shortcut::Listening;
 pub(crate) use shortcut::{listen, listens};
 pub(crate) use wayland::{prepare, release, request_access};

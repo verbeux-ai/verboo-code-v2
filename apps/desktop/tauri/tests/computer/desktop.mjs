@@ -1,6 +1,7 @@
 /**
  * Uses the desktop application on a desktop that tells about windows: the bar,
- * the pointer that moves, the balloon beside it, and the wait for a step of the user.
+ * the pointer of the agent beside the one of the user, the balloon, and the wait
+ * for a step of the user.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -57,13 +58,15 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   const seen = (name, view) => {
     expect(view.image, `${name}: ${JSON.stringify(view)}`)
     writeFileSync(join(proof, `${name}.jpg`), Buffer.from(view.image.data, 'base64'))
-    expect(look(`${name}.jpg`, purple) === 0, `the balloon is in the picture ${name}`)
+    expect(look(`${name}.jpg`, purple) === 0, `the balloon or the pointer is in the picture ${name}`)
     return { width: view.image.width, height: view.image.height }
   }
-  await user.move(window.x + window.width - 40, window.y + window.height - 40)
+  const rest = [window.x + window.width - 40, window.y + window.height - 40]
+  await user.move(...rest)
   const size = seen('before', await request({ type: 'capture', epoch, window, say: 'Olhando a nota' }))
 
-  log('the pointer moves to the place, and typing keeps the keyboard of the application')
+  log('the agent has its own pointer, and the one of the user stays where it is')
+  const arrow = async () => (await sizes()).includes('32x32')
   const places = new Set()
   let moving = true
   const following = (async () => { while (moving) { places.add((await user.pointer()).join()); await wait(5) } })()
@@ -71,11 +74,21 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   await act({ kind: 'click', at: { size, x: size.width / 2, y: size.height / 2 }, button: 'left', count: 1 }, 'Clicando no texto')
   moving = false
   await following
-  expect(places.size > 6, `the pointer was seen at ${places.size} places`)
+  // The system may lend the pointer of the user for the moment of the click.
+  expect(places.size <= 2, `the pointer of the user was seen at ${[...places].join(' and ')}`)
+  const left = async name => expect((await user.pointer()).join() === rest.join(), `${name} left the pointer of the user at ${(await user.pointer()).join()} instead of ${rest.join()}`)
+  await left('the click')
+  await until(arrow, 'the pointer of the agent')
   // The balloon lies there now and has to let the click through.
   const scale = size.width / window.width
   await until(() => balloon('over-target'), 'the balloon over the target')
   await act({ kind: 'click', at: { size, x: size.width / 2 + 50 * scale, y: size.height / 2 + 35 * scale }, button: 'left', count: 1 }, 'Clicando embaixo do balão')
+  await act({ kind: 'move', at: { size, x: size.width / 2, y: size.height / 2 } }, 'Olhando o texto')
+  await act({ kind: 'scroll', at: { size, x: size.width / 2, y: size.height / 2 }, dx: 0, dy: 120 }, 'Descendo a página')
+  await act({ kind: 'drag', from: { size, x: size.width / 2, y: size.height / 2 }, to: { size, x: size.width / 3, y: size.height / 2 } }, 'Selecionando')
+  await left('a movement, a scroll or a drag')
+
+  log('typing keeps the keyboard of the application')
   await act({ kind: 'text', text: 'Olá, Verboo 123' }, 'Escrevendo a nota para você, com um texto que ocupa mais de uma linha')
   await until(() => balloon('typing'), 'the balloon while typing')
   await act({ kind: 'keys', keys: ['ctrl', 's'] }, 'Salvando')
@@ -94,6 +107,7 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   const done = await asked
   expect(done.ended === 'changed', `unexpected end ${JSON.stringify({ ...done, image: undefined })}`)
   seen('done', done)
+  await left('the wait')
 
   log('a message of the user ends the wait, also one from just before it')
   await native('computer_use_answered')
@@ -103,17 +117,19 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   await native('computer_use_answered')
   expect((await interrupted).ended === 'message', 'the message did not end the wait')
 
-  log('Esc stops a wait and removes the balloon')
+  log('Esc stops a wait and removes the balloon and the pointer')
   const stopped = request({ type: 'wait', epoch, say: 'Digite o código' })
   await wait(1500)
   await user.key('Escape')
   expect((await stopped).error === 'cancelled', `not stopped: ${JSON.stringify(await stopped)}`)
   await until(async () => !await balloon('stopped'), 'the end of the balloon')
+  await until(async () => !await arrow(), 'the end of the pointer')
 
   log('the last words leave by themselves')
   await native('computer_use_say', { text: 'Pronto, salvei a nota.', ended: true })
   await until(() => balloon('last'), 'the last words')
   await until(async () => !await balloon('left'), 'the end of the last words', 10)
+  await until(async () => !await arrow(), 'the end of the pointer after the last words')
   editor.kill()
   log('the application passed')
 }

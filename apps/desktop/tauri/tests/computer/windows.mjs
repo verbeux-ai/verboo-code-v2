@@ -20,7 +20,7 @@ const sizes = async () => (await ask('sizes')).split(' ')
 
 play(() => scenario({
   app: /notepad/iu,
-  // A screenshot of Windows leaves the balloon out, so its window is the evidence.
+  // A screenshot of Windows leaves the balloon and the pointer of the agent out, so their windows are the evidence.
   purple: 'sum(n for n, (r, g, b) in image.getcolors(1 << 24) if abs(r - 173) < 30 and abs(g - 52) < 30 and abs(b - 254) < 30)',
   open: note => spawn('notepad.exe', [note], { stdio: 'ignore' }),
   user: {
@@ -33,6 +33,6 @@ play(() => scenario({
   sizes,
   balloon: async () => (await sizes()).some((size) => {
     const [width, height] = size.split('x').map(Number)
-    return width <= 300 && height >= 30 && height <= 120
+    return width <= 300 && height > 32 && height <= 120
   }),
 }), () => {})

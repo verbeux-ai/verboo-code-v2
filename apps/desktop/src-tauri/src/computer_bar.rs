@@ -226,7 +226,7 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
         }
         Message::Submit { .. } => return Err("computer_bar_text_invalid".into()),
         Message::Stop => {
-            computer_balloon::hide(app);
+            computer_balloon::leave(app);
             json!({ "type": "stop" })
         }
         Message::Hide => {

@@ -1,8 +1,8 @@
-//! The balloon beside the pointer, in which the agent tells what it does and
-//! asks for what only the user can do. It takes neither clicks nor keys.
+//! The pointer of the agent and the balloon beside it, in which the agent tells
+//! what it does and asks for what only the user can do. Neither takes clicks or keys.
 //!
-//! A Wayland desktop does not let an application place a window, so the bar
-//! shows these texts there.
+//! A Wayland desktop does not let an application place a window. The agent uses
+//! the pointer of the user there, and the bar shows these texts.
 
 use crate::floating_window::{fit, later, script, FloatingWindow};
 use serde_json::json;
@@ -50,6 +50,8 @@ struct Spoken {
 #[derive(Default)]
 pub(crate) struct Balloon {
     spoken: Mutex<Spoken>,
+    /// The agent uses the computer, and its pointer stays on the screen between two actions.
+    pointing: AtomicBool,
     /// A movement waits for the main thread, which then uses the newest position.
     moving: AtomicBool,
 }
@@ -79,7 +81,6 @@ pub(crate) fn say(app: &AppHandle, text: &str, asks: bool) {
         let balloon = app.state::<Balloon>();
         let mut spoken = balloon.spoken();
         spoken.turn += 1;
-        // The user may have moved the pointer since the last action.
         spoken.at = computer::pointer().or(spoken.at);
         if spoken.text == text && spoken.asks == asks && spoken.size.is_some() {
             return;
@@ -88,12 +89,23 @@ pub(crate) fn say(app: &AppHandle, text: &str, asks: bool) {
         (spoken.text, spoken.asks, spoken.size) = (text, asks, None);
     }
     later(app, |app| {
+        point(&app);
         if app.get_webview_window(WINDOW.label).is_none() && WINDOW.build(&app).is_err() {
             eprintln!("Verboo Code: computer_balloon_unavailable");
             return;
         }
         present(&app);
     });
+}
+
+/// Draws the pointer where the agent has it. Called on the main thread.
+fn point(app: &AppHandle) {
+    let balloon = app.state::<Balloon>();
+    let at = balloon.spoken().at;
+    let Some(at) = at.filter(|_| available() && (balloon.pointing.load(Ordering::SeqCst) || !balloon.spoken().text.is_empty())) else { return };
+    if let Some(screen) = screen_at(app, at) {
+        computer::show_pointer(at.0, at.1, screen.scale);
+    }
 }
 
 /// Gives the page the text. The page answers with the size that the text needs.
@@ -112,9 +124,10 @@ fn present(app: &AppHandle) {
     }
 }
 
-/// The last words of a turn. They leave when the user had time to read them.
+/// The last words of a turn. They leave when the user had time to read them, and the pointer with them.
 pub(crate) fn conclude(app: &AppHandle, text: &str) {
     say(app, text, false);
+    app.state::<Balloon>().pointing.store(false, Ordering::SeqCst);
     let turn = app.state::<Balloon>().spoken().turn;
     let app = app.clone();
     let time = reading_time(text);
@@ -134,11 +147,28 @@ fn reading_time(text: &str) -> Duration {
     Duration::from_millis(3000 + 60 * text.chars().take(LONGEST).count() as u64)
 }
 
+/// The agent ended its use of the computer. Words that the user still reads keep the pointer.
+pub(crate) fn finish(app: &AppHandle) {
+    let balloon = app.state::<Balloon>();
+    balloon.pointing.store(false, Ordering::SeqCst);
+    let silent = balloon.spoken().text.is_empty();
+    if silent {
+        hide(app);
+    }
+}
+
+/// Takes the words and the pointer away at once.
+pub(crate) fn leave(app: &AppHandle) {
+    app.state::<Balloon>().pointing.store(false, Ordering::SeqCst);
+    hide(app);
+}
+
+/// Takes the words away, and the pointer when the agent does not use the computer.
 pub(crate) fn hide(app: &AppHandle) {
     {
         let balloon = app.state::<Balloon>();
         let mut spoken = balloon.spoken();
-        *spoken = Spoken { words: spoken.words + 1, turn: spoken.turn + 1, ..Spoken::default() };
+        *spoken = Spoken { words: spoken.words + 1, turn: spoken.turn + 1, at: spoken.at, ..Spoken::default() };
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -147,13 +177,18 @@ pub(crate) fn hide(app: &AppHandle) {
             if let Some(window) = handle.get_webview_window(WINDOW.label) {
                 show(&window, false);
             }
+            if !handle.state::<Balloon>().pointing.load(Ordering::SeqCst) {
+                computer::hide_pointer();
+                computer::forget_pointer();
+            }
         }
     });
 }
 
-/// Keeps the balloon beside the pointer on its way.
+/// Draws the pointer on its way and keeps the balloon beside it.
 pub(crate) fn follow(app: &AppHandle, x: f64, y: f64) {
     let balloon = app.state::<Balloon>();
+    balloon.pointing.store(true, Ordering::SeqCst);
     balloon.spoken().at = Some((x, y));
     if !available() || balloon.moving.swap(true, Ordering::SeqCst) {
         return;
@@ -161,6 +196,7 @@ pub(crate) fn follow(app: &AppHandle, x: f64, y: f64) {
     let handle = app.clone();
     let asked = app.run_on_main_thread(move || {
         handle.state::<Balloon>().moving.store(false, Ordering::SeqCst);
+        point(&handle);
         place(&handle);
     });
     if asked.is_err() {
@@ -168,24 +204,31 @@ pub(crate) fn follow(app: &AppHandle, x: f64, y: f64) {
     }
 }
 
-/// Takes the balloon out of a picture where the system cannot leave it out, and
-/// brings it back. Called on the thread of an operation.
+/// Takes the pointer and the balloon out of a picture where the system cannot
+/// leave them out, and brings them back. Called on the thread of an operation.
 #[cfg(target_os = "linux")]
 pub(crate) fn keep_out_of_picture(app: &AppHandle, out: bool) {
-    /// The desktop draws what was below the balloon a moment later.
+    /// The desktop draws what was below them a moment later.
     const LEAVING: Duration = Duration::from_millis(60);
-    if app.state::<Balloon>().spoken().size.is_none() {
+    let shown = {
+        let balloon = app.state::<Balloon>();
+        let words = balloon.spoken().size.is_some();
+        available() && (words || balloon.pointing.load(Ordering::SeqCst))
+    };
+    if !shown {
         return;
     }
     let (done, changed) = std::sync::mpsc::channel();
     let handle = app.clone();
     let asked = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(WINDOW.label) {
-            if out {
+        if out {
+            computer::hide_pointer();
+            if let Some(window) = handle.get_webview_window(WINDOW.label) {
                 show(&window, false);
-            } else {
-                place(&handle);
             }
+        } else {
+            point(&handle);
+            place(&handle);
         }
         let _ = done.send(());
     });

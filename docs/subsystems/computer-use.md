@@ -6,7 +6,7 @@ Computer use lets a model see and control applications on the local desktop thro
 
 ## Use it in Verboo Code Desktop
 
-The computer button in the message box turns computer control on and off. This switch is the only permission: while it is on, every conversation may use the whole computer, and no application asks again. Ctrl+Space opens a small bar over other applications. It sends messages to the conversation and stops its work. The pointer moves visibly, and a small balloon beside it says in one short sentence what the model does. When a step belongs to the user, the balloon asks for it and the work continues by itself once the screen shows a change.
+The computer button in the message box turns computer control on and off. This switch is the only permission: while it is on, every conversation may use the whole computer, and no application asks again. Ctrl+Space opens a small bar over other applications. It sends messages to the conversation and stops its work. The model has its own visible pointer, and a small balloon beside it says in one short sentence what the model does. When a step belongs to the user, the balloon asks for it and the work continues by itself once the screen shows a change.
 
 | Owner | Responsibility |
 |---|---|

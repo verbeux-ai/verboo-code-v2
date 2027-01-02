@@ -20,9 +20,20 @@ double computer_scale(double x, double y, double width, double height);
 uint8_t *computer_capture(int pid, double x, double y, double width, double height, int pixels_wide, int pixels_high);
 
 typedef enum { POINTER_MOVE, POINTER_DRAG, POINTER_DOWN, POINTER_UP } pointer_event;
-bool computer_pointer(pointer_event event, double x, double y, int button, int count);
-bool computer_scroll(int dx, int dy);
+// A window with its position and its height.
+typedef struct { int pid; int64_t window; double x, y, height; } pointer_target;
+// Finds the window that receives pointer input at a position. False when only the
+// pointer of the user reaches what is there.
+bool computer_aim(double x, double y, pointer_target *target);
+// Without a target these move and use the pointer of the user.
+bool computer_pointer(const pointer_target *target, pointer_event event, double x, double y, int button, int count);
+bool computer_scroll(const pointer_target *target, double x, double y, int dx, int dy);
 bool computer_pointer_at(double *x, double *y);
+void computer_pointer_back(double x, double y);
+// The drawn pointer of the agent: RGBA rows of a square picture and the position of
+// its top left corner. Both expect the main thread. The picture is read once.
+void computer_arrow_show(const uint8_t *pixels, int side, double x, double y, double width);
+void computer_arrow_hide(void);
 // Seconds since the last key, button or movement.
 double computer_idle(void);
 bool computer_key(uint16_t code, uint64_t flags);

@@ -9,6 +9,7 @@
 #import <CoreImage/CoreImage.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -173,22 +174,26 @@ char *computer_front(void) {
     }
 }
 
+// The window that a click at a position reaches; nil for the desktop itself.
+static NSDictionary *window_at(double x, double y) {
+    // AppKit measures from the bottom of the first screen, the window server from its top.
+    double height = CGDisplayBounds(CGMainDisplayID()).size.height;
+    __block NSInteger number = 0;
+    on_main(^{
+        number = [NSWindow windowNumberAtPoint:NSMakePoint(x, height - y) belowWindowWithWindowNumber:0];
+    });
+    if (number <= 0) return nil;
+    for (NSDictionary *window in visible_windows()) {
+        if ([window[(__bridge NSString *)kCGWindowNumber] integerValue] == number) return window;
+    }
+    return nil;
+}
+
 char *computer_owner_at(double x, double y) {
     @autoreleasepool {
-        // AppKit measures from the bottom of the first screen, the window server from its top.
-        double height = CGDisplayBounds(CGMainDisplayID()).size.height;
-        __block NSInteger number = 0;
-        on_main(^{
-            number = [NSWindow windowNumberAtPoint:NSMakePoint(x, height - y) belowWindowWithWindowNumber:0];
-        });
-        if (number <= 0) return NULL;
-        for (NSDictionary *window in visible_windows()) {
-            if ([window[(__bridge NSString *)kCGWindowNumber] integerValue] == number) {
-                return program([window[(__bridge NSString *)kCGWindowOwnerPID] intValue],
-                               window[(__bridge NSString *)kCGWindowOwnerName]);
-            }
-        }
-        return NULL;
+        NSDictionary *window = window_at(x, y);
+        return window == nil ? NULL : program([window[(__bridge NSString *)kCGWindowOwnerPID] intValue],
+                                              window[(__bridge NSString *)kCGWindowOwnerName]);
     }
 }
 
@@ -342,12 +347,77 @@ static bool post(CGEventRef event) {
     return true;
 }
 
-bool computer_pointer(pointer_event kind, double x, double y, int button, int count) {
+// An application only accepts pointer input of its own when the event tells the
+// position in the window. The system has no public call for that.
+typedef void (*set_window_location)(CGEventRef, CGPoint);
+
+static set_window_location window_location(void) {
+    static set_window_location found = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ found = (set_window_location)dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation"); });
+    return found;
+}
+
+bool computer_aim(double x, double y, pointer_target *target) {
+    @autoreleasepool {
+        NSDictionary *window = window_location() == NULL ? nil : window_at(x, y);
+        if (window == nil) return false;
+        pid_t pid = [window[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+        // The Dock, the menu bar and other parts of the system follow the pointer of the user.
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (app.activationPolicy != NSApplicationActivationPolicyRegular) return false;
+        CGRect bounds = window_bounds(window);
+        if (CGRectIsNull(bounds)) return false;
+        *target = (pointer_target){
+            pid, [window[(__bridge NSString *)kCGWindowNumber] longLongValue], bounds.origin.x, bounds.origin.y, bounds.size.height,
+        };
+        return true;
+    }
+}
+
+// Sends an event to one application. The pointer of the user does not notice.
+static bool deliver(const pointer_target *target, CGEventRef event, CGPoint at) {
+    if (event == NULL) return false;
+    CGEventSetLocation(event, at);
+    CGEventSetFlags(event, 0);
+    window_location()(event, CGPointMake(at.x - target->x, at.y - target->y));
+    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, target->window);
+    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, target->window);
+    CGEventPostToPid(target->pid, event);
+    return true;
+}
+
+static bool deliver_pointer(const pointer_target *target, CGEventType type, CGPoint at, int button, int count) {
+    // Counts presses, which is how an application tells one click from the next.
+    static atomic_long presses = 0;
+    bool press = type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown || type == kCGEventOtherMouseDown;
+    bool held = press || type == kCGEventLeftMouseDragged;
+    if (press) atomic_fetch_add(&presses, 1);
+    // The event types of AppKit and Quartz have the same numbers.
+    NSEvent *event = [NSEvent mouseEventWithType:(NSEventType)type
+                                        location:NSMakePoint(at.x - target->x, target->height - (at.y - target->y))
+                                   modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:(NSInteger)target->window
+                                         context:nil
+                                     eventNumber:atomic_load(&presses)
+                                      clickCount:type == kCGEventMouseMoved ? 0 : count
+                                        pressure:held ? 1 : 0];
+    CGEventRef quartz = event.CGEvent;
+    if (quartz == NULL) return false;
+    CGEventSetIntegerValueField(quartz, kCGMouseEventButtonNumber, button);
+    return deliver(target, quartz, at);
+}
+
+bool computer_pointer(const pointer_target *target, pointer_event kind, double x, double y, int button, int count) {
     static const CGEventType down[] = {kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown};
     static const CGEventType up[] = {kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp};
     CGEventType type = kind == POINTER_MOVE ? kCGEventMouseMoved
         : kind == POINTER_DRAG ? kCGEventLeftMouseDragged
         : kind == POINTER_DOWN ? down[button] : up[button];
+    @autoreleasepool {
+        if (target != NULL) return deliver_pointer(target, type, CGPointMake(x, y), button, count);
+    }
     CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), (CGMouseButton)button);
     if (event == NULL) return false;
     // A modifier the user happens to hold must not change what the click means.
@@ -356,10 +426,21 @@ bool computer_pointer(pointer_event kind, double x, double y, int button, int co
     return post(event);
 }
 
-bool computer_scroll(int dx, int dy) {
+bool computer_scroll(const pointer_target *target, double x, double y, int dx, int dy) {
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, -dy, -dx);
+    if (target != NULL) {
+        bool sent = deliver(target, event, CGPointMake(x, y));
+        if (event != NULL) CFRelease(event);
+        return sent;
+    }
     if (event != NULL) CGEventSetFlags(event, 0);
     return post(event);
+}
+
+void computer_pointer_back(double x, double y) {
+    CGWarpMouseCursorPosition(CGPointMake(x, y));
+    // Otherwise the system ignores the mouse of the user for a moment.
+    CGAssociateMouseAndMouseCursorPosition(true);
 }
 
 bool computer_pointer_at(double *x, double *y) {
@@ -496,6 +577,42 @@ bool computer_open_app(const char *path) {
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
+
+// The pointer of the agent. It stays over menus and lets every click through.
+static NSPanel *arrow;
+
+void computer_arrow_show(const uint8_t *pixels, int side, double x, double y, double width) {
+    double height = CGDisplayBounds(CGMainDisplayID()).size.height;
+    if (arrow == nil) {
+        NSData *data = [NSData dataWithBytes:pixels length:(NSUInteger)side * (NSUInteger)side * 4];
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = CGImageCreate((size_t)side, (size_t)side, 8, 32, (size_t)side * 4, space,
+            (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, provider, NULL, true, kCGRenderingIntentDefault);
+        arrow = [[VerbooQuietPanel alloc] initWithContentRect:NSMakeRect(0, 0, width, width)
+                                                    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        arrow.opaque = NO;
+        arrow.backgroundColor = NSColor.clearColor;
+        arrow.hasShadow = NO;
+        arrow.hidesOnDeactivate = NO;
+        arrow.ignoresMouseEvents = YES;
+        arrow.animationBehavior = NSWindowAnimationBehaviorNone;
+        arrow.level = NSPopUpMenuWindowLevel + 1;
+        arrow.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
+            | NSWindowCollectionBehaviorStationary | NSWindowCollectionBehaviorIgnoresCycle;
+        arrow.contentView.wantsLayer = YES;
+        arrow.contentView.layer.contents = (__bridge id)image;
+        CGImageRelease(image);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+    }
+    [arrow setFrameOrigin:NSMakePoint(x, height - y - width)];
+    if (!arrow.visible) [arrow orderFrontRegardless];
+}
+
+void computer_arrow_hide(void) { [arrow orderOut:nil]; }
 
 void computer_float_panel(void *handle, bool keyboard, double radius) {
     NSWindow *window = (__bridge NSWindow *)handle;
