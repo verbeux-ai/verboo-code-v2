@@ -3,8 +3,8 @@
 //! The agent has a pointer of its own, which this product draws, and the one of
 //! the user stays where it is. macOS delivers pointer input to one application.
 //! Windows and X11 only have the pointer of the user for that, and so has macOS
-//! for a drag and for the parts of the system such as the Dock: the pointer goes
-//! there for the moment of the input and comes back. On a Wayland desktop the
+//! for a drag, for a pointer that rests on something, and for parts of the system
+//! such as the Dock: the pointer goes there for that moment and comes back. On a Wayland desktop the
 //! agent moves the pointer of the user.
 //!
 //! The keyboard is the one of the computer. An action on a window therefore

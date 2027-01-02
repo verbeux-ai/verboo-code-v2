@@ -126,8 +126,8 @@ fn present(app: &AppHandle) {
 
 /// The last words of a turn. They leave when the user had time to read them, and the pointer with them.
 pub(crate) fn conclude(app: &AppHandle, text: &str) {
-    say(app, text, false);
     app.state::<Balloon>().pointing.store(false, Ordering::SeqCst);
+    say(app, text, false);
     let turn = app.state::<Balloon>().spoken().turn;
     let app = app.clone();
     let time = reading_time(text);

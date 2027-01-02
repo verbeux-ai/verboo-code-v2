@@ -192,6 +192,8 @@ it('speaks beside the pointer and keeps the bar empty while the computer is used
   conversations.set(alpha, { ...idle, text: '**Done.** The note is saved.' })
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('Done. The note is saved.', true)
+  // The words come before the end, which keeps the pointer that they appear beside.
+  expect(bridge.say.mock.invocationCallOrder.at(-1)!).toBeLessThan(bridge.finished.mock.invocationCallOrder.at(-1)!)
   expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
   conversations.set(alpha, { ...idle, text: 'The message is ready. **May I send it?**' })
   computer.sync()

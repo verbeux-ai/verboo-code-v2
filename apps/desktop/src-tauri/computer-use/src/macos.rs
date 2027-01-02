@@ -255,10 +255,9 @@ impl Desktop for System {
         Duration::try_from_secs_f64(unsafe { computer_idle() }).ok()
     }
 
-    /// A drag can start one of the system, which follows the pointer of the user.
-    fn aim(&self, at: Point, drag: bool) -> bool {
+    fn aim(&self, at: Point) -> bool {
         let mut target = Target::default();
-        self.target.set((!drag && unsafe { computer_aim(at.x, at.y, &mut target) }).then_some(target));
+        self.target.set(unsafe { computer_aim(at.x, at.y, &mut target) }.then_some(target));
         self.target.get().is_some()
     }
 

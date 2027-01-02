@@ -203,9 +203,9 @@ pub(crate) trait Desktop {
     fn own_pointer(&self) -> bool {
         true
     }
-    /// Directs the pointer input that follows to the program at a position. True
-    /// when it arrives there while the pointer of the user stays where it is.
-    fn aim(&self, _at: Point, _drag: bool) -> bool {
+    /// Directs the clicks and the scrolling that follow to the program at a position.
+    /// True when they arrive there while the pointer of the user stays where it is.
+    fn aim(&self, _at: Point) -> bool {
         false
     }
     /// Puts the pointer of the user back where it was.
@@ -230,6 +230,15 @@ pub(crate) trait Desktop {
         static START: OnceLock<Instant> = OnceLock::new();
         START.get_or_init(Instant::now).elapsed()
     }
+}
+
+/// Which pointer an input needs.
+#[derive(Clone, Copy, PartialEq)]
+enum Follows {
+    /// An application takes it as an event.
+    Agent,
+    /// The system itself looks where the pointer is: below a resting pointer and during a drag.
+    User,
 }
 
 pub(crate) struct Engine<'a> {
@@ -363,24 +372,24 @@ impl<'a> Engine<'a> {
         let mark = match action {
             Action::Click { at, button, count } => {
                 let at = self.reach(&target, at, stop)?;
-                self.hold(at, false, || self.click(at, *button, (*count).clamp(1, 3)))?;
+                self.hold(at, Follows::Agent, || self.click(at, *button, (*count).clamp(1, 3)))?;
                 Some(at)
             }
             Action::Move { at } => {
                 let at = self.reach(&target, at, stop)?;
                 // What appears below a pointer is gone when the pointer leaves.
-                return self.hold(at, false, || self.effect(&target, Some(at)));
+                return self.hold(at, Follows::User, || self.effect(&target, Some(at)));
             }
             Action::Drag { from, to } => {
                 self.locate(&target, to)?;
                 let from = self.reach(&target, from, stop)?;
                 let to = self.locate(&target, to)?;
-                self.hold(from, true, || self.drag(from, to, stop))?;
+                self.hold(from, Follows::User, || self.drag(from, to, stop))?;
                 Some(to)
             }
             Action::Scroll { at, dx, dy } => {
                 let at = self.reach(&target, at, stop)?;
-                self.hold(at, false, || self.desktop.scroll(at, *dx, *dy))?;
+                self.hold(at, Follows::Agent, || self.desktop.scroll(at, *dx, *dy))?;
                 Some(at)
             }
             Action::Keys { keys } => {
@@ -516,14 +525,14 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Runs pointer input at a position. Where the system only has the pointer of
-    /// the user for that, the pointer goes there and comes back.
-    fn hold<T>(&self, at: Point, drag: bool, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    /// Runs pointer input at a position. Where only the pointer of the user does
+    /// that, it goes there and comes back.
+    fn hold<T>(&self, at: Point, follows: Follows, run: impl FnOnce() -> Result<T>) -> Result<T> {
         if !self.desktop.own_pointer() {
             self.desktop.sleep(ARRIVE);
             return run();
         }
-        let back = if self.desktop.aim(at, drag) { None } else { self.desktop.pointer() };
+        let back = if follows == Follows::Agent && self.desktop.aim(at) { None } else { self.desktop.pointer() };
         let done = self.desktop.move_to(at).and_then(|()| {
             self.desktop.sleep(ARRIVE);
             run()
@@ -750,7 +759,7 @@ mod tests {
         }
         fn open(&self, _: &App) -> Result<()> { self.note("open".into()) }
         fn own_pointer(&self) -> bool { !self.shared }
-        fn aim(&self, _: Point, drag: bool) -> bool { self.direct && !drag }
+        fn aim(&self, _: Point) -> bool { self.direct }
         fn put_back(&self, at: Point) { self.log.borrow_mut().push(format!("back {} {}", at.x, at.y)); }
         fn pointer(&self) -> Option<Point> { self.pointer.get() }
         fn idle(&self) -> Option<Duration> { Some(self.time.get().saturating_sub(self.input.get())) }
@@ -829,6 +838,10 @@ mod tests {
         let fake = Fake { pointer: Cell::new(Some(USER)), direct: true, ..fake() };
         assert_eq!(log(&fake, click()), ["move 300 150", "Left down 1", "Left up 1", "capture"]);
         assert_eq!(log(&fake, Action::Scroll { at: at(400.0, 200.0), dx: 0, dy: 90 }), ["move 300 150", "scroll 0 90 at 300 150", "capture"]);
+        // The system looks for the pointer itself during a drag and where it rests.
+        let drag = log(&fake, Action::Drag { from: at(400.0, 200.0), to: at(600.0, 200.0) });
+        assert_eq!(drag[drag.len() - 2..], ["back 10 20", "capture"]);
+        assert_eq!(log(&fake, Action::Move { at: at(400.0, 200.0) }), ["move 300 150", "capture", "back 10 20"]);
     }
 
     #[test]

@@ -347,8 +347,9 @@ static bool post(CGEventRef event) {
     return true;
 }
 
-// An application only accepts pointer input of its own when the event tells the
-// position in the window. The system has no public call for that.
+// An application only accepts pointer input of its own when the event names the
+// window and the position in it. The system has no public names for these two.
+static const CGEventField window_number = 51;
 typedef void (*set_window_location)(CGEventRef, CGPoint);
 
 static set_window_location window_location(void) {
@@ -381,6 +382,7 @@ static bool deliver(const pointer_target *target, CGEventRef event, CGPoint at) 
     CGEventSetLocation(event, at);
     CGEventSetFlags(event, 0);
     window_location()(event, CGPointMake(at.x - target->x, at.y - target->y));
+    CGEventSetIntegerValueField(event, window_number, target->window);
     CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, target->window);
     CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, target->window);
     CGEventPostToPid(target->pid, event);

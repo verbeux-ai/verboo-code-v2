@@ -144,11 +144,12 @@ export class ComputerUse {
     }
     const conversation = this.host.read(using)
     if (conversation?.running !== true) {
-      this.request(this.native.finished())
+      // The last words come first: they keep the pointer of the agent, beside which they appear.
       if (this.balloons) {
         this.request(this.native.say(this.stopped ? '' : brief(conversation?.text ?? ''), true))
         this.told = using
       }
+      this.request(this.native.finished())
       this.using = null
       this.said = { text: '', asks: false }
       this.waits = this.stopped = false
