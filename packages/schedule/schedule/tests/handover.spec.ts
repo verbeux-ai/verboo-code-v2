@@ -71,6 +71,14 @@ describe('a task that another Host delivers', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(gate.commit(reservation.id)).toBe(true)
   })
+
+  it('can be forgotten or checked again after the service stopped', async () => {
+    const test = await host(boundTask(original, every()))
+    const forget = test.service.registerElsewhere(() => true)
+    await test.ctx.fiber.dispose()
+    expect(() => { test.service.recheck() }).not.toThrow()
+    expect(forget).not.toThrow()
+  })
 })
 
 describe('a task that goes to another Host', () => {
