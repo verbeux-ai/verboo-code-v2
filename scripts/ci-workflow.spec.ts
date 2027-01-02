@@ -1224,6 +1224,7 @@ describe('Verboo Code e2e workflow', () => {
     const live = steps.find(step => step.name === 'E2E tests (authenticated Verboo Code Router)')
     expect(live?.env).toMatchObject({ VERBOO_CODE_CI_API_KEY: key })
     expect(live?.run).toContain('apps/cli/tests/profiles/sdk/office-cli.e2e.ts')
+    expect(live?.run).toContain('apps/cli/tests/profiles/headless/tests/server-browser.e2e.ts')
     expect(steps.findIndex(step => step.name === 'Preflight (authenticate to Verboo Code)')).toBeLessThan(
       steps.findIndex(step => step.name === 'E2E tests (authenticated Verboo Code Router)'),
     )

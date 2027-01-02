@@ -126,4 +126,6 @@ jobs:
           VERBOO_CODE_CI_API_KEY: ${{ secrets.VERBOO_CODE_CI_API_KEY }}
           DSH_PRIMARY_RUNTIME: ${{ github.workspace }}/.cache/e2e-office/primary-runtime
           DSH_EXAMPLE_MODE: lib
-        run: pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/sdk/office-cli.e2e.ts
+        run: >-
+          pnpm exec vitest run --config vitest.e2e.config.ts apps/cli/tests/profiles/sdk/office-cli.e2e.ts
+          apps/cli/tests/profiles/headless/tests/server-browser.e2e.ts
