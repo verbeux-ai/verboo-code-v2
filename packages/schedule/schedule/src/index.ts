@@ -481,7 +481,7 @@ export class ScheduleService extends TypertRemoteService {
 
   /** Time every task again, after a registered check changed its answer. */
   recheck(): void {
-    this.runtime?.requestDrive()
+    this.runtime?.recheck()
   }
 
   /**

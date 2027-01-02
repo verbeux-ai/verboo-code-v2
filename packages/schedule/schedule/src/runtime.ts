@@ -175,6 +175,11 @@ export class ScheduleRuntime {
     })
   }
 
+  /** Drive again for stored tasks only: a drive is new work, which would cancel a reserved exit for nothing. */
+  recheck(): void {
+    if (!this.stopping && this.tasks().length > 0) this.requestDrive()
+  }
+
   /** Stop the timer and drain an accepted delivery before storage closes. */
   async dispose(): Promise<void> {
     this.stopping = true
