@@ -59,6 +59,18 @@ describe('a task that another Host delivers', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(test.agent('original').followup).toHaveBeenCalledTimes(2)
   })
+
+  it('leaves a reserved exit in place when nothing is stored', async () => {
+    const test = await host()
+    await vi.advanceTimersByTimeAsync(0)
+    const gate = test.ctx.agents.exitAdmission
+    gate.registerRequired('jobs', () => 'idle')
+    const reservation = gate.tryReserve()
+    if (reservation.kind !== 'reserved') throw new Error(`expected idle: ${reservation.kind}`)
+    test.service.recheck()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(gate.commit(reservation.id)).toBe(true)
+  })
 })
 
 describe('a task that goes to another Host', () => {
