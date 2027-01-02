@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verboo Code</title>
+    <style>
+      @font-face {
+        font-family: 'Verboo Nunito';
+        font-weight: 400 800;
+        font-display: block;
+        src: url('fonts/nunito-latin-variable.woff2') format('woff2');
+      }
+      /* The same over every application, whatever its colors. */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #151517; color-scheme: dark; }
+      #balloon {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        box-sizing: border-box;
+        width: max-content;
+        max-width: 280px;
+        padding: 7px 12px;
+        border: 1px solid #3a3a40;
+        border-radius: 12px;
+        color: #fafafa;
+        font: 600 13px/18px 'Verboo Nunito', system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: default;
+      }
+      #balloon::before { content: ''; flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: #ad34fe; }
+      /* Linux does not round the window itself. */
+      [data-square] #balloon { border-radius: 0; }
+      /* The step belongs to the user now. */
+      #balloon[data-asks] { border-color: #ad34fe; }
+      #words {
+        display: -webkit-box;
+        min-width: 0;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 4;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="balloon"><span id="words"></span></div>
+    <script src="computer-balloon.js"></script>
+  </body>
+</html>

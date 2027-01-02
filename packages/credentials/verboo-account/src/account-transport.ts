@@ -48,6 +48,33 @@ export function classifyAccountFetchFailure(error: unknown): Pick<LlmFailure, 'c
 }
 
 /**
+ * Read the body of a refusal without consuming it.
+ * @param response - failed response, with its original body left readable.
+ * @returns the body, or `undefined` when it is missing, interrupted or longer than 8 KiB.
+ */
+export async function refusalBody(response: Response): Promise<string | undefined> {
+  const reader = response.clone().body?.getReader()
+  if (!reader) return undefined
+  const decoder = new TextDecoder()
+  try {
+    let length = 0
+    let body = ''
+    while (true) {
+      const part = await reader.read()
+      if (part.done) return body + decoder.decode()
+      length += part.value.byteLength
+      if (length > 8_192) return undefined
+      body += decoder.decode(part.value, { stream: true })
+    }
+  } catch (_error) {
+    // An interrupted body names no refusal; the caller classifies the response by its status.
+    return undefined
+  } finally {
+    void reader.cancel().catch(() => { /* The fetch stream can already be closed. */ })
+  }
+}
+
+/**
  * Retry policy of an account route.
  * @param malformedResponseRetries - additional requests after a malformed tool call.
  * @returns the profile's retry policy.

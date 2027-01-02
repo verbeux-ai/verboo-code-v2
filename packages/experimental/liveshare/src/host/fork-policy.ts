@@ -144,7 +144,7 @@ export const READ_ONLY_FORK_CEILING: ForkCeiling = {
   deniedCapabilities: [
     'bash',
     'pwsh',
-    'cua',
+    'desktop_computer_use',
     'plugin_manager',
     'schedule_create',
     'schedule_list',

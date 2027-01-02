@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-alpha.3/computer-use-in-desktop/guide.md
+/:
+  en: 81b6a66b7ca0444d
+  zh: 560ee2309734d755
+/computer-use-in-verboo-code-desktop:
+  en: 55773749ca13be68
+  zh: 5e772edf0044dbcb
+/computer-use-in-verboo-code-desktop/change:
+  en: 2dc9296a4568471b
+  zh: 473a2be096a772d9
+/computer-use-in-verboo-code-desktop/migration:
+  en: aadef1ca8e76de5c
+  zh: fd03e571dfb1ad3c

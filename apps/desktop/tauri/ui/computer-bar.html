@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Verboo Code</title>
+    <style>
+      @font-face {
+        font-family: 'Verboo Nunito';
+        font-weight: 400 800;
+        font-display: swap;
+        src: url('fonts/nunito-latin-variable.woff2') format('woff2');
+      }
+      :root {
+        --surface: #ffffff;
+        --raised: #f4f4f5;
+        --border: #e4e4e7;
+        --ink: #18181b;
+        --muted: #71717a;
+        --accent: #ad34fe;
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        --surface: #151517;
+        --raised: #232326;
+        --border: #303034;
+        --ink: #fafafa;
+        --muted: #a1a1a1;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--surface); }
+      body {
+        color: var(--ink);
+        font: 13px/1.4 'Verboo Nunito', system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: default;
+      }
+      #bar { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+      /* Linux does not round the window itself. */
+      [data-square] #bar { border-radius: 0; }
+      /* In the upper half of the screen the text opens below the field. */
+      #bar[data-grows='down'] { flex-direction: column-reverse; }
+      #panel { padding: 10px 14px 0; }
+      [data-grows='down'] #panel { padding: 0 14px 10px; }
+      #panel[hidden] { display: none; }
+      #answer {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow-wrap: anywhere;
+        user-select: text;
+        -webkit-user-select: text;
+        cursor: text;
+      }
+      #row { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 8px 0 10px; }
+      #mark { width: 22px; height: 22px; flex: none; object-fit: contain; pointer-events: none; }
+      #text {
+        flex: 1;
+        min-width: 0;
+        height: 30px;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 14px;
+      }
+      #text:placeholder-shown { cursor: default; }
+      #text::placeholder { color: var(--muted); }
+      /* The one control: a key that closes the empty bar or sends the text, and a stop button during the work. */
+      #action {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+      }
+      #action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #action > * { display: none; }
+      #key { min-width: 22px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; text-align: center; }
+      #action:not([data-action='stop']) { width: auto; }
+      #action:not([data-action='stop']) #key { display: block; }
+      #action:not([data-action='stop']):hover #key { color: var(--ink); }
+      #action[data-action='stop'] { color: var(--ink); }
+      #action[data-action='stop'] #square { display: block; width: 10px; height: 10px; border-radius: 3px; background: currentColor; }
+      #action[data-action='stop']::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border: 2px solid var(--border);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: turn 0.9s linear infinite;
+      }
+      /* While the user has to do something nothing works, so nothing turns. */
+      [data-status='waiting'] #action[data-action='stop']::before { border-top-color: var(--border); animation: none; }
+      #action[data-action='stop']:hover { background: var(--raised); }
+      @keyframes turn { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) { #action[data-action='stop']::before { animation-duration: 4s; } }
+    </style>
+  </head>
+  <body>
+    <main id="bar" data-grows="up">
+      <section id="panel" hidden><div id="answer" aria-live="polite"></div></section>
+      <form id="row">
+        <img id="mark" src="verboo-mascot.png" alt="" draggable="false" />
+        <input id="text" autocomplete="off" spellcheck="true" maxlength="4000" placeholder=" " />
+        <button id="action" type="button" data-action="hide">
+          <span id="key" aria-hidden="true"></span>
+          <span id="square" aria-hidden="true"></span>
+        </button>
+      </form>
+    </main>
+    <script src="computer-bar.js"></script>
+  </body>
+</html>

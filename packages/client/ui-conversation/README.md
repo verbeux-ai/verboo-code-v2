@@ -94,7 +94,7 @@ While the root-scoped `conversation.session.header.views.actions` list has regis
 
 The composer registers the File command action and owns its label, availability, and native file-dialog callback. Menu availability and invocation both consult the mounted composer's current attachment-intake policy. Unmounting or locking the composer disables that action; disposing the plugin removes its registration. The callback binding stays inside the input module.
 
-The Desktop shows an image picker when the selected model advertises its image capability. A text-only model disables that picker, explains the restriction, and filters images from pasted, dropped, and picked files before upload. Mixed pastes retain their text and other files. An image already in the draft stays visible and holds Send until the model changes or the image is removed.
+Add opens the menu that attaches files, images included. On the Desktop, a text-only model explains the restriction and filters images from pasted, dropped, and picked files before upload. Mixed pastes retain their text and other files. An image already in the draft stays visible and holds Send until the model changes or the image is removed.
 
 The composer reads its Session's access answers through the Session-scope `useAccess` Hook: Send disappears while the access snapshot excludes `session/prompt`, Stop while it excludes `session/cancel`, and file intake follows `fileUploads/upload`. A composer without a Session has no answer and keeps its ordinary controls. Send and Stop are withheld from their buttons alone: a keyboard submission or the Esc-Esc sequence still reaches the Host, which refuses it and reports the failure. These UI answers never replace Host authorization.
 

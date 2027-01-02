@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/computer-use/verboo-computer-use/README.md
+/:
+  en: 3d8b8c085b58ebb4
+  zh: 9a42b633538fb321
+/deepseek-ai-dsh-verboo-computer-use:
+  en: 4da19a91e2c4bb32
+  zh: 5d27a962f6170ac6
+/deepseek-ai-dsh-verboo-computer-use/summary:
+  en: c225f5bd0bdf1ddd
+  zh: 59f16c16caf192fd
+/deepseek-ai-dsh-verboo-computer-use/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-verboo-computer-use/use-this-package:
+  en: 2569609c72dce8fc
+  zh: 2e456d70e897a3a6
+/deepseek-ai-dsh-verboo-computer-use/understand-the-implementation:
+  en: 8bbe176d31250262
+  zh: 9950c76b9e5f8f80
+/deepseek-ai-dsh-verboo-computer-use/further-exploration:
+  en: d7483c8f518ee91d
+  zh: 3097dcd1c94e48ea
+/deepseek-ai-dsh-verboo-computer-use/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool:
+  en: a44148f9a640ccf6
+  zh: 048f2684974728b3
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/what-the-model-sees:
+  en: e0bdc4709df85317
+  zh: 7af3ba5ae4df1536
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/token-effect:
+  en: 7259c9ebde361459
+  zh: 37b2a73a4807c530
+/deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/kv-cache-effect:
+  en: ec7b28f05ba1a434
+  zh: 3b1977eed0e5935b
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar:
+  en: b5ec1d0ac52a17a3
+  zh: 38ffa08568e78ae6
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/what-the-model-sees:
+  en: 0db9cb08d67bd511
+  zh: b279040ae84ecacc
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/token-effect:
+  en: 97c7a6eea1a32803
+  zh: 17cbf0f54a983de3
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/kv-cache-effect:
+  en: 2d513856c4e098b1
+  zh: e851072d496a07d7
+/deepseek-ai-dsh-verboo-computer-use/known-limitations-and-deferred-work:
+  en: 3cbb5c41ea1e9a9c
+  zh: 48b610652d7bab86
+/deepseek-ai-dsh-verboo-computer-use/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

@@ -19,6 +19,12 @@
     },
     {
       "path": "../../browser-use/browser-use-verboo-extension"
+    },
+    {
+      "path": "../../computer-use/computer-use"
+    },
+    {
+      "path": "../../computer-use/verboo-computer-use"
     }
   ]
 }

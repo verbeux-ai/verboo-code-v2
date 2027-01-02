@@ -170,6 +170,7 @@ export function registerSidebarTools(ctx: Context, scoped: Context, sessionId: s
     order: scoped.systemPrompt.getSectionOrder('TOOL_COMPUTER_USE'),
     text: () => available?.() === false ? '' : [
       'By default, use the right-sidebar browser when the request requires interacting with a site or checking a running web app, even if the user does not say browser. Use sidebar_browser_open for those tasks. Keep the browser closed for answers and workspace edits that need no page.',
+      'An application or browser that the user names, other than Chrome through its extension, and whatever is on their screen belong to desktop_computer_use when it is available, including websites open there.',
       'If the user asks for the Chrome extension, connected Chrome, or their existing Chrome profile, use the Chrome extension tools. Keep each task on the requested browser. Never fall back to Chrome for an unavailable sidebar tab.',
       'Attach the existing tab without a URL to use the current page. Use sidebar_browser_tabs to list the conversation’s tabs and pass tabRef to sidebar_browser_open to switch. Use newTab with a URL when keeping the current page is useful. Observe after switching and before every action.',
       'When the user intervenes, inspect the refreshed observation. If the user already completed the step, acknowledge their action and continue from the new state. Never repeat an action whose outcome is unknown.',

@@ -276,6 +276,8 @@ export interface PiImageRequestContext {
   resolveImageAccess: ImageAttachmentAccessResolver
   /** Request-level bound on the base64-encoded payload of retained images; omission leaves the bound unchecked. */
   maxRequestImageBytes?: number
+  /** Base64 bytes offloaded per byte overflow; omission offloads the minimum. */
+  imageOffloadByteQuantum?: number
   /** Request-level bound on retained image occurrences; omission leaves the count unchecked. */
   maxRequestImages?: number
   /** Oldest occurrences offloaded per count overflow; omission offloads the minimum. */
@@ -331,7 +333,8 @@ export function toPiContext(
  * retained occurrences still exceed `maxRequestImages` or their exact base64
  * payload exceeds `maxRequestImageBytes`, the call fails with
  * `IMAGE_OFFLOAD_REQUIRED` naming how many more oldest occurrences must be
- * offloaded, rounded up to `imageOffloadCountQuantum` for a count overflow.
+ * offloaded, rounded up to `imageOffloadCountQuantum` for a count overflow
+ * and to `imageOffloadByteQuantum` for a byte overflow.
  * @param options - projected request; one-shot system text precedes the leading history prompt.
  * @param images - attachment provider, current path resolver, and request limits.
  * @param onReplayDegrade - forwarded to {@link toPiAssistant} for each assistant message.
@@ -361,7 +364,8 @@ async function toPiContextWithImages(
   supportsMidConvoSystemMessages: boolean,
   onReplayDegrade?: (reason: string) => void,
 ): Promise<PiContext> {
-  const { attachments, resolveImageAccess, maxRequestImageBytes, maxRequestImages, imageOffloadCountQuantum } = images
+  const { attachments, resolveImageAccess, maxRequestImageBytes, maxRequestImages } = images
+  const { imageOffloadByteQuantum, imageOffloadCountQuantum } = images
   const requestImagePolicy = images.requestImagePolicy ?? {
     maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
     maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
@@ -374,6 +378,7 @@ async function toPiContextWithImages(
     {
       representation: 'base64',
       ...maxRequestImageBytes === undefined ? {} : { maxBytes: maxRequestImageBytes },
+      ...imageOffloadByteQuantum === undefined ? {} : { byteQuantum: imageOffloadByteQuantum },
       ...maxRequestImages === undefined ? {} : { maxImages: maxRequestImages },
       ...imageOffloadCountQuantum === undefined ? {} : { countQuantum: imageOffloadCountQuantum },
     },

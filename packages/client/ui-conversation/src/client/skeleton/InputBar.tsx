@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  focusWithoutRing, IconPaperclipOutlineRegular, IconPlusOutlineMedium, IconWarningOutlineRegular, isMobileDevice, Toast, Tooltip,
+  focusWithoutRing, IconPlusOutlineMedium, IconWarningOutlineRegular, isMobileDevice, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
 // composer reads a host-computed value; the domain owns the key).
@@ -92,10 +92,7 @@ export const InputBar = memo(function InputBar({
   const reportImageSupport = useCallback((supported: boolean | undefined) => {
     setImagePolicy(supported === undefined ? undefined : { sessionId, supported })
   }, [sessionId])
-  const imageSupport = imagePolicy?.sessionId === sessionId ? imagePolicy?.supported : undefined
-  const imagesDisabled = imageSupport === false
-  const imageHelp = imagesDisabled ? t('image.modelUnsupported') : undefined
-  const imageHelpId = useId()
+  const imagesDisabled = imagePolicy?.sessionId === sessionId && imagePolicy?.supported === false
   const draftImageHelp = imagesDisabled && attachments.some(attachment => attachment.kind === 'image')
     ? t('image.draftModelUnsupported')
     : undefined
@@ -334,7 +331,6 @@ export const InputBar = memo(function InputBar({
   const canAcceptDrop = !uploadDenied && (subagent === null || continuable) && !locked && !machineBusy && addFiles !== undefined
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const imageInputRef = useRef<HTMLInputElement | null>(null)
   const onPickFiles = (e: ChangeEvent<HTMLInputElement>): void => {
     const picked = e.target.files === null ? [] : [...e.target.files]
     // Reset so picking the same file again re-fires the change event.
@@ -583,38 +579,6 @@ export const InputBar = memo(function InputBar({
                 <IconPlusOutlineMedium size={14} />
               </button>
             </Tooltip>
-            {imageSupport !== undefined && !uploadDenied && subagent === null && (
-              <>
-                <Tooltip label={imageHelp ?? t('input.image')} side="top" delayMs={500} portal>
-                  <button
-                    type="button"
-                    className={css.add}
-                    data-composer-image-picker
-                    aria-label={t('input.image')}
-                    aria-disabled={imagesDisabled || undefined}
-                    aria-describedby={imageHelp === undefined ? undefined : imageHelpId}
-                    disabled={!canAcceptDrop}
-                    onMouseDown={keepFocus}
-                    onClick={() => {
-                      if (imageHelp !== undefined) showToast(imageHelp)
-                      else imageInputRef.current?.click()
-                    }}
-                  >
-                    <IconPaperclipOutlineRegular size={14} />
-                  </button>
-                </Tooltip>
-                {imageHelp !== undefined && <span id={imageHelpId} hidden>{imageHelp}</span>}
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  multiple
-                  disabled={!canAcceptDrop || imagesDisabled}
-                  hidden
-                  onChange={onPickFiles}
-                />
-              </>
-            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -624,7 +588,7 @@ export const InputBar = memo(function InputBar({
               onChange={onPickFiles}
             />
             <div className={css.modes}>
-              {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked, ...(compact ? { compactComposer: true } : {}) })}
+              {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked, ...(desktop ? { compactComposer: true } : {}) })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}
             </div>
             {input === undefined || sessionId === undefined

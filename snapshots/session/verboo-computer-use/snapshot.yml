@@ -1,0 +1,11 @@
+version: 1
+scenario: verboo-computer-use
+profile: headless
+composition: verboo-computer-use
+recording: authored
+header:
+  class: verboo-computer-use
+  pin: true
+replay:
+  override: true
+permission: workspace-write

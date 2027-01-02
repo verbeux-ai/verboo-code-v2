@@ -1083,6 +1083,13 @@ describe('provider profile lifecycle', () => {
       .toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
     expect(resolveProfiles({ openai: { maxRequestImageBytes: 1024 } }).get('openai')?.maxRequestImageBytes)
       .toBe(1024)
+    expect(resolveProfiles({ openai: {} }).get('openai')?.imageOffloadByteQuantum).toBe(1)
+    expect(resolveProfiles({ openai: { maxRequestImageBytes: 1024, imageOffloadByteQuantum: 512 } }).get('openai')?.imageOffloadByteQuantum)
+      .toBe(512)
+    for (const imageOffloadByteQuantum of [0, 1.5, 1025]) {
+      expect(() => resolveProfiles({ openai: { maxRequestImageBytes: 1024, imageOffloadByteQuantum } }))
+        .toThrow(/imageOffloadByteQuantum must be .* no greater than maxRequestImageBytes/)
+    }
     expect(() => resolveProfiles({ openai: { maxRequestImages: 0 } })).toThrow(/maxRequestImages must/)
     expect(() => resolveProfiles({ openai: { maxRequestImages: 1.5 } })).toThrow(/maxRequestImages must/)
     expect(resolveProfiles({ openai: {} }).get('openai')?.maxRequestImages).toBe(DEFAULT_MAX_REQUEST_IMAGES)
@@ -1204,6 +1211,28 @@ describe('provider profile lifecycle', () => {
     expect(() => resolveProfiles({
       openai: { streamIdleTimeoutMs: MAX_TIMER_DELAY_MS + 1 },
     })).toThrow(/streamIdleTimeoutMs.*no greater/)
+  })
+})
+
+describe('caller-owned connections', () => {
+  it.each([false, true])('sends the request through the supplied fetch, with failure classification %s', async (classified) => {
+    const shared = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => { shared.mockRestore() })
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('fetch failed'))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ deepseek: { baseURL: 'https://gateway.invalid/v1' } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      fetch,
+      ...classified && { classifyFetchFailure: () => ({ code: 'FIXTURE_UNREACHABLE', message: 'unreachable' }) },
+    })
+    const result = []
+    for await (const chunk of adapter.stream({ provider: 'deepseek', model: 'deepseek-flash', messages: [] })) result.push(chunk)
+    expect(result.at(-1)).toMatchObject({
+      type: 'finish', reason: { kind: 'error', failure: { code: classified ? 'FIXTURE_UNREACHABLE' : 'TRANSPORT' } },
+    })
+    expect(fetch.mock.calls[0]?.[0]).toEqual(expect.stringContaining('https://gateway.invalid/v1/'))
+    expect(shared).not.toHaveBeenCalled()
   })
 })
 

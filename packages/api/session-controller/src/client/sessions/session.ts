@@ -12,6 +12,7 @@ import { SessionEventStream } from '../transport.ts'
 import type { SessionJournalChange } from '../transport.ts'
 import type {
   PromptContentPart,
+  PromptSurface,
   QueueAction,
   SessionAddress,
   SessionAssistantStreamBaseline,
@@ -274,6 +275,7 @@ export class Session implements SessionFace {
    * @param mode - queue appends after the current turn; steer interrupts it.
    * @param signal - optional caller cancellation for the complete admission round-trip.
    * @param requestId - identity from {@link beginSubmission}; a failed identified prompt retires its echo.
+   * @param surface - where the user wrote the prompt, when that is not the conversation; not recorded for a subagent.
    * @returns the prompt result (also mirrored into promptError on failure).
    */
   async prompt(
@@ -281,6 +283,7 @@ export class Session implements SessionFace {
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: SessionRequestId,
+    surface?: PromptSurface,
   ): Promise<RemoteResult<{ accepted: true }>> {
     this.promptError = null
     this.lastAgentError = null
@@ -296,6 +299,7 @@ export class Session implements SessionFace {
         mode,
         content,
         clientTimeZone,
+        ...(surface === undefined ? {} : { surface }),
       }, signal)
     } else if (content.some(part => part.type === 'file')) {
       result = {

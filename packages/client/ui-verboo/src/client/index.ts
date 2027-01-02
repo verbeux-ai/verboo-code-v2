@@ -88,6 +88,9 @@ import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type P
 import { installPanes } from './panes/install.ts'
 import { leaves } from './panes/layout.ts'
 import { CloudMode } from './cloud.ts'
+import { installComputerUse } from './computer-use-host.ts'
+import { ComputerUseControl } from './ComputerUseControl.tsx'
+import { ComputerToolRow, computerToolName } from './ComputerToolRow.tsx'
 import { CloudDialog, type CloudDialogInjected } from './CloudDialog.tsx'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
@@ -121,6 +124,7 @@ export const inject = [
   'sessions',
   'conversation',
   'uiConversation',
+  'uiSession',
 ]
 /**
  * Install product UI without changing the engine, Session persistence or chat transport.
@@ -1415,6 +1419,14 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       TrialGauge,
     ),
   )
+  const nativeComputer = globalThis.__VERBOO_DESKTOP__?.computerUse
+  if (nativeComputer) {
+    const computer = installComputerUse(ctx, panes, nativeComputer)
+    ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+      name: 'conversation.input.left', id: 'verboo.computer-use', order: 10, locale: 'verboo',
+      inject: () => ({ hooks: { computerUse: computer.state }, computer }),
+    }, ComputerUseControl))
+  }
   const staminaFace = (sessionId?: SessionId) => {
     const product = face()
     const staminaModel = sessionId === undefined ? noStaminaModel : ctx.modelDirectories.directoryFor(sessionId).store
@@ -1751,9 +1763,12 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register({ name: 'conversation.chat.assistant.mark' }, AssistantMark),
   )
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of [...billingToolNames, 'vps']) {
-      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, key === 'vps' ? ServerToolRow : BillingToolRow)
+    const rows = {
+      ...Object.fromEntries(billingToolNames.map(name => [name, BillingToolRow])),
+      vps: ServerToolRow,
+      [computerToolName]: ComputerToolRow,
     }
+    for (const [key, row] of Object.entries(rows)) yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, row)
   })
   const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
   const noConnectionSuggestion = createSnapshotStore<undefined>(undefined)

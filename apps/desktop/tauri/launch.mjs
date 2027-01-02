@@ -1,11 +1,10 @@
 /** Build the shared artifacts and launch the Tauri development application. */
 import { spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareRuntime } from './prepare-runtime.mjs'
 import { prepareCloudFiles } from './prepare-cloud-files.mjs'
-import { prepareCuaDriver } from './prepare-cua-driver.mjs'
 import { signApplicationResources } from './macos-signing.mjs'
 import { resolveWindowsSigning, runSignCommand } from './windows-runtime-signing.mjs'
 
@@ -70,7 +69,9 @@ async function buildBrowserNativeHost(release, targetTriple) {
       child.once('exit', code => code === 0 ? resolve() : reject(new Error(`browser native host universal merge exited ${code}`)))
     })
   } else {
-    copyFileSync(await buildFor(targetTriple), packaged)
+    const built = await buildFor(targetTriple)
+    // A new copy makes Cargo compile the application again, and macOS keeps permissions only for the exact build.
+    if (!existsSync(packaged) || !readFileSync(built).equals(readFileSync(packaged))) copyFileSync(built, packaged)
   }
   if (process.platform !== 'win32') chmodSync(packaged, 0o755)
   return packaged
@@ -111,14 +112,6 @@ writeFileSync(manifest, JSON.stringify({
 }, null, 2) + '\n')
 const env = { ...process.env, VERBOO_TAURI_RUNTIME_CONFIG: manifest }
 if (nativeHostBinary !== undefined && mode !== 'build') env.VERBOO_BROWSER_NATIVE_HOST = nativeHostBinary
-if (mode !== 'build' && env.VERBOO_TAURI_CUA_DRIVER === undefined) {
-  try {
-    const cursorDriver = await prepareCuaDriver(repository, output, join(output, 'computer-use'))
-    if (cursorDriver !== undefined) env.VERBOO_TAURI_CUA_DRIVER = cursorDriver
-  } catch (error) {
-    console.warn('Verboo Code: Computer Use cursor unavailable in development', error.message)
-  }
-}
 if (mode !== 'build' && env.VERBOO_TAURI_CLOUD_FILES === undefined) {
   try {
     env.VERBOO_TAURI_CLOUD_FILES = await prepareCloudFiles(repository, join(output, 'cloud-files'))
