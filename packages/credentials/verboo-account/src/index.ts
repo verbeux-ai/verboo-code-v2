@@ -82,8 +82,7 @@ export const inject = ['credentials', 'authorization', 'llm']
 export function apply(ctx: Context, config: Config): void {
   ctx.plugin(config.machine === true ? MachineAccount : VerbooAccount, config)
   ctx.plugin(Models, config)
-  // The access of a server covers the plan of its owner, never the credits.
-  if (config.machine !== true) ctx.plugin(CreditsModels, config)
+  ctx.plugin(CreditsModels, config)
 }
 
 export { VerbooHttp, AccountRequestError, operation, observe } from './http.ts'

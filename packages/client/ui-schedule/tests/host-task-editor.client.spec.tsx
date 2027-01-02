@@ -12,12 +12,14 @@ import type { HostTaskActions } from '../src/client/TaskDetail.tsx'
 import type { TaskCreateOutcome } from '../src/client/TaskDetail.tsx'
 import { createEditorStore } from '../src/client/editor-store.ts'
 import type { CatalogSnapshot } from '../src/client/catalog-source.ts'
-import { rruleFromDraft, timingFromRecord } from '../src/client/editor-timing.ts'
+import { rruleFromDraft, timingFromDraft, timingFromRecord } from '../src/client/editor-timing.ts'
 import { createAtScheduleRecord, createDailyScheduleRecord, createRRuleScheduleRecord, createWeeklyScheduleRecord } from '../../../schedule/schedule/src/domain.ts'
 import { ScheduleId as createScheduleId } from '../../../schedule/schedule/src/domain.ts'
 import { draftTarget, reapplyTaskDraft, taskDraft, taskDraftIssue, taskDraftPatch } from '../src/client/TaskEditorFields.tsx'
 import { formatAvailableAt, formatScheduleFrequency, orderScheduleRecords, zoneLabel, zoneName } from '../src/client/schedule-format.ts'
 import { en, zh, ja, es, fr, de, ru, pt } from '../src/client/task-manager-locales.ts'
+import type { ScheduleAddresses } from '../src/client/addresses.ts'
+import { taskOrder } from '../src/client/task-record.ts'
 import { pinSystemZone } from './zone-fixture.ts'
 import css from '../src/client/TaskManagerPage.module.css'
 
@@ -50,7 +52,7 @@ const t = makeTranslate(en)
 function hostActions(overrides: Partial<HostTaskActions> = {}): HostTaskActions {
   return {
     edit: vi.fn<HostTaskActions['edit']>(async () => 'saved'), run: vi.fn<HostTaskActions['run']>(async () => 'queued'),
-    loadNewSessionInterval: vi.fn<HostTaskActions['loadNewSessionInterval']>(async () => 7200), ...overrides,
+    addresses: () => undefined, loadNewSessionInterval: vi.fn<HostTaskActions['loadNewSessionInterval']>(async () => 7200), ...overrides,
   }
 }
 
@@ -1005,6 +1007,95 @@ describe('Host task editor on the existing manager', () => {
   })
 })
 
+describe('rules that decide whether an occurrence runs', () => {
+  it('saves a check only with its command, and removes it again', async () => {
+    const h = mount()
+    const detail = openEdit()
+    const saveButton = within(detail).getByRole('button', { name: en['rule.save'] })
+    fireEvent.click(within(detail).getByRole('switch', { name: en['guard.check'] }))
+    expect(saveButton).toHaveProperty('disabled', true)
+    fireEvent.change(within(detail).getByRole('textbox', { name: en['guard.command'] }), { target: { value: ' gh pr list ' } })
+    await save(detail)
+    expect(h.props.hostActions.edit).toHaveBeenLastCalledWith({
+      id: task.id, action: 'update', expectedUpdatedAt: task.updatedAt, patch: { check: 'gh pr list' },
+    })
+    h.update([{ ...task, check: 'gh pr list', updatedAt: '2098-12-02T00:00:00.000Z' }])
+    expect(within(detail).getByRole<HTMLTextAreaElement>('textbox', { name: en['guard.command'] }).value).toBe('gh pr list')
+    fireEvent.click(within(detail).getByRole('switch', { name: en['guard.check'] }))
+    expect(within(detail).queryByRole('textbox', { name: en['guard.command'] })).toBeNull()
+    await save(detail)
+    expect(h.props.hostActions.edit).toHaveBeenLastCalledWith({
+      id: task.id, action: 'update', expectedUpdatedAt: '2098-12-02T00:00:00.000Z', patch: { check: '' },
+    })
+  })
+
+  it('chooses what happens to a missed time, for a stored and for a new task', async () => {
+    const h = mount()
+    const choose = (detail: HTMLElement): void => {
+      fireEvent.click(within(detail).getByRole('button', { name: new RegExp(`^${en['guard.missed']} `) }))
+      fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${en['guard.missedSkip']}`) }))
+    }
+    const detail = openEdit()
+    choose(detail)
+    await save(detail)
+    expect(h.props.hostActions.edit).toHaveBeenLastCalledWith({
+      id: task.id, action: 'update', expectedUpdatedAt: task.updatedAt, patch: { missed: 'skip' },
+    })
+    const creation = openManual()
+    fireEvent.change(within(creation).getByRole('textbox', { name: en['detail.name'] }), { target: { value: 'New' } })
+    fireEvent.change(within(creation).getByRole('textbox', { name: en['detail.instruction'] }), { target: { value: 'Do it' } })
+    choose(creation)
+    fireEvent.click(within(creation).getByRole('switch', { name: en['guard.check'] }))
+    fireEvent.change(within(creation).getByRole('textbox', { name: en['guard.command'] }), { target: { value: 'git fetch' } })
+    await act(async () => { fireEvent.click(within(creation).getByRole('button', { name: en['host.create'] })) })
+    expect(h.props.onCreateTask).toHaveBeenCalledWith(expect.objectContaining({ missed: 'skip', check: 'git fetch' }))
+  })
+
+  it('keeps edited rules, and only those, over a newer revision', () => {
+    const latest = { ...task, missed: 'skip' as const, check: 'theirs' }
+    const draft = { ...taskDraft(task), checks: true, check: 'mine' }
+    expect(reapplyTaskDraft(draft, latest, { check: 'mine' })).toMatchObject({ missed: 'skip', checks: true, check: 'mine' })
+    expect(reapplyTaskDraft({ ...taskDraft(latest), missed: 'run' }, latest, { missed: 'run' }))
+      .toMatchObject({ missed: 'run', checks: true, check: 'theirs' })
+  })
+
+  it('tells why a task failed or was paused, here and in the list', () => {
+    const at = '2098-12-20T09:00:00.000Z'
+    const failures = { count: 1, since: at, at, scheduledAt: at, cause: 'check' as const, detail: 'no such file' }
+    const h = mount([{ ...task, failures }])
+    expect(screen.getByText(en['guard.listFailed'])).toBeTruthy()
+    const detail = openEdit()
+    const notice = (): HTMLElement => within(detail).getAllByRole('status')[0]!
+    expect(notice().textContent).toContain('the command failed')
+    expect(notice().textContent).toContain('no such file')
+    expect(notice().textContent).not.toContain('in a row')
+    h.update([{ ...task, failures: { count: 2, since: at, at, scheduledAt: at, cause: 'delivery' } }])
+    expect(notice().textContent).toContain('the session could not be opened')
+    expect(notice().textContent).toContain(t('guard.failedCount', { count: 2 }))
+    fireEvent.click(screen.getByRole('button', { name: en['statusFilter.all'] }))
+    h.update([{ ...task, status: 'paused', failures: { ...failures, cause: 'run', count: 3, paused: true } }])
+    expect(screen.getByText(en['guard.listPaused'])).toBeTruthy()
+    expect(screen.queryByText(en['guard.listFailed'])).toBeNull()
+    expect(notice().textContent).toContain(t('guard.paused', { count: 3 }))
+    expect(notice().textContent).toContain('the AI stopped with an error')
+  })
+
+  it('tells that the latest occurrence passed without the AI until a later one runs', () => {
+    const scheduledAt = '2098-12-20T09:00:00.000Z'
+    const lastSkip = { scheduledAt, skippedAt: scheduledAt, reason: 'nothing' as const }
+    const h = mount([{ ...task, lastSkip }])
+    const detail = openEdit()
+    expect(within(detail).getByText(/Nothing new, so the AI was not called/)).toBeTruthy()
+    h.update([{ ...task, lastSkip: { ...lastSkip, reason: 'missed' } }])
+    expect(within(detail).getByText(/The computer was off or busy/)).toBeTruthy()
+    const lastDelivery = { scheduledAt, deliveredAt: scheduledAt, messageId: 'message' as never, targetSessionId: targetSession }
+    h.update([{ ...task, lastSkip, lastDelivery }])
+    expect(within(detail).getByText(/Nothing new/)).toBeTruthy()
+    h.update([{ ...task, lastSkip, lastDelivery: { ...lastDelivery, scheduledAt: '2098-12-21T09:00:00.000Z' } }])
+    expect(within(detail).queryByText(/Nothing new/)).toBeNull()
+  })
+})
+
 describe('Host task actions', () => {
   it.each([
     { status: 'active' as const, label: en['host.pause'], active: false },
@@ -1590,3 +1681,56 @@ function rruleOf(timing: import('@deepseek-ai/dsh-schedule/client').ScheduleTimi
   if (timing?.kind !== 'rrule') throw new Error('expected RRULE timing')
   return timing.rrule
 }
+
+describe('a task that a web address starts', () => {
+  const { rrule: _rrule, ...fields } = task
+  const hook: ScheduleCatalogEntry = { ...fields, kind: 'hook' }
+  const withAddresses = (offered: boolean) => {
+    const request = vi.fn<ScheduleAddresses['request']>(async () => ({ state: 'open', url: 'https://code.verboo.ai/api/hooks/one', lastAt: null }))
+    return { hostActions: hostActions({ addresses: () => ({ offered: () => offered, request }) }) }
+  }
+  const repeats = (detail: HTMLElement): (string | null)[] => {
+    fireEvent.click(within(detail).getByRole('button', { name: new RegExp('^' + en['rule.repeat'] + ' ') }))
+    const names = screen.getAllByRole('menuitem').map(one => one.textContent)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    return names
+  }
+
+  it('is offered only to an account with a server, and has no date, time or zone', async () => {
+    const without = mount([task], withAddresses(false))
+    expect(repeats(openManual())).not.toContain(en['rule.hook'])
+    without.view.unmount()
+    const h = mount([task], withAddresses(true))
+    const detail = openManual()
+    fireEvent.change(within(detail).getByRole('textbox', { name: en['detail.name'] }), { target: { value: 'New order' } })
+    fireEvent.change(within(detail).getByRole('textbox', { name: en['detail.instruction'] }), { target: { value: 'Look at the order' } })
+    chooseRepeat(detail, en['rule.hook'])
+    expect(within(detail).getByText(en['rule.hookHelp'])).toBeTruthy()
+    expect(within(detail).queryByRole('button', { name: new RegExp('^' + en['timing.zone'] + ' ') })).toBeNull()
+    await act(async () => { fireEvent.click(within(detail).getByRole('button', { name: en['host.create'] })) })
+    expect(h.props.onCreateTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'New order', timing: { kind: 'hook' } }))
+  })
+
+  it('shows its address in place of a next run, and keeps the kind it has', async () => {
+    mount([hook], withAddresses(false))
+    const detail = openEdit()
+    await act(async () => {})
+    expect(within(detail).getByText(en['detail.hookNext'])).toBeTruthy()
+    expect(within(detail).queryByText(en['rule.hookHelp'])).toBeNull()
+    expect(repeats(detail)).toContain(en['rule.hook'])
+  })
+
+  it('offers an address to a task with a schedule too', async () => {
+    mount([task], withAddresses(true))
+    const detail = openEdit()
+    await act(async () => {})
+    expect(within(detail).getByRole('switch', { name: en['address.also'] })).toBeTruthy()
+  })
+
+  it('stands after the tasks that a clock starts, and becomes a single run when edited as text', () => {
+    expect([hook, task].sort((left, right) => taskOrder(left) - taskOrder(right))).toEqual([task, hook])
+    const draft = timingFromRecord(hook)
+    expect([draft.frequency, timingFromDraft(draft), formatScheduleFrequency(hook, t)]).toEqual(['hook', { kind: 'hook' }, en['frequency.hook']])
+    expect(rruleFromDraft(draft)).toMatch(/RRULE:FREQ=DAILY;COUNT=1$/u)
+  })
+})

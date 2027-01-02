@@ -16,11 +16,13 @@ import type { CreditsInjected } from './Credits.tsx'
 import type { DesktopUpdateState } from './update-source.ts'
 import type {
   BillingSubscriptionId,
+  CloudAbsence,
   CloudServerId,
   ConnectionId,
   CreditWallet,
   Plan,
   PurchaseAttemptId,
+  ServerMcp,
   Subscription,
   PlanId,
   ServerUsage,
@@ -124,6 +126,8 @@ export interface ProductInjected {
   disconnect(id: ConnectionId): Promise<boolean>
   /** Re-read every user-defined MCP server and its live connection state. */
   loadMcpServers(): void
+  /** Read how the user-defined MCP servers work on the servers of the user that are in use. */
+  serverMcp(signal: AbortSignal): Promise<readonly ServerMcp[]>
   /** Create or replace one user-defined MCP server. */
   saveMcpServer(input: McpServerInput): Promise<boolean>
   /** Remove one user-defined MCP server and withdraw its tools. */
@@ -172,6 +176,8 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
       projectDisclosure: HostObservable<ConfigFormSnapshot<Pick<Config, 'collapsedProjectFolders'>>>
       /** The tip about working in the cloud applies and was not closed. */
       cloudTip: HostObservable<boolean>
+      /** What conversations on servers did while no application was open, until it was seen. */
+      cloudAbsence: HostObservable<CloudAbsence | null>
       /** Last Verboo model accepted by a focused conversation; null before one resolves. */
       staminaModel: HostObservable<StaminaModelState>
     }
@@ -180,6 +186,8 @@ export type SidebarProps = ProductProps & PropsRuntime<'sidebar'> & PropsRenderS
     openCloud: CloudMode['details']
     /** Close the tip about working in the cloud for good. */
     dismissCloudTip(this: void): void
+    /** Stop listing one conversation among what was missed, or all of them for null. */
+    seenInCloud(this: void, session: SessionId | null): void
     /** Open the public help center in an external browser. */
     openSupport(): void
     /** Live account speed and requests in progress; the stream lasts until the signal aborts. */

@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
   createAfterScheduleRecord, createAtScheduleRecord, createCronScheduleRecord,
-  createDailyScheduleRecord, createEveryScheduleRecord, createWeeklyScheduleRecord, createRRuleScheduleRecord,
+  createDailyScheduleRecord, createEveryScheduleRecord, createHookScheduleRecord, createWeeklyScheduleRecord, createRRuleScheduleRecord,
   parseAtInput, parseCronInput, parseDailyInput, parseWeeklyInput,
   normalizeRRule, updateRRuleScheduleRecord, ScheduleInputError, scheduleTitle, isRecord, hasExactKeys,
 } from './domain.ts'
@@ -10,9 +10,10 @@ import type { ScheduleId, SchedulePatch, ScheduleRecord, ScheduleTiming } from '
 
 /** Read exactly one matching timing payload at the untrusted management boundary. */
 function validateTiming(value: ScheduleTiming): ScheduleTiming {
+  if (isRecord(value) && value.kind === 'hook' && hasExactKeys(value, ['kind'])) return value
   const selectors = { after: 'after_seconds', at: 'at', every: 'every_seconds', daily: 'daily', weekly: 'weekly', cron: 'cron', rrule: 'rrule' } as const
   if (!isRecord(value) || !(value.kind in selectors)
-    || !hasExactKeys(value, ['kind', selectors[value.kind]])) {
+    || !hasExactKeys(value, ['kind', selectors[value.kind as keyof typeof selectors]])) {
     throw new ScheduleInputError('invalid_rule', 'timing must contain exactly kind and its matching selector.')
   }
   return value
@@ -37,6 +38,7 @@ export function createScheduleRecord(id: ScheduleId, title: string, prompt: stri
     case 'weekly': return createWeeklyScheduleRecord(id, prompt, timing.weekly, now, title)
     case 'cron': return createCronScheduleRecord(id, prompt, timing.cron, now, title)
     case 'rrule': return createRRuleScheduleRecord(id, title, prompt, timing.rrule, now)
+    case 'hook': return createHookScheduleRecord(id, title, prompt, now)
   }
 }
 
@@ -50,6 +52,7 @@ function timingOf(record: ScheduleRecord): ScheduleTiming {
     case 'weekly': return { kind: 'weekly', weekly: { time: record.time, time_zone: record.timeZone, weekdays: record.weekdays } }
     case 'cron': return { kind: 'cron', cron: { expression: record.expression, time_zone: record.timeZone } }
     case 'rrule': return { kind: 'rrule', rrule: record.rrule }
+    case 'hook': return { kind: 'hook' }
   }
 }
 
@@ -59,7 +62,8 @@ function normalizedTiming(value: ScheduleTiming): unknown {
   switch (timing.kind) {
     case 'after': return timing
     case 'at': return { kind: 'at', at: parseAtInput(timing.at) }
-    case 'every': return timing
+    case 'every':
+    case 'hook': return timing
     case 'daily': return { kind: 'daily', ...parseDailyInput(timing.daily) }
     case 'weekly': return { kind: 'weekly', ...parseWeeklyInput(timing.weekly) }
     case 'cron': return { kind: 'cron', ...parseCronInput(timing.cron) }

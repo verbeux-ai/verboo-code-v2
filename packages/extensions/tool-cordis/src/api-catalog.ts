@@ -2329,6 +2329,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when `name` is neither configured nor the currently live Auto preset.'],
       },
       {
+        signature: 'sandboxOf(name?: string): SandboxMode',
+        description: 'Read the file access that a new Session starts with.',
+        parameters: [{ name: 'name', description: 'the preset selected for it; an omitted or unknown name means the default preset.' }],
+        returns: 'the sandbox mode of that preset.',
+      },
+      {
         signature: 'optionOf(name: string): PresetOption',
         description: 'Build the client option for an available preset or CUSTOM_PRESET. A missing label falls back to the preset key.',
         parameters: [{ name: 'name', description: 'a configured preset key, live `auto`, or `custom`.' }],
@@ -2723,6 +2729,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads and management writes never activate a Session, and only delivery creates or resumes one.\n\n`sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.',
     methods: [
       {
+        signature: 'readonly webRequests: boolean',
+        description: 'Whether requests from the web reach the tasks of this Host.',
+        parameters: [],
+      },
+      {
         signature: 'registerElsewhere(check: (task: ScheduleTask) => boolean): () => void',
         description: 'Recognize stored tasks that another Host delivers. This Host keeps them listed and editable, and neither times nor runs them.',
         parameters: [{ name: 'check', description: 'tells whether another Host delivers a task now.' }],
@@ -2809,6 +2820,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Deliver one task now without consuming or moving its scheduled occurrence; an archived destination Session rejects with `schedule/target-archived`.',
         parameters: [{ name: 'request', description: 'Task identity.' }, { name: 'signal', description: 'Cancellation checked after entering the delivery transaction and before delivery.' }],
         returns: 'Task state after Session persistence acknowledged the delivery, `schedule_execution_pending` while another execution of the task is queued, running, or inside its delivery floor, or a non-mutating miss.',
+      },
+      {
+        signature: 'async receive(id: ScheduleRecord[\'id\'], requests: readonly [WebRequest, ...WebRequest[]]): Promise<WebRequestOutcome>',
+        description: 'Start a task with requests that its web address received; an archived destination Session rejects with `schedule/target-archived`. Requests of one burst share a message, and whoever received them keeps those not taken.',
+        parameters: [{ name: 'id', description: 'Task that the address belongs to.' }, { name: 'requests', description: 'At least one request, oldest first.' }],
+        returns: 'Whether a message with the first ones was delivered, they must wait, or no active task takes them.',
       },
       {
         signature: '@Remote(\'deleteInactive\') async deleteInactive(): Promise<ScheduleDeleteInactiveResult>',
@@ -4729,6 +4746,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
         returns: 'one summary per stored definition in name order.',
       },
+      {
+        signature: 'async lend(): Promise<McpLoan>',
+        description: 'Resolve what a server of the user needs to run the definitions that are switched on. One that misses a value is left out, because it does not work here either.',
+        parameters: [],
+        returns: 'the definitions with their secrets, for the base system of that server only.',
+      },
     ],
   },
   {
@@ -5079,6 +5102,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the backend stored the name.',
       },
       {
+        signature: '@Remote setServerNotices(id: CloudServerId, on: boolean, signal: AbortSignal): Promise<Result<null>>',
+        description: 'Choose whether the account hears by e-mail what ended or waits on a server while the application is closed.',
+        parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'on', description: 'the choice.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether the backend stored the choice.',
+      },
+      {
         signature: '@Remote async getServerUsage(id: CloudServerId, signal: AbortSignal): Promise<ServerUsageResult>',
         description: 'Measure what an owned server is using, over a connection of its own.',
         parameters: [{ name: 'id', description: 'server from the latest read.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -5114,10 +5143,81 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether it applies.',
       },
       {
-        signature: '@Remote({ mode: \'stream\' }) async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces>',
+        signature: '@Remote({ mode: \'stream\' }) async *watchCloud(device: DeviceSettings, signal: AbortSignal): AsyncIterable<CloudPlaces>',
         description: 'Follow where the projects of this computer work.',
-        parameters: [{ name: 'signal', description: 'stream cancellation.' }],
+        parameters: [{ name: 'device', description: 'language and time of this computer, for the browser of a server.' }, { name: 'signal', description: 'stream cancellation.' }],
         returns: 'the current places, then every change.',
+      },
+      {
+        signature: '@Remote async seenInCloud(id: SessionId | null): Promise<void>',
+        description: 'Forget what the user saw of the time without an open application.',
+        parameters: [{ name: 'id', description: 'conversation that was opened, or null for all of them.' }],
+      },
+      {
+        signature: '@Remote async taskAddress(task: ScheduleId, action: \'read\' | \'open\' | \'renew\' | \'close\', signal: AbortSignal): Promise<TaskAddress>',
+        description: 'Read or change the web address that starts an automation.',
+        parameters: [{ name: 'task', description: 'the automation.' }, { name: 'action', description: 'what to do. An address that is renewed stops working.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the address, or why there is none.',
+      },
+      {
+        signature: '@Remote({ mode: \'stream\' }) watchServerBrowser(sessionId: SessionId, signal: AbortSignal): RemoteStream<ServerBrowserFrame, ServerBrowserInput>',
+        description: 'Show the browser that a conversation uses on its server, and pass on what the user does there.',
+        parameters: [{ name: 'sessionId', description: 'conversation that runs on a server.' }, { name: 'signal', description: 'ends the view. The pages stay open on the server.' }],
+        returns: 'the connection state, the tabs, and pictures of the active page.',
+      },
+      {
+        signature: '@Remote async saveServerBrowserDownload( sessionId: SessionId, download: Pick<ServerBrowserDownload, \'id\' | \'name\'>, signal: AbortSignal, ): Promise<ServerFileResult>',
+        description: 'Bring a file that a page of a server downloaded to the downloads folder of this computer.',
+        parameters: [{ name: 'sessionId', description: 'conversation that owns the page.' }, { name: 'download', description: 'completed download.' }, { name: 'signal', description: 'gives up and leaves no partial file.' }],
+        returns: 'where the file is, or why it is not here.',
+      },
+      {
+        signature: '@Remote listVault(server: CloudServerId, signal: AbortSignal): Promise<VaultResult<VaultItem[]>>',
+        description: 'List what the vault of a server has, without its secrets.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the items by name, or a fixed reason.',
+      },
+      {
+        signature: '@Remote addVaultItem(server: CloudServerId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem[]>>',
+        description: 'Store one item in the vault of a server.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'item', description: 'item with its secrets, which go only to that server.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the stored items, or a fixed reason.',
+      },
+      {
+        signature: '@Remote async importVault( server: CloudServerId, text: string, signal: AbortSignal, ): Promise<VaultResult<{ readonly stored: number; readonly skipped: number }>>',
+        description: 'Store the sign-ins of an export of a browser or of a password manager.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'text', description: 'content of the CSV file, which this computer does not keep.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'how many sign-ins were stored and how many rows had none.',
+      },
+      {
+        signature: '@Remote editVaultItem(server: CloudServerId, id: VaultItemId, change: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem>>',
+        description: 'Change one item of the vault of a server.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'id', description: 'item.' }, { name: 'change', description: 'fields that change; the others stay as they are.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the item without its secrets, or a fixed reason.',
+      },
+      {
+        signature: '@Remote removeVaultItem(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<null>>',
+        description: 'Erase one item of the vault of a server for good.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'id', description: 'item.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether the server erased it.',
+      },
+      {
+        signature: '@Remote listVaultUses(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<VaultUse[]>>',
+        description: 'Read when one item of the vault of a server was used.',
+        parameters: [{ name: 'server', description: 'owned server.' }, { name: 'id', description: 'item.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the latest uses first, or a fixed reason.',
+      },
+      {
+        signature: '@Remote async answerVaultRequest(sessionId: SessionId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<null>>',
+        description: 'Give a conversation the secret that it asked for.',
+        parameters: [{ name: 'sessionId', description: 'conversation that waits.' }, { name: 'item', description: 'item with its secrets, which go only to the server where the conversation works.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether the server received it. An item is stored even when the assistant no longer waits.',
+      },
+      {
+        signature: '@Remote async serverMcp(signal: AbortSignal): Promise<ServerMcp[]>',
+        description: 'Read how the MCP servers of this computer work on the servers where its projects work.',
+        parameters: [{ name: 'signal', description: 'caller cancellation.' }],
+        returns: 'one entry for each server that answers, or none while nothing of this computer is there.',
       },
       {
         signature: 'runOnServer(id: CloudServerId, command: ServerCommand, signal: AbortSignal): Promise<ServerRunResult>',
@@ -6107,12 +6207,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'schedule/deleted',
+    mode: 'emit',
+    signature: '\'schedule/deleted\'(ids: readonly ScheduleRecord[\'id\'][]): void',
+    summary: 'Tasks were deleted for good, unlike one that only moved to another Host.',
+    description: 'Tasks were deleted for good, unlike one that only moved to another Host.',
+    parameters: [{ name: 'ids', description: 'Deleted tasks.' }],
+  },
+  {
     name: 'schedule/resolve-agent',
     mode: 'waterfall',
     signature: '\'schedule/resolve-agent\'(sessionId: SessionId, next: () => Promise<Agent>): Promise<Agent>',
     summary: 'Restore a reminder\'s Session through its embedding\'s owning controller.',
     description: 'Restore a reminder\'s Session through its embedding\'s owning controller. Call next() to use the Web Session controller.',
     parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }],
+  },
+  {
+    name: 'schedule/text',
+    mode: 'waterfall',
+    signature: '\'schedule/text\'(text: string, next: () => Promise<string>): Promise<string>',
+    summary: 'Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery.',
+    description: 'Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery. A rejection counts as a failed check or delivery.',
+    parameters: [{ name: 'text', description: 'Text of the Host; next() returns it, or what later listeners made of it.' }],
   },
   {
     name: 'session-telemetry/record',
@@ -6353,6 +6469,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Get the anonymous diagnostic ID of an eligible live Desktop turn.',
     description: 'Get the anonymous diagnostic ID of an eligible live Desktop turn.',
     parameters: [{ name: 'sessionId', description: 'local identity used only to look up the live turn.' }],
+  },
+  {
+    name: 'verboo-mcp/changed',
+    mode: 'emit',
+    signature: '\'verboo-mcp/changed\'(): void',
+    summary: 'The definitions, or a value that one of them uses, changed after what was stored before.',
+    description: 'The definitions, or a value that one of them uses, changed after what was stored before.',
+    parameters: [],
+  },
+  {
+    name: 'verboo-server/request',
+    mode: 'waterfall',
+    signature: '\'verboo-server/request\'( this: Scoped<Agent>, event: ServerRequestEvent, next: () => Promise<ServerRequestOutcome | null>, ): Promise<ServerRequestOutcome | null>',
+    summary: 'Show a request of a conversation on a server to the user.',
+    description: 'Show a request of a conversation on a server to the user. Return what the user did, or call `next()` to leave the request to another listener. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`).',
+    parameters: [{ name: 'event', description: 'request, the conversation that waits, and its lifetime.' }],
   },
   {
     name: 'web/providers-changed',
@@ -6899,6 +7031,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
   },
   {
+    name: 'CloudAbsence',
+    declaration: 'export interface CloudAbsence {\n    readonly since: string;\n    readonly conversations: readonly CloudMissed[];\n}',
+  },
+  {
     name: 'CloudConflictChoice',
     declaration: 'export type CloudConflictChoice = \'computer\' | \'server\' | \'both\';',
   },
@@ -6911,16 +7047,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CloudFilesState {\n    readonly state: \'connecting\' | \'working\' | \'same\' | \'emptied\' | \'missing\';\n    readonly side?: \'computer\' | \'server\' | undefined;\n    readonly step?: \'checking\' | \'sending\' | \'receiving\' | \'saving\' | undefined;\n    readonly files: number;\n    readonly allFiles: number;\n    readonly size: number;\n    readonly copied: number;\n    readonly path?: string | undefined;\n    readonly received: number;\n    readonly expected: number;\n    readonly conflicts: readonly {\n        readonly path: string;\n        readonly computer: \'changed\' | \'deleted\';\n        readonly server: \'changed\' | \'deleted\';\n    }[];\n    readonly problems: readonly {\n        readonly path: string;\n        readonly side: \'computer\' | \'server\';\n        readonly reason: \'full\' | \'permission\' | \'link\' | \'unsupported\' | \'failed\';\n    }[];\n    readonly more: number;\n}',
   },
   {
+    name: 'CloudMissed',
+    declaration: 'export interface CloudMissed {\n    readonly id: SessionId;\n    readonly state: \'finished\' | \'failed\' | \'waiting\';\n    readonly at: string;\n}',
+  },
+  {
     name: 'CloudPlace',
-    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n    readonly going: boolean;\n}',
+    declaration: 'export interface CloudPlace {\n    readonly path: string;\n    readonly server: CloudServerId;\n    readonly directory: string | null;\n    readonly away: boolean;\n    readonly secrets: boolean;\n    readonly files: CloudFilesState | null;\n    readonly going: boolean;\n}',
   },
   {
     name: 'CloudPlaces',
-    declaration: 'export interface CloudPlaces {\n    readonly available: boolean;\n    readonly projects: readonly CloudPlace[];\n    readonly servers: readonly {\n        readonly id: CloudServerId;\n        readonly state: CloudEngineState | \'connecting\';\n    }[];\n}',
+    declaration: 'export interface CloudPlaces {\n    readonly available: boolean;\n    readonly projects: readonly CloudPlace[];\n    readonly servers: readonly {\n        readonly id: CloudServerId;\n        readonly state: CloudEngineState | \'connecting\';\n    }[];\n    readonly absence: CloudAbsence | null;\n}',
   },
   {
     name: 'CloudServer',
-    declaration: 'export interface CloudServer {\n    id: CloudServerId;\n    name: string;\n    plan: {\n        name: string;\n        vcpu: number;\n        memoryGb: number;\n        diskGb: number;\n    } | null;\n    status: \'creating\' | \'running\' | \'stopped\' | \'reinstalling\' | \'suspended\' | \'terminating\' | \'terminated\' | \'unknown\';\n    address: string | null;\n    expiresAt: string;\n    renewable: boolean;\n}',
+    declaration: 'export interface CloudServer {\n    id: CloudServerId;\n    name: string;\n    plan: {\n        name: string;\n        vcpu: number;\n        memoryGb: number;\n        diskGb: number;\n    } | null;\n    status: \'creating\' | \'running\' | \'stopped\' | \'reinstalling\' | \'suspended\' | \'terminating\' | \'terminated\' | \'unknown\';\n    address: string | null;\n    expiresAt: string;\n    renewable: boolean;\n    emailNotices: boolean | null;\n}',
   },
   {
     name: 'CloudServerAction',
@@ -7369,6 +7509,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeveloperMessage',
     declaration: 'export interface DeveloperMessage extends MessageBase {\n    readonly role: \'developer\';\n}',
+  },
+  {
+    name: 'DeviceSettings',
+    declaration: 'export interface DeviceSettings {\n    readonly languages: readonly string[];\n    readonly timeZone: string;\n}',
   },
   {
     name: 'DiffCallView',
@@ -7835,6 +7979,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HookRegistration {\n    catch(handler: AnyHook): void;\n}',
   },
   {
+    name: 'HookScheduleRecord',
+    declaration: 'export interface HookScheduleRecord {\n    readonly kind: \'hook\';\n    readonly id: ScheduleId;\n    readonly title: string;\n    readonly prompt: string;\n    readonly scheduledAt: string;\n}',
+  },
+  {
     name: 'HostConnectionFetch',
     declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n    relay(relay: ConnectionFetchRelay): () => Promise<void>;\n}',
   },
@@ -8077,6 +8225,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
+  },
+  {
+    name: 'LentMcpServer',
+    declaration: 'export interface LentMcpServer {\n    name: string;\n    url?: string;\n    headers?: Record<string, string>;\n    command?: string;\n    args?: string[];\n    env?: Record<string, string>;\n    secrets: string[];\n}',
   },
   {
     name: 'LentOpenAiAccess',
@@ -8333,6 +8485,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'McpConnectionStatus',
     declaration: 'export type McpConnectionStatus = {\n    state: \'closed\';\n    result: McpCloseResult;\n} | {\n    state: \'waiting-credentials\';\n    lastError: string;\n} | {\n    state: \'connecting\';\n    attempt: number;\n} | {\n    state: \'connected\';\n    toolCount: number;\n    connectedAt: number;\n} | {\n    state: \'reconnecting\';\n    attempt: number;\n    maxAttempts: number;\n    nextRetryAtMs: number;\n    lastError: string;\n} | {\n    state: \'failed\';\n    reason: \'gave-up\' | \'reconnect-disabled\' | \'unclosed-generation\';\n    lastError?: string;\n};',
+  },
+  {
+    name: 'McpLoan',
+    declaration: 'export interface McpLoan {\n    servers: LentMcpServer[];\n    local: string[];\n}',
   },
   {
     name: 'McpManagedServerStatus',
@@ -8645,6 +8801,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PackageResult',
     declaration: 'export interface PackageResult {\n    exitCode: number;\n    output: string;\n    truncated: boolean;\n    logPath: string;\n    kind?: PluginInstallFailureKind;\n    timedOut?: boolean;\n    incompatible?: IncompatiblePlugin[];\n}',
+  },
+  {
+    name: 'PageStep',
+    declaration: 'export type PageStep = \'sign-in\' | \'captcha\' | \'verification-code\' | \'payment\' | \'choice\' | \'other\';',
   },
   {
     name: 'PaidTranslationProvider',
@@ -9440,7 +9600,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCatalogEntry',
-    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
+    declaration: 'export type ScheduleCatalogEntry = ScheduleRecord & ScheduleGuards & {\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string;\n    readonly updatedAt?: string;\n    readonly executionActive?: true;\n    readonly deliveryFloorEndsAt?: string;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n};',
   },
   {
     name: 'ScheduleConflictResult',
@@ -9448,7 +9608,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleCreateRequest',
-    declaration: 'export interface ScheduleCreateRequest {\n    readonly title: string;\n    readonly prompt: string;\n    readonly timing: ScheduleTiming;\n    readonly target?: ScheduleTargetRequest;\n}',
+    declaration: 'export interface ScheduleCreateRequest {\n    readonly title: string;\n    readonly prompt: string;\n    readonly timing: ScheduleTiming;\n    readonly target?: ScheduleTargetRequest;\n    readonly missed?: ScheduleMissedPolicy;\n    readonly check?: string;\n}',
   },
   {
     name: 'ScheduleDefaults',
@@ -9503,6 +9663,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleExecutionPendingResult {\n    readonly id: ScheduleId;\n    readonly code: \'schedule_execution_pending\';\n}',
   },
   {
+    name: 'ScheduleFailures',
+    declaration: 'export interface ScheduleFailures {\n    readonly count: number;\n    readonly since: string;\n    readonly at: string;\n    readonly scheduledAt: string;\n    readonly cause: \'run\' | \'check\' | \'delivery\';\n    readonly detail?: string | undefined;\n    readonly paused?: true | undefined;\n}',
+  },
+  {
+    name: 'ScheduleGuards',
+    declaration: 'export interface ScheduleGuards {\n    readonly missed?: ScheduleMissedPolicy | undefined;\n    readonly check?: string | undefined;\n    readonly lastSkip?: ScheduleSkip | undefined;\n    readonly failures?: ScheduleFailures | undefined;\n}',
+  },
+  {
     name: 'ScheduleId',
     declaration: 'export type ScheduleId = Branded<\'ScheduleId\'>;',
   },
@@ -9515,16 +9683,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleListResult {\n    readonly items: ScheduleCatalogEntry[];\n    readonly shown: number;\n    readonly total: number;\n    readonly limit: number;\n    readonly offset: number;\n}',
   },
   {
+    name: 'ScheduleMissedPolicy',
+    declaration: 'export type ScheduleMissedPolicy = \'run\' | \'skip\';',
+  },
+  {
     name: 'ScheduleNotFoundResult',
     declaration: 'export interface ScheduleNotFoundResult {\n    readonly id: ScheduleId;\n    readonly code: \'schedule_not_found\';\n}',
   },
   {
     name: 'SchedulePatch',
-    declaration: 'export interface SchedulePatch {\n    readonly title?: string;\n    readonly prompt?: string;\n    readonly timing?: ScheduleTiming;\n    readonly target?: ScheduleTargetRequest;\n    readonly active?: boolean;\n}',
+    declaration: 'export interface SchedulePatch {\n    readonly title?: string;\n    readonly prompt?: string;\n    readonly timing?: ScheduleTiming;\n    readonly target?: ScheduleTargetRequest;\n    readonly active?: boolean;\n    readonly missed?: ScheduleMissedPolicy;\n    readonly check?: string;\n}',
   },
   {
     name: 'ScheduleRecord',
-    declaration: 'export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord;',
+    declaration: 'export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord | HookScheduleRecord;',
   },
   {
     name: 'ScheduleRunRequest',
@@ -9539,8 +9711,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleSessionCreateSpec {\n    readonly cwd?: string;\n    readonly agentPreset?: string;\n}',
   },
   {
+    name: 'ScheduleSkip',
+    declaration: 'export interface ScheduleSkip {\n    readonly scheduledAt: string;\n    readonly skippedAt: string;\n    readonly reason: \'missed\' | \'nothing\';\n}',
+  },
+  {
     name: 'ScheduleStoredTask',
-    declaration: 'export interface ScheduleStoredTask {\n    readonly record: ScheduleRecord;\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string | undefined;\n    readonly updatedAt?: string | undefined;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n    readonly deliveryHistory: {\n        readonly records: ScheduleDeliveryRecord[];\n        readonly earlierRecordsUnavailable: boolean;\n        readonly earlierRecordsPruned: boolean;\n    };\n    readonly pendingDelivery?: {\n        readonly targetSessionId: SessionId;\n    } | undefined;\n    readonly defaults?: ScheduleDefaults | undefined;\n}',
+    declaration: 'export interface ScheduleStoredTask extends ScheduleGuards {\n    readonly record: ScheduleRecord;\n    readonly target: ScheduleTarget;\n    readonly involvedSessionIds: SessionId[];\n    readonly status: \'active\' | \'paused\' | \'ended\';\n    readonly createdAt?: string | undefined;\n    readonly updatedAt?: string | undefined;\n    readonly lastDelivery?: ScheduleDeliveryReceipt;\n    readonly deliveryHistory: {\n        readonly records: ScheduleDeliveryRecord[];\n        readonly earlierRecordsUnavailable: boolean;\n        readonly earlierRecordsPruned: boolean;\n    };\n    readonly pendingDelivery?: {\n        readonly targetSessionId: SessionId;\n    } | undefined;\n    readonly defaults?: ScheduleDefaults | undefined;\n}',
   },
   {
     name: 'ScheduleTarget',
@@ -9556,7 +9732,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleTiming',
-    declaration: 'export type ScheduleTiming = {\n    readonly kind: \'after\';\n    readonly after_seconds: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: AtInput;\n} | {\n    readonly kind: \'every\';\n    readonly every_seconds: number;\n} | {\n    readonly kind: \'daily\';\n    readonly daily: DailyInput;\n} | {\n    readonly kind: \'weekly\';\n    readonly weekly: WeeklyInput;\n} | {\n    readonly kind: \'cron\';\n    readonly cron: CronInput;\n} | {\n    readonly kind: \'rrule\';\n    readonly rrule: string;\n};',
+    declaration: 'export type ScheduleTiming = {\n    readonly kind: \'after\';\n    readonly after_seconds: number;\n} | {\n    readonly kind: \'at\';\n    readonly at: AtInput;\n} | {\n    readonly kind: \'every\';\n    readonly every_seconds: number;\n} | {\n    readonly kind: \'daily\';\n    readonly daily: DailyInput;\n} | {\n    readonly kind: \'weekly\';\n    readonly weekly: WeeklyInput;\n} | {\n    readonly kind: \'cron\';\n    readonly cron: CronInput;\n} | {\n    readonly kind: \'rrule\';\n    readonly rrule: string;\n} | {\n    readonly kind: \'hook\';\n};',
   },
   {
     name: 'ScheduleViewRequest',
@@ -9603,8 +9779,52 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SerializedNode = SerializedElement | string;',
   },
   {
+    name: 'ServerBrowserDownload',
+    declaration: 'export interface ServerBrowserDownload {\n    readonly id: string;\n    readonly name: string;\n    readonly status: \'downloading\' | \'complete\' | \'failed\';\n    readonly size: number;\n    readonly received: number;\n}',
+  },
+  {
+    name: 'ServerBrowserFrame',
+    declaration: 'export type ServerBrowserFrame = {\n    readonly type: \'connection\';\n    readonly state: \'open\' | \'lost\' | \'preparing\' | \'unavailable\' | \'local\';\n} | ServerBrowserState | {\n    readonly type: \'picture\';\n    readonly number: number;\n    readonly width: number;\n    readonly height: number;\n    readonly data: string;\n} | {\n    readonly type: \'select\';\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n    readonly selected: number;\n    readonly options: readonly {\n        readonly label: string;\n        readonly disabled: boolean;\n        readonly group?: string | undefined;\n    }[];\n} | {\n    readonly type: \'pick\';\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n    readonly kind: \'color\' | \'date\' | \'time\' | \'datetime-local\' | \'month\' | \'week\';\n    readonly value: string;\n    readonly min: string;\n    readonly max: string;\n    readonly step: string;\n} | {\n    readonly type: \'context\';\n    readonly x: number;\n    readonly y: number;\n    readonly editable: boolean;\n    readonly selected: boolean;\n    readonly link?: string | undefined;\n} | {\n    readonly type: \'cursor\';\n    readonly cursor: string;\n} | {\n    readonly type: \'copied\';\n    readonly text: string;\n};',
+  },
+  {
+    name: 'ServerBrowserInput',
+    declaration: 'export type ServerBrowserInput = {\n    readonly type: \'view\';\n    readonly on: boolean;\n    readonly width: number;\n    readonly height: number;\n    readonly scale: number;\n    readonly languages: readonly string[];\n    readonly timeZone: string;\n} | {\n    readonly type: \'mouse\';\n    readonly event: \'move\' | \'down\' | \'up\' | \'wheel\';\n    readonly x: number;\n    readonly y: number;\n    readonly button: \'none\' | \'left\' | \'middle\' | \'right\' | \'back\' | \'forward\';\n    readonly buttons: number;\n    readonly clicks: number;\n    readonly deltaX: number;\n    readonly deltaY: number;\n    readonly modifiers: number;\n} | {\n    readonly type: \'key\';\n    readonly event: \'down\' | \'up\';\n    readonly key: string;\n    readonly code: string;\n    readonly keyCode: number;\n    readonly text: string;\n    readonly modifiers: number;\n    readonly repeat: boolean;\n} | {\n    readonly type: \'text\' | \'compose\' | \'paste\' | \'pick\';\n    readonly text: string;\n} | {\n    readonly type: \'copy\';\n    readonly cut: boolean;\n} | {\n    readonly type: \'choose\';\n    readonly index: number;\n} | {\n    readonly type: \'take\' | \'give\' | \'back\' | \'forward\' | \'reload\' | \'stop\' | \'chooser.cancel\' | \'site.clear\' | \'ack\';\n} | {\n    readonly type: \'ask.done\';\n    readonly id: string;\n} | {\n    readonly type: \'dialog\';\n    readonly accept: boolean;\n    readonly text: string;\n    readonly user: string;\n} | {\n    readonly type: \'open\';\n    readonly url: string;\n} | {\n    readonly type: \'tab.new\';\n    readonly url?: string;\n} | {\n  /* …truncated — full shape in source */',
+  },
+  {
+    name: 'ServerBrowserState',
+    declaration: 'export interface ServerBrowserState {\n    readonly type: \'state\';\n    readonly tabs: readonly ServerBrowserTab[];\n    readonly active?: string | undefined;\n    readonly back: boolean;\n    readonly forward: boolean;\n    readonly attached: boolean;\n    readonly working: boolean;\n    readonly user: boolean;\n    readonly uses: number;\n    readonly ask?: {\n        readonly id: string;\n        readonly reason: string;\n        readonly message: string;\n    } | undefined;\n    readonly dialog?: {\n        readonly type: \'alert\' | \'confirm\' | \'prompt\' | \'auth\';\n        readonly message: string;\n        readonly value?: string | undefined;\n    } | undefined;\n    readonly chooser?: {\n        readonly multiple: boolean;\n    } | undefined;\n    readonly downloads: readonly ServerBrowserDownload[];\n}',
+  },
+  {
+    name: 'ServerBrowserTab',
+    declaration: 'export interface ServerBrowserTab {\n    readonly id: string;\n    readonly url: string;\n    readonly title: string;\n    readonly loading: boolean;\n    readonly fault?: \'not-found\' | \'insecure\' | \'unreachable\' | \'crashed\' | \'too-heavy\' | \'browser-unavailable\' | undefined;\n}',
+  },
+  {
     name: 'ServerCommand',
     declaration: 'export interface ServerCommand {\n    command: string;\n    directory: string;\n    timeoutSeconds: number;\n}',
+  },
+  {
+    name: 'ServerFileResult',
+    declaration: 'export type ServerFileResult = {\n    readonly ok: true;\n    readonly path: string;\n} | {\n    readonly ok: false;\n    readonly code: \'not-found\' | \'not-saved\' | \'server-unreachable\';\n};',
+  },
+  {
+    name: 'ServerMcp',
+    declaration: 'export interface ServerMcp {\n    readonly server: CloudServerId;\n    readonly name: string | null;\n    readonly states: readonly ServerMcpState[];\n}',
+  },
+  {
+    name: 'ServerMcpState',
+    declaration: 'export interface ServerMcpState {\n    readonly name: string;\n    readonly state: \'waiting\' | \'starting\' | \'ready\' | \'failed\' | \'local\';\n    readonly reason?: \'command_missing\' | \'stopped\' | \'refused\' | \'unreachable\' | undefined;\n    readonly detail?: string | undefined;\n}',
+  },
+  {
+    name: 'ServerRequest',
+    declaration: 'export type ServerRequest = {\n    readonly kind: \'login\' | \'key\';\n    readonly name: string;\n    readonly site: string;\n    readonly reason: string;\n    readonly variable: string;\n} | {\n    readonly kind: \'page\';\n    readonly step: PageStep;\n    readonly message: string;\n};',
+  },
+  {
+    name: 'ServerRequestEvent',
+    declaration: 'export interface ServerRequestEvent {\n    request: ServerRequest;\n    agent?: Agent;\n    signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'ServerRequestOutcome',
+    declaration: 'export type ServerRequestOutcome = \'done\' | \'declined\';',
   },
   {
     name: 'ServerResponse',
@@ -10871,6 +11091,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
   },
   {
+    name: 'TaskAddress',
+    declaration: 'export type TaskAddress = {\n    readonly state: \'open\';\n    readonly url: string;\n    readonly lastAt: string | null;\n} | {\n    readonly state: \'closed\' | \'here\' | \'waiting\' | \'unavailable\' | \'failed\';\n};',
+  },
+  {
     name: 'TeamTaskAction',
     declaration: 'export type TeamTaskAction = \'claim\' | \'release\' | \'edit\' | \'set_dependencies\' | \'complete\' | \'reopen\' | \'reassign\' | \'delete\';',
   },
@@ -11467,6 +11691,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
   },
   {
+    name: 'VaultChange',
+    declaration: 'export interface VaultChange {\n    readonly kind?: \'login\' | \'key\';\n    readonly title?: string;\n    readonly username?: string;\n    readonly password?: string;\n    readonly code?: string;\n    readonly sites?: readonly string[];\n    readonly header?: string;\n    readonly readable?: boolean;\n    readonly project?: string;\n}',
+  },
+  {
+    name: 'VaultItem',
+    declaration: 'export interface VaultItem {\n    readonly id: VaultItemId;\n    readonly kind: \'login\' | \'key\';\n    readonly title: string;\n    readonly username: string;\n    readonly sites: readonly string[];\n    readonly header: string;\n    readonly readable: boolean;\n    readonly project: string;\n    readonly hasPassword: boolean;\n    readonly hasCode: boolean;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly lastUse: VaultUse | null;\n}',
+  },
+  {
+    name: 'VaultItemId',
+    declaration: 'export type VaultItemId = Branded<\'VaultItemId\'>;',
+  },
+  {
+    name: 'VaultResult',
+    declaration: 'export type VaultResult<Value> = {\n    readonly ok: true;\n    readonly data: Value;\n} | {\n    readonly ok: false;\n    readonly code: \'server-unreachable\' | \'unavailable\' | \'item-not-found\' | \'code-invalid\' | \'item-invalid\' | \'vault-full\' | \'not-saved\' | \'file-unreadable\';\n};',
+  },
+  {
+    name: 'VaultUse',
+    declaration: 'export interface VaultUse {\n    readonly at: string;\n    readonly what: \'sign-in\' | \'request\' | \'file\';\n    readonly where: string;\n}',
+  },
+  {
     name: 'VerbooMcpServerSummary',
     declaration: 'export interface VerbooMcpServerSummary {\n    name: string;\n    transport: McpTransport;\n    target: string;\n    enabled: boolean;\n    state: string;\n    toolCount: number;\n    problem: string;\n}',
   },
@@ -11561,6 +11805,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebProviderList',
     declaration: 'export interface WebProviderList {\n    readonly search: readonly WebProviderInfo[];\n    readonly fetch: readonly WebProviderInfo[];\n}',
+  },
+  {
+    name: 'WebRequest',
+    declaration: 'export interface WebRequest {\n    readonly receivedAt: string;\n    readonly contentType: string;\n    readonly headers: Readonly<Record<string, string>>;\n    readonly body: Uint8Array;\n}',
+  },
+  {
+    name: 'WebRequestOutcome',
+    declaration: 'export type WebRequestOutcome = {\n    readonly kind: \'started\';\n    readonly count: number;\n} | {\n    readonly kind: \'later\' | \'discarded\';\n};',
   },
   {
     name: 'WebResource',

@@ -854,6 +854,15 @@ agentBilling(): Promise<Result<AgentBilling>>
 @Remote renameServer(id: CloudServerId, name: string, signal: AbortSignal): Promise<Result<null>>
 
 /**
+ * Choose whether the account hears by e-mail what ended or waits on a server while the application is closed.
+ * @param id - server from the latest read.
+ * @param on - the choice.
+ * @param signal - caller cancellation.
+ * @returns whether the backend stored the choice.
+ */
+@Remote setServerNotices(id: CloudServerId, on: boolean, signal: AbortSignal): Promise<Result<null>>
+
+/**
  * Measure what an owned server is using, over a connection of its own.
  * @param id - server from the latest read.
  * @param signal - caller cancellation.
@@ -904,10 +913,113 @@ agentBilling(): Promise<Result<AgentBilling>>
 
 /**
  * Follow where the projects of this computer work.
+ * @param device - language and time of this computer, for the browser of a server.
  * @param signal - stream cancellation.
  * @returns the current places, then every change.
  */
-@Remote({ mode: 'stream' }) async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces>
+@Remote({ mode: 'stream' }) async *watchCloud(device: DeviceSettings, signal: AbortSignal): AsyncIterable<CloudPlaces>
+
+/**
+ * Forget what the user saw of the time without an open application.
+ * @param id - conversation that was opened, or null for all of them.
+ */
+@Remote async seenInCloud(id: SessionId | null): Promise<void>
+
+/**
+ * Read or change the web address that starts an automation.
+ * @param task - the automation.
+ * @param action - what to do. An address that is renewed stops working.
+ * @param signal - caller cancellation.
+ * @returns the address, or why there is none.
+ */
+@Remote async taskAddress(task: ScheduleId, action: 'read' | 'open' | 'renew' | 'close', signal: AbortSignal): Promise<TaskAddress>
+
+/**
+ * Show the browser that a conversation uses on its server, and pass on what the user does there.
+ * @param sessionId - conversation that runs on a server.
+ * @param signal - ends the view. The pages stay open on the server.
+ * @returns the connection state, the tabs, and pictures of the active page.
+ */
+@Remote({ mode: 'stream' }) watchServerBrowser(sessionId: SessionId, signal: AbortSignal): RemoteStream<ServerBrowserFrame, ServerBrowserInput>
+
+/**
+ * Bring a file that a page of a server downloaded to the downloads folder of this computer.
+ * @param sessionId - conversation that owns the page.
+ * @param download - completed download.
+ * @param signal - gives up and leaves no partial file.
+ * @returns where the file is, or why it is not here.
+ */
+@Remote async saveServerBrowserDownload( sessionId: SessionId, download: Pick<ServerBrowserDownload, 'id' | 'name'>, signal: AbortSignal, ): Promise<ServerFileResult>
+
+/**
+ * List what the vault of a server has, without its secrets.
+ * @param server - owned server.
+ * @param signal - caller cancellation.
+ * @returns the items by name, or a fixed reason.
+ */
+@Remote listVault(server: CloudServerId, signal: AbortSignal): Promise<VaultResult<VaultItem[]>>
+
+/**
+ * Store one item in the vault of a server.
+ * @param server - owned server.
+ * @param item - item with its secrets, which go only to that server.
+ * @param signal - caller cancellation.
+ * @returns the stored items, or a fixed reason.
+ */
+@Remote addVaultItem(server: CloudServerId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem[]>>
+
+/**
+ * Store the sign-ins of an export of a browser or of a password manager.
+ * @param server - owned server.
+ * @param text - content of the CSV file, which this computer does not keep.
+ * @param signal - caller cancellation.
+ * @returns how many sign-ins were stored and how many rows had none.
+ */
+@Remote async importVault( server: CloudServerId, text: string, signal: AbortSignal, ): Promise<VaultResult<{ readonly stored: number; readonly skipped: number }>>
+
+/**
+ * Change one item of the vault of a server.
+ * @param server - owned server.
+ * @param id - item.
+ * @param change - fields that change; the others stay as they are.
+ * @param signal - caller cancellation.
+ * @returns the item without its secrets, or a fixed reason.
+ */
+@Remote editVaultItem(server: CloudServerId, id: VaultItemId, change: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem>>
+
+/**
+ * Erase one item of the vault of a server for good.
+ * @param server - owned server.
+ * @param id - item.
+ * @param signal - caller cancellation.
+ * @returns whether the server erased it.
+ */
+@Remote removeVaultItem(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<null>>
+
+/**
+ * Read when one item of the vault of a server was used.
+ * @param server - owned server.
+ * @param id - item.
+ * @param signal - caller cancellation.
+ * @returns the latest uses first, or a fixed reason.
+ */
+@Remote listVaultUses(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<VaultUse[]>>
+
+/**
+ * Give a conversation the secret that it asked for.
+ * @param sessionId - conversation that waits.
+ * @param item - item with its secrets, which go only to the server where the conversation works.
+ * @param signal - caller cancellation.
+ * @returns whether the server received it. An item is stored even when the assistant no longer waits.
+ */
+@Remote async answerVaultRequest(sessionId: SessionId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<null>>
+
+/**
+ * Read how the MCP servers of this computer work on the servers where its projects work.
+ * @param signal - caller cancellation.
+ * @returns one entry for each server that answers, or none while nothing of this computer is there.
+ */
+@Remote async serverMcp(signal: AbortSignal): Promise<ServerMcp[]>
 
 /**
  * Run one command inside an owned server. Host-only: the caller asks the user first.
@@ -940,7 +1052,7 @@ uploadToServer(id: CloudServerId, upload: ServerUpload, signal: AbortSignal): Pr
 hasServers(): Promise<boolean>
 ```
 
-Types: [SessionId](core.zh.md)
+Types: [RemoteStream](typert.zh.md) · [ScheduleId](schedule.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/api/verboo-product/src/index.ts`](../../packages/api/verboo-product/src/index.ts)
 

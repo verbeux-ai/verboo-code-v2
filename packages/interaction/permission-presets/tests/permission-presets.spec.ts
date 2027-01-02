@@ -98,6 +98,14 @@ describe('PermissionPresetService', () => {
     expect(() => ctx.permissionPresets.resolve('plan')).toThrow(/unknown preset "plan"/)
   })
 
+  it('tells the file access of a new Session, with the default preset for a missing or unknown name', async () => {
+    const service = (await mounted()).permissionPresets
+    const fallback = service.resolve(service.defaultPreset).sandbox
+    expect(service.sandboxOf()).toBe(fallback)
+    expect(service.sandboxOf('missing')).toBe(fallback)
+    for (const name of service.names) expect(service.sandboxOf(name)).toBe(service.resolve(name).sandbox)
+  })
+
   it('publishes an effect-scoped current-session preset and removes it on unload', async () => {
     const ctx = await mounted()
     const fiber = await mountAuto(ctx)

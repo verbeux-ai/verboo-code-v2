@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Browser-use providers let models inspect and operate web pages. This group owns exclusive provider registration. Experimental providers supply browser tools; the Verboo Chrome provider connects one existing Chrome profile to conversation-scoped tools.
+Browser-use providers let models inspect and operate web pages. This group owns exclusive provider registration. Experimental providers supply browser tools; the Verboo Chrome provider connects one existing Chrome profile to conversation-scoped tools, and the Verboo Server provider connects an engine to the browser of its server.
 
 ## Table of Contents
 
@@ -28,6 +28,7 @@ Choose one provider and mount the shared registration service.
 |---|---|---|
 | [`browser-use`](browser-use/README.md) | Exclusive named provider registration | `ctx.browserUse` |
 | [`browser-use-verboo-extension`](browser-use-verboo-extension/README.md) | Verboo Chrome Native Messaging bridge and typed browser tools | `ctx.browserUse` |
+| [`browser-use-verboo-server`](browser-use-verboo-server/README.md) | Browser, vault, web addresses and lent tools of a Verboo Server | `ctx.desktopSidebarBrowser` |
 
 <a id="related-documentation"></a>
 ## Related documentation

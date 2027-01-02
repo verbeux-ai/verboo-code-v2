@@ -37,6 +37,8 @@ A definition carries an authentication mode. `headers` sends the static values t
 
 `signIn` starts a flow through the [MCP client](../../mcp/mcp-client/README.md) provider and returns the authorization page for the caller to open, or an empty string when the stored refresh grant was still valid. The Host answers the redirect at `/mcp/oauth/callback` on its own web server and matches the response to the attempt by the `state` it minted. `setToken` accepts a token the user pasted instead, for an authorization server the browser flow cannot reach: a bare token becomes `Bearer <token>` and a complete header value is kept verbatim. `signOut` drops the grant and the header, so the next attempt starts from discovery. `oauthSignedIn` reports whether a value is present, whichever way the user supplied it.
 
+`lend()` returns the enabled definitions with their credentials resolved, for the Host that sends them to the user's own Verboo Server while a project works there. It is a Host-only call and has no Remote route. A definition without the value of a credential is left out. One that needs this computer is only named: a command that is an absolute path or exists only here, an argument that names a local file, and an address on a private network. `verboo-mcp/changed` tells that the definitions or their credentials changed.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

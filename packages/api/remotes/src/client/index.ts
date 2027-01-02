@@ -115,6 +115,7 @@ export type {} from '@deepseek-ai/dsh-permission-presets/types'
 export type {} from '@deepseek-ai/dsh-settings/types'
 export type {} from '@deepseek-ai/dsh-user-approval/types'
 export type {} from '@deepseek-ai/dsh-user-questions/types'
+export type {} from '@deepseek-ai/dsh-browser-use-verboo-server/types'
 export type {} from '@deepseek-ai/dsh-api-session-controller/types'
 
 /**

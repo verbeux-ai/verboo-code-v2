@@ -2,12 +2,12 @@
 
 English | [中文](schedule.zh.md)
 
-Schedule stores Host tasks independently of Session activation. One management API addresses tasks by id, and one evaluator handles seven authoritative timing kinds: `after`, `at`, `every`, `daily`, `weekly`, `cron`, and `rrule`. Targets reuse an existing Session, create one Session and reuse it, or create a Session for each delivery. The [package README](../../packages/schedule/schedule/README.md) owns composition and reminder framing; [`types.ts`](../../packages/schedule/schedule/src/types.ts) owns the complete value and request types.
+Schedule stores Host tasks independently of Session activation. One management API addresses tasks by id, and one evaluator handles seven authoritative timing kinds: `after`, `at`, `every`, `daily`, `weekly`, `cron`, and `rrule`. A task of the eighth kind, `hook`, has no time and starts when its web address receives a request. Targets reuse an existing Session, create one Session and reuse it, or create a Session for each delivery. The [package README](../../packages/schedule/schedule/README.md) owns composition and reminder framing; [`types.ts`](../../packages/schedule/schedule/src/types.ts) owns the complete value and request types.
 
 <a id="durable-tasks"></a>
 ## Durable tasks
 
-The plugin README owns the current [v2 task schema, v1 defaults, and persisted JSON example](../../packages/schedule/schedule/README.md#storage-format). The domain retains its name, routing, and whole-unit layout. All seven timing kinds remain authoritative; normalization preserves committed occurrences and does not convert Cron into RRULE.
+The plugin README owns the current [v2 task schema, v1 defaults, and persisted JSON example](../../packages/schedule/schedule/README.md#storage-format). The domain retains its name, routing, and whole-unit layout. All timing kinds remain authoritative; normalization preserves committed occurrences and does not convert Cron into RRULE.
 
 Malformed storage, invalid rows, mismatched task keys, and unsupported versions reject before tasks activate. Failed opening leaves the medium unchanged. An absent file starts empty. Missing target Sessions remain visible in management; reading a task never activates its Session.
 
@@ -32,6 +32,7 @@ Every stored `scheduledAt` is a canonical RFC 3339 UTC instant with millisecond 
 | `weekly` | Daily fields plus a nonempty, unique, ascending ISO `weekdays` set, Monday 1 through Sunday 7. |
 | `cron` | Canonical five-field `expression` and explicit `timeZone`. |
 | `rrule` | One normalized `DTSTART` line and one `RRULE` line in `rrule`; `DTSTART` supplies the anchor and zone. |
+| `hook` | No occurrence. `scheduledAt` is the instant at which the task began to wait for requests. |
 
 Local calendar rules skip missing wall times and choose the earlier instant of an overlap. Fixed intervals retain their elapsed-time meaning. A one-shot delay may be shorter than a minute; the per-task delivery floor still applies after its first delivery.
 
@@ -103,14 +104,14 @@ Remote routes expose `create`, `list`, `catalog`, `view`, `history`, `edit`, `de
 
 A successful nonempty `deleteInactive` batch emits `schedule/changed` for readers to refresh; it queues no Agent notices. A rejected batch also emits that event so readers discard stale state. A normal failure preserves all rows; an `unknown-state` failure can have removed rows and quarantines the domain until reopening. The failed call rejects instead of reporting a deletion count.
 
-An update may replace title, prompt, typed timing, target, or activity. Omitted fields keep their values. A changed rule or explicit resume computes a future occurrence at FIFO acceptance; equivalent timing and descriptive edits keep the committed target. A delivered one-shot needs new future timing to resume. Retargeting does not require converting its timing kind.
+An update may replace title, prompt, typed timing, target, activity, the treatment of late occurrences, or the check command. Omitted fields keep their values. A changed rule or explicit resume computes a future occurrence at FIFO acceptance; equivalent timing and descriptive edits keep the committed target. A delivered one-shot needs new future timing to resume. Retargeting does not require converting its timing kind.
 
 `expectedUpdatedAt` is an optional optimistic comparison. A string compares with the saved revision; explicit `null` compares with an absent revision. Mismatch returns `schedule_conflict`. An edit of a row without a revision creates one; later revisions advance monotonically even if the clock rolls back. Cancellation is checked before the write begins, and a started durable write is not rolled back.
 
 <a id="timing-edits"></a>
 ## Timing edits
 
-The `timing` discriminant selects exactly its matching payload, for example `{ kind: "cron", cron: { expression: "0 9 * * 1-5", time_zone: "Asia/Shanghai" } }` or `{ kind: "rrule", rrule: "DTSTART:20990101T090000Z\nRRULE:FREQ=DAILY" }`. Other selectors use `after_seconds`, `at`, `every_seconds`, `daily`, or `weekly`. Invalid combinations are refused before persistence. The UI saves typed Cron/RRULE input through this same API and preserves untouched timing.
+The `timing` discriminant selects exactly its matching payload, for example `{ kind: "cron", cron: { expression: "0 9 * * 1-5", time_zone: "Asia/Shanghai" } }` or `{ kind: "rrule", rrule: "DTSTART:20990101T090000Z\nRRULE:FREQ=DAILY" }`. Other selectors use `after_seconds`, `at`, `every_seconds`, `daily`, or `weekly`; `{ kind: "hook" }` has no payload. Invalid combinations are refused before persistence. The UI saves typed Cron/RRULE input through this same API and preserves untouched timing.
 
 <a id="saved-delivery-records"></a>
 ## Saved delivery records
@@ -131,6 +132,20 @@ Timed and manual deliveries obey a per-task minimum interval of 60 seconds. `new
 Session inbox persistence precedes the task receipt write, so a crash between stores can repeat a delivery. The Host must be running. An active task targeting a Session contributes archive-admission activity; an archive stop deletes those active tasks.
 
 After a committed management change, Schedule queues a best-effort notice to each involved loaded Agent except the actor. Notices join the next model step without opening a turn, and their Session I/O does not hold the management/delivery queue. New-per-delivery Sessions are not accumulated in involvement metadata.
+
+<a id="occurrence-rules"></a>
+### Late occurrences, checks and failures
+
+Three rules decide whether a due occurrence becomes a delivery. `missed: "skip"` lets an occurrence pass when the Host reaches it more than `missedAfterSeconds` late; the default `run` delivers the latest one. `check` is a shell command that runs before each timed delivery in the directory of the target: when it prints nothing, the occurrence passes, and otherwise its output is part of the message. An occurrence that passed is stored in `lastSkip`. Run now always delivers, and carries the output of the check.
+
+The command runs without approval. It may write where the conversation of the task may, and never outside its project, even when that conversation has full access. A nonzero exit code, the time limit, or a missing shell executor is a failure.
+
+`failures` counts occurrences in a row that failed: a turn that ended in an error, a check that failed, or a destination that could not be opened. One occurrence counts once. A repeating or `hook` task pauses when both `pauseAfterFailures` and `pauseAfterSeconds` are reached. A successful run clears the row, and so does resuming the task.
+
+<a id="web-requests"></a>
+### Requests from the web
+
+`receive(id, requests)` starts a task with requests that its web address received. It shares the delivery floor and the execution slot of the task, so the provider keeps what the answer `later` leaves and offers it again. Any active task can have an address; only a `hook` task depends on it. The provider decides who may send requests and removes credentials from their headers.
 
 <a id="delivery-by-another-host"></a>
 ### Delivery by another Host
@@ -268,6 +283,15 @@ async history(request: ScheduleDeliveryHistoryRequest): Promise<ScheduleDelivery
 @Remote('run') async run(request: ScheduleRunRequest, signal?: AbortSignal): Promise<ScheduleRunResult>
 
 /**
+ * Start a task with requests that its web address received; an archived destination Session rejects with
+ * `schedule/target-archived`. Requests of one burst share a message, and whoever received them keeps those not taken.
+ * @param id - Task that the address belongs to.
+ * @param requests - At least one request, oldest first.
+ * @returns Whether a message with the first ones was delivered, they must wait, or no active task takes them.
+ */
+async receive(id: ScheduleRecord['id'], requests: readonly [WebRequest, ...WebRequest[]]): Promise<WebRequestOutcome>
+
+/**
  * Delete every ended Host task, leaving active tasks armed.
  *
  * Ended tasks never schedule another delivery, so the removal changes no pending
@@ -328,6 +352,23 @@ Durable task set changed; clients refetch global task and Session-active catalog
 
 Source: [`packages/schedule/schedule/src/types.ts`](../../packages/schedule/schedule/src/types.ts)
 
+<a id="scheduledeleted--emit"></a>
+
+#### `schedule/deleted` — emit
+
+Tasks were deleted for good, unlike one that only moved to another Host.
+
+```ts cordis-catalog
+/**
+ * Tasks were deleted for good, unlike one that only moved to another Host.
+ * @param ids - Deleted tasks.
+ * @mode emit
+ */
+'schedule/deleted'(ids: readonly ScheduleRecord['id'][]): void
+```
+
+Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
+
 <a id="scheduleresolve-agent--waterfall"></a>
 
 #### `schedule/resolve-agent` — waterfall
@@ -345,6 +386,24 @@ Restore a reminder's Session through its embedding's owning controller. Call nex
 ```
 
 Types: [Agent](core.md) · [SessionId](core.md)
+
+Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
+
+<a id="scheduletext--waterfall"></a>
+
+#### `schedule/text` — waterfall
+
+Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery. A rejection counts as a failed check or delivery.
+
+```ts cordis-catalog
+/**
+ * Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery.
+ * A rejection counts as a failed check or delivery.
+ * @param text - Text of the Host; next() returns it, or what later listeners made of it.
+ * @mode waterfall
+ */
+'schedule/text'(text: string, next: () => Promise<string>): Promise<string>
+```
 
 Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
 <!-- END GENERATED cordis-surface -->

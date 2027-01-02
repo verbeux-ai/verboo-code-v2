@@ -1,15 +1,19 @@
 import { EventEmitter, on } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { DeepSeekAccount } from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import type { ScheduleId } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { CloudProjects } from '../src/cloud-projects.ts'
 import { CloudSessions } from '../src/cloud-sessions.ts'
 import { VerbooProduct, type Config } from '../src/index.ts'
-import type { CloudServerId } from '../src/types.ts'
+import type { CloudServerId, VaultItemId } from '../src/types.ts'
 import { computer, Engine, MemoryFiles, row } from './cloud-fixture.ts'
 import { answer, serve, serveCloud } from './server-fixture.ts'
 
@@ -39,6 +43,7 @@ afterEach(async () => {
   while (contexts.length) await contexts.pop()!.fiber.dispose()
 })
 
+const device = { languages: ['pt-BR', 'pt'], timeZone: 'America/Sao_Paulo' }
 const id = '00000000-0000-4000-8000-000000000401' as CloudServerId
 const period = '00000000-0000-4000-8000-000000000402'
 const expiresAt = '2027-01-24T12:00:00Z'
@@ -73,7 +78,7 @@ describe('customer servers', () => {
     const result = await f.product.getServers(f.signal)
     expect(result).toEqual({ ok: true, data: { enabled: true, canBuy: true, waiting: 1, servers: [{
       id, name: 'Loja', plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, status: 'running',
-      address: '203.0.113.7', expiresAt, renewable: true,
+      address: '203.0.113.7', expiresAt, renewable: true, emailNotices: null,
     }] } })
     expect(f.fetch.mock.calls[0]![0]).toBe('https://code.verboo.ai/api/me/vps')
   })
@@ -110,6 +115,14 @@ describe('customer servers', () => {
     ])
     expect(await f.product.renameServer('../admin' as CloudServerId, 'Loja', f.signal)).toEqual({ ok: false, code: 'contract_error' })
     expect(f.fetch).toHaveBeenCalledOnce()
+  })
+
+  it('reads and stores whether the account hears about it by e-mail', async () => {
+    const f = fixture({ ...account, machines: [{ ...machine, emailNotices: false }] })
+    const result = await f.product.getServers(f.signal)
+    expect(result.ok && result.data.servers[0]?.emailNotices).toBe(false)
+    expect(await f.product.setServerNotices(id, true, f.signal)).toEqual({ ok: true, data: null })
+    expect(f.fetch.mock.calls[1]?.[1]).toMatchObject({ method: 'PATCH', body: '{"emailNotices":true}' })
   })
 
   it('refuses to read or command without a signed-in account', async () => {
@@ -243,10 +256,23 @@ describe('projects on a server', () => {
   const ticketURL = `https://code.verboo.ai/api/me/vps/${id}/connection`
 
   /** The account of this file with a server that runs an engine, and this computer with one project that was there before. */
-  async function cloudFixture() {
+  async function cloudFixture(config: { downloadsDirectory?: string } = {}) {
     vi.stubEnv('DSH_HOME', '/fixture-home')
     const engine = new Engine()
-    const { server, requests } = await serveCloud({ engine: async (request, response) => {
+    const asked: string[] = []
+    const base = new Map<string, [number, unknown]>()
+    const { server, requests } = await serveCloud({ refuse: (socket) => {
+      if (requests.at(-1)?.includes('/watch') !== true) return false
+      socket.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+      return true
+    }, engine: async (request, response) => {
+      const route = `${String(request.method)} ${String(request.url)}`
+      const answered = base.get(route)
+      if (answered !== undefined) {
+        asked.push(`${route} ${await text(request)}`)
+        answer(response, ...answered)
+        return
+      }
       const { method, payload } = JSON.parse(await text(request)) as { method: string; payload: unknown }
       answer(response, 200, { result: await engine.call(method, payload) })
     } })
@@ -259,7 +285,7 @@ describe('projects on a server', () => {
     engine.transfer.add(main, ['one', 'two', 'three', 'four, there'])
     engine.rows = [row(main, { projections: { kind: 'cached', asOfSeq: 1, values: { title: 'Relatório' } } })]
 
-    const f = fixture(account, { cloudFilesProgram: '/program' }, host.ctx)
+    const f = fixture(account, { cloudFilesProgram: '/program', ...config }, host.ctx)
     f.fetch.mockImplementation(async url => Response.json({ data: url === ticketURL ? server : account }))
     const states = new EventEmitter()
     f.watch(async function* (signal) {
@@ -271,7 +297,7 @@ describe('projects on a server', () => {
     })
     /** How many times the server was entered with a ticket of the account. */
     const entered = () => requests.filter(request => request.startsWith('POST /v1/cloud/session')).length
-    return { ...f, host, engine, states, entered }
+    return { ...f, host, engine, states, entered, base, asked }
   }
 
   it('need the program that copies files', async () => {
@@ -283,8 +309,8 @@ describe('projects on a server', () => {
     await expect(f.product.abandonCloud(shop)).resolves.toBeUndefined()
     for (const leavesFirst of [false, true]) {
       const page = new AbortController()
-      const places = f.product.watchCloud(page.signal)[Symbol.asyncIterator]()
-      expect(await places.next()).toEqual({ done: false, value: { available: false, projects: [], servers: [] } })
+      const places = f.product.watchCloud(device, page.signal)[Symbol.asyncIterator]()
+      expect(await places.next()).toEqual({ done: false, value: { available: false, projects: [], servers: [], absence: null } })
       if (leavesFirst) page.abort()
       const ended = places.next()
       page.abort()
@@ -294,7 +320,7 @@ describe('projects on a server', () => {
 
   it('go there with a ticket of the account, and what the server kept takes its name', async () => {
     const f = await cloudFixture()
-    const places = f.product.watchCloud(f.signal)[Symbol.asyncIterator]()
+    const places = f.product.watchCloud(device, f.signal)[Symbol.asyncIterator]()
     expect((await places.next()).value).toMatchObject({ available: false })
     await f.product.getServers(f.signal)
     expect((await places.next()).value).toMatchObject({ available: true, projects: [{ path: shop, server: id, away: false }] })
@@ -313,10 +339,97 @@ describe('projects on a server', () => {
     const abandon = vi.spyOn(CloudSessions.prototype, 'abandon')
     await f.product.abandonCloud(shop)
     expect(abandon).toHaveBeenCalledExactlyOnceWith(shop)
-    for await (const value of f.product.watchCloud(f.signal)) {
+    for await (const value of f.product.watchCloud(device, f.signal)) {
       expect(value).toMatchObject({ available: true, projects: [{ path: shop, away: true, secrets: true }], servers: [{ id, state: 'ready' }] })
       break
     }
+  })
+
+  it('offer their vault, their browser and the address of their automations only through their server', async () => {
+    const f = fixture()
+    const item = { title: 'Shop', password: 'fixture-password' }
+    const none = { ok: false, code: 'unavailable' }
+    const { product, signal } = f
+    expect(await product.listVault(id, signal)).toEqual(none)
+    expect(await product.addVaultItem(id, item, signal)).toEqual(none)
+    expect(await product.editVaultItem(id, 'a' as VaultItemId, item, signal)).toEqual(none)
+    expect(await product.removeVaultItem(id, 'a' as VaultItemId, signal)).toEqual(none)
+    expect(await product.listVaultUses(id, 'a' as VaultItemId, signal)).toEqual(none)
+    expect(await product.importVault(id, 'name,url,username,password\nShop,https://shop.example,ana,fixture-password', signal)).toEqual(none)
+    expect(await product.answerVaultRequest(main, item, signal)).toEqual({ ok: false, code: 'server-unreachable' })
+    expect(await product.saveServerBrowserDownload(main, { id: 'whole', name: 'a.pdf' }, signal)).toEqual({ ok: false, code: 'not-found' })
+    expect(await product.taskAddress('task' as ScheduleId, 'read', signal)).toEqual({ state: 'here' })
+    expect(await product.serverMcp(signal)).toEqual([])
+    await expect(product.seenInCloud(main)).resolves.toBeUndefined()
+    expect(() => product.watchServerBrowser(main, signal)).toThrow('requires a Remote invocation')
+  })
+
+  it('keep what the window gives to their vault, and bring what their browser downloaded', async () => {
+    const downloads = await mkdtemp(join(tmpdir(), 'verboo-downloads-'))
+    onTestFinished(() => rm(downloads, { recursive: true }))
+    const f = await cloudFixture({ downloadsDirectory: downloads })
+    const { product, signal } = f
+    await product.getServers(signal)
+    await vi.waitFor(() => { expect(f.host.routes.has('/api/server-browser.file')).toBe(true) })
+    const stored = {
+      id: 'a', kind: 'login', title: 'Shop', username: 'ana', sites: [], header: '', readable: false, project: '', hasPassword: true, hasCode: false,
+      createdAt: '2027-01-01T00:00:00Z', updatedAt: '2027-01-01T00:00:00Z', lastUse: null,
+    }
+    const use = { at: '2027-01-01T00:00:00Z', what: 'sign-in', where: 'shop.example' }
+    f.base.set('GET /v1/cloud/vault', [200, { items: [stored] }])
+    f.base.set('POST /v1/cloud/vault', [200, { items: [stored] }])
+    f.base.set('PATCH /v1/cloud/vault/a', [200, stored])
+    f.base.set('DELETE /v1/cloud/vault/a', [204, ''])
+    f.base.set('GET /v1/cloud/vault/a/uses', [200, { uses: [use] }])
+    const row = expect.objectContaining({ id: 'a', title: 'Shop' }) as never
+    const secret = { title: 'Shop', password: 'fixture-password' }
+    const item = 'a' as VaultItemId
+    expect(await product.listVault(id, signal)).toEqual({ ok: true, data: [row] })
+    expect(await product.addVaultItem(id, secret, signal)).toEqual({ ok: true, data: [row] })
+    expect(await product.editVaultItem(id, item, { title: 'Shop' }, signal)).toEqual({ ok: true, data: row })
+    expect(await product.removeVaultItem(id, item, signal)).toEqual({ ok: true, data: null })
+    expect(await product.listVaultUses(id, item, signal)).toEqual({ ok: true, data: [use] })
+    const csv = (rows: string) => `name,url,username,password\n${rows}`
+    expect(await product.importVault(id, 'strange', signal)).toEqual({ ok: false, code: 'file-unreadable' })
+    expect(await product.importVault(id, csv('Shop,https://shop.example,ana,'), signal)).toEqual({ ok: true, data: { stored: 0, skipped: 1 } })
+    expect(await product.importVault(id, csv('Shop,https://shop.example,ana,fixture-password\n,,,'), signal))
+      .toEqual({ ok: true, data: { stored: 1, skipped: 1 } })
+
+    expect(await product.answerVaultRequest(main, secret, signal)).toEqual({ ok: false, code: 'server-unreachable' })
+    expect(await product.switchCloud(shop, main, id, {}, signal)).toEqual({ outcome: 'done' })
+    f.asked.splice(0)
+    expect(await product.answerVaultRequest(main, secret, signal)).toEqual({ ok: true, data: null })
+    expect(f.asked).toEqual([`POST /v1/cloud/vault ${JSON.stringify({ items: [secret], room: main })}`])
+    f.base.set('POST /v1/cloud/vault', [409, { error: 'vault_full' }])
+    expect(await product.answerVaultRequest(main, secret, signal)).toEqual({ ok: false, code: 'vault-full' })
+
+    f.base.set(`GET /v1/cloud/browser/${main}/downloads/whole`, [200, 'content'])
+    expect(await product.saveServerBrowserDownload(main, { id: 'whole', name: 'a.pdf' }, signal))
+      .toEqual({ ok: true, path: join(downloads, 'a.pdf') })
+    expect(await readFile(join(downloads, 'a.pdf'), 'utf8')).toBe('content')
+    await expect(product.seenInCloud(null)).resolves.toBeUndefined()
+
+    // The base system of this fixture has no browser, which is where the view ends.
+    f.base.set('GET /v1/cloud/browser', [200, { state: 'unavailable' }])
+    const uplink = async function* () { /* The user does nothing. */ }
+    const called = f.host.ctx.extend({ invocation: { uplink } as never }).verbooProduct
+    const frames: unknown[] = []
+    for await (const frame of called.watchServerBrowser(main, signal)) frames.push(frame)
+    expect(frames).toEqual([{ type: 'connection', state: 'unavailable' }])
+  })
+
+  it('get the files that the window sends to a page, only while the conversation is there', async () => {
+    const f = await cloudFixture()
+    await vi.waitFor(() => { expect(f.host.routes.has('/api/server-browser.file')).toBe(true) })
+    const send = (sessionId?: string) => {
+      const url = `http://host/api/server-browser.file?batch=b1&name=a.txt${sessionId === undefined ? '' : `&sessionId=${sessionId}`}`
+      return f.host.routes.get('/api/server-browser.file')?.(new Request(url, { method: 'POST', body: '{"method":"file","payload":{"args":{}}}' }))
+    }
+    expect((await send())?.status).toBe(409)
+    expect((await send(main))?.status).toBe(409)
+    expect(await f.product.switchCloud(shop, main, id, {}, f.signal)).toEqual({ outcome: 'done' })
+    const sent = await send(main)
+    expect([sent?.status, await sent?.json()]).toEqual([200, { code: 'sent' }])
   })
 
   it('keep following the login after it could not be read, and tell when it can no longer be followed', async () => {

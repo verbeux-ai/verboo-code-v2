@@ -1484,8 +1484,13 @@ test('commands servers, rereads them and opens the official page', async ({ mock
   expect(mock.remote.verboo.renameServer).toHaveBeenCalledExactlyOnceWith(server.id, 'Loja nova')
   mock.unary('verboo/renameServer', missing)
   await expect(servers.renameServer(server, 'Loja')).resolves.toBe(false)
+  mock.unary('verboo/setServerNotices', ok({ ok: true, data: null }))
+  await expect(servers.setServerNotices(server, false)).resolves.toBe(true)
+  expect(mock.remote.verboo.setServerNotices).toHaveBeenCalledExactlyOnceWith(server.id, false)
+  mock.unary('verboo/setServerNotices', missing)
+  await expect(servers.setServerNotices(server, true)).resolves.toBe(false)
   servers.loadServers()
-  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 5)
+  expect(mock.log.calls('verboo/getServers')).toHaveLength(reads + 7)
   const links = client.ctx.get('externalLinks')!
   const open = vi.spyOn(links, 'open').mockResolvedValue('window')
   servers.openServersSite()
@@ -1501,7 +1506,7 @@ const talk = 'fixture-talk' as SessionId
 const helper = 'fixture-helper' as SessionId
 const loose = 'fixture-loose' as SessionId
 const works = (change: Partial<CloudPlaces> = {}): CloudPlaces =>
-  ({ available: true, projects: [], servers: [{ id: shop, state: 'ready' }], ...change })
+  ({ available: true, projects: [], servers: [{ id: shop, state: 'ready' }], absence: null, ...change })
 
 /** A desktop window with a project conversation, its subagent, a project and a conversation of their own, and one running server. */
 async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Promise<TestClient> }) {
@@ -1560,6 +1565,10 @@ async function cloudWindow({ mock, start }: { mock: RemoteMock; start: () => Pro
 
 test('takes a project to the cloud with its focused conversation, and offers it while a server is active', async ({ mock, start }) => {
   const { client, show, t, button, turn } = await cloudWindow({ mock, start })
+  // The browser of the server shows sites the language and the time of this computer.
+  expect(mock.log.streams('verboo/watchCloud')[0]?.args[0]).toEqual({
+    languages: navigator.languages, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  })
   const destinations = () => mock.remote.verboo.switchCloud.mock.calls.map(call => call.slice(0, 4))
   expect((await button(t('cloudTurnOn'))).dataset.verbooCloud).toBe('off')
   await turn(t('cloudTurnOn'))
@@ -1592,6 +1601,38 @@ function tipWindow(tools: { mock: RemoteMock; start: () => Promise<TestClient> }
     .unary('settings/mutate', ok(settings)).unary('schedule/catalog', ok([]))
   return cloudWindow(tools)
 }
+
+test('remembers what the user already saw, and reaches the server for what other pages ask of it', async ({ mock, start }) => {
+  mock.unary('verboo/seenInCloud', ok(null)).unary('verboo/taskAddress', ok({ state: 'closed' })).unary('verboo/serverMcp', ok([]))
+  const { client, product, show, t } = await cloudWindow({ mock, start })
+  const seen = () => mock.remote.verboo.seenInCloud.mock.calls.map(([id]) => id)
+  const missed = (...ids: SessionId[]) => works({ absence: { since: '2027-01-01T08:00:00Z',
+    conversations: ids.map(id => ({ id, state: 'finished', at: '2027-01-01T09:00:00Z' })) } })
+  // The conversation in front of the user needs no reminder, and one that was opened later needs none any more.
+  mock.streams.push('verboo/watchCloud', missed(talk, loose))
+  await vi.waitFor(() => { expect(new Set(seen())).toEqual(new Set([talk])) })
+  show(loose)
+  await vi.waitFor(() => { expect(new Set(seen())).toEqual(new Set([talk, loose])) })
+  fireEvent.click(within(screen.getByRole('region', { name: t('cloudAway') })).getByRole('button', { name: t('close') }))
+  expect(seen().at(-1)).toBeNull()
+
+  const { signal } = new AbortController()
+  const addresses = client.ctx.get('scheduleAddresses')!
+  const task = 'fixture-task' as Parameters<typeof addresses.request>[0]
+  expect(addresses.offered()).toBe(true)
+  await expect(addresses.request(task, 'read', signal)).resolves.toEqual({ state: 'closed' })
+  expect(mock.remote.verboo.taskAddress.mock.calls[0]?.slice(0, 2)).toEqual([task, 'read'])
+  mock.unary('verboo/taskAddress', missing)
+  await expect(addresses.request(task, 'open', signal)).resolves.toEqual({ state: 'failed' })
+  mock.remote.verboo.taskAddress.mockRejectedValueOnce(new Error('Fixture connection was lost'))
+  await expect(addresses.request(task, 'open', signal)).resolves.toEqual({ state: 'failed' })
+
+  const states = [{ server: shop, name: 'Shop', states: [{ name: 'docs', state: 'ready' as const }] }]
+  mock.unary('verboo/serverMcp', ok(states))
+  await expect(product.serverMcp(signal)).resolves.toEqual(states)
+  mock.unary('verboo/serverMcp', missing)
+  await expect(product.serverMcp(signal)).resolves.toEqual([])
+}, 60_000)
 
 test('tells how to use the cloud while no project does, until the tip is closed, even if that cannot be saved', async ({ mock, start }) => {
   const { client, t, button, turn } = await tipWindow({ mock, start }, false)

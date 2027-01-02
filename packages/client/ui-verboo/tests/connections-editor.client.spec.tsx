@@ -110,6 +110,7 @@ function fixture(overrides: Partial<ProductSnapshot> = {}) {
     t: translate,
     loadConnections: vi.fn(),
     loadMcpServers: vi.fn(),
+    serverMcp: vi.fn(async () => []),
     saveMcpServer: vi.fn(async () => true),
     deleteMcpServer: vi.fn(async () => true),
     setMcpEnabled: vi.fn(async () => true),

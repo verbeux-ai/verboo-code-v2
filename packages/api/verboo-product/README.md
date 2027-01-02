@@ -57,6 +57,10 @@ The [files program](../../../native/README.md) named by `cloudFilesProgram` keep
 
 The [ChatGPT account](../../credentials/openai-account/README.md) of this computer goes along. The server keeps a copy of the current access, never what renews it, from before a project goes there until its last project and conversation are back, or the user signs out. A new access replaces the copy, and a server that was away gets it when it answers. The `cloud_accounts` domain records each copy until its access ends, so that one left behind is deleted after a restart. Only a sign-out or a server without work deletes a copy; an account that this computer cannot read at the moment leaves it.
 
+A conversation on a server also uses what belongs to that server. `watchServerBrowser` streams its page to one window and takes the mouse, keyboard and commands of the user back over the same call; a lost connection is opened again with a growing wait. A file goes to the page through an authenticated route of this Host, and `saveServerBrowserDownload` brings one to the Downloads folder; neither becomes part of the project. The vault calls read names, sites and uses, and only ever send secrets: nothing returns a stored one. `answerVaultRequest` answers a request of a conversation with a new item.
+
+`watchCloud` also tells what conversations did while no window was open, until `seenInCloud` marks it as read. The web address of a schedule is created at the account server, which keeps only its hash, and the engine of the project receives the requests. While a project works on a server, this Host lends it the [MCP servers](../verboo-mcp/README.md) and the skills of the user, sends each change, and takes both back with the last project. The `cloud_tools` domain records each loan until the server confirmed its removal, or for thirty days without an answer.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -96,6 +100,8 @@ Stable tools and prompt prefixes remain unchanged; user submissions and tool res
 
 - Files erased on one side are erased on the other, however many they are. Only a folder that is missing or empty when the two sides meet again waits for the user.
 - A project works on one server. The tools of this computer are not available to a conversation that is away.
+- A lent MCP server or skill stays on a server that does not answer until it answers again. When two computers lend the same MCP name, the last change wins.
+- Requests to the web address of a paused schedule, or of one whose project is on this computer, are accepted and discarded.
 - A schedule can be delivered twice when its project came back without its server: both sides have it until the server answers and forgets its own. A schedule that had not created its conversation yet reserves another one, so each side may create one, and later deliveries continue in the one from this computer.
 - An agent lists and changes only the schedules of the side where its conversation works. The page shows all of them.
 - While the engine of a server is older than this feature, the schedules of its projects wait here without being delivered.

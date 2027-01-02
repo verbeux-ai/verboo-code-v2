@@ -20,9 +20,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import type { CloudHost, EventFrame } from './cloud-host.ts'
+import { taskAddress } from './cloud-address.ts'
 import { CloudUnreachable } from './cloud-link.ts'
 import { moved, type CloudProject, type CloudProjects, type CloudSchedule } from './cloud-projects.ts'
 import { Turns } from './cloud-turns.ts'
+
+const CLOSE_MS = 10_000
 
 type Next = Parameters<RemoteRelay['invoke']>[1]
 
@@ -95,6 +98,8 @@ export class CloudSchedules {
         }
       }, 'Verboo cloud schedules')
       scope.on('schedule/changed', () => { this.sync() })
+      // Its address stays at the server where its project worked before.
+      scope.on('schedule/deleted', (ids) => { for (const id of ids) for (const host of this.owner.hosts()) this.closeAddress(host, id) })
       // Its project came back, and the conversation may still be on its way.
       scope.on('schedule/resolve-agent', async (id, next) => {
         await this.owner.admit(id)
@@ -170,6 +175,18 @@ export class CloudSchedules {
     const entry = placed(value, held.directory, held.path)
     this.listed.set(`${host.place} ${id}`, entry)
     return { ok: true, value: entry }
+  }
+
+  /**
+   * Find the server that delivers a task now.
+   * @param id - the task.
+   * @returns the server, `waiting` while the task is not there yet, or `here` for one of this computer.
+   */
+  async serverOf(id: ScheduleId): Promise<CloudHost | 'here' | 'waiting'> {
+    await this.turns.settled(id)
+    const held = this.held(id)
+    if (held !== undefined) return held.phase === 'there' && this.owner.placeOf(held.path) === held.server ? this.owner.host(held.server) : 'waiting'
+    return (await this.service?.stored())?.some(task => task.record.id === id && this.away(task)) === true ? 'waiting' : 'here'
   }
 
   // ── Where each task is ───────────────────────────────────────────────────
@@ -378,12 +395,19 @@ export class CloudSchedules {
     for (const one of this.projects.schedules()) {
       await this.attempt(() => this.latest(one, async (held) => {
         if (held.phase !== 'there' || held.task.status !== 'ended') return
-        await this.take(this.owner.host(held.server), held)
+        const host = this.owner.host(held.server)
+        await this.take(host, held)
         await this.projects.forgetSchedule(held)
+        this.closeAddress(host, held.task.record.id)
         deleted++
       }))
     }
     return { ok: true, value: { deleted } satisfies ScheduleDeleteInactiveResult }
+  }
+
+  /** An address without its automation does nothing, so a server that does not answer keeps it. */
+  private closeAddress(host: CloudHost, id: ScheduleId): void {
+    if (host.connected !== undefined) void this.attempt(() => taskAddress(host, id, 'close', AbortSignal.timeout(CLOSE_MS)))
   }
 
   private async attempt(task: () => Promise<unknown>): Promise<void> {

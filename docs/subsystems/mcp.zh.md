@@ -285,6 +285,13 @@ async reconcile(): Promise<void>
  * @returns one summary per stored definition in name order.
  */
 async summaries(): Promise<VerbooMcpServerSummary[]>
+
+/**
+ * Resolve what a server of the user needs to run the definitions that are switched on. One that misses a value is left out,
+ * because it does not work here either.
+ * @returns the definitions with their secrets, for the base system of that server only.
+ */
+async lend(): Promise<McpLoan>
 ```
 
 Source: [`packages/api/verboo-mcp/src/index.ts`](../../packages/api/verboo-mcp/src/index.ts)
@@ -315,4 +322,24 @@ One managed server's status transitioned. Emitted for every published change whi
 ```
 
 Source: [`packages/mcp/mcp-manager/src/types.ts`](../../packages/mcp/mcp-manager/src/types.ts)
+
+<a id="verboo-mcp-events"></a>
+
+### `verboo-mcp/*` events
+
+<a id="verboo-mcpchanged--emit"></a>
+
+#### `verboo-mcp/changed` — emit
+
+The definitions, or a value that one of them uses, changed after what was stored before.
+
+```ts cordis-catalog
+/**
+ * The definitions, or a value that one of them uses, changed after what was stored before.
+ * @mode emit
+ */
+'verboo-mcp/changed'(): void
+```
+
+Source: [`packages/api/verboo-mcp/src/index.ts`](../../packages/api/verboo-mcp/src/index.ts)
 <!-- END GENERATED cordis-surface -->

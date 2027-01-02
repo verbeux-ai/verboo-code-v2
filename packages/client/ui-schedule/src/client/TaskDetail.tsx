@@ -13,7 +13,7 @@ import {
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { DeliveryHistory, type DeliveryHistoryInjected } from './DeliveryHistory.tsx'
 import type { CatalogDeleteOutcome, CatalogSnapshot } from './catalog-source.ts'
-import { TaskEditorFields, draftTarget, newTaskDraft, projectChoices, reapplyTaskDraft, taskDraft, taskDraftIssue, taskDraftPatch } from './TaskEditorFields.tsx'
+import { TaskEditorFields, draftCheck, draftTarget, newTaskDraft, projectChoices, reapplyTaskDraft, taskDraft, taskDraftIssue, taskDraftPatch } from './TaskEditorFields.tsx'
 import type { TaskEditorDraft } from './TaskEditorFields.tsx'
 import type { TaskEditorStoreProps } from './editor-store.ts'
 import { timingFromDraft } from './editor-timing.ts'
@@ -21,6 +21,9 @@ import { formatAvailableAt, nextRunParts, recordTimeZone } from './schedule-form
 import { sessionLinkState } from './session-link.ts'
 import { taskNextRunAt, taskSessionId } from './task-record.ts'
 import { NewSessionLimit } from './NewSessionLimit.tsx'
+import type { ScheduleAddresses } from './addresses.ts'
+import { TaskAddress } from './TaskAddress.tsx'
+import { TaskOutcome } from './TaskOutcome.tsx'
 import { RELATIVE_CLOCK_PERIOD_MS, useRelativeClock } from './relative-clock.ts'
 import css from './TaskManagerPage.module.css'
 
@@ -50,6 +53,8 @@ export interface HostTaskActions {
   readonly run: (id: ScheduleId) => Promise<'queued' | { readonly failed: HostRunFailure }>
   /** Read the configured minimum new-conversation interval; undefined means the read failed. */
   readonly loadNewSessionInterval: () => Promise<number | undefined>
+  /** Service that gives tasks a web address, while the product offers one. */
+  readonly addresses: () => ScheduleAddresses | undefined
 }
 
 /** The two views of one task's detail: its rule, or its saved delivery records. */
@@ -195,6 +200,7 @@ export function TaskDetail(props: TaskDetailProps): ReactNode {
 function TaskDetailView(props: TaskDetailProps): ReactNode {
   const { task, id, tab, onTabChange, onClose, onDelete, onConfirm, confirmId, onDeleted,
     onRetry, onOpenSession, loadHistory, status, deleting, useSessions, useWorkspaces, t, hostActions } = props
+  const addresses = hostActions.addresses()
   const sessions = useSessions(snapshot => snapshot)
   const workspaces = useWorkspaces(snapshot => snapshot)
   const key = task === undefined ? 'new' : `task:${task.id}`
@@ -271,7 +277,8 @@ function TaskDetailView(props: TaskDetailProps): ReactNode {
     const existingBase = base as ScheduleCatalogEntry
     const outcome = task === undefined
       ? await props.onCreateTask({ title: draft.title.trim(), prompt: draft.prompt.trim(),
-        timing: timingFromDraft(draft, true), target: draftTarget(draft) })
+        timing: timingFromDraft(draft, true), target: draftTarget(draft),
+        ...(draft.missed === 'run' ? {} : { missed: draft.missed }), ...(draft.checks ? { check: draftCheck(draft) } : {}) })
       : await hostActions.edit({ id: task.id, action: 'update', patch: taskDraftPatch(draft, existingBase, true),
         expectedUpdatedAt: existingBase.updatedAt ?? null })
     if (outcome === 'saved' || 'created' in outcome) {
@@ -355,10 +362,12 @@ function TaskDetailView(props: TaskDetailProps): ReactNode {
         {tab === 'rule' && <>
           {task !== undefined && <>
             <header className={css.detailHeader}><h2 className={css.readonlyName}>{task.title}</h2></header>
-            <div className={css.nextRun}><p>{task.status === 'active'
+            <div className={css.nextRun}><p>{task.status === 'active' && task.kind === 'hook' ? t('detail.hookNext') : task.status === 'active'
               ? <>{t('detail.nextRun')} <time dateTime={nextRunAt}>{next?.absolute}</time>{' '}
                 <span className={css.nextRunRelative}>{next?.relative}</span></>
               : t(`status.${task.status}`)}</p></div>
+            <TaskOutcome task={task} t={t} />
+            {addresses !== undefined && task.kind === 'hook' && <TaskAddress task={task} addresses={addresses} t={t} />}
             {linkedId !== undefined && linkedState !== 'available' && task.target.kind === 'session'
               && <p className={css.detailNotice} role="status">{t(linkedState === 'archived' ? 'detail.sessionArchived'
                 : linkedState === 'loading' ? 'detail.sessionLoading' : 'detail.sessionUnavailable')}</p>}
@@ -381,7 +390,9 @@ function TaskDetailView(props: TaskDetailProps): ReactNode {
             : failure !== null && <p className={css.saveFailure} role="alert">{t(failure)}</p>}
           <TaskEditorFields draft={draft} onChange={setDraft}
             disabled={pending || executionActive || deletingTask}
-            projects={projects} original={base} t={t} />
+            projects={projects} original={base} addresses={addresses?.offered()} t={t} />
+          {addresses !== undefined && task !== undefined && task.kind !== 'hook'
+            && <TaskAddress task={task} addresses={addresses} t={t} />}
           {draft.target === 'new'
             && <NewSessionLimit load={hostActions.loadNewSessionInterval} t={t} />}
           {failure === null && issue !== undefined && issue !== 'incomplete'

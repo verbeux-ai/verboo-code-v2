@@ -152,7 +152,7 @@ function SessionScheduleCatalog({
         </li>}
         {rows.map((record) => {
           const nextRunAt = taskNextRunAt(record)
-          const overdue = Date.parse(nextRunAt) <= now
+          const overdue = record.kind !== 'hook' && Date.parse(nextRunAt) <= now
           // One pair per row: both halves come from this one call.
           const nextRun = nextRunParts(nextRunAt, t('time.locale'), now, t)
           return (
@@ -177,7 +177,7 @@ function SessionScheduleCatalog({
                 {/* The next target states its own line instead of trailing the
                     frequency: one long weekday rule wraps, and the rows then keep
                     their names and actions on the same lines. */}
-                <span className={overdue ? `${css.nextRun} ${css.metadataOverdue}` : css.nextRun}>
+                {record.kind !== 'hook' && <span className={overdue ? `${css.nextRun} ${css.metadataOverdue}` : css.nextRun}>
                   <span>{`${t('list.nextRun')} `}</span>
                   {/* The list rows and the detail both state the local stamp
                       first; the popover's clock only refreshes the parenthesized
@@ -185,7 +185,7 @@ function SessionScheduleCatalog({
                       at the moment the list opened. */}
                   <time dateTime={nextRunAt}>{nextRun.absolute}</time>
                   <span className={css.nextRunRelative}>{nextRun.relative}</span>
-                </span>
+                </span>}
               </span>
               <button
                 type="button"

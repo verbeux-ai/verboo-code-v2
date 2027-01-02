@@ -1,0 +1,31 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../../vendor/cosmokit" },
+    { "path": "../../api/gateway/tsconfig.host.json" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/scope" },
+    { "path": "../../core/session" },
+    { "path": "../../core/system-prompt" },
+    { "path": "../../core/tools" },
+    { "path": "../../fs/fs" },
+    { "path": "../../mcp/mcp-manager" },
+    { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../../schedule/schedule" },
+    { "path": "../../session/working-directory" },
+    { "path": "../../skill/skill" },
+    { "path": "../../skill/skill-filesystem" },
+    { "path": "../../util/values" },
+    { "path": "../browser-use" },
+    { "path": "../browser-use-verboo-extension" }
+  ]
+}

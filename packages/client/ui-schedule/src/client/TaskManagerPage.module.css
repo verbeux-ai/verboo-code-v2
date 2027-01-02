@@ -371,6 +371,10 @@
   padding: 0 2px;
 }
 
+.failedMetadata {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .selectedRow {
   background: var(--dsw-alias-interactive-bg-hover);
 }
@@ -432,6 +436,42 @@
 
 .conflictNotice {
   align-items: center;
+}
+
+/* A failed or paused task states its cause first and then what the failed part
+   printed, each on its own line. */
+.failureNotice {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.failureNotice strong {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.failureNotice p {
+  flex: none;
+}
+
+.failureNotice code {
+  max-width: 100%;
+  max-height: 96px;
+  overflow: auto;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The latest occurrence that passed without the AI continues the next-run line. */
+.outcome {
+  margin: -16px 0 20px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 /* Wrap the review action below its message in narrow detail panes. */
@@ -840,6 +880,69 @@
   border-bottom: 0;
 }
 
+.switchText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.switchHelp,
+.fieldHelp {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Below the form, it is one more group of options. */
+.address {
+  margin-top: 20px;
+}
+
+/* The address of a task without a schedule takes the place of its next run, above the form. */
+.nextRun + .address,
+.outcome + .address {
+  margin: 0 0 20px;
+}
+
+.addressLine {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+}
+
+.addressLine input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: 13px/20px var(--ds-font-family-code);
+  text-overflow: ellipsis;
+}
+
+.addressLine:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.addressFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
 .ruleLabel {
   flex: none;
   color: var(--dsw-alias-label-primary);
@@ -1139,6 +1242,12 @@
   .instruction:hover {
     border-color: var(--dsw-alias-border-l2);
   }
+}
+
+.instruction.command {
+  min-height: 64px;
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
 }
 
 .instruction:focus {

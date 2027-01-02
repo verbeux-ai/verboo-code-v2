@@ -38,6 +38,10 @@ import { ExternalNavigation, ExternalNavigationError } from './navigation.ts'
 import { AnalyticsPage, type AnalyticsActions } from './Analytics.tsx'
 import { ServersPage, type ServersActions } from './Servers.tsx'
 import { ServerToolRow } from './ServerToolRow.tsx'
+import { VaultRequestRow } from './VaultRequestRow.tsx'
+import { showServerRequests } from './server-request.ts'
+import { vaultActions } from './vault-commands.ts'
+import type { VaultActions } from './vault.ts'
 import { DesktopQuitHold } from './QuitHold.tsx'
 import { WindowZoom } from './WindowZoom.tsx'
 import { ProductModel } from './model.ts'
@@ -56,6 +60,7 @@ import { createSubscriptionUsageResource } from './subscription-usage-resource.t
 import { StaminaButtonFill } from './StaminaLiquid.tsx'
 import { DesktopComposerNotice, type StaminaUpgradeInjected, type StaminaUpgradePresentation } from './StaminaUpgrade.tsx'
 import { advanceStaminaUpgradeHistory, selectStaminaUpgrade } from './stamina-upgrade.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { StaminaModelState } from './stamina-selection.ts'
@@ -88,6 +93,7 @@ import { ConnectionsPanel, pluginImportDraft, type ConnectionsNavigation, type P
 import { installPanes } from './panes/install.ts'
 import { leaves } from './panes/layout.ts'
 import { CloudMode } from './cloud.ts'
+import { ServerBrowsers } from './server-browser.ts'
 import { CloudDialog, type CloudDialogInjected } from './CloudDialog.tsx'
 import { selectStaminaForModel } from './stamina-selection.ts'
 
@@ -197,10 +203,27 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     },
   }, config.cloudRetryMs, config.cloudAskMs)
   ctx.effect(() => () => { cloud.dispose() }, 'Verboo: cloud mode')
+  ctx.effect(() => {
+    const browsers = new ServerBrowsers(ctx, cloud, { retryMs: config.cloudRetryMs, absentMs: config.serverBrowserAbsentMs })
+    const withdraw = ctx.provide('serverBrowser', browsers)
+    return () => {
+      withdraw()
+      browsers.dispose()
+    }
+  }, 'Verboo: browser on a server')
+  ctx.inject(['uiSession'], showServerRequests)
+  ctx.effect(() => ctx.provide('scheduleAddresses', {
+    offered: () => cloud.offered,
+    request: async (task, action, signal) => {
+      const answer = await ctx.remote.verboo.taskAddress(task, action, signal)
+      return answer.ok ? answer.value : { state: 'failed' }
+    },
+  }), 'Verboo: web addresses of automations')
   const panes = installPanes(ctx, config, (axis) => {
     const consent = captureProductConsent()
     observeFeature(axis === 'x' ? 'pane_split_right' : 'pane_split_down', 'started', consent)
   }, () => { navigationSearch.set(true) })
+  const seenInCloud = (session: SessionId | null) => { void ctx.remote.verboo.seenInCloud(session) }
   ctx.effect(() => {
     const follow = () => {
       const { layout } = panes.getSnapshot()
@@ -210,14 +233,21 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       const workspace = sessionId === null ? undefined
         : ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId))
       cloud.focus(sessionId === null || workspace === undefined ? null : { path: workspace.path, sessionId })
+      // What is open in front of the user needs no reminder.
+      const focused = sessionId
+      if (focused !== null && cloud.absence.getSnapshot()?.conversations.some(({ id }) => id === focused)) seenInCloud(focused)
     }
-    const stops = [panes.subscribe(follow), ctx.sessions.list.subscribe(follow), ctx.workspaces.list.subscribe(follow)]
+    const stops = [
+      panes.subscribe(follow), ctx.sessions.list.subscribe(follow), ctx.workspaces.list.subscribe(follow), cloud.absence.subscribe(follow),
+    ]
     follow()
     return () => { for (const stop of stops) stop() }
   }, 'Verboo: project of the focused conversation')
   ctx.remoteAccess.whenAccess('verboo/watchCloud', () => {
     const stream = ctx.remote.$stream<CloudPlaces>({
-      name: 'verboo-cloud', open: signal => ctx.remote.verboo.watchCloud(signal), ended: () => new Error('cloud_stream_ended'),
+      name: 'verboo-cloud', open: signal => ctx.remote.verboo.watchCloud({
+        languages: navigator.languages, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }, signal), ended: () => new Error('cloud_stream_ended'),
     })
     void (async () => {
       for await (const frame of stream) {
@@ -1270,6 +1300,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     loadMcpServers: () => {
       void model.loadMcpServers()
     },
+    serverMcp: async (signal) => {
+      const read = await ctx.remote.verboo.serverMcp(signal)
+      return read.ok ? read.value : []
+    },
     saveMcpServer: input => model.saveMcpServer(input),
     deleteMcpServer: name => model.deleteMcpServer(name),
     setMcpEnabled: (name, enabled) => model.setMcpEnabled(name, enabled),
@@ -1622,6 +1656,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
               updateCloudTip()
               void cloudTipSetting.set('cloudTipDismissed', true).catch(() => {})
             },
+            seenInCloud,
             openSupport: () => { void open('https://verboo.ai/help').catch(() => { model.reportActionFailure() }) },
             usageSpeed: (signal: AbortSignal) => ctx.remote.verboo.watchUsageSpeed(signal),
             setProjectExpanded: (workspaceId: WorkspaceId, expanded: boolean) => {
@@ -1635,7 +1670,7 @@ export function apply(ctx: Context, config: Config = Config({})): void {
             retryDesktopUpdate: () => desktopUpdate.retry(),
             hooks: {
               ...product.hooks, ...paid.hooks, ...pins.hooks,
-              desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure, cloudTip,
+              desktopUpdate: desktopUpdate.state, navigationSearch, projectDisclosure, cloudTip, cloudAbsence: cloud.absence,
               staminaModel: focusedStaminaModel, executionConnection: (ctx.get('connection') as ConnectionHandle).state },
           }
         } },
@@ -1751,9 +1786,9 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     ctx.slots.register({ name: 'conversation.chat.assistant.mark' }, AssistantMark),
   )
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of [...billingToolNames, 'vps']) {
-      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, key === 'vps' ? ServerToolRow : BillingToolRow)
-    }
+    const rows = new Map([...billingToolNames.map(name => [name, BillingToolRow] as const),
+      ['vps', ServerToolRow] as const, ['vault_ask_user', VaultRequestRow] as const])
+    for (const [key, row] of rows) yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'verboo' }, row)
   })
   const connectionSuggestions = new Map<SessionBinding, ReturnType<typeof observeConnectionSuggestions>>()
   const noConnectionSuggestion = createSnapshotStore<undefined>(undefined)
@@ -1903,9 +1938,10 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       { name: 'main', key: 'verboo.analytics', locale: 'verboo', inject: analyticsFace },
       AnalyticsPage,
     )
-    const serversFace = (): ProductInjected & ServersActions & ServerPinsInjected => ({
+    const serversFace = (): ProductInjected & ServersActions & VaultActions & ServerPinsInjected => ({
       ...face(),
       ...pins,
+      ...vaultActions(ctx, cloud),
       hooks: { ...face().hooks, ...pins.hooks },
       loadServers: () => { void model.loadServers() },
       controlServer: async (server, action) => {
@@ -1915,6 +1951,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       },
       renameServer: async (server, name) => {
         const stored = await ctx.remote.verboo.renameServer(server.id, name)
+        await model.loadServers()
+        return stored.ok && stored.value.ok
+      },
+      setServerNotices: async (server, on) => {
+        const stored = await ctx.remote.verboo.setServerNotices(server.id, on)
         await model.loadServers()
         return stored.ok && stored.value.ok
       },

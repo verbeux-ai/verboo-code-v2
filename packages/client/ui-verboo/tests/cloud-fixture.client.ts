@@ -15,7 +15,7 @@ export const site = { path: '/work/site', title: 'Site', sessionId: 'site-talk' 
 export const blog = { path: '/work/blog', title: 'Blog', sessionId: 'blog-talk' as SessionId }
 
 export function server(id: CloudServerId, name: string, status: CloudServer['status'] = 'running'): CloudServer {
-  return { id, name, status, plan: null, address: null, expiresAt: '2027-01-24T12:00:00Z', renewable: true }
+  return { id, name, status, plan: null, address: null, expiresAt: '2027-01-24T12:00:00Z', renewable: true, emailNotices: null }
 }
 
 export function filesOf(change: Partial<CloudFilesState> = {}): CloudFilesState {
@@ -23,7 +23,7 @@ export function filesOf(change: Partial<CloudFilesState> = {}): CloudFilesState 
 }
 
 export function placeOf(change: Partial<CloudPlace> = {}): CloudPlace {
-  return { path: site.path, server: shop, away: false, secrets: false, files: null, going: false, ...change }
+  return { path: site.path, server: shop, directory: null, away: false, secrets: false, files: null, going: false, ...change }
 }
 
 export function snapshotOf(change: Partial<CloudQuestioned> = {}): CloudQuestioned {

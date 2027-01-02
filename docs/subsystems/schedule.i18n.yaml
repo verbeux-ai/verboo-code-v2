@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/schedule.md
 /host-wide-schedule:
-  en: d977861519ae2e36
-  zh: 910ba93329cfe56b
+  en: da7b0285ce2afb58
+  zh: c4617b28f0253e06
 /host-wide-schedule/durable-tasks:
-  en: 5ddc67179a897c74
-  zh: 47024e886fa70abf
+  en: cf8904a9a84a2f53
+  zh: 6c94405f0c61e0e4
 /host-wide-schedule/storage-versioning:
   en: ad9b7b25eebb91b3
   zh: 6158c5cc9ef12a7f
 /host-wide-schedule/recurrence-rules:
-  en: f68c0b3ff09ce20e
-  zh: 9fc4470739ff640c
+  en: d192dc32c05c98a6
+  zh: 8f80bd736f28bd22
 /host-wide-schedule/absolute-time-input:
   en: a7c1c1b63ffb19cf
   zh: 9b00f818c4774ad8
@@ -33,17 +33,23 @@
   en: d10b60799a055427
   zh: 68d33f2f59f826b8
 /host-wide-schedule/task-management:
-  en: 7a979f8fef09af59
-  zh: 475d982686030c50
+  en: d1707dc750fc51fb
+  zh: 6fe12d48a955e9cc
 /host-wide-schedule/timing-edits:
-  en: 93c882d1c1924527
-  zh: 750b73ab93c9517a
+  en: 55d9980f0d664b0f
+  zh: 0eeab91e4ae909d5
 /host-wide-schedule/saved-delivery-records:
   en: 968ae643ca6533a9
   zh: ec47298b370b2b05
 /host-wide-schedule/host-delivery:
-  en: f31435376ab74740
-  zh: b86d8335a4883bf7
+  en: 304446bcd8bb5532
+  zh: 8373f4e52f76861b
+/host-wide-schedule/host-delivery/late-occurrences-checks-and-failures:
+  en: 7b95050b2f134f11
+  zh: e9a5761375c5559d
+/host-wide-schedule/host-delivery/requests-from-the-web:
+  en: 9398a81db9ea223e
+  zh: 4d556443f6255823
 /host-wide-schedule/host-delivery/delivery-by-another-host:
   en: f47648e814254173
   zh: f84ab870b04c2c72

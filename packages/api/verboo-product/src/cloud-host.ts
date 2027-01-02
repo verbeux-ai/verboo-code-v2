@@ -64,6 +64,8 @@ export class CloudHost {
   readonly projections = new Map<SessionId, SessionProjectionBaseline>()
   /** Questions that wait for an answer of the user. */
   readonly asked = new Map<string, EventFrame>()
+  /** Questions of conversations that are not in a project of this computer yet, as one that an automation started. */
+  private readonly early = new Map<string, EventFrame>()
   /** Why the server does not answer, or `ready`. */
   state: CloudEngineState | 'connecting' = 'connecting'
   private clientId = ''
@@ -215,6 +217,7 @@ export class CloudHost {
       for (const row of this.rows.values()) {
         if (this.follows(row.sessionId)) this.owner.announce({ type: 'emit', event: 'api-session/added', args: [row] })
       }
+      this.askEarly()
     } finally {
       this.reading.delete(announced)
     }
@@ -303,6 +306,7 @@ export class CloudHost {
       // A question asked there is asked again once the server is back.
       for (const eventId of this.asked.keys()) this.owner.announce({ type: 'cancel', eventId })
       this.asked.clear()
+      this.early.clear()
       const hurried = new AbortController()
       this.hurry = () => { hurried.abort() }
       await pause(this.attended === 0 ? wait : lost ? 0 : RETRY_MS[0], AbortSignal.any([signal, hurried.signal]))
@@ -338,10 +342,25 @@ export class CloudHost {
     if (frame.type === 'ready') this.clientId = String(frame.clientId)
     else if (frame.type === 'emit') this.emitted(frame)
     else if (frame.type === 'waterfall') {
-      if (!this.follows(frame.agentId as SessionId)) return
+      if (!this.follows(frame.agentId as SessionId)) {
+        this.early.set(String(frame.eventId), frame)
+        return
+      }
       this.asked.set(String(frame.eventId), frame)
       this.owner.announce(frame)
-    } else if (this.asked.delete(String(frame.eventId))) this.owner.announce(frame)
+    } else {
+      this.early.delete(String(frame.eventId))
+      if (this.asked.delete(String(frame.eventId))) this.owner.announce(frame)
+    }
+  }
+
+  /** Ask what conversations waited for before this computer followed them. */
+  askEarly(): void {
+    for (const [eventId, frame] of [...this.early]) {
+      if (!this.follows(frame.agentId as SessionId)) continue
+      this.early.delete(eventId)
+      this.heard(frame)
+    }
   }
 
   private emitted(frame: EventFrame): void {

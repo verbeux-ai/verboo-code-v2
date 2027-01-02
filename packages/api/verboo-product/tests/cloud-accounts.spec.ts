@@ -42,7 +42,7 @@ async function fixture(prepare: (f: Prepared) => unknown = () => undefined, moun
   const projects = await CloudProjects.open(host.ctx)
   await prepare({ ...host, projects, engine, account })
   const connect = vi.fn((_place: string) => new EngineLink(engine))
-  const cloud = new CloudSessions(host.ctx, projects, { connect, nameOf: () => undefined, filesProgram: '/program', filesData: '/data' })
+  const cloud = new CloudSessions(host.ctx, projects, { connect, nameOf: () => undefined, filesProgram: '/program', filesData: '/data', localSkills: async () => [] })
   /** Let everything that already began end. */
   const settled = async () => {
     for (let round = 0; round < 10; round++) {
@@ -91,14 +91,14 @@ it('stays while a conversation is still there, although its project returned', a
   f.engine.leave()
   await f.change(null, { copied: true })
   expect(f.cloud.needs(one)).toBe(true)
-  expect(f.projects.loan(one)).toBeDefined()
+  expect(f.projects.loan('account', one)).toBeDefined()
 })
 
 it('is not taken back while this computer cannot tell, as when it starts or has no network', async () => {
   const f = await fixture(async ({ account, projects }) => {
     await projects.claim(shop, one)
     await projects.update(shop, { away: true, directory: '/root/shop' })
-    await projects.lend(one, Date.now() + HOUR)
+    await projects.lend('account', one, Date.now() + HOUR)
     account.lend.mockResolvedValue(undefined)
   }, false)
   expect(f.engine.accounts).toEqual([])
@@ -125,7 +125,7 @@ it('is taken back when the user signs out, also from a server that did not answe
   f.engine.down = undefined
   await vi.waitFor(() => { expect(tokens(f)).toEqual(['first', null]) }, 5_000)
   await f.settled()
-  expect(f.projects.loan(one)).toBeUndefined()
+  expect(f.projects.loan('account', one)).toBeUndefined()
 })
 
 it('follows each access stored here, once, and is given again to a server that comes back', async () => {
@@ -190,8 +190,8 @@ it('reports a server that refuses it and a failed renewal, and the project works
 
 it('is taken back after a start from a server that no project uses, unless it already ended', async () => {
   const f = await fixture(async ({ projects }) => {
-    await projects.lend(one, Date.now() + HOUR)
-    await projects.lend('gone', Date.now() - 1)
+    await projects.lend('account', one, Date.now() + HOUR)
+    await projects.lend('account', 'gone', Date.now() - 1)
   })
   expect(f.connect.mock.calls).toEqual([[one]])
   expect(tokens(f)).toEqual([null])

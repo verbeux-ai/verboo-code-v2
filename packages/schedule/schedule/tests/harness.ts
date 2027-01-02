@@ -16,9 +16,17 @@ import { vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import ScheduleService, { type Config } from '../src/index.ts'
+import type { ScheduleRuntimeLimits } from '../src/runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from '../src/storage.ts'
 
 import type { ScheduleCatalogEntry, ScheduleId, ScheduleRecord, ScheduleTarget } from '../src/types.ts'
+
+/** Production defaults of every runtime limit, for specs that construct a runtime themselves. */
+export const LIMITS: ScheduleRuntimeLimits = {
+  retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000,
+  missedAfterMs: 600_000, pauseAfterFailures: 3, pauseAfterMs: 3_600_000,
+  check: { timeoutMs: 60_000, outputBytes: 16_384 },
+}
 
 /** Creation, change, and prompt-change time of seeded tasks, earlier than every test clock. */
 export const SEED_TIME = '2000-01-01T00:00:00.000Z'

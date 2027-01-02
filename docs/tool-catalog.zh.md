@@ -1508,7 +1508,7 @@ create、edit、pause 和 resume 要求直接来自人类的根权限；complete
 
 ### `schedule_create`
 
-创建定时任务。rrule 的每次触发都会将 prompt 作为用户的定时消息投递到目标会话。结果包含任务 id 和下一次触发时间：scheduledAt 为 UTC 时间，scheduledAtLocal 为 rrule 所在时区的时间。停机后只补发最近一次错过的触发。崩溃后可能重复投递。
+创建定时任务。rrule 的每次触发都会将 prompt 作为用户的定时消息投递到目标会话。结果包含任务 id 和下一次触发时间：scheduledAt 为 UTC 时间，scheduledAtLocal 为 rrule 所在时区的时间。停机后只补发最近一次错过的触发，除非 missed 为 skip。崩溃后可能重复投递。
 
 ```json
 {
@@ -1525,6 +1525,18 @@ create、edit、pause 和 resume 要求直接来自人类的根权限；complete
     "rrule": {
       "type": "string",
       "description": "Supported RFC 5545 subset: one DTSTART line, a newline, and one RRULE line. DTSTART ends in Z for UTC or carries TZID with an IANA time zone; a fixed offset such as UTC+5 is Etc/GMT-5, with the sign reversed. DTSTART must name an existing local time. A TZID rule keeps local clock time across daylight-saving changes; generated nonexistent local times are skipped, and repeated ones occur once, at the earlier instant. DTSTART may be in the past; delivery starts with the first occurrence after creation. A one-time delivery is RRULE:FREQ=DAILY;COUNT=1. No SECONDLY; BYSECOND takes one value. COUNT is at most 1000; use UNTIL for longer rules. MINUTELY and HOURLY accept no BY parts, so select clock times with DAILY or WEEKLY plus BYHOUR and BYMINUTE. BYMONTHDAY and ordinal BYDAY require MONTHLY or YEARLY; BYYEARDAY and BYWEEKNO require YEARLY. Ordinal BYDAY cannot combine with BYWEEKNO. Each FREQ period allows at most 10080 candidates before BYSETPOS, which accepts at most 31 values. UNTIL is a UTC instant ending in Z. Example: \"DTSTART;TZID=Asia/Singapore:20260901T080000\\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\""
+    },
+    "missed": {
+      "type": "string",
+      "description": "What happens to an occurrence that passes while the computer is off or the previous delivery still runs: run delivers the latest one afterwards; skip waits for the next one. Defaults to run.",
+      "enum": [
+        "run",
+        "skip"
+      ]
+    },
+    "check": {
+      "type": "string",
+      "description": "Optional shell command that decides before each timed delivery whether the work is needed. Use it when a task only matters after something changed, and make it print only what is new. When it prints nothing, the occurrence passes and no model runs. What it prints is delivered with prompt. A nonzero exit code counts as a failure. It runs in the working directory of the target session, without approval and without writing outside that directory. Run it once yourself before you save it."
     },
     "target": {
       "type": "string",
@@ -1549,7 +1561,7 @@ create、edit、pause 和 resume 要求直接来自人类的根权限；complete
 
 ### `schedule_edit`
 
-按 id 更新、暂停、恢复或删除一个定时任务。删除不会撤回已排队的消息。
+按 id 更新、暂停、恢复或删除一个定时任务。删除不会撤回已排队的消息。持续失败的重复任务会被暂停；其 lastProblem 说明原因，active 为 true 时恢复。
 
 ```json
 {
@@ -1591,6 +1603,18 @@ create、edit、pause 和 resume 要求直接来自人类的根权限；complete
     "active": {
       "type": "boolean",
       "description": "false pauses the task; true resumes only if its timing has a future occurrence. Otherwise provide a new rrule."
+    },
+    "missed": {
+      "type": "string",
+      "description": "What happens to an occurrence that passes while the computer is off or the previous delivery still runs: run delivers the latest one afterwards; skip waits for the next one. Defaults to run.",
+      "enum": [
+        "run",
+        "skip"
+      ]
+    },
+    "check": {
+      "type": "string",
+      "description": "New check command, as in schedule_create. An empty string removes it."
     },
     "expectedUpdatedAt": {
       "type": "string",

@@ -21,7 +21,7 @@ import type {} from '@deepseek-ai/dsh-mcp-manager'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type { McpManagedServerView } from '@deepseek-ai/dsh-mcp-manager/types'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import { mcpServerDomain, authModeOf } from './store.ts'
+import { mcpServerDomain, authModeOf, referencedCredentials } from './store.ts'
 import {
   answerCallback, beginAuthorization, forgetAuthorization, hasAuthorization, OAUTH_CALLBACK_PATH,
   storeAuthorizationHeader,
@@ -29,8 +29,11 @@ import {
 import type { StoredMcpServer } from './store.ts'
 import { DefinitionError, normalizeDefinition } from './validate.ts'
 import type { NormalizedDefinition } from './validate.ts'
+import { onlyHere } from './lend.ts'
 import type {
   CustomMcpServerView,
+  LentMcpServer,
+  McpLoan,
   McpResult,
   McpServerInput,
   McpServerProbe,
@@ -41,7 +44,9 @@ export type {
   CustomMcpServer,
   CustomMcpServerView,
   CustomMcpStatus,
+  LentMcpServer,
   McpError,
+  McpLoan,
   McpResult,
   McpServerInput,
   McpServerProbe,
@@ -98,6 +103,13 @@ declare module '@deepseek-ai/cordis' {
     /** User-defined MCP servers owned by the signed-in account. */
     verbooMcp: VerbooMcpServers
   }
+  interface Events {
+    /**
+     * The definitions, or a value that one of them uses, changed after what was stored before.
+     * @mode emit
+     */
+    'verboo-mcp/changed'(): void
+  }
 }
 
 const EMPTY_STATUS: CustomMcpServerView['status'] = {
@@ -135,6 +147,8 @@ export default class VerbooMcpServers extends TypertRemoteService {
   /** Opened definition domain; set once by {@link VerbooMcpServers}. */
   private opening: Promise<Domain<typeof mcpServerDomain>> | undefined
   private stopping = false
+  /** Operations that store something now. They report the change together when the last one ends. */
+  private writing = 0
 
   /**
    * @param ctx - Host context providing credentials, the MCP manager and storage.
@@ -178,6 +192,10 @@ export default class VerbooMcpServers extends TypertRemoteService {
         },
       })
     }
+    // A sign-in in the browser and a renewed token end here, outside of any operation of this service.
+    this.ctx.on('credentials/reference-updated', (ref) => {
+      if (this.writing === 0) void this.valueChanged(ref)
+    })
     const opening = this.ctx.storageDomain.open(mcpServerDomain)
     this.opening = opening
     yield async () => {
@@ -218,6 +236,12 @@ export default class VerbooMcpServers extends TypertRemoteService {
       throw new DefinitionError('unavailable', 'the MCP server store is not open')
     }
     return this.opening
+  }
+
+  private async valueChanged(ref: string): Promise<void> {
+    const entries = await this.entries().catch(() => [])
+    const used = entries.flatMap(entry => [...entry.credentialRefs, ...entry.args.flatMap(referencedCredentials)])
+    if (used.includes(ref)) this.ctx.emit('verboo-mcp/changed')
   }
 
   /** Stored definitions in name order. */
@@ -384,7 +408,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   @Remote('save')
   async saveFromClient(input: McpServerInput): Promise<McpResult<CustomMcpServerView>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const definition = normalizeDefinition(input)
       const table = (await this.store()).table('servers')
       const existing = table.get(definition.name)
@@ -434,7 +458,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
     name: string,
     enabled: boolean,
   ): Promise<McpResult<CustomMcpServerView>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const table = (await this.store()).table('servers')
       const existing = table.get(name)
       if (existing === undefined) {
@@ -455,7 +479,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   @Remote('removeServer')
   async removeFromClient(name: string): Promise<McpResult<null>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const table = (await this.store()).table('servers')
       const existing = table.get(name)
       if (existing === undefined) {
@@ -496,7 +520,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   @Remote('signIn')
   async signInFromClient(name: string): Promise<McpResult<string>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const entry = (await this.store()).table('servers').get(name)
       if (entry === undefined) throw new DefinitionError('not_found', `no MCP server named "${name}"`)
       if (authModeOf(entry) !== 'oauth') {
@@ -519,7 +543,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   @Remote('setToken')
   async setTokenFromClient(name: string, token: string): Promise<McpResult<CustomMcpServerView>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const table = (await this.store()).table('servers')
       const entry = table.get(name)
       if (entry === undefined) throw new DefinitionError('not_found', `no MCP server named "${name}"`)
@@ -546,7 +570,7 @@ export default class VerbooMcpServers extends TypertRemoteService {
    */
   @Remote('signOut')
   async signOutFromClient(name: string): Promise<McpResult<CustomMcpServerView>> {
-    return this.read(async () => {
+    return this.change(async () => {
       const entry = (await this.store()).table('servers').get(name)
       if (entry === undefined) throw new DefinitionError('not_found', `no MCP server named "${name}"`)
       await forgetAuthorization(this.ctx, name)
@@ -677,6 +701,54 @@ export default class VerbooMcpServers extends TypertRemoteService {
     return out
   }
 
+  /**
+   * Resolve what a server of the user needs to run the definitions that are switched on. One that misses a value is left out,
+   * because it does not work here either.
+   * @returns the definitions with their secrets, for the base system of that server only.
+   */
+  async lend(): Promise<McpLoan> {
+    const loan: McpLoan = { servers: [], local: [] }
+    for (const entry of await this.entries()) {
+      if (!entry.enabled) continue
+      const secrets = new Set<string>()
+      const all = async (templates: readonly string[]): Promise<string[]> => {
+        const values: string[] = []
+        for (const template of templates) values.push(await this.resolved(template, secrets))
+        return values
+      }
+      const named = async (templates: Readonly<Record<string, string>>): Promise<Record<string, string>> => {
+        const values = await all(Object.values(templates))
+        return Object.fromEntries(Object.keys(templates).map((key, index) => [key, values[index] as string]))
+      }
+      let lent: LentMcpServer
+      try {
+        lent = entry.transport === 'stdio'
+          ? { name: entry.name, command: entry.command, args: await all(entry.args), env: await named(entry.env), secrets: [] }
+          : { name: entry.name, url: entry.url, headers: await named(entry.headers), secrets: [] }
+      } catch (error) {
+        if (error instanceof DefinitionError) continue
+        throw error
+      }
+      if (await onlyHere(lent)) loan.local.push(entry.name)
+      else loan.servers.push({ ...lent, secrets: [...secrets] })
+    }
+    return loan
+  }
+
+  /** Replace each template by its stored value, which joins `secrets`. */
+  private async resolved(template: string, secrets: Set<string>): Promise<string> {
+    let value = template
+    for (const ref of referencedCredentials(template)) {
+      const stored = (await this.ctx.credentials.resolve(credentialRef(ref)))?.value
+      if (stored === undefined) throw new DefinitionError('unavailable', `credential "${ref}" has no value`)
+      value = value.replaceAll(`\${credential:${ref}}`, () => stored)
+      secrets.add(stored)
+      // The token of a header can appear without its scheme.
+      secrets.add(stored.replace(/^[A-Za-z][A-Za-z0-9_-]*\s+/, ''))
+    }
+    return value
+  }
+
   private problemOf(entry: StoredMcpServer, view: CustomMcpServerView): string {
     if (!entry.enabled) return ''
     switch (view.status.state) {
@@ -695,6 +767,15 @@ export default class VerbooMcpServers extends TypertRemoteService {
       default:
         return `the server is ${view.status.state}`
     }
+  }
+
+  /** Run an operation that stores something, and report the change once nothing else is being stored. */
+  private async change<T>(work: () => Promise<T>): Promise<McpResult<T>> {
+    this.writing += 1
+    const result = await this.read(work)
+    this.writing -= 1
+    if (this.writing === 0) this.ctx.emit('verboo-mcp/changed')
+    return result
   }
 
   /**

@@ -1,7 +1,7 @@
 /** Browser-safe formatting shared by Session and Host reminder catalogs. */
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ScheduleRecord } from '@deepseek-ai/dsh-schedule/client'
-import { hostFrequencyKind, ruleFields, taskNextRunAt } from './task-record.ts'
+import { hostFrequencyKind, ruleFields, taskOrder } from './task-record.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { CronDescriptionKey } from './task-cron.ts'
 import { cronPreview, parseCronExpression } from './task-cron.ts'
@@ -21,6 +21,7 @@ export type FrequencyKey =
   | 'time.locale'
   | 'time.utcPrefix'
   | 'frequency.once'
+  | 'frequency.hook'
   | 'frequency.every'
   | 'frequency.daily'
   | 'frequency.dailyLocal'
@@ -234,7 +235,8 @@ export function recordTimeZone(record: ScheduleRecord): string | undefined {
   switch (record.kind) {
     case 'after':
     case 'at':
-    case 'every': return undefined
+    case 'every':
+    case 'hook': return undefined
     case 'daily':
     case 'weekly':
     case 'cron': return record.timeZone
@@ -290,6 +292,7 @@ export function formatScheduleFrequency(
   switch (record.kind) {
     case 'after':
     case 'at': return t('frequency.once')
+    case 'hook': return t('frequency.hook')
     case 'cron': {
       const parsed = parseCronExpression(record.expression)
       if (parsed !== undefined) {
@@ -503,8 +506,8 @@ export function formatScheduleRelative(
  */
 export function orderScheduleRecords<T extends ScheduleRecord>(records: readonly T[], now: number): T[] {
   return records.map((record, index) => ({ record, index })).sort((left, right) => {
-    const leftTime = Date.parse(taskNextRunAt(left.record))
-    const rightTime = Date.parse(taskNextRunAt(right.record))
+    const leftTime = taskOrder(left.record)
+    const rightTime = taskOrder(right.record)
     const leftOverdue = leftTime <= now
     const rightOverdue = rightTime <= now
     if (leftOverdue !== rightOverdue) return Number(rightOverdue) - Number(leftOverdue)

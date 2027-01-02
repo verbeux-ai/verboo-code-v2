@@ -63,6 +63,9 @@
       "path": "../../interaction/user-questions"
     },
     {
+      "path": "../../browser-use/browser-use-verboo-server"
+    },
+    {
       "path": "../session-controller/tsconfig.host.json"
     },
     {

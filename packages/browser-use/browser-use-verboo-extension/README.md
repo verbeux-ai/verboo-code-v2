@@ -45,6 +45,8 @@ When an interaction invalidates an observation before input is sent, the provide
 
 -----
 
+The package also owns the tools of the right-Sidebar browser. `registerSidebarTools` takes a `SidebarSurface` with the guidance, notes and page actions of the surface behind them: the desktop webview by default, or the [browser of a Verboo Server](../browser-use-verboo-server/README.md).
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

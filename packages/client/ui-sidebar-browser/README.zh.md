@@ -60,6 +60,8 @@ Client 插件可以调用 `ctx.sidebarRight.openTab('browser', { params: { url }
 
 提交或保存后，代理检查网页上的预期确认文字。已核验的结果包含所见文字、来源地址和核验时间。结果仍不确定时，代理会继续检查原标签页，共享浏览器工具不会在该会话中执行下一项操作。
 
+对话所属项目在 Verboo Server 上工作时，其浏览器标签页显示 AI 在那里使用的页面。同一对话的标签页共享该页面的一个视图。用户可以在其中点击、输入、粘贴和选择文件，用**接管**阻止 AI，并交还控制；地址、历史记录、页面标签、对话框和下载都属于服务器。`serverBrowser` 服务提供画面流和命令，由[产品界面](../ui-verboo/README.zh.md)提供。请求需要页面时，`serverBrowserPanel.show` 会将标签页置前。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -121,6 +123,7 @@ Desktop 主进程批准 guest 租约，并执行挂载、导航和权限策略�
 - 出于安全原因，浏览器会隐藏很多 iframe 失败：DNS、TLS、mixed-content、CSP 与 `X-Frame-Options` 失败可能触发 `load`，也可能不提供可操作 event，而不是触发 `error`。加载失败 notice 只能作为 best-effort 提示。
 - 只要 tab 仍在 Sidebar 布局中，保存的标题和 URL 就会跨刷新与插件卸载保留。关闭 tab 会删除其检查点。重启恢复不恢复页面内存、未保存的表单或 Chromium history 栈。
 - 本地文件会被拒绝，并继续由 Document Preview 负责。
+- Verboo Server 上的页面以图像形式到达，因此屏幕阅读器无法读取其内容。
 - Desktop 按规范化的工作区 CWD 共享进程内存储分区；没有解析到 Workspace 的 Session 单独隔离。Cookie 与 Web storage 不跨应用重启保留。guest 权限、下载与原生 popup 均被拒绝；通过检查的 HTTP(S) popup 请求会打开 Sidebar tab。Host 地址过滤不是通用私网或 DNS-rebinding 防火墙。
 
 <a id="dev-note"></a>

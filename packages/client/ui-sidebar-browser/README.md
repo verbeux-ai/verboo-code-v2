@@ -60,6 +60,8 @@ Type a page title or address in the Tauri address bar to find recent pages from 
 
 For a submission or save, the agent checks for the expected text on the page after the click. A confirmed result includes the observed text, source URL, and check time. While that outcome is uncertain, the agent rechecks the same tab and cannot dispatch another action in that conversation through the sidebar tools.
 
+While the project of a conversation works on a Verboo Server, its Browser tabs show the page that the AI uses there. One view of that page is shared by the tabs of a conversation. The user can click, type, paste and choose files in it, **Take over** to hold the AI, and give control back; the address, history, page tabs, dialogs and downloads belong to the server. The `serverBrowser` service supplies the stream and the commands, and [the product interface](../ui-verboo/README.md) provides it. `serverBrowserPanel.show` brings the tab to the front when a request needs the page.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -121,6 +123,7 @@ The isolation policy deliberately gives up some browser compatibility:
 - Browsers conceal many iframe failures for security: DNS, TLS, mixed-content, CSP, and `X-Frame-Options` failures may emit `load` or no actionable event instead of `error`. The load-failure notice is best-effort.
 - Saved title and URL survive reloads and plugin unload while the tab remains in Sidebar's layout. Closing the tab removes its checkpoint. Restart restoration does not recover page memory, unsaved forms or Chromium's history stack.
 - Local files are rejected and remain owned by Document Preview.
+- A page on a Verboo Server arrives as pictures, so a screen reader cannot read its content.
 - Desktop shares process-local storage partitions by canonical workspace CWD; Sessions without a resolved Workspace are isolated separately. Cookies and Web storage do not survive application restart. Guest permissions, downloads and native popups are denied; approved HTTP(S) popup requests open Sidebar tabs. Host-address filtering is not a general private-network or DNS-rebinding firewall.
 
 <a id="dev-note"></a>

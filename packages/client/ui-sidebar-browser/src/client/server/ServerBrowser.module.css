@@ -1,0 +1,370 @@
+.stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-base);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.picture {
+  display: block;
+}
+
+.picture[hidden] {
+  display: none;
+}
+
+/* Takes the keyboard without covering the page. Input methods open their window beside it. */
+.keys {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  height: 1em;
+  padding: 0;
+  overflow: hidden;
+  color: transparent;
+  resize: none;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  opacity: 0;
+  caret-color: transparent;
+}
+
+/* Only the keyboard needs to be told how to leave the page. */
+.hint {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxxs-11);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.stage[data-keyed] {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-state-business-primary);
+}
+
+.stage[data-keyed] > .hint {
+  opacity: 1;
+}
+
+.bar {
+  container-type: inline-size;
+}
+
+.control {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding-inline-start: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.control > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.control > button {
+  flex: none;
+}
+
+/* The button alone says it where the address needs the room. */
+@container (max-width: 520px) {
+  .control {
+    flex: none;
+    padding: 0;
+  }
+
+  .control > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+.tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  align-items: center;
+  padding: 3px 6px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.tabList {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabList::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 88px;
+  max-width: 180px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.tab > button {
+  color: var(--dsw-alias-label-secondary);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.tab > [role='tab'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 0 0 8px;
+  overflow: hidden;
+  font: var(--dsw-font-xxs-12);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.tab[data-active] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.tab[data-active] > [role='tab'] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.tab > .tabClose {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--dsw-radius-sm);
+}
+
+@media (hover: hover) {
+  .tab:not([data-active]):hover {
+    background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 55%, transparent);
+  }
+
+  .tab > .tabClose:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.ask {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 12px;
+  font: var(--dsw-font-xxs-12);
+  background: var(--dsw-alias-state-warn-tertiary);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.ask > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask small {
+  display: block;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+.ask > button {
+  flex: none;
+}
+
+.notice {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-11);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: center;
+  background: var(--dsw-alias-bg-base);
+}
+
+.cover > p {
+  max-width: 320px;
+  margin: 0;
+  font: var(--dsw-font-xs-13);
+}
+
+.cover > small {
+  max-width: 320px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.cover > button {
+  margin-top: 8px;
+}
+
+.lost {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 11px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  pointer-events: none;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  transform: translateX(-50%);
+}
+
+.veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 12px 12px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 62%, transparent);
+}
+
+.card {
+  display: grid;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(340px, 100%);
+  padding: 16px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 12px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.card h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--dsw-font-xs-13);
+  font-weight: 600;
+}
+
+.card p {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+  white-space: pre-line;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.card .refusal {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.card input:not([type='file']),
+.picker input:not([type='color']) {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.cardActions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.picker {
+  position: absolute;
+  top: min(var(--server-y), calc(100% - 96px));
+  left: min(var(--server-x), calc(100% - 228px));
+  z-index: 1;
+  width: 220px;
+  padding: 8px;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  box-shadow: var(--dsw-elevation-prominent);
+}
+
+.picker form {
+  display: grid;
+  gap: 8px;
+}
+
+.picker input[type='color'] {
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card,
+  .ask,
+  .control {
+    animation: serverBrowserEnter var(--dsw-motion-fast) var(--dsw-ease-standard);
+  }
+}
+
+@keyframes serverBrowserEnter {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}

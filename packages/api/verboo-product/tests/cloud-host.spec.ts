@@ -127,6 +127,18 @@ describe('a server that answers', () => {
     ])
   })
 
+  it('asks what a conversation waited for before this computer followed it', async () => {
+    const f = await connected()
+    f.engine.socket.say('$events', question('q1', foreign), question('q2', foreign), { type: 'cancel', eventId: 'q2' }, question('q3', given))
+    await vi.waitFor(() => { expect([...f.host.asked.keys()]).toEqual(['q3']) })
+    f.host.askEarly()
+    expect(f.owner.announce.mock.calls).toEqual([[question('q3', given)]])
+    f.owner.gave.mockReturnValue(true)
+    f.host.askEarly()
+    f.host.askEarly()
+    expect(f.owner.announce.mock.calls).toEqual([[question('q3', given)], [question('q1', foreign)]])
+  })
+
   it('keeps a question open until the server has the answer', async () => {
     const f = await connected()
     f.engine.socket.say('$events', question('q1', given))

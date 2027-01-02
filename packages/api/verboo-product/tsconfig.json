@@ -22,6 +22,7 @@
     { "path": "../../client/connection/tsconfig.host.json" },
     { "path": "../gateway/tsconfig.host.json" },
     { "path": "../session-controller/tsconfig.host.json" },
+    { "path": "../verboo-mcp" },
     {
       "path": "../../../vendor/cosmokit"
     },

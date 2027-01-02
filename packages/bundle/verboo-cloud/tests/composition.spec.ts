@@ -50,6 +50,10 @@ it('turns off what could change the engine or run something inside it', () => {
   ]))
 })
 
+it('lets agents create tasks that a web request starts', () => {
+  expect(rows.get('schedule')).toContain('webRequests: true')
+})
+
 it('offers a closed list of endpoints', () => {
   expect(rows.get('typert-gateway')).toMatch(/^ {4}endpoints: \[$/m)
 })

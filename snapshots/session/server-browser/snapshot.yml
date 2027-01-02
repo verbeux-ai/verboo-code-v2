@@ -1,0 +1,10 @@
+version: 1
+scenario: server-browser
+profile: headless
+composition: server-browser
+recording: authored
+header:
+  class: server-browser
+  pin: true
+replay:
+  override: true

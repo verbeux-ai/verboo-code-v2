@@ -78,7 +78,9 @@ function isNumberArray(value: unknown): value is number[] {
  */
 export function narrowScheduleRecord(value: unknown): ScheduleRecord | undefined {
   if (!isRecord(value)) return undefined
-  const { id, prompt, scheduledAt, kind } = value
+  const { id, prompt, kind } = value
+  // A task that only a web request starts has no occurrence to tell.
+  const scheduledAt = kind === 'hook' ? '' : value.scheduledAt
   if (typeof id !== 'string' || id === ''
     || typeof prompt !== 'string' || prompt === ''
     || typeof scheduledAt !== 'string') return undefined
@@ -92,6 +94,8 @@ export function narrowScheduleRecord(value: unknown): ScheduleRecord | undefined
       return typeof value.afterSeconds === 'number'
         ? { id: id as ScheduleId, kind: 'after', title, prompt, afterSeconds: value.afterSeconds, scheduledAt }
         : undefined
+    case 'hook':
+      return { id: id as ScheduleId, kind, title, prompt, scheduledAt }
     case 'at':
       return { id: id as ScheduleId, kind: 'at', title, prompt, scheduledAt }
     case 'every':

@@ -58,6 +58,7 @@ import { TaskTabBindings } from './task-tab-bindings.ts'
 import { createEditorStore } from './editor-store.ts'
 import { TaskManagerPage, type TaskManagerInjected } from './TaskManagerPage.tsx'
 import type { TaskDetailInjected } from './TaskDetail.tsx'
+export type { ScheduleAddress, ScheduleAddresses } from './addresses.ts'
 import { TaskManagerIcon } from './TaskManagerIcon.tsx'
 import { sessionLinkState } from './session-link.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type ScheduleCatalogKey } from './locales.ts'
@@ -204,6 +205,7 @@ export function apply(ctx: ClientContext): void {
           const result = await settle(() => ctx.remote.schedule.deliveryLimits())
           return result?.ok === true ? result.value.newSessionIntervalSeconds : undefined
         },
+        addresses: () => ctx.get('scheduleAddresses'),
       },
     }
     // The Sidebar persists a tab's layout record and not its navigation

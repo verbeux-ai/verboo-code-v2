@@ -48,6 +48,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 |---|---|---|
 | `@deepseek-ai/dsh-browser-use` | no | Exclusive named browser-use provider registration |
 | `@deepseek-ai/dsh-browser-use-verboo-extension` | yes | Chrome Native Messaging provider for the Verboo Code browser extension |
+| `@deepseek-ai/dsh-browser-use-verboo-server` | yes | Browser, vault, notices and automation addresses of the customer's own Verboo Server |
 
 ## bundle
 

@@ -72,7 +72,7 @@ export function openConnection(server: ServerIdentity, signal: AbortSignal): Pro
 
 /** Send one request and read its complete answer. */
 function exchange(
-  socket: TLSSocket, options: RequestOptions, body: Readable,
+  socket: TLSSocket, options: RequestOptions, body: Readable, maxBytes: number,
 ): Promise<{ status: number | undefined; text: string }> {
   return new Promise((resolve, reject) => {
     const sending = request({ ...options, createConnection: () => socket })
@@ -84,7 +84,7 @@ function exchange(
       response.on('data', (part: Buffer) => {
         size += part.length
         parts.push(part)
-        if (size > MAX_ANSWER_BYTES) response.destroy(new Error('answer too large'))
+        if (size > maxBytes) response.destroy(new Error('answer too large'))
       })
       response.once('end', () => { resolve({ status: response.statusCode, text: Buffer.concat(parts).toString('utf8') }) })
     })
@@ -97,13 +97,13 @@ function exchange(
 /**
  * Send one request over a connection of its own.
  * @param server - verified identity.
- * @param request - method, path, credential, body and time to answer.
+ * @param request - method, path, credential, body, time to answer and largest answer, which is 1 MiB when absent.
  * @param signal - caller cancellation.
  * @returns the complete answer, or a fixed reason.
  */
 export async function askServer(
   server: ServerIdentity,
-  request: { method: 'DELETE' | 'GET' | 'POST' | 'PUT'; path: string; bearer: string; body?: Readable; limitMs: number },
+  request: { method: 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT'; path: string; bearer: string; body: Readable; limitMs: number; maxBytes?: number },
   signal: AbortSignal,
 ): Promise<{ status: number | undefined; text: string } | ServerRunError> {
   const socket = await openConnection(server, signal)
@@ -112,7 +112,7 @@ export async function askServer(
     return await exchange(socket, {
       method: request.method, path: request.path, signal: AbortSignal.any([signal, AbortSignal.timeout(request.limitMs)]),
       headers: { authorization: `Bearer ${request.bearer}`, host: server.address },
-    }, request.body ?? Readable.from([]))
+    }, request.body, request.maxBytes ?? MAX_ANSWER_BYTES)
   } catch {
     return signal.aborted ? 'cancelled' : 'connection_lost'
   } finally {

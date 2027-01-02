@@ -79,8 +79,11 @@ export const Config = Schema.object({
 
 /** Resolved endpoints; no secret is configuration. */
 export interface Deployment {
+  machine: boolean
   apiOrigin: string
   routerBaseURL: string
+  /** Gateway of the requests paid with credits. A machine's proxy authenticates them apart from those of the plan. */
+  creditsBaseURL: string
   clientId: string
   requestTimeoutMs: number
   attemptTimeoutMs: number
@@ -119,10 +122,12 @@ export function deploymentOf(config: Config): Deployment {
     }
     return origin ? url.origin : url.href.replace(/\/$/, '')
   }
+  const routerBaseURL = check(resolved.routerBaseURL, false)
   return {
     ...resolved,
     apiOrigin: check(resolved.apiOrigin, true),
-    routerBaseURL: check(resolved.routerBaseURL, false),
+    routerBaseURL,
+    creditsBaseURL: resolved.machine ? new URL('/credits/v1', routerBaseURL).href : routerBaseURL,
   }
 }
 

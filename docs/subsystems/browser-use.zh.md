@@ -6,7 +6,7 @@
 
 ## 选择提供方
 
-在同一组合中挂载 [`dsh-browser-use`](../../packages/browser-use/browser-use/README.zh.md) 和一个提供方。MCP 与 Stagehand 提供方是实验性公共 npm 包，需要显式激活。Verboo 产品 bundle 会自动挂载 Chrome 扩展提供方。
+在同一组合中挂载 [`dsh-browser-use`](../../packages/browser-use/browser-use/README.zh.md) 和一个提供方。MCP 与 Stagehand 提供方是实验性公共 npm 包，需要显式激活。Verboo 产品 bundle 会自动挂载 Chrome 扩展提供方，云端 bundle 则以服务器的浏览器取而代之。
 
 | 提供方 | 集成方式 |
 |---|---|
@@ -14,6 +14,7 @@
 | [Chrome DevTools MCP](../../packages/experimental/browser-use-chrome-devtools-mcp/README.zh.md) | 通过 MCP 进行 Chrome DevTools 检查与控制 |
 | [Stagehand](../../packages/experimental/browser-use-stagehand-native/README.zh.md) | 原生浏览器操作，支持 AI（人工智能）辅助的动作、观测与提取 |
 | [Verboo Chrome 扩展](../../packages/browser-use/browser-use-verboo-extension/README.zh.md) | 通过 Native Messaging 和本地 IPC 连接现有 Chrome 配置文件 |
+| [Verboo Server](../../packages/browser-use/browser-use-verboo-server/README.zh.md) | 客户服务器上的浏览器，可在桌面应用中观看和控制 |
 
 共享服务只注册名称，并拒绝任何第二次提供方注册，包括同名实例。它不包含通用浏览器操作方法、浏览器资源或模型控制的选择器。Profile 或 preset 中的提供方配置为此次激活选择启动或附加模式。
 
@@ -36,6 +37,10 @@ Verboo 提供方可检查所有标签页和分组，在后台打开任务标签�
 Native Messaging 主机通过仅限回环地址的 TCP 套接字与 Host 连接，并使用每用户随机令牌。扩展向现有 Host 会话发送命令；不会创建另一个会话或 Agent。
 
 Chrome Manifest V3 源码与 Web Store 打包流程由独立的 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)维护；本仓库保留桌面主机与会话提供方。
+
+## Verboo Server 浏览器
+
+客户服务器的基础系统在独立容器中运行浏览器，与引擎以及执行命令的环境分开。每个对话有自己的页面，登录状态在对话之间保留，直到用户清除某个网站。用户在浏览器标签页中观看同一页面并可接管；期间由基础系统而非引擎阻止 AI。已保存的登录信息由基础系统输入，它只告诉引擎页面是否接受。
 
 ## MCP 初始化
 
@@ -77,4 +82,29 @@ register(name: BrowserUseProviderName): () => Promise<void>
 ```
 
 Source: [`packages/browser-use/browser-use/src/index.ts`](../../packages/browser-use/browser-use/src/index.ts)
+
+<a id="verboo-server-events"></a>
+
+### `verboo-server/*` events
+
+<a id="verboo-serverrequest--waterfall"></a>
+
+#### `verboo-server/request` — waterfall
+
+Show a request of a conversation on a server to the user. Return what the user did, or call `next()` to leave the request to another listener. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`).
+
+```ts cordis-catalog
+/**
+ * Show a request of a conversation on a server to the user. Return what
+ * the user did, or call `next()` to leave the request to another listener.
+ * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`).
+ * @param event - request, the conversation that waits, and its lifetime.
+ * @mode waterfall
+ */
+'verboo-server/request'( this: Scoped<Agent>, event: ServerRequestEvent, next: () => Promise<ServerRequestOutcome | null>, ): Promise<ServerRequestOutcome | null>
+```
+
+Types: [Agent](core.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/browser-use/browser-use-verboo-server/src/types.ts`](../../packages/browser-use/browser-use-verboo-server/src/types.ts)
 <!-- END GENERATED cordis-surface -->

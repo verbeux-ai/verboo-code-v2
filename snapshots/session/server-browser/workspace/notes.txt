@@ -1,0 +1,2 @@
+Shop: https://shop.example.invalid
+Old note of the user: the password is fixture-pass-1

@@ -13,9 +13,7 @@ import { ScheduleId } from '../src/domain.ts'
 import { createRRuleScheduleRecord } from '../src/domain.ts'
 import { MIN_DELIVERY_INTERVAL_MS, ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleTask } from '../src/storage.ts'
-import { seededTask } from './harness.ts'
-
-const LIMITS = { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }
+import { LIMITS, seededTask } from './harness.ts'
 
 class HangingAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []

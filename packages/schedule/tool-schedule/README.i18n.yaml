@@ -24,11 +24,11 @@
   en: bf63fe71777703fe
   zh: 3935ef0931f9b50f
 /deepseek-ai-dsh-tool-schedule/use-this-package/the-four-tools:
-  en: 440fd1444d2d400f
-  zh: 3988b332fee7e28b
+  en: 40422f116b69e262
+  zh: 6d68f6292e11e93e
 /deepseek-ai-dsh-tool-schedule/use-this-package/minimal-configuration:
-  en: 2537c1223f5b1a6e
-  zh: 0d52e58a9bc9bfd9
+  en: d49f077d124854aa
+  zh: 7a0a94c03e41d43d
 /deepseek-ai-dsh-tool-schedule/understand-the-implementation:
   en: b3bbc30caad60d2a
   zh: a0c2fa3e8e085759
@@ -60,8 +60,8 @@
   en: 3039bc5e7a796b21
   zh: 6b7a9eaf69c9ea53
 /deepseek-ai-dsh-tool-schedule/model-experience/tool-schemas/what-the-model-sees:
-  en: c78c5a1ae65173ea
-  zh: 04533f81725efa04
+  en: 2e093c32d50559ef
+  zh: f8b6b7f5e040c4af
 /deepseek-ai-dsh-tool-schedule/model-experience/tool-schemas/token-effect:
   en: 70fb9094859d0804
   zh: 30726b045484713c
@@ -72,8 +72,8 @@
   en: c47b2272c94ac202
   zh: 6a5bcfde187b3007
 /deepseek-ai-dsh-tool-schedule/model-experience/task-results/what-the-model-sees:
-  en: 18459cc1f3009e83
-  zh: 00a9e870dae49f58
+  en: 8b1ae18f5c3aaabf
+  zh: 148af9534f257455
 /deepseek-ai-dsh-tool-schedule/model-experience/task-results/token-effect:
   en: 681160f74fec9bec
   zh: c4cec94e94c56aa8
@@ -81,8 +81,8 @@
   en: 2fbf2175168e8244
   zh: 9c4c1964ae59e661
 /deepseek-ai-dsh-tool-schedule/known-limitations-and-deferred-work:
-  en: a160cb125b7c20a1
-  zh: 708113b410d87d46
+  en: 9c7ae7fa9dc7659c
+  zh: fcf12337aa588613
 /deepseek-ai-dsh-tool-schedule/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: b2ee0fbaa165910d

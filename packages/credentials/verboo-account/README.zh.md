@@ -39,6 +39,8 @@ kind: "package-reference"
 
 `verboo-credits` 提供方使用同一账户的按量计费余额。余额不为零时，它列出 `/api/me/token-wallet/token-models` 中的模型及其标价；账户没有余额或服务器不支持钱包时，列表为空。这些模型与方案内的模型相互独立：对话过程中，两条路由不会互相替换。网关只接受使用预付费 API 密钥的请求，因此首条付费消息会创建名为 “Verboo Code app” 的密钥。列出模型或读取余额不会创建密钥。密钥与登录凭据采用相同的加密方式，在 `creditsKeyLifetimeMs` 后过期（默认 30 天，最长一年），并在有效期的最后十分之一内更换。网关以 HTTP 401 拒绝密钥时，会更换一次密钥并重新发送消息。退出登录时，先在服务器上删除密钥，再撤销登录。服务器终止登录时，应用会丢弃密钥的机密内容，此安装的下一次登录会移除该密钥。
 
+在设置了 `machine` 的服务器上，同一提供方将付费消息发送到本地代理的 `/credits/v1`。只有该代理持有密钥；密钥的有效期为几分钟，属于服务器的所有者。提供方在服务器上不创建、存储或更换密钥。账户没有余额时，每次列出模型都会重新读取余额。
+
 付费消息被拒绝时会保留原文，并报告 `VERBOO_CREDITS_BALANCE`、`VERBOO_CREDITS_TERMS`、`VERBOO_CREDITS_KEY_LIMIT`、`VERBOO_CREDITS_KEY_REJECTED` 或 `VERBOO_CREDITS_UNAVAILABLE`。读取余额的使用方会发出 `verboo-account/credits-availability`，使选择器在余额变为可用或不可用时重新加载。
 
 <a id="understand-the-implementation"></a>

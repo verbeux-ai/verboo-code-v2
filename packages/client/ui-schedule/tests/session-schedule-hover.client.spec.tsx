@@ -111,6 +111,15 @@ describe('Session hover-card task section', () => {
     expect(within(tasks).getByText(en['hover.more'].replace('{count}', '1'))).toBeDefined()
   })
 
+  it('says what starts a task without a schedule, in place of a next run', async () => {
+    const { rrule: _rrule, ...fields } = record('hook', 'New order', START) as Extract<ScheduleCatalogEntry, { kind: 'rrule' }>
+    const view = renderHover(sourceFor(async () => ({ ok: true, value: [{ ...fields, kind: 'hook' }] })))
+    await settle()
+    const tasks = section(view.container)
+    expect(within(tasks).getByText(en['frequency.hook'])).toBeDefined()
+    expect(tasks.querySelector('time')).toBeNull()
+  })
+
   it('keeps the two-row cap and elides every further task into the remainder count', async () => {
     const view = renderHover(sourceFor(async () => ({
       ok: true,

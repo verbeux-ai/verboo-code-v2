@@ -23,6 +23,8 @@ export interface Config {
   cloudRetryMs: number
   /** How long work in progress may hold a change of side before the user is asked about it, in milliseconds. */
   cloudAskMs: number
+  /** Wait in milliseconds before asking again for the browser of a server that has none yet. */
+  serverBrowserAbsentMs: number
   /** Serialized pane arrangement, persisted in the Host profile across local-origin changes. */
   paneLayout: string
   /** Project folders explicitly collapsed in this Host profile, keyed by Workspace ID. */
@@ -63,6 +65,7 @@ export const ConfigFields = {
   backgroundReads: Schema.natural().min(1).max(5).default(3),
   cloudRetryMs: Schema.number().min(500).max(60000).default(2000),
   cloudAskMs: Schema.number().min(1000).max(3600000).default(30000),
+  serverBrowserAbsentMs: Schema.number().min(1000).max(3600000).default(30000),
   paneLayout: Schema.string().default(''),
   collapsedProjectFolders: Schema.dict(Schema.boolean()).default({}),
   firstUseTourSeen: Schema.boolean().default(false),

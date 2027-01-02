@@ -21,14 +21,14 @@
   en: 2eff756820c6825c
   zh: df7fab103eeb9545
 /deepseek-ai-dsh-schedule/understand-the-implementation/configuration-and-management-api:
-  en: 36d34c1dbeff4245
-  zh: 01886d12f37202e9
+  en: 9f20eece84db53fe
+  zh: b8fafe34c215f9c0
 /deepseek-ai-dsh-schedule/understand-the-implementation/storage-format-and-upgrades:
-  en: 0a54041359f0ae2e
-  zh: 5f7a48f921827cf2
+  en: b1e0a154df798d06
+  zh: c59b5c8f9784a1fa
 /deepseek-ai-dsh-schedule/understand-the-implementation/storage-format-and-upgrades/timing-record-fields:
-  en: 93d9eb94a142fc0c
-  zh: c997efbe182ab062
+  en: 6970c569432ba28e
+  zh: 85a3c41bdfcbd1a1
 /deepseek-ai-dsh-schedule/understand-the-implementation/storage-format-and-upgrades/when-stored-tasks-upgrade:
   en: 11bb6b4934f12479
   zh: f84ba5dcd2eee489
@@ -36,8 +36,8 @@
   en: 3f70e357501fad06
   zh: 430d24e125268650
 /deepseek-ai-dsh-schedule/understand-the-implementation/dispatch-and-lifecycle:
-  en: fdf1d2e347420fab
-  zh: fd7257b8e843fc83
+  en: e1e528a4d5c6483a
+  zh: 5819138de701383b
 /deepseek-ai-dsh-schedule/further-exploration:
   en: 5c98e7a8bd720560
   zh: dc1d41e7762b067a
@@ -72,8 +72,8 @@
   en: bcb172c9e1b1d958
   zh: 0f09b31223e14fb7
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-target-session/what-the-model-sees:
-  en: 98a8f7d8ee457ee0
-  zh: b6603cb2c163f152
+  en: c868a3f2c8c4f31c
+  zh: ca219775a0e186e1
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-target-session/what-the-model-sees/one-shot-framing:
   en: d8635e0075bacc3f
   zh: 685e16d812319f85
@@ -86,6 +86,21 @@
 /deepseek-ai-dsh-schedule/model-experience/due-reminders-in-the-target-session/kv-cache-effect:
   en: 7f75bfa484baaa5f
   zh: f60e81285e2228e7
+/deepseek-ai-dsh-schedule/model-experience/web-requests-in-the-target-session:
+  en: 47e2a09077e567f0
+  zh: e1f87a6e01e0592b
+/deepseek-ai-dsh-schedule/model-experience/web-requests-in-the-target-session/what-the-model-sees:
+  en: 3d234320bf0e739c
+  zh: b8464001b4f53803
+/deepseek-ai-dsh-schedule/model-experience/web-requests-in-the-target-session/what-the-model-sees/web-request-framing:
+  en: 04740462af1a2314
+  zh: d96b5b827c3978c1
+/deepseek-ai-dsh-schedule/model-experience/web-requests-in-the-target-session/token-effect:
+  en: e4b98e171bef07dc
+  zh: c8ef1fdac87c745d
+/deepseek-ai-dsh-schedule/model-experience/web-requests-in-the-target-session/kv-cache-effect:
+  en: d52d656e19865d49
+  zh: 674264c8adfd593d
 /deepseek-ai-dsh-schedule/model-experience/change-notices-in-involved-sessions:
   en: 4c6fcd0b338a4fc7
   zh: 77a94c6c6f77d38d
@@ -102,8 +117,8 @@
   en: ded4518f433d2ed9
   zh: 8a9fb97f9926189c
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work:
-  en: 86e89ea7b6abaa5d
-  zh: d2ec559c625a370d
+  en: 461bd07984686f9d
+  zh: 277eb2832752ee2c
 /deepseek-ai-dsh-schedule/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

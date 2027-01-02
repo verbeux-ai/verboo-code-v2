@@ -12,11 +12,10 @@ import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { ScheduleId } from '../src/domain.ts'
 import { createRRuleScheduleRecord } from '../src/domain.ts'
-import { ScheduleRuntime, type ScheduleRuntimeLimits } from '../src/runtime.ts'
+import { ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleTask } from '../src/storage.ts'
-import { agentFor, harness, seededTask, type HarnessAgent } from './harness.ts'
+import { agentFor, harness, LIMITS, seededTask, type HarnessAgent } from './harness.ts'
 
-const LIMITS: ScheduleRuntimeLimits = { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }
 const active: Awaited<ReturnType<typeof harness>>[] = []
 const runtimes: ScheduleRuntime[] = []
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime('2026-09-16T00:00:00Z') })
@@ -484,8 +483,9 @@ it.each(['Web', 'persistence'] as const)('creates no Session when the reserved i
   test.runtime.requestDrive()
   await vi.advanceTimersByTimeAsync(1000)
   expect(test.createSession).not.toHaveBeenCalled()
-  expect(test.commit).not.toHaveBeenCalled()
-  expect(tasks[0]).toMatchObject({ status: 'active', pendingDelivery: { targetSessionId: reserved } })
+  expect(tasks[0]).toMatchObject({
+    status: 'active', pendingDelivery: { targetSessionId: reserved }, failures: { count: 1, cause: 'delivery', detail: String(failure) },
+  })
   expect(warn).toHaveBeenCalledExactlyOnceWith(`schedule: reminders ["task"] were not acknowledged: ${String(failure)}`)
 })
 

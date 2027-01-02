@@ -132,6 +132,8 @@ describe('narrowScheduleRecord', () => {
       { id: 'b', kind: 'at', title: 'Check the deployment', prompt: PROMPT, scheduledAt: dailyTask.scheduledAt }],
     [{ id: 'c', kind: 'every', prompt: PROMPT, scheduledAt: dailyTask.scheduledAt, everySeconds: 300 },
       { id: 'c', kind: 'every', title: 'Check the deployment', prompt: PROMPT, scheduledAt: dailyTask.scheduledAt, everySeconds: 300 }],
+    // Only a web request starts it, so it has no next time.
+    [{ id: 'h', kind: 'hook', prompt: PROMPT }, { id: 'h', kind: 'hook', title: 'Check the deployment', prompt: PROMPT, scheduledAt: '' }],
     [dailyTask, dailyTask],
     [weeklyTask, weeklyTask],
     [cronTask, cronTask],

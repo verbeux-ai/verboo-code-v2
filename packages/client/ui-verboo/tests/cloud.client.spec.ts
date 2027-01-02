@@ -29,7 +29,8 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
   const mode = new CloudMode(api, retryMs, askMs)
   onTestFinished(() => { mode.dispose() })
   const report = (next: CloudPlace[], now: Record<CloudServerId, State> = states) => {
-    mode.place({ available: true, projects: next, servers: Object.entries(now).map(([id, state]) => ({ id: id as CloudServerId, state })) })
+    const servers = Object.entries(now).map(([id, state]) => ({ id: id as CloudServerId, state }))
+    mode.place({ available: true, projects: next, servers, absence: null })
   }
   report(projects)
   mode.own(servers)
@@ -61,6 +62,19 @@ function open({ servers = [server(shop, 'Shop')], projects = [], states = {} }: 
   }
 }
 
+it('lists the projects that have a folder on a server, and offers it while it can take one', () => {
+  const f = open({ projects: [
+    placeOf({ directory: '/projects/site' }), placeOf({ path: blog.path, directory: null }), placeOf({ path: '/work/other', server: lab, directory: '/projects/other' }),
+  ] })
+  expect(f.mode.projectsOn(shop)).toEqual([{ directory: '/projects/site', title: 'Site' }])
+  expect(f.mode.projectsOn(lab)).toEqual([{ directory: '/projects/other', title: 'Project of /work/other' }])
+  expect(f.mode.offered).toBe(true)
+  f.mode.own([])
+  expect(f.mode.offered).toBe(false)
+  f.mode.place({ available: false, projects: [], servers: [], absence: null })
+  expect(f.mode.offered).toBe(false)
+})
+
 it('offers nothing before the first reports and needs a server or a question to do anything', async () => {
   const f = open()
   f.mode.own(null)
@@ -88,7 +102,7 @@ it('is offered to accounts with an active server, and to a project that has to r
   f.toggle()
   f.mode.own(one('suspended'))
   expect([f.shown().offered, f.shown(blog).offered]).toEqual([true, false])
-  f.mode.place({ available: false, projects: [], servers: [] })
+  f.mode.place({ available: false, projects: [], servers: [], absence: null })
   expect(f.shown().offered).toBe(false)
 })
 
@@ -122,7 +136,7 @@ it('knows when a server can take a project and no listed one uses it', async () 
   f.toggle()
   f.report([placeOf()])
   await back({ outcome: 'done' })
-  f.mode.place({ available: false, projects: [], servers: [] })
+  f.mode.place({ available: false, projects: [], servers: [], absence: null })
   expect(seen.mock.calls).toEqual([[false], [true], [false]])
 })
 

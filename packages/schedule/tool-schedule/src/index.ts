@@ -23,11 +23,11 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
 import {
   DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_TITLE_LENGTH, MIN_EVERY_INTERVAL_SECONDS, ScheduleId, ScheduleInputError,
-  createRRuleScheduleRecord, formatScheduleLocalTime,
+  createHookScheduleRecord, createRRuleScheduleRecord, formatScheduleLocalTime,
 } from '@deepseek-ai/dsh-schedule'
 import type {
   InternalScheduleError, ScheduleEditRequest, ScheduleTargetRequest, ScheduleToolError,
-  ScheduleCatalogEntry, ScheduleDeliveryReceipt, ScheduleRecord, SubagentSessionError,
+  HookScheduleRecord, ScheduleCatalogEntry, ScheduleDeliveryReceipt, ScheduleRecord, SubagentSessionError,
 } from '@deepseek-ai/dsh-schedule'
 import { clarificationOutput, clarificationParameters, clarifySchedule } from './clarify.ts'
 
@@ -99,19 +99,39 @@ const DELIVERY_SCHEMA = {
   },
 } as const
 
+const MISSED_CHOICES = ['run', 'skip'] as const
+
+const IDENTITY_PROPERTIES = {
+  id: { type: 'string', required: true },
+  title: { type: 'string', required: true },
+  prompt: { type: 'string', required: true },
+} as const
+
+const STATE_PROPERTIES = {
+  target: { ...TARGET_SCHEMA, required: true },
+  status: { type: 'string', required: true, enum: ['active', 'paused', 'ended'] },
+  updatedAt: { type: 'string' },
+  lastDelivery: DELIVERY_SCHEMA,
+  missed: { type: 'string', enum: MISSED_CHOICES },
+  check: { type: 'string' },
+  lastProblem: { type: 'string' },
+} as const
+
+/** Task without occurrences of its own. */
+const UNTIMED_PROPERTIES = {
+  type: 'object',
+  additionalProperties: false,
+  properties: { ...IDENTITY_PROPERTIES, ...STATE_PROPERTIES },
+} as const
+
 const TASK_PROPERTIES = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    id: { type: 'string', required: true },
-    title: { type: 'string', required: true },
-    prompt: { type: 'string', required: true },
+    ...IDENTITY_PROPERTIES,
     scheduledAt: { type: 'string', required: true },
     scheduledAtLocal: { type: 'string', required: true },
-    target: { ...TARGET_SCHEMA, required: true },
-    status: { type: 'string', required: true, enum: ['active', 'paused', 'ended'] },
-    updatedAt: { type: 'string' },
-    lastDelivery: DELIVERY_SCHEMA,
+    ...STATE_PROPERTIES,
   },
 } as const
 
@@ -124,6 +144,7 @@ const TASK_SCHEMA = {
     { ...TASK_PROPERTIES, properties: { ...TASK_PROPERTIES.properties, kind: { type: 'string', required: true, const: 'at' } } },
     { ...TASK_PROPERTIES, properties: { ...TASK_PROPERTIES.properties, kind: { type: 'string', required: true, const: 'daily' }, time: { type: 'string', required: true }, timeZone: { type: 'string', required: true } } },
     { ...TASK_PROPERTIES, properties: { ...TASK_PROPERTIES.properties, kind: { type: 'string', required: true, const: 'weekly' }, time: { type: 'string', required: true }, timeZone: { type: 'string', required: true }, weekdays: { type: 'array', required: true, items: { type: 'integer' } } } },
+    { ...UNTIMED_PROPERTIES, properties: { ...UNTIMED_PROPERTIES.properties, kind: { type: 'string', required: true, const: 'hook' } } },
   ],
 } as const
 
@@ -225,14 +246,29 @@ const CREATE_DESCRIPTION =
   'Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session '
   + 'as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC '
   + 'and scheduledAtLocal in the zone of rrule. '
-  + 'After downtime, only the latest missed occurrence is delivered. Delivery can repeat after a crash.'
+  + 'After downtime, only the latest missed occurrence is delivered, unless missed is skip. Delivery can repeat after a crash.'
+
+/** Sentence of a Host whose tasks receive requests from the web. */
+const WEB_REQUESTS = ' A task created without rrule has kind hook and no schedule: every HTTP request to its web address starts it, '
+  + 'and the request body is delivered with prompt. Use it when another system tells that something happened. You cannot see the address: '
+  + 'the user opens the task to copy it.'
 
 const LIST_DESCRIPTION =
   'List scheduled tasks, including tasks created from other sessions. Active tasks come first, ordered by scheduledAt.'
 
 const VIEW_DESCRIPTION = 'View one scheduled task by id.'
 
-const EDIT_DESCRIPTION = 'Update, pause, resume, or delete one scheduled task by id. Deleting does not retract queued messages.'
+const EDIT_DESCRIPTION = 'Update, pause, resume, or delete one scheduled task by id. Deleting does not retract queued messages. '
+  + 'A recurring task that keeps failing is paused; its lastProblem tells the cause, and active true resumes it.'
+
+const MISSED_HELP = 'What happens to an occurrence that passes while the computer is off or the previous delivery still runs: '
+  + 'run delivers the latest one afterwards; skip waits for the next one. Defaults to run.'
+
+const CHECK_HELP = 'Optional shell command that decides before each timed delivery whether the work is needed. '
+  + 'Use it when a task only matters after something changed, and make it print only what is new. '
+  + 'When it prints nothing, the occurrence passes and no model runs. What it prints is delivered with prompt. '
+  + 'A nonzero exit code counts as a failure. It runs in the working directory of the target session, without approval and '
+  + 'without writing outside that directory. Run it once yourself before you save it.'
 
 const TITLE_HELP = `Task name of at most ${MAX_TITLE_LENGTH} characters in the user's language: action plus object. `
   + 'Omit timing, status, ids, and bracketed suffixes.'
@@ -286,13 +322,18 @@ const DESTINATION_OPTIONS: Record<TargetChoice, PresentedQuestionOption> = {
 const DESTINATION_QUESTION = { en: 'Where should this automation run?', pt: 'Onde a automação deve rodar?' }
 
 async function chooseDestination(
-  agent: Agent, record: ReturnType<typeof createRRuleScheduleRecord>, recommended: TargetChoice, signal: AbortSignal,
+  agent: Agent,
+  record: ReturnType<typeof createRRuleScheduleRecord> | HookScheduleRecord,
+  check: string,
+  recommended: TargetChoice,
+  signal: AbortSignal,
 ): Promise<TargetChoice | undefined> {
-  const firstRun = formatScheduleLocalTime(record, record.scheduledAt).replace('T', ' ').replace(/(:00)?([+-]\d{2}:\d{2})$/, ' UTC$2')
-  const instruction = record.prompt.replace(/[\\`*_{}\[\]()#+\-.!|>]/g, '\\$&')
+  const firstRun = record.kind === 'hook' ? undefined : formatScheduleLocalTime(record, record.scheduledAt).replace('T', ' ').replace(/(:00)?([+-]\d{2}:\d{2})$/, ' UTC$2')
+  const plain = (text: string): string => text.replace(/[\\`*_{}\[\]()#+\-.!|>]/g, '\\$&')
+  const instruction = plain(record.prompt)
   const detail = {
-    en: `**First run:** ${firstRun}\n\n**Task:** ${instruction}`,
-    pt: `**Primeira execução:** ${firstRun}\n\n**Tarefa:** ${instruction}`,
+    en: `${firstRun === undefined ? '**Starts:** when its web address receives a request' : `**First run:** ${firstRun}`}\n\n**Task:** ${instruction}${check === '' ? '' : `\n\n**Check before each run:** ${plain(check)}`}`,
+    pt: `${firstRun === undefined ? '**Começa:** quando o endereço na web recebe um pedido' : `**Primeira execução:** ${firstRun}`}\n\n**Tarefa:** ${instruction}${check === '' ? '' : `\n\n**Checagem antes de cada execução:** ${plain(check)}`}`,
   }
   const result = await agent.ctx.get('userQuestions')?.ask({
     agent,
@@ -339,7 +380,7 @@ function targetHelp(newSessionIntervalSeconds: number): string {
 }
 
 /** Edit parameters that only an update accepts. */
-const PATCH_FIELDS = ['title', 'prompt', 'rrule', 'target', 'active'] as const
+const PATCH_FIELDS = ['title', 'prompt', 'rrule', 'target', 'active', 'missed', 'check'] as const
 
 /** Deterministic model content for every canonical Schedule value. */
 function renderValue(_args: unknown, value: unknown): ContentBlock[] {
@@ -349,21 +390,55 @@ function renderValue(_args: unknown, value: unknown): ContentBlock[] {
 }
 
 /** Authoritative timing and management fields, without Host delivery bookkeeping. */
-type ModelTask = ScheduleRecord & Pick<ScheduleCatalogEntry, 'target' | 'status' | 'updatedAt'> & {
-  readonly scheduledAtLocal: string
-  readonly lastDelivery?: Pick<ScheduleDeliveryReceipt, 'scheduledAt' | 'deliveredAt' | 'targetSessionId'>
+type ModelTask =
+  & (Exclude<ScheduleRecord, HookScheduleRecord> & { readonly scheduledAtLocal: string } | Omit<HookScheduleRecord, 'scheduledAt'>)
+  & Pick<ScheduleCatalogEntry, 'target' | 'status' | 'updatedAt'>
+  & { readonly lastDelivery?: Pick<ScheduleDeliveryReceipt, 'scheduledAt' | 'deliveredAt' | 'targetSessionId'> }
+  & { readonly lastProblem?: string }
+
+/** What failed in an occurrence, as the model reads it. */
+const FAILURE_CAUSES: Readonly<Record<NonNullable<ScheduleCatalogEntry['failures']>['cause'], string>> = {
+  run: 'the run ended in an error',
+  check: 'the check command failed',
+  delivery: 'the target session could not be opened',
+}
+
+/**
+ * Say why the latest occurrences were not delivered or did not work. One sentence each, because the fields would repeat in
+ * every kind of task of every result type.
+ */
+function problemOf({ lastSkip, failures }: Pick<ScheduleCatalogEntry, 'lastSkip' | 'failures'>): string | undefined {
+  const sentences: string[] = []
+  if (failures !== undefined) {
+    const { count, since, scheduledAt, cause, detail, paused } = failures
+    sentences.push(`${count} failed in a row since ${since}. In the latest, of ${scheduledAt}, ${FAILURE_CAUSES[cause]}`
+      + `${detail === undefined ? '' : `: ${JSON.stringify(detail)}`}.`)
+    if (paused) sentences.push('The task was paused because of this.')
+  }
+  if (lastSkip !== undefined) {
+    sentences.push(`The occurrence of ${lastSkip.scheduledAt} was skipped: `
+      + `${lastSkip.reason === 'missed' ? 'the computer was off or busy' : 'the check printed nothing'}.`)
+  }
+  return sentences.length === 0 ? undefined : sentences.join(' ')
 }
 
 /** Preserve timing, destination, and edit revision while withholding Host bookkeeping. */
 function modelTask(task: ScheduleCatalogEntry): ModelTask {
   const { involvedSessionIds: _involved, createdAt: _created, executionActive: _execution,
-    deliveryFloorEndsAt: _floor, lastDelivery, ...record } = task
-  return {
-    ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt),
+    deliveryFloorEndsAt: _floor, lastDelivery, lastSkip, failures, ...record } = task
+  const lastProblem = problemOf({ lastSkip, failures })
+  const delivered = {
     ...lastDelivery === undefined ? {} : { lastDelivery: {
       scheduledAt: lastDelivery.scheduledAt, deliveredAt: lastDelivery.deliveredAt, targetSessionId: lastDelivery.targetSessionId,
     } },
+    ...lastProblem === undefined ? {} : { lastProblem },
   }
+  if (record.kind === 'hook') {
+    // It has no occurrence, so the time it was stored with would read as one.
+    const { scheduledAt: _since, ...untimed } = record
+    return { ...untimed, ...delivered }
+  }
+  return { ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt), ...delivered }
 }
 
 /** Pure generic pending card. */
@@ -476,12 +551,14 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
 
   // Plugin configuration is fixed for the life of the Host service, so the description is read once.
   const targetDescription = targetHelp(ctx.schedule.deliveryLimits().newSessionIntervalSeconds)
+  const { webRequests } = ctx.schedule
+  const createDescription = webRequests ? CREATE_DESCRIPTION + WEB_REQUESTS : CREATE_DESCRIPTION
 
   ctx.tools.register(defineTool({
     name: 'schedule_create',
     description: confirmCreation
-      ? `${CREATE_DESCRIPTION} Call only after the scope and timing are known. Use schedule_clarify for missing decisions. This call shows a preview and a destination picker before saving. Respect cancellation and wait for a new request before retrying.`
-      : CREATE_DESCRIPTION,
+      ? `${createDescription} Call only after the scope and timing are known. Use schedule_clarify for missing decisions. This call shows a preview and a destination picker before saving. Respect cancellation and wait for a new request before retrying.`
+      : createDescription,
     parameters: {
       title: {
         type: 'string',
@@ -489,7 +566,11 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
         description: TITLE_HELP,
       },
       prompt: { type: 'string', required: true, description: 'Instruction delivered at each occurrence.' },
-      rrule: { type: 'string', required: true, description: RRULE_HELP },
+      ...webRequests
+        ? { rrule: { type: 'string', description: `Omit for a task that only a web request starts. ${RRULE_HELP}` } as const }
+        : { rrule: { type: 'string', required: true, description: RRULE_HELP } as const },
+      missed: { type: 'string', enum: MISSED_CHOICES, description: MISSED_HELP },
+      check: { type: 'string', description: CHECK_HELP },
       ...confirmCreation ? {
         recommended_destination: {
           type: 'string', enum: TARGET_CHOICES,
@@ -502,11 +583,12 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
       return runForCaller(exec, CREATE_ERRORS, async (agent) => {
         let target: TargetChoice | undefined
         if (confirmCreation) {
-          const draft = createRRuleScheduleRecord(ScheduleId('draft'), args.title, args.prompt, args.rrule, Date.now())
+          const draft = args.rrule === undefined ? createHookScheduleRecord(ScheduleId('draft'), args.title, args.prompt, Date.now())
+            : createRRuleScheduleRecord(ScheduleId('draft'), args.title, args.prompt, args.rrule, Date.now())
           const recommended = TARGET_CHOICES.find(candidate =>
             'recommended_destination' in args && args.recommended_destination === candidate) ?? 'this_session'
           try {
-            target = await chooseDestination(agent, draft, recommended, exec.signal)
+            target = await chooseDestination(agent, draft, args.check?.trim() ?? '', recommended, exec.signal)
           } catch (error: unknown) {
             if (!(error instanceof UserQuestionError)) throw error
             if (error.code === 'ASK_CANCELLED') {
@@ -517,7 +599,7 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
           if (target === undefined) {
             return { code: 'destination_required' as const, message: 'The destination was not confirmed. No task was created.' }
           }
-          if (Date.now() >= Date.parse(draft.scheduledAt)) {
+          if (draft.kind !== 'hook' && Date.now() >= Date.parse(draft.scheduledAt)) {
             return {
               code: 'confirmation_expired' as const,
               message: 'The displayed first run has passed. Confirm a new first run before creating the task.',
@@ -528,7 +610,9 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
           target = (args as typeof args & { target: TargetChoice }).target
         }
         return modelTask(await ctx.schedule.create({
-          title: args.title, prompt: args.prompt, timing: { kind: 'rrule', rrule: args.rrule }, target: targetFor(agent, target),
+          title: args.title, prompt: args.prompt, target: targetFor(agent, target),
+          timing: args.rrule === undefined ? { kind: 'hook' } : { kind: 'rrule', rrule: args.rrule },
+          ...args.missed === undefined ? {} : { missed: args.missed }, ...args.check === undefined ? {} : { check: args.check },
         }, agent.session.id, exec.signal))
       })
     },
@@ -591,6 +675,8 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
         + 'working directory and preset. Choices are the same as schedule_create.' },
       active: { type: 'boolean', description: 'false pauses the task; true resumes only if its timing has a future occurrence. '
         + 'Otherwise provide a new rrule.' },
+      missed: { type: 'string', enum: MISSED_CHOICES, description: MISSED_HELP },
+      check: { type: 'string', description: 'New check command, as in schedule_create. An empty string removes it.' },
       expectedUpdatedAt: {
         type: 'string',
         description: 'updatedAt from the latest result that returned this task; '
@@ -615,9 +701,11 @@ function registerScheduleTools(ctx: Context, confirmCreation: boolean): void {
             ...(args.rrule === undefined ? {} : { timing: { kind: 'rrule' as const, rrule: args.rrule } }),
             ...(args.target === undefined ? {} : { target: targetFor(agent, args.target) }),
             ...(args.active === undefined ? {} : { active: args.active }),
+            ...(args.missed === undefined ? {} : { missed: args.missed }),
+            ...(args.check === undefined ? {} : { check: args.check }),
           }
           if (Object.keys(patch).length === 0) {
-            throw new ScheduleInputError('invalid_selector', 'update requires at least one of title, prompt, rrule, target, or active.')
+            throw new ScheduleInputError('invalid_selector', 'update requires at least one of title, prompt, rrule, target, active, missed, or check.')
           }
           request = { id, action: 'update', patch, ...expected }
         }

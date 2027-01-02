@@ -18,6 +18,7 @@ export const frequencyZh = {
   'frequency.hostMonthlyInterval': '每 {interval} 个月的 {days} 日 {time}，不足该日则月末',
   'frequency.hostZone': '{rule}（{timeZone}）',
   'frequency.hostCustom': '自定义',
+  'frequency.hook': '通过网址',
   'time.locale': 'zh-CN',
   'time.utcPrefix': 'UTC',
   'frequency.daily': '每天 {time}（{timeZone}）',
@@ -82,6 +83,7 @@ export const frequencyEn: Record<keyof typeof frequencyZh, string> = {
   'frequency.hostMonthlyInterval': 'Every {interval} months on day {days} at {time}, or month end',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Custom',
+  'frequency.hook': 'By web address',
   'time.locale': 'en',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Daily at {time} ({timeZone})',
@@ -146,6 +148,7 @@ export const frequencyJa = {
   'frequency.hostMonthlyInterval': '{interval}か月ごとの{days}日の{time}（その日がない月は月末）',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'カスタム',
+  'frequency.hook': 'Web アドレスから',
   'time.locale': 'ja-JP',
   'time.utcPrefix': 'UTC',
   'frequency.daily': '毎日 {time} ({timeZone})',
@@ -204,7 +207,7 @@ export const frequencyJa = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const frequencyEs = {
-  'time.locale': 'en',
+  'time.locale': 'es',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Diariamente en {time} ({timeZone})',
   'frequency.dailyLocal': 'Diariamente en {time}',
@@ -264,11 +267,12 @@ export const frequencyEs = {
   'frequency.hostMonthlyInterval': 'Cada {interval} meses, los días {days} a las {time}, o a fin de mes',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Personalizado',
+  'frequency.hook': 'Desde la dirección web',
 } satisfies typeof frequencyEn
 
 /** French dictionary, checked against the English keys. */
 export const frequencyFr = {
-  'time.locale': 'en',
+  'time.locale': 'fr',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Tous les jours à {time} ({timeZone})',
   'frequency.dailyLocal': 'Tous les jours à {time}',
@@ -328,11 +332,12 @@ export const frequencyFr = {
   'frequency.hostMonthlyInterval': 'Tous les {interval} mois, les jours {days} à {time}, ou en fin de mois',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Personnalisé',
+  'frequency.hook': 'Par adresse web',
 } satisfies typeof frequencyEn
 
 /** German dictionary, checked against the English keys. */
 export const frequencyDe = {
-  'time.locale': 'en',
+  'time.locale': 'de',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Täglich um {time} ({timeZone})',
   'frequency.dailyLocal': 'Täglich um {time}',
@@ -392,11 +397,12 @@ export const frequencyDe = {
   'frequency.hostMonthlyInterval': 'Alle {interval} Monate an Tag {days} um {time}, sonst am Monatsende',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Benutzerdefiniert',
+  'frequency.hook': 'Über die Webadresse',
 } satisfies typeof frequencyEn
 
 /** Russian dictionary, checked against the English keys. */
 export const frequencyRu = {
-  'time.locale': 'en',
+  'time.locale': 'ru',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Ежедневно по адресу {time} ({timeZone})',
   'frequency.dailyLocal': 'Ежедневно в {time}',
@@ -456,11 +462,12 @@ export const frequencyRu = {
   'frequency.hostMonthlyInterval': 'Каждые {interval} месяцев, дни {days}, в {time}, либо в конце месяца',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Произвольно',
+  'frequency.hook': 'По веб-адресу',
 } satisfies typeof frequencyEn
 
 /** Portuguese dictionary, checked against the English keys. */
 export const frequencyPt = {
-  'time.locale': 'en',
+  'time.locale': 'pt-BR',
   'time.utcPrefix': 'UTC',
   'frequency.daily': 'Diariamente às {time} ({timeZone})',
   'frequency.dailyLocal': 'Diariamente às {time}',
@@ -520,4 +527,5 @@ export const frequencyPt = {
   'frequency.hostMonthlyInterval': 'A cada {interval} meses, nos dias {days} às {time}, ou no fim do mês',
   'frequency.hostZone': '{rule} ({timeZone})',
   'frequency.hostCustom': 'Personalizado',
+  'frequency.hook': 'Pelo endereço na web',
 } satisfies typeof frequencyEn

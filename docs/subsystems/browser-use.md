@@ -6,7 +6,7 @@ Browser use lets a model inspect and operate web pages through a configured back
 
 ## Choose a provider
 
-Mount [`dsh-browser-use`](../../packages/browser-use/browser-use/README.md) and one provider in the same composition. The MCP and Stagehand providers are experimental public npm packages and require explicit activation. The Verboo product bundle mounts its Chrome extension provider automatically.
+Mount [`dsh-browser-use`](../../packages/browser-use/browser-use/README.md) and one provider in the same composition. The MCP and Stagehand providers are experimental public npm packages and require explicit activation. The Verboo product bundle mounts its Chrome extension provider automatically, and the cloud bundle replaces it with the browser of the server.
 
 | Provider | Integration |
 |---|---|
@@ -14,6 +14,7 @@ Mount [`dsh-browser-use`](../../packages/browser-use/browser-use/README.md) and 
 | [Chrome DevTools MCP](../../packages/experimental/browser-use-chrome-devtools-mcp/README.md) | Chrome DevTools inspection and control through MCP |
 | [Stagehand](../../packages/experimental/browser-use-stagehand-native/README.md) | Native browser operations with AI-assisted actions, observation, and extraction |
 | [Verboo Chrome extension](../../packages/browser-use/browser-use-verboo-extension/README.md) | Existing Chrome profile connected through Native Messaging and local IPC |
+| [Verboo Server](../../packages/browser-use/browser-use-verboo-server/README.md) | Browser of a customer server, watched and controlled from the desktop app |
 
 The shared service registers only a name and rejects any second provider, including another instance with the same name. It has no common browser-operation methods, browser resources, or model-controlled selector. Provider configuration in a profile or preset selects launch or attachment for that activation.
 
@@ -36,6 +37,10 @@ The Verboo provider can inspect all tabs and groups, open background task tabs, 
 The Native Messaging host connects to the Host through a loopback-only TCP socket with a random per-user token. The extension sends commands to the existing Host conversation; it does not create another conversation or Agent.
 
 The Chrome Manifest V3 source and its Web Store package workflow are maintained in the standalone [verboo-code-browser-extension repository](https://github.com/verbeux-ai/verboo-code-browser-extension); this repository keeps the desktop host and conversation provider.
+
+## Verboo Server browser
+
+The base system of a customer server runs the browser in a container of its own, apart from the engine and from the environment where commands run. Each conversation has its own pages, and sign-ins stay between conversations until the user clears a site. The user watches the same pages in the Browser tab and can take control; the base system, not the engine, holds the AI back meanwhile. Saved sign-ins are typed by the base system, which tells the engine only whether the page accepted them.
 
 ## MCP initialization
 
@@ -77,4 +82,29 @@ register(name: BrowserUseProviderName): () => Promise<void>
 ```
 
 Source: [`packages/browser-use/browser-use/src/index.ts`](../../packages/browser-use/browser-use/src/index.ts)
+
+<a id="verboo-server-events"></a>
+
+### `verboo-server/*` events
+
+<a id="verboo-serverrequest--waterfall"></a>
+
+#### `verboo-server/request` — waterfall
+
+Show a request of a conversation on a server to the user. Return what the user did, or call `next()` to leave the request to another listener. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`).
+
+```ts cordis-catalog
+/**
+ * Show a request of a conversation on a server to the user. Return what
+ * the user did, or call `next()` to leave the request to another listener.
+ * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`).
+ * @param event - request, the conversation that waits, and its lifetime.
+ * @mode waterfall
+ */
+'verboo-server/request'( this: Scoped<Agent>, event: ServerRequestEvent, next: () => Promise<ServerRequestOutcome | null>, ): Promise<ServerRequestOutcome | null>
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md)
+
+Source: [`packages/browser-use/browser-use-verboo-server/src/types.ts`](../../packages/browser-use/browser-use-verboo-server/src/types.ts)
 <!-- END GENERATED cordis-surface -->

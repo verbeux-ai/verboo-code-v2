@@ -328,8 +328,38 @@ export interface RRuleScheduleRecord {
   readonly scheduledAt: string
 }
 
+/** Task without a time of its own: each request to its web address starts it. */
+export interface HookScheduleRecord {
+  readonly kind: 'hook'
+  /** Host-generated canonical identity. */
+  readonly id: ScheduleId
+  /** Task name; already trimmed, non-empty, and at most 120 characters. */
+  readonly title: string
+  /** Trimmed instruction sent with the requests. */
+  readonly prompt: string
+  /** When the task began to wait for requests. It is never due, so this is no occurrence. */
+  readonly scheduledAt: string
+}
+
 /** Current timing records; every kind is authoritative and uses the normal evaluator. */
-export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord
+export type ScheduleRecord = OneShotScheduleRecord | RecurringScheduleRecord | HookScheduleRecord
+
+/** One request that somebody on the internet sent to the web address of a task. */
+export interface WebRequest {
+  /** Canonical UTC instant at which the address received it. */
+  readonly receivedAt: string
+  /** Declared media type; empty when the sender declared none. */
+  readonly contentType: string
+  /** Lowercase headers that name the event, without any credential of the sender. */
+  readonly headers: Readonly<Record<string, string>>
+  readonly body: Uint8Array
+}
+
+/**
+ * What became of requests: `started` when a message with the first ones was delivered, `later` while the previous run or
+ * the least time between two of them holds the task back, and `discarded` when no active task takes them.
+ */
+export type WebRequestOutcome = { readonly kind: 'started'; readonly count: number } | { readonly kind: 'later' | 'discarded' }
 
 /** Timing accepted by the shared management API. */
 export type ScheduleTiming =
@@ -340,6 +370,7 @@ export type ScheduleTiming =
   | { readonly kind: 'weekly'; readonly weekly: WeeklyInput }
   | { readonly kind: 'cron'; readonly cron: CronInput }
   | { readonly kind: 'rrule'; readonly rrule: string }
+  | { readonly kind: 'hook' }
 
 /** Values used when a target creates a Session. */
 export interface ScheduleSessionCreateSpec {
@@ -456,8 +487,54 @@ export interface ScheduleDeliveryHistoryMiss {
 /** One saved-delivery page, or a non-mutating lookup miss. */
 export type ScheduleDeliveryHistoryResult = ScheduleDeliveryHistoryPage | ScheduleDeliveryHistoryMiss
 
+/**
+ * What a Host does with an occurrence that it could not deliver near its time, because it was off, asleep, or busy with
+ * the previous run: `run` delivers the latest one as soon as possible, and `skip` waits for the next one.
+ */
+export type ScheduleMissedPolicy = 'run' | 'skip'
+
+/** Latest occurrence that passed without a delivery by rule, not by failure. */
+export interface ScheduleSkip {
+  /** Canonical UTC occurrence that was not delivered. */
+  readonly scheduledAt: string
+  /** Canonical UTC instant at which the Host let it pass. */
+  readonly skippedAt: string
+  /** `missed` when the Host was late and the task skips late occurrences; `nothing` when its check printed nothing. */
+  readonly reason: 'missed' | 'nothing'
+}
+
+/** Consecutive occurrences that failed, kept until a run succeeds or the user resumes the task. */
+export interface ScheduleFailures {
+  /** Number of failed occurrences in a row, at least one. */
+  readonly count: number
+  /** Canonical UTC instant of the first failure in the row. */
+  readonly since: string
+  /** Canonical UTC instant of the latest failure. */
+  readonly at: string
+  /** Canonical UTC occurrence of the latest failure; one occurrence counts once. */
+  readonly scheduledAt: string
+  /** `run` for a turn that ended in an error, `check` for a failed check command, and `delivery` for an unusable destination. */
+  readonly cause: 'run' | 'check' | 'delivery'
+  /** What the failed part reported, cut to a display length. */
+  readonly detail?: string | undefined
+  /** Present when the Host paused the task because of these failures. */
+  readonly paused?: true | undefined
+}
+
+/** Optional rules and their latest results, as both storage and catalogs carry them. */
+export interface ScheduleGuards {
+  /** Treatment of a late occurrence; absence means `run`. */
+  readonly missed?: ScheduleMissedPolicy | undefined
+  /** Shell command that runs before each timed delivery; the delivery happens only when it prints something. */
+  readonly check?: string | undefined
+  /** Latest occurrence that passed without a delivery by rule. */
+  readonly lastSkip?: ScheduleSkip | undefined
+  /** Failures in a row; absence means that the latest run did not fail. */
+  readonly failures?: ScheduleFailures | undefined
+}
+
 /** One complete saved task, as one Host hands it to another. */
-export interface ScheduleStoredTask {
+export interface ScheduleStoredTask extends ScheduleGuards {
   /** Identity, title, prompt, and timing rule. */
   readonly record: ScheduleRecord
   /** Destination of the next delivery. */
@@ -491,7 +568,7 @@ export interface ScheduleStoredTask {
 export type ScheduleDropResult = 'dropped' | 'missing' | 'changed'
 
 /** Browser-safe Host task state. */
-export type ScheduleCatalogEntry = ScheduleRecord & {
+export type ScheduleCatalogEntry = ScheduleRecord & ScheduleGuards & {
   /** Destination of the next delivery. */
   readonly target: ScheduleTarget
   /**
@@ -526,6 +603,10 @@ export interface ScheduleCreateRequest {
   readonly timing: ScheduleTiming
   /** Delivery destination; omission creates one Session at first delivery and reuses it. */
   readonly target?: ScheduleTargetRequest
+  /** Treatment of a late occurrence; omission means `run`. */
+  readonly missed?: ScheduleMissedPolicy
+  /** Shell command that decides before each timed delivery whether to make it; omission or blank text means no check. */
+  readonly check?: string
 }
 
 /** Host-wide task list request. */
@@ -579,8 +660,12 @@ export interface SchedulePatch {
   readonly timing?: ScheduleTiming
   /** Replacement destination. */
   readonly target?: ScheduleTargetRequest
-  /** `false` pauses the task; `true` resumes a recurrence from its first future occurrence. */
+  /** `false` pauses the task; `true` resumes a recurrence from its first future occurrence and forgets its failures. */
   readonly active?: boolean
+  /** Replacement treatment of a late occurrence. */
+  readonly missed?: ScheduleMissedPolicy
+  /** Replacement check command; blank text removes it. */
+  readonly check?: string
 }
 
 /** One closed edit operation. */

@@ -158,6 +158,7 @@ function fixture(locale = 'pt') {
     reopenConnection: vi.fn(),
     disconnect: vi.fn(async () => true),
     loadMcpServers: vi.fn(),
+    serverMcp: vi.fn(async () => []),
     saveMcpServer: vi.fn(async () => true),
     deleteMcpServer: vi.fn(async () => true),
     setMcpEnabled: vi.fn(async () => true),
