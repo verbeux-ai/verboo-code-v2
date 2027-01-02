@@ -123,6 +123,13 @@ current(session: Session): string
 resolve(name: string): PresetSpec
 
 /**
+ * Read the file access that a new Session starts with.
+ * @param name - the preset selected for it; an omitted or unknown name means the default preset.
+ * @returns the sandbox mode of that preset.
+ */
+sandboxOf(name?: string): SandboxMode
+
+/**
  * Build the client option for an available preset or {@link CUSTOM_PRESET}.
  * A missing label falls back to the preset key.
  * @param name - a configured preset key, live `auto`, or `custom`.
@@ -140,7 +147,7 @@ optionOf(name: string): PresetOption
 set(session: Session, name: string): void
 ```
 
-Types: [Session](session.zh.md)
+Types: [SandboxMode](sandbox.zh.md) · [Session](session.zh.md)
 
 Source: [`packages/interaction/permission-presets/src/index.ts`](../../packages/interaction/permission-presets/src/index.ts)
 

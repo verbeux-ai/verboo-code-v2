@@ -112,3 +112,24 @@ export type McpError =
 export type McpResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: McpError; message: string }
+
+/** One definition for a server of the user, with the values that are stored apart from it. It must not reach a surface or a log. */
+export interface LentMcpServer {
+  name: string
+  /** Endpoint of a remote server. */
+  url?: string
+  headers?: Record<string, string>
+  /** Command that starts a local server. */
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  /** What must not be shown, wherever it appears. */
+  secrets: string[]
+}
+
+/** What a server of the user can run of the definitions that are switched on. */
+export interface McpLoan {
+  servers: LentMcpServer[]
+  /** Names of those that work on this computer only. */
+  local: string[]
+}

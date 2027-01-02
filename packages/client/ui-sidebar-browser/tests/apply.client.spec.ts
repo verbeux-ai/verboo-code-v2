@@ -4,9 +4,13 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/registry.ts'
 import type { ShortcutCommand, ShortcutPlatform } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { Context } from '@deepseek-ai/cordis'
+import type { ServerBrowserFrame, ServerBrowserInput } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type { ServerBrowserProvider } from '../src/client/server/contracts.ts'
+import type { ServerBrowserView } from '../src/client/server/room.ts'
+import type { ServerBrowserInjected } from '../src/client/server/ServerBrowserBody.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
-import { BrowserBody } from '../src/client/view/BrowserBody.tsx'
+import { SidebarBrowserBody } from '../src/client/view/SidebarBrowserBody.tsx'
 import { BrowserChangeDock, type BrowserChangeActivity } from '../src/client/view/BrowserChangeQueue.tsx'
 import { BrowserTitle } from '../src/client/view/BrowserTitle.tsx'
 import type { BrowserInjected } from '../src/client/browser/BrowserController.ts'
@@ -61,13 +65,13 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
       return () => { dictionaries.delete(namespace) }
     }),
   }
-  const openTabs = createSnapshotStore<readonly { sessionId: string; tabId: TabId }[]>([])
+  const openTabs = createSnapshotStore<readonly { sessionId: string; tabId: TabId; kind?: string }[]>([])
   const prompt = vi.fn()
   const mounted = createSnapshotStore<string | undefined>('session')
   const target = { sessionId: 'session', paneId: 'pane' }
   const sidebar = { mounted, openTabs, commandTarget: vi.fn<() => typeof target | undefined>(() => target),
     openTabFromTarget: vi.fn(), active: vi.fn<() => { id: TabId; kind: string } | undefined>(),
-    focus: vi.fn(), isExpanded: () => true }
+    openTab: vi.fn(), toggleExpanded: vi.fn(), focus: vi.fn(), isExpanded: vi.fn(() => true) }
   const registry = new ShortcutRegistry(runtime, platform)
   const workspaces = createSnapshotStore<WorkspaceSnapshot>({
     phase: 'ready', items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', error: null,
@@ -87,9 +91,9 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
   return { ctx, tabs, registered, dictionaries, fiber, openTabs, registry, sidebar, target, prompt, workspaces, onRemote, removeListener }
 }
 
-function browserController(host: Awaited<ReturnType<typeof boot>>, sessionId = 'session'): BrowserInjected {
+function browserController(host: Awaited<ReturnType<typeof boot>>, sessionId = 'session'): BrowserInjected & ServerBrowserInjected {
   const mount = host.registered.find(entry => entry.name === 'sidebar.right.pane.tab')?.inject as
-    (sessionId: string, actions: Parameters<BrowserInjected['rebind']>[0]) => BrowserInjected
+    (sessionId: string, actions: Parameters<BrowserInjected['rebind']>[0]) => BrowserInjected & ServerBrowserInjected
   const store = createBrowserStore().create(sessionId)
   return mount(sessionId, store.actions)
 }
@@ -403,7 +407,7 @@ describe('ui-sidebar-browser apply', () => {
       en: { 'guide.description': 'Browse web pages' },
     })
     expect(registered.map(entry => [entry.name, entry.key, entry.locale, entry.component])).toEqual([
-      ['sidebar.right.pane.tab', BROWSER_ID, 'sidebarBrowser', BrowserBody],
+      ['sidebar.right.pane.tab', BROWSER_ID, 'sidebarBrowser', SidebarBrowserBody],
       ['sidebar.right.pane.tab.title', BROWSER_ID, undefined, BrowserTitle],
     ])
     expect(registered[0]?.store).toBeDefined()
@@ -431,6 +435,66 @@ describe('ui-sidebar-browser apply', () => {
       expect(h.registry.dispatch(gesture, context, consume).status).toBe('blocked')
     } finally { await h.fiber.dispose() }
     expect(h.registry.catalog.getSnapshot()).toEqual([])
+  })
+
+  it('shows the browser of a server: opens its tab when the assistant begins, and its shortcut adds a page there', async () => {
+    const h = await boot()
+    let receive: (frame: ServerBrowserFrame) => void = () => {}
+    const sent: ServerBrowserInput[] = []
+    const close = vi.fn()
+    const provider: ServerBrowserProvider = {
+      onServer: () => createSnapshotStore(true),
+      open: (_id, next) => { receive = next; return { send: (input) => { sent.push(input) }, close } },
+      save: vi.fn(), upload: vi.fn(),
+    }
+    const withdraw = h.ctx.provide('serverBrowser', provider)
+    const title = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab.title')?.inject as
+      (sessionId: string) => { hooks: { serverBrowser: HostObservable<ServerBrowserView> } }
+    const view = title('session').hooks.serverBrowser
+    await vi.waitFor(() => { expect(view.getSnapshot().server).toBe(true) })
+    const state = { type: 'state', tabs: [], back: false, forward: false, working: false, uses: 0, user: false, downloads: [] } as const
+    const begin = () => { receive({ ...state, attached: false }); receive({ ...state, attached: true }) }
+    begin()
+    expect(h.sidebar.openTab).toHaveBeenCalledExactlyOnceWith(BROWSER_KIND)
+    const tab = (id: string, sessionId = 'session') => ({ sessionId, tabId: id as TabId, kind: BROWSER_KIND })
+    h.openTabs.set([tab('other', 'else'), tab('first'), tab('second')])
+    begin()
+    expect(h.sidebar.focus).toHaveBeenLastCalledWith('first')
+    expect(h.sidebar.toggleExpanded).not.toHaveBeenCalled()
+    h.sidebar.active.mockReturnValue({ id: 'second' as TabId, kind: BROWSER_KIND })
+    h.sidebar.isExpanded.mockReturnValue(false)
+    begin()
+    expect(h.sidebar.focus).toHaveBeenLastCalledWith('second')
+    expect(h.sidebar.toggleExpanded).toHaveBeenCalledOnce()
+    const gesture = { code: 'KeyT', control: false, meta: true, alt: false, shift: false, repeat: false, composing: false, defaultPrevented: false }
+    h.registry.dispatch(gesture, { region: 'page', modal: null, target: null }, vi.fn())
+    expect(sent.at(-1)).toEqual({ type: 'tab.new' })
+    expect(h.sidebar.openTabFromTarget).not.toHaveBeenCalled()
+    const left = receive
+    h.sidebar.mounted.set('else')
+    const opened = h.sidebar.focus.mock.calls.length
+    left({ ...state, attached: false })
+    left({ ...state, attached: true })
+    expect(h.sidebar.focus).toHaveBeenCalledTimes(opened)
+    withdraw()
+    await vi.waitFor(() => { expect(view.getSnapshot().server).toBe(false) })
+    await h.fiber.dispose()
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('uncovers the conversation by closing the panel, and shows the browser when asked', async () => {
+    const h = await boot()
+    try {
+      const { showConversation } = browserController(h)
+      showConversation()
+      expect(h.sidebar.toggleExpanded).toHaveBeenCalledOnce()
+      h.sidebar.isExpanded.mockReturnValue(false)
+      showConversation()
+      expect(h.sidebar.toggleExpanded).toHaveBeenCalledOnce()
+      h.ctx.get('serverBrowserPanel')?.show('session' as SessionId)
+      expect(h.sidebar.openTab).toHaveBeenCalledExactlyOnceWith(BROWSER_KIND)
+    } finally { await h.fiber.dispose() }
+    expect(h.ctx.get('serverBrowserPanel')).toBeUndefined()
   })
 
   it('publishes the macOS Web Browser default', async () => {

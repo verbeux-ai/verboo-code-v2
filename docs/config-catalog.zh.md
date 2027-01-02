@@ -354,7 +354,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-mcp`
 
 - `inject`: `credentials` · `mcpManager` · `storageDomain`
-- `source`: [`packages/api/verboo-mcp/src/index.ts:65`](../packages/api/verboo-mcp/src/index.ts)
+- `source`: [`packages/api/verboo-mcp/src/index.ts:70`](../packages/api/verboo-mcp/src/index.ts)
 
 ```ts config-catalog
 /** Resolved user-defined MCP server configuration. */
@@ -379,7 +379,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-verboo-product`
 
 - `inject`: `deepseekAccount`
-- `source`: [`packages/api/verboo-product/src/index.ts:75`](../packages/api/verboo-product/src/index.ts)
+- `source`: [`packages/api/verboo-product/src/index.ts:89`](../packages/api/verboo-product/src/index.ts)
 
 ```ts config-catalog
 /** Public product deployment configuration; provider credentials remain server-side. */
@@ -402,6 +402,8 @@ export interface Config {
   connectionExecutionTimeoutMs?: number
   /** Program of this computer that copies project files. Without it, projects do not move to owned servers. */
   cloudFilesProgram?: string | undefined
+  /** Folder of this computer that receives downloads of pages on a server. The default is the user's downloads folder. */
+  downloadsDirectory?: string | undefined
   /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
   creditTopupPresetsUsd?: number[]
   /** Credit top-up choice selected before the first click, in US dollars. */
@@ -550,7 +552,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-browser-use-verboo-extension`
 
 - `inject`: `browserUse` · `agents` · `attachments` · `llm`
-- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:29`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
+- `source`: [`packages/browser-use/browser-use-verboo-extension/src/index.ts:33`](../packages/browser-use/browser-use-verboo-extension/src/index.ts)
 
 ```ts config-catalog
 /** Browser bridge connection and bounded recovery settings. */
@@ -562,6 +564,23 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-browser-use-verboo-extension -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-browser-use-verboo-server -->
+<a id="deepseek-aidsh-browser-use-verboo-server"></a>
+
+## `@deepseek-ai/dsh-browser-use-verboo-server`
+
+- `inject`: `browserUse` · `agents` · `attachments` · `llm` · `fs` · `sandboxPolicy` · `workingDirectory`
+- `source`: [`packages/browser-use/browser-use-verboo-server/src/index.ts:30`](../packages/browser-use/browser-use-verboo-server/src/index.ts)
+
+```ts config-catalog
+/** Where the base system answers this engine. */
+export interface Config {
+  /** HTTP origin on the loopback interface. */
+  origin: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-browser-use-verboo-server -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-connection -->
 <a id="deepseek-aidsh-client-connection"></a>
@@ -3166,7 +3185,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:81`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:95`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3186,6 +3205,18 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /** Whether requests from the web reach the tasks of this Host, so that agents may create tasks without a schedule. Defaults to false. */
+  webRequests?: boolean
+  /** Delay, in seconds, after which an undelivered occurrence counts as missed for a task that skips those; defaults to 600. */
+  missedAfterSeconds?: number
+  /** Failed occurrences in a row before a repeating task is paused; defaults to 3. */
+  pauseAfterFailures?: number
+  /** Least seconds from the first failure in a row to the pause, so that a short outage pauses nothing; defaults to 3600. */
+  pauseAfterSeconds?: number
+  /** Seconds that the check command of a task may run; defaults to 60. */
+  checkTimeoutSeconds?: number
+  /** Bytes printed by a check command that a delivery carries; defaults to 16384. */
+  checkOutputBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->

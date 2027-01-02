@@ -212,7 +212,7 @@ interface ToolArgsMap {
     /** Path to the image file, resolved by the filesystem backend. */
     file_path: string;
   } & Record<string, JsonValue>;
-  /** Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC and scheduledAtLocal in the zone of rrule. After downtime, only the latest missed occurrence is delivered. Delivery can repeat after a crash. */
+  /** Create a scheduled task. At each occurrence of rrule, prompt is delivered to the target session as a scheduled message from the user. The result includes the task id and the next occurrence as scheduledAt in UTC and scheduledAtLocal in the zone of rrule. After downtime, only the latest missed occurrence is delivered, unless missed is skip. Delivery can repeat after a crash. */
   schedule_create: {
     /** Task name of at most 120 characters in the user's language: action plus object. Omit timing, status, ids, and bracketed suffixes. */
     title: string;
@@ -220,10 +220,14 @@ interface ToolArgsMap {
     prompt: string;
     /** Supported RFC 5545 subset: one DTSTART line, a newline, and one RRULE line. DTSTART ends in Z for UTC or carries TZID with an IANA time zone; a fixed offset such as UTC+5 is Etc/GMT-5, with the sign reversed. DTSTART must name an existing local time. A TZID rule keeps local clock time across daylight-saving changes; generated nonexistent local times are skipped, and repeated ones occur once, at the earlier instant. DTSTART may be in the past; delivery starts with the first occurrence after creation. A one-time delivery is RRULE:FREQ=DAILY;COUNT=1. No SECONDLY; BYSECOND takes one value. COUNT is at most 1000; use UNTIL for longer rules. MINUTELY and HOURLY accept no BY parts, so select clock times with DAILY or WEEKLY plus BYHOUR and BYMINUTE. BYMONTHDAY and ordinal BYDAY require MONTHLY or YEARLY; BYYEARDAY and BYWEEKNO require YEARLY. Ordinal BYDAY cannot combine with BYWEEKNO. Each FREQ period allows at most 10080 candidates before BYSETPOS, which accepts at most 31 values. UNTIL is a UTC instant ending in Z. Example: "DTSTART;TZID=Asia/Singapore:20260901T080000\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" */
     rrule: string;
+    /** What happens to an occurrence that passes while the computer is off or the previous delivery still runs: run delivers the latest one afterwards; skip waits for the next one. Defaults to run. */
+    missed?: "run" | "skip";
+    /** Optional shell command that decides before each timed delivery whether the work is needed. Use it when a task only matters after something changed, and make it print only what is new. When it prints nothing, the occurrence passes and no model runs. What it prints is delivered with prompt. A nonzero exit code counts as a failure. It runs in the working directory of the target session, without approval and without writing outside that directory. Run it once yourself before you save it. */
+    check?: string;
     /** this_session delivers to this session; new_once delivers to the same new session every time, opened at the first delivery; new opens a different new session for every delivery. New sessions use this session's working directory and preset. With this_session or new_once, a delivery waits until the previous one finishes, and only the latest occurrence that passed meanwhile is delivered. Use this_session for reminders and for follow-ups to this conversation; use new_once or new for independent work, such as a recurring report, and whenever the user asks for a new conversation. */
     target: "this_session" | "new_once" | "new";
   } & Record<string, JsonValue>;
-  /** Update, pause, resume, or delete one scheduled task by id. Deleting does not retract queued messages. */
+  /** Update, pause, resume, or delete one scheduled task by id. Deleting does not retract queued messages. A recurring task that keeps failing is paused; its lastProblem tells the cause, and active true resumes it. */
   schedule_edit: {
     /** Task id. */
     id: string;
@@ -239,6 +243,10 @@ interface ToolArgsMap {
     target?: "this_session" | "new_once" | "new";
     /** false pauses the task; true resumes only if its timing has a future occurrence. Otherwise provide a new rrule. */
     active?: boolean;
+    /** What happens to an occurrence that passes while the computer is off or the previous delivery still runs: run delivers the latest one afterwards; skip waits for the next one. Defaults to run. */
+    missed?: "run" | "skip";
+    /** New check command, as in schedule_create. An empty string removes it. */
+    check?: string;
     /** updatedAt from the latest result that returned this task; if the task changed after that result, the result is schedule_conflict and nothing changes. */
     expectedUpdatedAt?: string;
   } & Record<string, JsonValue>;
@@ -607,6 +615,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "rrule";
     rrule: string;
   } | {
@@ -639,6 +650,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "cron";
     expression: string;
     timeZone: string;
@@ -672,6 +686,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "every";
     everySeconds: number;
   } | {
@@ -704,6 +721,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "after";
     afterSeconds: number;
   } | {
@@ -736,6 +756,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "at";
   } | {
     id: string;
@@ -767,6 +790,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "daily";
     time: string;
     timeZone: string;
@@ -800,10 +826,45 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "weekly";
     time: string;
     timeZone: string;
     weekdays: number[];
+  } | {
+    id: string;
+    title: string;
+    prompt: string;
+    target: {
+      kind: "session";
+      sessionId: string;
+    } | {
+      kind: "new_once";
+      sessionId: string;
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    } | {
+      kind: "new";
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    };
+    status: "active" | "paused" | "ended";
+    updatedAt?: string;
+    lastDelivery?: {
+      scheduledAt: string;
+      deliveredAt: string;
+      targetSessionId: string;
+    };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
+    kind: "hook";
   } | {
     code: "invalid_prompt" | "invalid_rule" | "invalid_time_zone" | "not_future" | "frequency_too_high" | "subagent_session" | "internal_error";
     message: string;
@@ -838,6 +899,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "rrule";
     rrule: string;
   } | {
@@ -870,6 +934,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "cron";
     expression: string;
     timeZone: string;
@@ -903,6 +970,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "every";
     everySeconds: number;
   } | {
@@ -935,6 +1005,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "after";
     afterSeconds: number;
   } | {
@@ -967,6 +1040,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "at";
   } | {
     id: string;
@@ -998,6 +1074,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "daily";
     time: string;
     timeZone: string;
@@ -1031,10 +1110,45 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "weekly";
     time: string;
     timeZone: string;
     weekdays: number[];
+  } | {
+    id: string;
+    title: string;
+    prompt: string;
+    target: {
+      kind: "session";
+      sessionId: string;
+    } | {
+      kind: "new_once";
+      sessionId: string;
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    } | {
+      kind: "new";
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    };
+    status: "active" | "paused" | "ended";
+    updatedAt?: string;
+    lastDelivery?: {
+      scheduledAt: string;
+      deliveredAt: string;
+      targetSessionId: string;
+    };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
+    kind: "hook";
   } | {
     id: string;
     deleted: true;
@@ -1079,6 +1193,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "rrule";
       rrule: string;
     } | {
@@ -1111,6 +1228,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "cron";
       expression: string;
       timeZone: string;
@@ -1144,6 +1264,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "every";
       everySeconds: number;
     } | {
@@ -1176,6 +1299,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "after";
       afterSeconds: number;
     } | {
@@ -1208,6 +1334,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "at";
     } | {
       id: string;
@@ -1239,6 +1368,9 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "daily";
       time: string;
       timeZone: string;
@@ -1272,10 +1404,45 @@ interface ToolOutputMap {
         deliveredAt: string;
         targetSessionId: string;
       };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
       kind: "weekly";
       time: string;
       timeZone: string;
       weekdays: number[];
+    } | {
+      id: string;
+      title: string;
+      prompt: string;
+      target: {
+        kind: "session";
+        sessionId: string;
+      } | {
+        kind: "new_once";
+        sessionId: string;
+        create: {
+          cwd?: string;
+          agentPreset?: string;
+        };
+      } | {
+        kind: "new";
+        create: {
+          cwd?: string;
+          agentPreset?: string;
+        };
+      };
+      status: "active" | "paused" | "ended";
+      updatedAt?: string;
+      lastDelivery?: {
+        scheduledAt: string;
+        deliveredAt: string;
+        targetSessionId: string;
+      };
+      missed?: "run" | "skip";
+      check?: string;
+      lastProblem?: string;
+      kind: "hook";
     })[];
     shown: number;
     total: number;
@@ -1315,6 +1482,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "rrule";
     rrule: string;
   } | {
@@ -1347,6 +1517,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "cron";
     expression: string;
     timeZone: string;
@@ -1380,6 +1553,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "every";
     everySeconds: number;
   } | {
@@ -1412,6 +1588,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "after";
     afterSeconds: number;
   } | {
@@ -1444,6 +1623,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "at";
   } | {
     id: string;
@@ -1475,6 +1657,9 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "daily";
     time: string;
     timeZone: string;
@@ -1508,10 +1693,45 @@ interface ToolOutputMap {
       deliveredAt: string;
       targetSessionId: string;
     };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
     kind: "weekly";
     time: string;
     timeZone: string;
     weekdays: number[];
+  } | {
+    id: string;
+    title: string;
+    prompt: string;
+    target: {
+      kind: "session";
+      sessionId: string;
+    } | {
+      kind: "new_once";
+      sessionId: string;
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    } | {
+      kind: "new";
+      create: {
+        cwd?: string;
+        agentPreset?: string;
+      };
+    };
+    status: "active" | "paused" | "ended";
+    updatedAt?: string;
+    lastDelivery?: {
+      scheduledAt: string;
+      deliveredAt: string;
+      targetSessionId: string;
+    };
+    missed?: "run" | "skip";
+    check?: string;
+    lastProblem?: string;
+    kind: "hook";
   } | {
     id: string;
     code: "schedule_not_found";

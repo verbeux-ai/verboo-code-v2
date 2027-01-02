@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import type { Connection, Connections, ConnectionId, Toolkit } from '@deepseek-ai/dsh-api-verboo-product/types'
+import type {
+  CloudServer, CloudServerId, Connection, Connections, ConnectionId, ServerMcp, ServerMcpState, Toolkit,
+} from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { CustomMcpServerView, McpServerProbe } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ProductSnapshot } from '../src/client/model.ts'
 import { ConnectionsPage } from '../src/client/Connections.tsx'
@@ -91,6 +93,7 @@ function fixture(locale: 'pt' | 'en' | 'zh' = 'pt', overrides: Partial<ProductSn
     loadConnections: vi.fn(),
     start: vi.fn(),
     loadMcpServers: vi.fn(),
+    serverMcp: vi.fn(async () => []),
     saveMcpServer: vi.fn(async () => true),
     deleteMcpServer: vi.fn(async () => true),
     setMcpEnabled: vi.fn(async () => true),
@@ -327,6 +330,17 @@ describe('mcp server editing', () => {
   })
 })
 
+describe('secrets of a definition', () => {
+  const note = 'Com um projeto na nuvem, eles também ficam cifrados no seu servidor.'
+  it.each([0, 1])('says that they go to the server only when the account has one (%i)', (count) => {
+    const machine = { id: 'server-1' as CloudServerId } as CloudServer
+    const { props } = fixture('pt', { servers: { enabled: true, canBuy: true, waiting: 0, servers: Array<CloudServer>(count).fill(machine) } })
+    render(<ConnectionsPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /Adicionar servidor MCP/ }))
+    expect(screen.getByRole('dialog').textContent.includes(note)).toBe(count === 1)
+  })
+})
+
 describe('owned service accounts', () => {
   it('shows the connection status and disconnects only after confirmation', async () => {
     const { props } = fixture('pt', {
@@ -547,5 +561,97 @@ describe('OAuth for a custom MCP server', () => {
     expect(within(dialog).getByRole('button', { name: 'Entrar' }).getAttribute('aria-pressed')).toBe('true')
     // The header rows belong to the header mode only.
     expect(within(dialog).queryByRole('button', { name: /Adicionar cabeçalho/ })).toBeNull()
+  })
+})
+
+describe('MCP servers on the servers of the user', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  const on = (states: readonly ServerMcpState[], name: string | null = 'Loja', id = 'server-1'): ServerMcp => ({
+    server: id as CloudServerId, name, states,
+  })
+  async function shown(answers: readonly (readonly ServerMcp[])[], servers = [server()]) {
+    vi.useFakeTimers()
+    const { props } = fixture('pt', { mcpServers: servers })
+    const left = [...answers]
+    const read = vi.fn<(signal: AbortSignal) => Promise<readonly ServerMcp[]>>(
+      async () => (left.length > 1 ? left.shift() : left[0]) ?? [],
+    )
+    const all = { ...props, serverMcp: read }
+    const view = render(<ConnectionsPage {...all} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    return { view, read, all }
+  }
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  it('says that one starts and then works there, and looks less often after that', async () => {
+    const { read, view } = await shown([
+      [on([{ name: 'docs', state: 'waiting' }])], [on([{ name: 'docs', state: 'starting' }])], [on([{ name: 'docs', state: 'ready' }])],
+    ])
+    expect(screen.getByText('Iniciando em Loja…')).toBeTruthy()
+    await pass(2_000)
+    expect(screen.getByText('Iniciando em Loja…')).toBeTruthy()
+    await pass(2_000)
+    expect(screen.getByText('Funciona em Loja')).toBeTruthy()
+    await pass(14_000)
+    expect(read).toHaveBeenCalledTimes(3)
+    await pass(1_000)
+    expect(read).toHaveBeenCalledTimes(4)
+    view.unmount()
+    expect(read.mock.calls[0]?.[0].aborted).toBe(true)
+    await pass(60_000)
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('explains each failure with what the program or the service said', async () => {
+    const failures: [ServerMcpState, string][] = [
+      [{ name: 'docs', state: 'failed', reason: 'command_missing', detail: 'my-tool' }, 'O servidor não tem my-tool e não conseguiu instalar.'],
+      [{ name: 'docs', state: 'failed', reason: 'stopped', detail: 'bad key' }, 'O programa parou no servidor. bad key'],
+      [{ name: 'docs', state: 'failed', reason: 'refused' }, 'O serviço recusou a chave ou o login vindo do servidor.'],
+      [{ name: 'docs', state: 'failed', reason: 'unreachable', detail: '' }, 'O servidor não conseguiu acessar o serviço.'],
+      [{ name: 'docs', state: 'failed', detail: 'odd' }, ' odd'],
+    ]
+    for (const [state, text] of failures) {
+      const { view } = await shown([[on([state], null)]])
+      expect(screen.getByText('Não funciona em Servidor')).toBeTruthy()
+      expect([...view.container.querySelectorAll('p')].map(one => one.textContent)).toContain(text)
+      view.unmount()
+    }
+  })
+
+  it('names every server, and says once that one stays on this computer', async () => {
+    const { view } = await shown([[
+      on([{ name: 'docs', state: 'ready' }, { name: 'files', state: 'local' }]),
+      on([{ name: 'docs', state: 'failed', reason: 'stopped' }, { name: 'files', state: 'local' }], 'Blog', 'server-2'),
+    ]], [server(), server({ name: 'files' }), server({ name: 'off', enabled: false })])
+    expect(screen.getByText('Funciona em Loja')).toBeTruthy()
+    expect(screen.getByText('Não funciona em Blog')).toBeTruthy()
+    expect(screen.getAllByText('Só neste computador, porque usa um arquivo ou endereço dele')).toHaveLength(1)
+    expect(view.container.textContent).not.toContain('off em')
+  })
+
+  it('reads again after a change, and nothing without definitions or behind another window', async () => {
+    const { all, read, view } = await shown([[on([{ name: 'docs', state: 'ready' }])]])
+    const use = (servers: CustomMcpServerView[] | null) => {
+      const { state } = fixture('pt', { mcpServers: servers })
+      view.rerender(<ConnectionsPage {...all} useProduct={selector => selector(state)} />)
+    }
+    use([server({ status: { state: 'reconnecting', toolCount: 0, lastError: '', missing: [] } })])
+    await pass(0)
+    expect(read).toHaveBeenCalledTimes(1)
+    use([server({ updatedAt: '2026-11-06T12:00:00Z' })])
+    await pass(0)
+    expect(read).toHaveBeenCalledTimes(2)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    await pass(30_000)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Funciona em Loja')).toBeTruthy()
+    visibility.mockRestore()
+    await pass(15_000)
+    expect(read).toHaveBeenCalledTimes(3)
+    use(null)
+    await pass(60_000)
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(screen.queryByText('Funciona em Loja')).toBeNull()
   })
 })

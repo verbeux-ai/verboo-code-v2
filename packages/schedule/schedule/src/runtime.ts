@@ -12,6 +12,7 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 import { SessionId, type SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
@@ -21,14 +22,17 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
-  isRecurringScheduleRecord, MIN_EVERY_INTERVAL_SECONDS, renderRecurringReminderBatchFraming, renderReminderFraming,
-  resolveRecurringOccurrence, type RecurringOccurrence,
+  isRecurringScheduleRecord, MIN_EVERY_INTERVAL_SECONDS, renderCheckLines, renderRecurringReminderBatchFraming, renderReminderFraming,
+  type RecurringOccurrence, type ReminderCheck,
 } from './domain.ts'
 import { formatScheduleLocalTime } from './domain.ts'
+import { failureDetail, runCheck, type CheckLimits, type CheckOutcome } from './check.ts'
+import { MAX_MESSAGE_REQUESTS, renderRequestFraming } from './requests.ts'
+import { dueOccurrence, failed, missed, passed, skipped, type GuardLimits } from './guards.ts'
 import { appendDelivery } from './delivery-history.ts'
 import type { ScheduleTask } from './storage.ts'
 import type {
-  DeliveryRetentionBounds, ScheduleDefaults, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec,
+  DeliveryRetentionBounds, ScheduleDefaults, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec, WebRequest, WebRequestOutcome,
 } from './types.ts'
 
 /** Largest delay Node timers represent without clamping. */
@@ -38,11 +42,36 @@ export const MAX_TIMER_DELAY_MS = 2_147_483_647
 export const MIN_DELIVERY_INTERVAL_MS = MIN_EVERY_INTERVAL_SECONDS * 1_000
 
 /** Resolved deployment limits of one runtime. */
-export interface ScheduleRuntimeLimits {
+export interface ScheduleRuntimeLimits extends GuardLimits {
   /** Retention window and record cap applied on each delivery commit. */
   readonly retention: DeliveryRetentionBounds
   /** Delivery floor interval of one task whose every delivery creates a Session. */
   readonly newSessionIntervalMs: number
+  /** Limits of the check command that a task may run before its deliveries. */
+  readonly check: CheckLimits
+}
+
+/** Check of one occurrence; it has no outcome while its command runs. */
+interface TaskCheck {
+  readonly command: string
+  readonly scheduledAt: string
+  outcome?: CheckOutcome | { readonly kind: 'unreachable'; readonly detail: string }
+}
+
+/** Tasks that one delivered message runs, until the turn that reads it ends. */
+interface DeliveredRun {
+  readonly sessionId: SessionIdType
+  readonly tasks: readonly { readonly id: ScheduleId; readonly scheduledAt: string }[]
+  /** Whether a turn has read the message. */
+  read: boolean
+}
+
+/** Describe a finished check for the message that it lets through. */
+function reminderCheck(check: TaskCheck | undefined): ReminderCheck | undefined {
+  if (check?.outcome === undefined) return undefined
+  const { command, outcome } = check
+  return outcome.kind === 'output' ? { command, output: outcome.text }
+    : outcome.kind === 'nothing' ? { command, output: '' } : { command, error: outcome.detail }
 }
 
 /** Target Session of one delivery and its live Agent. */
@@ -78,6 +107,11 @@ export class ScheduleRuntime {
   private stopping = false
   private requested = false
   private readonly unsubscribeAdmission: () => void
+  private readonly unsubscribeRuns: () => void
+  private readonly checks = new Map<ScheduleId, TaskCheck>()
+  private readonly checking = new Set<Promise<void>>()
+  private readonly stopChecks = new AbortController()
+  private readonly runs = new Map<ScheduleDeliveryReceipt['messageId'], DeliveredRun>()
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -102,6 +136,7 @@ export class ScheduleRuntime {
     this.unsubscribeAdmission = ctx.agents.exitAdmission.onReopen(() => {
       if (this.requested && !this.stopping) this.requestDrive()
     })
+    this.unsubscribeRuns = ctx.on('session/event', (session, event) => { this.followRuns(session, event) })
   }
 
   /**
@@ -144,13 +179,17 @@ export class ScheduleRuntime {
   async dispose(): Promise<void> {
     this.stopping = true
     this.unsubscribeAdmission()
+    this.unsubscribeRuns()
     this.clearTimer()
+    this.stopChecks.abort(new Error('Schedule runtime is stopping'))
+    await Promise.all(this.checking)
     // requestDrive reports execution failures; teardown only waits for quiescence.
     await this.running?.catch(() => undefined)
   }
 
   /**
-   * Queue one manual execution without consuming or moving its scheduled occurrence.
+   * Queue one manual execution without consuming or moving its scheduled occurrence. The check of the task runs first and
+   * only informs the delivery, because the user asked for this run.
    * @param id - Canonical task identity resolved again inside the shared transaction.
    * @param signal - Cancellation checked after entering the transaction and before delivery.
    * @returns Admission and task state after durable Session inbox acknowledgement, or undefined when deleted first.
@@ -158,40 +197,90 @@ export class ScheduleRuntime {
   async runNow(id: ScheduleId, signal?: AbortSignal): Promise<
     { readonly task: ScheduleTask; readonly admitted: boolean } | undefined
   > {
-    return this.ctx.agents.withoutInitiator(() => this.transact(async () => {
-      signal?.throwIfAborted()
-      const task = this.tasks().find(candidate => candidate.record.id === id)
-      if (task === undefined) return
-      if (this.elsewhere(task)
-        || this.executing.has(id)
-        || this.nextAdmissionAt(task) > Date.now()
-        || await this.recoverOutstandingExecution(task)) {
-        return { task, admitted: false }
-      }
-      const target = await this.resolveTarget(task)
-      if (this.stopping) throw new Error('Schedule runtime is stopping')
-      // Sample the occurrence after Session restoration, which can take longer than one recurrence interval.
-      const occurrenceAt = new Date(Date.now()).toISOString()
-      const held = task.target.kind !== 'new' ? [id] : []
-      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held, [task])
-      const committed = new Set<ScheduleId>()
-      try {
-        const delivered = this.delivered(task, {
-          scheduledAt: occurrenceAt, deliveredAt: sent.deliveredAt, messageId: sent.messageId, targetSessionId: target.sessionId,
-        })
-        await this.commit(delivered)
-        committed.add(id)
-        return { task: delivered, admitted: true }
-      } finally {
-        this.settle(held, committed, sent.execution)
-      }
-    }))
+    return this.ctx.agents.withoutInitiator(async () => {
+      const check = await this.checkNow(id, signal)
+      return this.transact(() => this.runOnce(id, check, signal))
+    })
+  }
+
+  /**
+   * Deliver requests to the web address of a task, which move no occurrence. The check of the task runs first and only
+   * informs the delivery. A failed delivery counts as one failed occurrence, and the caller keeps the requests.
+   * @param id - Task that the address belongs to.
+   * @param requests - At least one request, oldest first.
+   * @returns What became of them, after the durable Session inbox acknowledgement when the message was delivered.
+   */
+  async receive(id: ScheduleId, requests: readonly [WebRequest, ...WebRequest[]]): Promise<WebRequestOutcome> {
+    return this.ctx.agents.withoutInitiator(async () => {
+      const check = await this.checkNow(id, undefined)
+      return this.transact(async () => {
+        if (this.tasks().find(candidate => candidate.record.id === id)?.status !== 'active') return { kind: 'discarded' }
+        const taken = requests.slice(0, MAX_MESSAGE_REQUESTS)
+        try {
+          const ran = await this.runOnce(id, check, undefined, taken)
+          return ran?.admitted === true ? { kind: 'started', count: taken.length } : { kind: 'later' }
+        } catch (error: unknown) {
+          const task = this.tasks().find(candidate => candidate.record.id === id) as ScheduleTask
+          const counted = this.stopping ? undefined : failed(
+            task, { scheduledAt: requests[0].receivedAt, cause: 'delivery', detail: failureDetail(String(error)) }, Date.now(), this.limits,
+          )
+          if (counted !== undefined) await this.commit(counted)
+          throw error
+        }
+      })
+    })
+  }
+
+  /** Whether another delivery holds this task back now, or another Host owns it. */
+  private held(task: ScheduleTask): boolean {
+    return this.elsewhere(task) || this.executing.has(task.record.id) || this.nextAdmissionAt(task) > Date.now()
+  }
+
+  /** Run the check of a task that a user starts, outside the transaction, so that it delays no other change. */
+  private async checkNow(id: ScheduleId, signal: AbortSignal | undefined): Promise<TaskCheck | undefined> {
+    const task = this.tasks().find(candidate => candidate.record.id === id)
+    if (task?.check === undefined || this.held(task)) return undefined
+    const check: TaskCheck = { command: task.check, scheduledAt: task.record.scheduledAt }
+    check.outcome = await this.outcomeOf(task, task.check, signal === undefined ? this.stopChecks.signal
+      : AbortSignal.any([signal, this.stopChecks.signal]))
+    return check
+  }
+
+  /** Deliver one run that no occurrence starts inside the shared transaction: a manual one, or one that requests start. */
+  private async runOnce(
+    id: ScheduleId, check: TaskCheck | undefined, signal: AbortSignal | undefined, requests?: readonly WebRequest[],
+  ): Promise<
+    { readonly task: ScheduleTask; readonly admitted: boolean } | undefined
+  > {
+    signal?.throwIfAborted()
+    const task = this.tasks().find(candidate => candidate.record.id === id)
+    if (task === undefined) return
+    if (this.held(task) || await this.recoverOutstandingExecution(task)) return { task, admitted: false }
+    const target = await this.resolveTarget(task)
+    if (this.stopping) throw new Error('Schedule runtime is stopping')
+    // Sample the occurrence after Session restoration, which can take longer than one recurrence interval.
+    const occurrenceAt = new Date(Date.now()).toISOString()
+    const held = task.target.kind !== 'new' ? [id] : []
+    const text = requests === undefined ? renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }, reminderCheck(check))
+      : renderRequestFraming(task.record, requests, renderCheckLines(reminderCheck(check)))
+    const sent = await this.send(target.agent, text, held, [{ task, scheduledAt: occurrenceAt }])
+    const committed = new Set<ScheduleId>()
+    try {
+      const delivered = this.delivered(task, {
+        scheduledAt: occurrenceAt, deliveredAt: sent.deliveredAt, messageId: sent.messageId, targetSessionId: target.sessionId,
+      })
+      await this.commit(delivered)
+      committed.add(id)
+      return { task: delivered, admitted: true }
+    } finally {
+      this.settle(held, committed, sent.execution)
+    }
   }
 
   /** Whether a schedule delivery or its transaction is in flight. */
   get exitActivity(): 'idle' | 'busy' | 'unknown' {
     if (this.stopping) return 'unknown'
-    return this.running !== undefined || this.requested || this.executing.size > 0 ? 'busy' : 'idle'
+    return this.running !== undefined || this.requested || this.executing.size > 0 || this.checking.size > 0 ? 'busy' : 'idle'
   }
 
   /**
@@ -220,28 +309,42 @@ export class ScheduleRuntime {
 
   private async drive(): Promise<void> {
     this.clearTimer()
-    const failed = new Set<ScheduleId>()
+    const undelivered = new Set<ScheduleId>()
     const handled = new Set<ScheduleId>()
     const scanNow = Date.now()
-    const due = this.tasks().filter(task => task.status === 'active'
+    const waiting = this.tasks().filter(task => task.status === 'active'
       && !this.elsewhere(task)
+      && task.record.kind !== 'hook'
       && !this.executing.has(task.record.id)
       && Date.parse(task.record.scheduledAt) <= scanNow)
+    const due: ScheduleTask[] = []
+    for (const task of waiting) {
+      try {
+        if (await this.admits(task, scanNow)) due.push(task)
+      } catch (error: unknown) {
+        undelivered.add(task.record.id)
+        this.ctx.logger.warn(`schedule: task ${JSON.stringify(task.record.id)} could not pass its occurrence: ${String(error)}`)
+      }
+    }
     for (const task of due) {
       if (this.stopping) return
       if (handled.has(task.record.id)) continue
       const session = batchSessionOf(task)
       const group = session === undefined ? [task] : due.filter(candidate => batchSessionOf(candidate) === session)
       for (const member of group) handled.add(member.record.id)
-      for (const id of await this.deliverDue(group, session !== undefined)) failed.add(id)
+      for (const id of await this.deliverDue(group, session !== undefined)) undelivered.add(id)
     }
     if (this.stopping) return
     const next = this.tasks().filter(task => task.status === 'active'
-      && !failed.has(task.record.id)
+      && task.record.kind !== 'hook'
       && !this.elsewhere(task)
-      && !this.executing.has(task.record.id))
+      && !this.executing.has(task.record.id)
+      && !this.isChecking(task))
       .reduce<number | undefined>((at, task) => {
-        const target = Math.max(Date.parse(task.record.scheduledAt), this.nextAdmissionAt(task))
+        // A failed delivery waits for the next occurrence of its task, and a one-shot task for the next drive request.
+        const scheduledAt = undelivered.has(task.record.id) ? dueOccurrence(task, Date.now()).nextScheduledAt : task.record.scheduledAt
+        if (scheduledAt === undefined) return at
+        const target = Math.max(Date.parse(scheduledAt), this.nextAdmissionAt(task))
         return at === undefined ? target : Math.min(at, target)
       }, undefined)
     if (next !== undefined) {
@@ -249,6 +352,126 @@ export class ScheduleRuntime {
         Math.max(0, Math.min(next - Date.now(), MAX_TIMER_DELAY_MS)))
       this.timer.unref()
     }
+  }
+
+  /** Whether the check of a task's current occurrence is running. */
+  private isChecking(task: ScheduleTask): boolean {
+    const check = this.checks.get(task.record.id)
+    return check !== undefined && check.outcome === undefined
+      && check.command === task.check && check.scheduledAt === task.record.scheduledAt
+  }
+
+  /**
+   * Apply the rules of a due task before its delivery: let a late occurrence pass, or run its check first.
+   * @param task - Due task.
+   * @param now - Time of this drive.
+   * @returns Whether the occurrence is ready to be delivered now.
+   */
+  private async admits(task: ScheduleTask, now: number): Promise<boolean> {
+    if (missed(task, now, this.limits)) {
+      await this.commit(skipped(task, 'missed', now))
+      return false
+    }
+    if (task.check === undefined) return true
+    const { id, scheduledAt } = task.record
+    const check = this.checks.get(id)
+    if (check?.command !== task.check || check.scheduledAt !== scheduledAt) {
+      // The timer waits for the end of the minimum interval; a check before it could be out of date at the delivery.
+      if (this.nextAdmissionAt(task) <= now) this.startCheck(task, task.check)
+      return false
+    }
+    const { outcome } = check
+    if (outcome === undefined) return false
+    if (outcome.kind === 'output') return true
+    this.checks.delete(id)
+    if (outcome.kind === 'nothing') {
+      await this.commit(skipped(task, 'nothing', now))
+      return false
+    }
+    const occurrence = dueOccurrence(task, now)
+    const next = passed(task, occurrence)
+    await this.commit(failed(next, {
+      scheduledAt: occurrence.occurrenceAt, cause: outcome.kind === 'failed' ? 'check' : 'delivery', detail: outcome.detail,
+    }, now, this.limits) ?? next)
+    return false
+  }
+
+  /** Run a check beside the transaction, so that it delays no management operation, and drive again when it ends. */
+  private startCheck(task: ScheduleTask, command: string): void {
+    const { id, scheduledAt } = task.record
+    const check: TaskCheck = { command, scheduledAt }
+    this.checks.set(id, check)
+    const running = this.outcomeOf(task, command, this.stopChecks.signal).then((outcome) => {
+      check.outcome = outcome
+    }, () => {
+      // Only the disposal of this runtime rejects a check, and the next Host start repeats it.
+      this.checks.delete(id)
+    }).finally(() => {
+      this.checking.delete(running)
+      this.requestDrive()
+    })
+    this.checking.add(running)
+  }
+
+  /** Run a check where the next delivery of its task will work; only an abort rejects. */
+  private async outcomeOf(task: ScheduleTask, command: string, signal: AbortSignal): Promise<NonNullable<TaskCheck['outcome']>> {
+    const { target } = task
+    let agent: Agent | undefined
+    try {
+      if (target.kind === 'session') agent = await this.activate(target.sessionId)
+      else if (target.kind === 'new_once') agent = await this.reservedAgent(target.sessionId)
+    } catch (error: unknown) {
+      return { kind: 'unreachable', detail: failureDetail(String(error)) }
+    }
+    try {
+      return await runCheck(this.ctx, command, agent !== undefined || target.kind === 'session' ? { agent: agent as Agent }
+        : { cwd: target.create.cwd, permissionPreset: task.defaults?.permissionPreset }, this.limits.check, signal)
+    } catch (error: unknown) {
+      signal.throwIfAborted()
+      return { kind: 'failed', detail: failureDetail(String(error)) }
+    }
+  }
+
+  /** Follow delivered messages to the end of the turn that reads them, and record how it ended. */
+  private followRuns(session: Session, event: SessionEvent): void {
+    if (event.type === 'user/message') {
+      const run = this.runs.get(event.data.id)
+      if (run !== undefined) run.read = true
+      return
+    }
+    if (event.type !== 'turn/end') return
+    const inbox = this.ctx.agents.get(session.id)?.inbox
+    for (const [id, run] of this.runs) {
+      if (run.sessionId !== session.id) continue
+      // A turn can fail before it reads the message that it took; a message still in the inbox waits for a later turn.
+      if (!run.read && [...inbox?.nextTurn ?? [], ...inbox?.nextStep ?? []].some(message => message.id === id)) continue
+      this.runs.delete(id)
+      this.conclude(run, event.data.reason)
+    }
+  }
+
+  /** Count a failed run of each delivered task, or forget earlier failures after a good one. */
+  private conclude(run: DeliveredRun, reason: TurnEndReason): void {
+    const error = reason.kind === 'error' ? reason.error : undefined
+    // Somebody stopped the turn, or a rule refused it: neither says whether the task works.
+    if (error === undefined && reason.kind !== 'completed' && reason.kind !== 'max-tokens') return
+    const ids = new Set(run.tasks.map(({ id }) => id))
+    if (error === undefined && !this.tasks().some(task => task.failures !== undefined && ids.has(task.record.id))) return
+    void this.transact(async () => {
+      for (const { id, scheduledAt } of run.tasks) {
+        const task = this.tasks().find(candidate => candidate.record.id === id)
+        if (task === undefined) continue
+        if (error !== undefined) {
+          const counted = failed(task, { scheduledAt, cause: 'run', detail: failureDetail(error.message) }, Date.now(), this.limits)
+          if (counted !== undefined) await this.commit(counted)
+        } else if (task.failures !== undefined) {
+          const { failures: _failures, ...good } = task
+          await this.commit(good)
+        }
+      }
+    }).catch((failure: unknown) => {
+      this.ctx.logger.warn(`schedule: the end of a run was not recorded: ${String(failure)}`)
+    })
   }
 
   /**
@@ -277,18 +500,19 @@ export class ScheduleRuntime {
       // Session restoration can span a wall-clock rollback; future members keep their timer obligation.
       admitted = admitted.filter(member => Date.parse(member.record.scheduledAt) <= now)
       const deliveries = admitted.map(task => ({
-        task, occurrence: isRecurringScheduleRecord(task.record)
-          ? resolveRecurringOccurrence(task.record, now) : { occurrenceAt: task.record.scheduledAt },
+        task, occurrence: dueOccurrence(task, now),
+        check: task.check === undefined ? undefined : reminderCheck(this.checks.get(task.record.id)),
       }))
       const single = deliveries[0]
       if (single === undefined) return []
       const text = batch
-        ? renderRecurringReminderBatchFraming(deliveries.map(({ task, occurrence }) => ({
-          record: task.record, occurrenceAt: occurrence.occurrenceAt,
+        ? renderRecurringReminderBatchFraming(deliveries.map(({ task, occurrence, check }) => ({
+          record: task.record, occurrenceAt: occurrence.occurrenceAt, check,
         })))
-        : renderReminderFraming({ ...single.task.record, scheduledAt: single.occurrence.occurrenceAt })
+        : renderReminderFraming({ ...single.task.record, scheduledAt: single.occurrence.occurrenceAt }, single.check)
       const held = deliveries.filter(({ task }) => task.target.kind !== 'new').map(({ task }) => task.record.id)
-      const sent = await this.send(target.agent, text, held, deliveries.map(({ task }) => task))
+      const sent = await this.send(target.agent, text, held,
+        deliveries.map(({ task, occurrence }) => ({ task, scheduledAt: occurrence.occurrenceAt })))
       try {
         for (const { task, occurrence } of deliveries) {
           await this.commit(this.advanced(task, occurrence, {
@@ -296,6 +520,7 @@ export class ScheduleRuntime {
             targetSessionId: target.sessionId,
           }))
           committed.add(task.record.id)
+          this.checks.delete(task.record.id)
         }
       } finally {
         this.settle(held, committed, sent.execution)
@@ -307,7 +532,24 @@ export class ScheduleRuntime {
       const failedAt = Date.now()
       const ids = pending.map(member => member.record.id)
       this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
-      return pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)
+      const overdue = pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt)
+      // A Host without a Session provider, such as one that is starting, has not tried the delivery.
+      if (!this.stopping && this.ctx.get('sessionController') !== undefined) await this.countUndelivered(overdue, failedAt, failureDetail(String(error)))
+      return overdue.map(member => member.record.id)
+    }
+  }
+
+  /** Count an occurrence that reached no conversation; its task keeps it until the next drive request. */
+  private async countUndelivered(tasks: readonly ScheduleTask[], now: number, detail: string): Promise<void> {
+    for (const { record } of tasks) {
+      // Target resolution may have stored a reserved Session since the task was read; the transaction keeps the task itself.
+      const task = this.tasks().find(candidate => candidate.record.id === record.id) as ScheduleTask
+      const counted = failed(task, { scheduledAt: dueOccurrence(task, now).occurrenceAt, cause: 'delivery', detail }, now, this.limits)
+      try {
+        if (counted !== undefined) await this.commit(counted)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`schedule: a failed delivery of ${JSON.stringify(record.id)} was not recorded: ${String(error)}`)
+      }
     }
   }
 
@@ -347,9 +589,12 @@ export class ScheduleRuntime {
     }
     const message = [...agent.inbox.nextTurn, ...agent.inbox.nextStep].find(candidate => candidate.id === receipt.messageId)
     if (message === undefined) return false
-    const held = this.tasks().filter(candidate => candidate.target.kind !== 'new'
-      && candidate.lastDelivery?.messageId === receipt.messageId
-      && candidate.lastDelivery.targetSessionId === receipt.targetSessionId).map(candidate => candidate.record.id)
+    const delivered = this.tasks().filter(candidate => candidate.lastDelivery?.messageId === receipt.messageId
+      && candidate.lastDelivery.targetSessionId === receipt.targetSessionId)
+    const held = delivered.filter(candidate => candidate.target.kind !== 'new').map(candidate => candidate.record.id)
+    this.runs.set(receipt.messageId, {
+      sessionId: agent.session.id, read: false, tasks: delivered.map(({ record }) => ({ id: record.id, scheduledAt: receipt.scheduledAt })),
+    })
     for (const id of held) this.executing.add(id)
     try {
       if (agent.status === 'idle') {
@@ -378,14 +623,18 @@ export class ScheduleRuntime {
    * with its tasks when they agree on one.
    */
   private async send(
-    agent: Agent, text: string, held: readonly ScheduleId[], tasks: readonly ScheduleTask[],
+    agent: Agent, text: string, held: readonly ScheduleId[],
+    tasks: readonly { readonly task: ScheduleTask; readonly scheduledAt: string }[],
   ): Promise<SentReminder> {
-    const [clientTimeZone, ...others] = new Set(tasks.map(task => task.defaults?.timeZone))
+    const [clientTimeZone, ...others] = new Set(tasks.map(({ task }) => task.defaults?.timeZone))
     const message = createUserMessage({
-      content: [{ type: 'text', text }],
+      content: [{ type: 'text', text: await this.ctx.waterfall('schedule/text', text, () => Promise.resolve(text)) }],
       source: { kind: 'schedule', ...clientTimeZone === undefined || others.length > 0 ? {} : { clientTimeZone } },
     })
     for (const id of held) this.executing.add(id)
+    this.runs.set(message.id, {
+      sessionId: agent.session.id, read: false, tasks: tasks.map(({ task, scheduledAt }) => ({ id: task.record.id, scheduledAt })),
+    })
     try {
       agent.followup(message)
       // Capture the activity immediately after wakeup. Waiting for durable flush
@@ -395,6 +644,7 @@ export class ScheduleRuntime {
       if (!flushed) throw new Error('Session persistence did not acknowledge the reminder')
       return { messageId: message.id, deliveredAt: new Date(Date.now()).toISOString(), execution }
     } catch (error: unknown) {
+      this.runs.delete(message.id)
       for (const id of held) this.executing.delete(id)
       throw error
     }
@@ -440,12 +690,7 @@ export class ScheduleRuntime {
 
   /** Apply one timed receipt and advance the rule that owns dispatch to its next target. */
   private advanced(task: ScheduleTask, occurrence: RecurringOccurrence, receipt: ScheduleDeliveryReceipt): ScheduleTask {
-    const scheduledAt = occurrence.nextScheduledAt ?? occurrence.occurrenceAt
-    return {
-      ...this.delivered(task, receipt),
-      record: { ...task.record, scheduledAt },
-      status: occurrence.nextScheduledAt === undefined ? 'ended' : 'active',
-    }
+    return passed(this.delivered(task, receipt), occurrence)
   }
 
   /**

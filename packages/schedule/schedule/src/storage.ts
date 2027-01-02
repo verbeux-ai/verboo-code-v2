@@ -59,6 +59,22 @@ function defaultSessionId(id: ScheduleId): SessionId {
   return SessionId(`session-schedule-${createHash('sha256').update(id).digest('hex')}`)
 }
 
+const skipSchema = z.object({
+  scheduledAt: instantSchema,
+  skippedAt: instantSchema,
+  reason: z.enum(['missed', 'nothing']),
+}).strict()
+
+const failuresSchema = z.object({
+  count: z.number().int().min(1),
+  since: instantSchema,
+  at: instantSchema,
+  scheduledAt: instantSchema,
+  cause: z.enum(['run', 'check', 'delivery']),
+  detail: z.string().optional(),
+  paused: z.literal(true).optional(),
+}).strict()
+
 /**
  * Version-2 task schema accepting version-1 rows. New metadata is optional on disk. An explicit target
  * ignores the former Session binding; a missing target uses that binding or a stable create-once destination.
@@ -77,6 +93,10 @@ export const scheduleTaskSchema = z.object({
   pendingDelivery: z.object({ targetSessionId: sessionIdSchema }).strict().optional(),
   defaults: z.object({ permissionPreset: z.string().min(1).exactOptional(), timeZone: z.string().min(1).exactOptional() })
     .strict().optional(),
+  missed: z.enum(['run', 'skip']).optional(),
+  check: z.string().min(1).optional(),
+  lastSkip: skipSchema.optional(),
+  failures: failuresSchema.optional(),
 }).strict().transform(({ sessionId, target: savedTarget, lastDelivery, deliveryHistory, ...task }, context) => {
   const binding = savedTarget === undefined && sessionId !== undefined ? sessionIdSchema.safeParse(sessionId) : undefined
   if (binding?.success === false) {

@@ -37,7 +37,7 @@ const INTERNAL_ERROR = { code: 'internal_error', message: 'The schedule operatio
 const TWO_LINES = { code: 'invalid_rule', message: 'rrule must contain one DTSTART line followed by one RRULE line.' }
 const DELETE_ONLY = { code: 'invalid_selector', message: 'delete accepts only id, action, and expectedUpdatedAt.' }
 const UPDATE_FIELD = {
-  code: 'invalid_selector', message: 'update requires at least one of title, prompt, rrule, target, or active.',
+  code: 'invalid_selector', message: 'update requires at least one of title, prompt, rrule, target, active, missed, or check.',
 }
 
 const tests: Awaited<ReturnType<typeof harness>>[] = []
@@ -170,6 +170,31 @@ describe('Schedule model tools', () => {
         .toEqual([undefined, undefined, true])
       expect(task).toMatchObject({ target: { kind: 'new_once' } })
       expect(await test.service.catalog()).toHaveLength(1)
+    })
+
+    it('shows the check command that the user confirms with the task', async () => {
+      const ask = vi.fn(async (_request: AskUserQuestionRequestEvent): Promise<AskUserQuestionAnswer> => ({ answers: [destination] }))
+      const test = await interactive(ask)
+      expect(await call(test, 'schedule_create', { ...draft, check: ' gh pr list ' })).toMatchObject({ check: 'gh pr list' })
+      const question = ask.mock.calls[0]?.[0].questions[0]
+      expect(question?.detail).toContain('**Check before each run:** gh pr list')
+      expect(question?.detailDisplay).toMatchObject({ pt: expect.stringContaining('**Checagem antes de cada execução:** gh pr list') as string })
+    })
+
+    it('creates a task that only a web request starts, where requests reach the Host', async () => {
+      const ask = vi.fn(async (_request: AskUserQuestionRequestEvent): Promise<AskUserQuestionAnswer> => ({ answers: [destination] }))
+      const test = await setup({ config: { webRequests: true }, onContext: ctx => ctx.provide('userQuestions', { ask } as never) },
+        undefined, { confirmCreation: true })
+      const { rrule: _rrule, ...untimed } = draft
+      const task = await call(test, 'schedule_create', untimed) as { readonly [key: string]: unknown }
+      expect(task).toMatchObject({ kind: 'hook', title: draft.title, status: 'active' })
+      expect(Object.keys(task)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^scheduledAt/)]))
+      const question = ask.mock.calls[0]?.[0].questions[0]
+      expect(question?.detail).toContain('**Starts:** when its web address receives a request')
+      expect(question?.detailDisplay).toMatchObject({ pt: expect.stringContaining('**Começa:** quando o endereço na web recebe um pedido') as string })
+      expect(await call(test, 'schedule_list', {})).toMatchObject({ items: [task], total: 1 })
+      expect(test.ctx.tools.get('schedule_create', test.agent)?.description).toContain('You cannot see the address')
+      expect((await execute(test, 'schedule_create', draft)).value).toMatchObject({ kind: 'rrule' })
     })
 
     it('requests a fresh confirmation if the displayed first run passes', async () => {
@@ -591,6 +616,45 @@ describe('Schedule model tools', () => {
       updatedAt: '2026-09-16T00:00:00.001Z',
     })
     expect(await stored(test, task.id)).toEqual(updated)
+  })
+
+  it('saves, changes, and removes the rules that decide whether an occurrence runs', async () => {
+    const test = await setup()
+    const rrule = 'DTSTART;TZID=Asia/Singapore:20260916T090000\nRRULE:FREQ=DAILY'
+    const task = await call(test, 'schedule_create', {
+      title: 'Review', prompt: 'Review what is new', rrule, target: 'this_session', missed: 'skip', check: 'gh pr list',
+    }) as { readonly id: string }
+    expect(task).toMatchObject({ missed: 'skip', check: 'gh pr list' })
+    expect(await call(test, 'schedule_edit', { id: task.id, action: 'update', missed: 'run', check: 'git fetch' }))
+      .toMatchObject({ check: 'git fetch' })
+    const plain = await call(test, 'schedule_edit', { id: task.id, action: 'update', check: '' })
+    expect(plain).not.toHaveProperty('check')
+    expect(plain).not.toHaveProperty('missed')
+    expect(await stored(test, task.id)).toEqual(plain)
+  })
+
+  it('reports why a task passed or failed its latest occurrences', async () => {
+    const test = await setup()
+    const task = await createTask(test)
+    const entry = await test.service.view({ id: ScheduleId(task.id) }) as ScheduleCatalogEntry
+    const seen = async (results: Pick<ScheduleCatalogEntry, 'lastSkip' | 'failures'>): Promise<unknown> => {
+      vi.spyOn(test.service, 'view').mockResolvedValue({ ...entry, ...results })
+      const { lastProblem, ...others } = await call(test, 'schedule_view', { id: task.id }) as Record<string, unknown>
+      expect(others).not.toHaveProperty('lastSkip')
+      expect(others).not.toHaveProperty('failures')
+      return lastProblem
+    }
+    const failures = { count: 3, since: NOW, at: NOW, scheduledAt: NOW }
+    expect(await seen({})).toBeUndefined()
+    expect(await seen({ lastSkip: { scheduledAt: NOW, skippedAt: NOW, reason: 'missed' } }))
+      .toBe(`The occurrence of ${NOW} was skipped: the computer was off or busy.`)
+    expect(await seen({ failures: { ...failures, cause: 'run' } }))
+      .toBe(`3 failed in a row since ${NOW}. In the latest, of ${NOW}, the run ended in an error.`)
+    expect(await seen({
+      failures: { ...failures, cause: 'check', detail: 'gh: not\nfound', paused: true },
+      lastSkip: { scheduledAt: NOW, skippedAt: NOW, reason: 'nothing' },
+    })).toBe(`3 failed in a row since ${NOW}. In the latest, of ${NOW}, the check command failed: "gh: not\\nfound". `
+      + `The task was paused because of this. The occurrence of ${NOW} was skipped: the check printed nothing.`)
   })
 
   it('pauses a task and resumes it at the next future occurrence', async () => {

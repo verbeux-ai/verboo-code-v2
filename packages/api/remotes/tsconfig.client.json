@@ -84,6 +84,9 @@
       "path": "../../interaction/user-questions"
     },
     {
+      "path": "../../browser-use/browser-use-verboo-server"
+    },
+    {
       "path": "../job-controller/tsconfig.client.json"
     },
     {

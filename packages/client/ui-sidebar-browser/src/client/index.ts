@@ -10,7 +10,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import { verifyPreview, type BrowserProfileBridge, type ProjectPreviewBridge, type ProjectPreviewServices } from './tauri/preview.ts'
-import { BrowserBody, type BrowserBodyProps } from './view/BrowserBody.tsx'
+import type { BrowserBodyProps } from './view/BrowserBody.tsx'
+import { SidebarBrowserBody } from './view/SidebarBrowserBody.tsx'
 import { BrowserTitle } from './view/BrowserTitle.tsx'
 import { BrowserChangeDock, type BrowserChangeActivity } from './view/BrowserChangeQueue.tsx'
 import { createBrowserControllers } from './browser/BrowserController.ts'
@@ -26,9 +27,12 @@ import type { DesktopBrowserBridge } from '../types.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
 import { browserWorkspace } from './electron/workspace.ts'
 import type { BrowserPageFactory } from './browser/BrowserPage.ts'
-import { BROWSER_ID, browserDefinition } from './definition.tsx'
+import { BROWSER_ID, BROWSER_KIND, browserDefinition } from './definition.tsx'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 import { createBrowserStore } from './browser/store.ts'
+import { decodePicture, ServerRooms } from './server/room.ts'
+import type { ServerBrowserInjected } from './server/ServerBrowserBody.tsx'
+import type {} from './server/contracts.ts'
 // Type-only: the optional `ctx.externalLinks` service merge read below.
 import type {} from '@deepseek-ai/dsh-client-external-links/client'
 
@@ -39,6 +43,7 @@ export type { BrowserPage, BrowserPageFactory, BrowserPageOptions } from './brow
 export type { BrowserPresentation } from './view/BrowserPresentation.ts'
 export type { BrowserFailure, BrowserHistoryEntry, BrowserNavigationStatus, BrowserTabState } from './browser/BrowserPersistence.ts'
 export type { SidebarBrowserKey } from './locales.ts'
+export type { ServerBrowserLink, ServerBrowserPanel, ServerBrowserProvider, ServerFileRefusal } from './server/contracts.ts'
 export type { BrowserState } from './browser/store.ts'
 export type { BrowserAddressFailure, BrowserAddressResult, BrowserTarget } from './browser/url.ts'
 
@@ -56,6 +61,26 @@ export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs']
 export function apply(ctx: Context): void {
   const namespace = 'sidebarBrowser'
   const t = ctx.locale.bind(namespace)
+  const browserTabs = (sessionId: BrowserBodyProps['sessionId']) => ctx.sidebarRight.openTabs.getSnapshot()
+    .filter(tab => tab.sessionId === sessionId && tab.kind === BROWSER_KIND)
+  const show = (sessionId: BrowserBodyProps['sessionId']): void => {
+    if (ctx.sidebarRight.mounted.getSnapshot() !== sessionId) return
+    const open = browserTabs(sessionId)
+    const active = ctx.sidebarRight.active()
+    const first = open.find(tab => tab.tabId === active?.id) ?? open[0]
+    if (first === undefined) { ctx.sidebarRight.openTab(BROWSER_KIND); return }
+    ctx.sidebarRight.focus(first.tabId)
+    if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded()
+  }
+  const rooms = new ServerRooms({ decode: decodePicture, reveal: show })
+  ctx.effect(() => ctx.provide('serverBrowserPanel', { show }), 'ui-sidebar-browser.server-panel')
+  ctx.effect(() => rooms.follow(ctx.sidebarRight.mounted), 'ui-sidebar-browser.server')
+  ctx.inject(['serverBrowser'], (scope) => {
+    scope.effect(() => {
+      rooms.provide(scope.serverBrowser)
+      return () => { rooms.provide(undefined) }
+    }, 'ui-sidebar-browser.server-provider')
+  })
   ctx.inject(['shortcuts'], (ctx) => {
     ctx.effect(() => ctx.shortcuts.register({
       id: 'browser.new' as ShortcutCommandId, label: () => t('guide.title'), aliases: ['browser', 'new browser tab'],
@@ -72,7 +97,13 @@ export function apply(ctx: Context): void {
       resolve: ({ target: element }) => {
         const target = ctx.sidebarRight.commandTarget(element)
         if (target === undefined) return { status: 'blocked', reason: t('shortcut.noSession') }
-        return { status: 'handled', run: () => { ctx.sidebarRight.openTabFromTarget('browser', target) } }
+        return { status: 'handled', run: () => {
+          const room = rooms.of(target.sessionId)
+          const open = browserTabs(target.sessionId)[0]
+          // On a server the pages are tabs of one browser, which already has its place here.
+          if (!room.view.getSnapshot().server || open === undefined) ctx.sidebarRight.openTabFromTarget('browser', target)
+          else { ctx.sidebarRight.focus(open.tabId); room.newTab() }
+        } }
       },
       /* jscpd:ignore-end */
     }), 'ui-sidebar-browser: shortcut')
@@ -104,7 +135,7 @@ export function apply(ctx: Context): void {
       readonly pickArea: ReturnType<typeof createPagePicker>['pickArea']
       readonly setManualControl: (sessionId: string, tabId: string, paused: boolean) => void
     }, projectPreview?: (sessionId: BrowserBodyProps['sessionId']) => ProjectPreviewServices): void => {
-    const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected>()
+    const controllers = new Map<BrowserBodyProps['sessionId'], BrowserInjected & ServerBrowserInjected>()
     const changeActivities = new Map<BrowserBodyProps['sessionId'], SnapshotStore<BrowserChangeActivity>>()
     const changeActivityFor = (sessionId: BrowserBodyProps['sessionId']): SnapshotStore<BrowserChangeActivity> => {
       let activity = changeActivities.get(sessionId)
@@ -164,7 +195,9 @@ export function apply(ctx: Context): void {
           // policy, the same one every other link uses.
           (url) => { void ctx.get('externalLinks')?.open(url) },
         )
-        const controller = { ...frames,
+        const room = rooms.of(sessionId)
+        const controller = { ...frames, server: room, hooks: { serverBrowser: room.view },
+          showConversation: () => { if (ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded() },
           ...(projectPreview === undefined ? {} : { projectPreview: projectPreview(sessionId) }),
           ...(nativeActions === undefined ? {} : {
             revealDownload: (tabId: string, index: number) => nativeActions.revealDownload(sessionId, tabId, index),
@@ -200,7 +233,7 @@ export function apply(ctx: Context): void {
         controllers.set(sessionId, controller)
         return controller
       },
-    }, BrowserBody)), 'ui-sidebar-browser.body')
+    }, SidebarBrowserBody)), 'ui-sidebar-browser.body')
   }
   if (tauri !== undefined) {
     const pages = new Map<string, Set<TauriPage>>()
@@ -291,5 +324,6 @@ export function apply(ctx: Context): void {
   })
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store,
+    inject: sessionId => ({ hooks: { serverBrowser: rooms.of(sessionId).view } }),
   }, BrowserTitle)), 'ui-sidebar-browser.title')
 }

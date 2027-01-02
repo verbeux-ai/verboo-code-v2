@@ -37,10 +37,10 @@ kind: "package-reference"
 
 ### 四个工具
 
-- `schedule_create(title, prompt, rrule, target)` —— 创建一个任务。`title` 不超过 120 个字符，使用用户的语言命名动作与对象。`prompt` 是每个发生时点投递的指令。`rrule` 提供 [Schedule 所支持的 RFC 5545 子集](../../../docs/subsystems/schedule.zh.md#rrule-input)中的一行 `DTSTART` 与一行 `RRULE`。返回任务及其生成的 id。关闭目的地确认时，`target` 为必填项。
+- `schedule_create(title, prompt, rrule, target, missed?, check?)` —— 创建一个任务。`title` 不超过 120 个字符，使用用户的语言命名动作与对象。`prompt` 是每个发生时点投递的指令。`rrule` 提供 [Schedule 所支持的 RFC 5545 子集](../../../docs/subsystems/schedule.zh.md#rrule-input)中的一行 `DTSTART` 与一行 `RRULE`。`missed` 与 `check` 设置[错过时点与检查的规则](../../../docs/subsystems/schedule.zh.md#occurrence-rules)。Schedule 服务的 `webRequests` 开启时，可省略 `rrule`，创建只由其网址启动的任务。返回任务及其生成的 id。关闭目的地确认时，`target` 为必填项。
 - `schedule_list(active?, limit?, offset?)` —— 列出宿主全部任务中的一页，包括其他 Session 创建的任务。活动任务按下一个发生时点排在前面，暂停与已结束的任务随后，按最新时间在前。`active: true` 只保留活动任务，`active: false` 只保留暂停与已结束的任务；`limit` 取 1 到 500，默认 100。
 - `schedule_view(id)` —— 按 id 读取一个任务。未知 id 返回 `{ id, code: 'schedule_not_found' }`。
-- `schedule_edit(id, action, ...)` —— `update` 至少改变 `title`、`prompt`、`rrule`、`target` 与 `active` 中的一项；`active: false` 暂停任务，`active: true` 恢复任务。恢复需要未来发生时点；旧规则耗尽时须提供新的 `rrule`。带有 `expectedUpdatedAt` 时，如果任务在那次读取之后发生过改变，更新或删除返回 `schedule_conflict` 且不做任何改变。`delete` 不接受任何补丁字段，并移除任务及其已保存的投递。
+- `schedule_edit(id, action, ...)` —— `update` 至少改变 `title`、`prompt`、`rrule`、`target`、`active`、`missed` 与 `check` 中的一项；空的 `check` 移除命令；`active: false` 暂停任务，`active: true` 恢复任务。恢复需要未来发生时点；旧规则耗尽时须提供新的 `rrule`。带有 `expectedUpdatedAt` 时，如果任务在那次读取之后发生过改变，更新或删除返回 `schedule_conflict` 且不做任何改变。`delete` 不接受任何补丁字段，并移除任务及其已保存的投递。
 
 `target` 选择接收每次投递的 Session：`this_session` 投递到调用方 Session，`new_once` 在首次投递时创建一个 Session 并在之后复用它，`new` 为每次投递创建一个 Session。编辑时省略该字段可保留目的地与设置。提供该字段会替换目的地；`new_once` 预留另一个 Session，两种新建目标都会保存编辑者 Session 的项目目录（没有 Workspace registry 时为其原始目录）与组合后的 preset。
 
@@ -52,7 +52,7 @@ kind: "package-reference"
 
 `confirmCreation` 默认为 false。挂载此工具的内置 Web 预设均启用了该选项。启用后，`schedule_clarify` 会询问尚未确定的决策，例如范围、来源、频率、时间、时区和预期输出，并且只返回已确认的答案。每个问题均有建议，开放式决策可以允许手动输入。
 
-启用确认后，`schedule_create` 通过[问答服务](../../interaction/user-questions/README.zh.md)在发起会话中展示任务、首次运行时间和三种固定目的地。推荐选项不会预选。关闭任一表单会返回 `creation_cancelled`。收到有效的目的地选择后才保存任务。
+启用确认后，`schedule_create` 通过[问答服务](../../interaction/user-questions/README.zh.md)在发起会话中展示任务、首次运行时间或由网址启动的说明、检查命令和三种固定目的地。推荐选项不会预选。关闭任一表单会返回 `creation_cancelled`。收到有效的目的地选择后才保存任务。
 
 -----
 
@@ -113,7 +113,7 @@ Native 和 PTC 模式下，每次组装 prompt 只加入一句固定文本。同
 
 #### What the model sees
 
-只要本包在调用方 Agent 的作用域内可见，模型就会收到生成的 [`schedule_create`、`schedule_list`、`schedule_view` 与 `schedule_edit` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-schedule)。目录展示默认配置；当 `new` 投递的配置间隔超过一分钟时，`schedule_create` 的 `target` 描述会加上该间隔。
+只要本包在调用方 Agent 的作用域内可见，模型就会收到生成的 [`schedule_create`、`schedule_list`、`schedule_view` 与 `schedule_edit` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-schedule)。目录展示默认配置；当 `new` 投递的配置间隔超过一分钟时，`schedule_create` 的 `target` 描述会加上该间隔；`webRequests` 使 `rrule` 变为可选，并说明由网址启动的任务。
 
 #### Token effect
 
@@ -127,7 +127,7 @@ Native 和 PTC 模式下，每次组装 prompt 只加入一句固定文本。同
 
 #### What the model sees
 
-每次调用返回一个规范 JSON 文本块。`schedule_create` 返回任务；`schedule_list` 返回 `{ items, shown, total, limit, offset }`；`schedule_view` 返回任务或 `{ id, code: 'schedule_not_found' }`；`schedule_edit` 返回更新的任务、`{ id, deleted: true }`、`{ id, code: 'schedule_not_found' }` 或 `{ id, code: 'schedule_conflict' }`。任务结果用 `kind` 区分七种时间类型，并保留权威时间字段。结果包含 `id`、`title`、`prompt`、`scheduledAt`、`scheduledAtLocal`、`target`、`status`，可选的 `updatedAt` 用于版本比较；可选的 `lastDelivery` 包含 `scheduledAt`、`deliveredAt` 与 `targetSessionId`。模型输入继续暴露 RRULE；拒绝调用返回带已声明输出错误码的 `{ code, message }`。
+每次调用返回一个规范 JSON 文本块。`schedule_create` 返回任务；`schedule_list` 返回 `{ items, shown, total, limit, offset }`；`schedule_view` 返回任务或 `{ id, code: 'schedule_not_found' }`；`schedule_edit` 返回更新的任务、`{ id, deleted: true }`、`{ id, code: 'schedule_not_found' }` 或 `{ id, code: 'schedule_conflict' }`。任务结果用 `kind` 区分八种类型，并保留权威时间字段；`hook` 任务既没有 `scheduledAt` 也没有 `scheduledAtLocal`。结果包含 `id`、`title`、`prompt`、`scheduledAt`、`scheduledAtLocal`、`target`、`status`，可选的 `updatedAt` 用于版本比较；可选的 `missed` 与 `check`；可选的 `lastProblem` 以句子说明被跳过的时点或连续失败；可选的 `lastDelivery` 包含 `scheduledAt`、`deliveredAt` 与 `targetSessionId`。模型输入继续暴露 RRULE；拒绝调用返回带已声明输出错误码的 `{ code, message }`。
 
 #### Token effect
 
@@ -144,6 +144,7 @@ Native 和 PTC 模式下，每次组装 prompt 只加入一句固定文本。同
 - **没有宿主服务就没有工具** —— 在缺少 `ctx.schedule` 的组合中挂载本包会让插件保持挂起，四个工具都不会注册。
 - **每次调用都需要调用方 Agent** —— 未携带 Agent 的派发返回 `internal_error`，而不会猜测某个 Session。
 - **每个工具都能触及宿主的全部任务** —— `schedule_list` 返回其他 Session 创建的任务，`schedule_view` 与 `schedule_edit` 按 id 读取、改变和删除任意任务。授权说明约束模型行为；宿主不校验用户意图，也不增加按 Session 的归属检查。不应管理宿主任务的 agent 所用 preset 应省略这一行。
+- **没有工具会返回网址** —— 拥有网址的人都能启动任务，因此只有用户能在任务详情中看到它。
 - **删除不会撤回已排队的消息** —— 宿主已经投递的消息在 `schedule_edit` 删除之后仍留在目标 Session 收件箱中。
 - **任务时间由宿主负责** —— 这些工具不提供时钟来源、投递重试或执行结果；这些限制属于该服务。
 - **每个工具都拒绝被委派的调用方** —— 四个工具都会在调用服务之前读取调用方 Agent 的委派深度，当该深度大于零时返回 `{ code: 'subagent_session', message: 'A delegated subagent cannot use scheduled tasks.' }`。该守卫位于本包内，读取来自 `@deepseek-ai/dsh-subagent` 的 `delegationDepthOf`，即委派封顶本身执行的同一份记账，因此在任何挂载这些工具的 preset 下都成立。

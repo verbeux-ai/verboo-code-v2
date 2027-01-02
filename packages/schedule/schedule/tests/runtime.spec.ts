@@ -10,12 +10,11 @@ import {
 import type { ScheduleRecord } from '../src/types.ts'
 import type { ScheduleTask } from '../src/storage.ts'
 import type { ScheduleDeliveryReceipt } from '../src/types.ts'
-import { agentFor, boundTask, harness } from './harness.ts'
+import { agentFor, boundTask, harness, LIMITS } from './harness.ts'
 
 const tests: Awaited<ReturnType<typeof harness>>[] = []
 const runtimes: ScheduleRuntime[] = []
 const ORIGINAL = SessionId('original')
-const LIMITS = { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-16T00:00:00Z')) })
 afterEach(async () => {
   await Promise.all(runtimes.splice(0).map(runtime => runtime.dispose()))
@@ -250,8 +249,7 @@ describe('Host Schedule timer', () => {
     test.followup.mockImplementation(() => { throw new Error('unavailable') })
     test.runtime.requestDrive()
     await vi.advanceTimersByTimeAsync(0)
-    expect(test.commit).not.toHaveBeenCalled()
-    expect(tasks).toHaveLength(1)
+    expect(tasks).toMatchObject([{ status: 'active', failures: { count: 1, cause: 'delivery', detail: 'Error: unavailable' } }])
     await vi.advanceTimersByTimeAsync(86_400_000)
     expect(test.followup).toHaveBeenCalledTimes(1)
   })
@@ -263,8 +261,8 @@ describe('Host Schedule timer', () => {
     test.runtime.requestDrive()
     await vi.advanceTimersByTimeAsync(0)
     expect(test.followup).toHaveBeenCalledTimes(1)
-    expect(test.commit).not.toHaveBeenCalled()
-    expect(tasks).toHaveLength(1)
+    expect(tasks).toMatchObject([{ status: 'active', failures: { count: 1, cause: 'delivery', detail: 'Error: disk failure' } }])
+    expect(tasks[0]?.lastDelivery).toBeUndefined()
   })
 
   it.each(['flush', 'commit'] as const)('preserves the previous daily target, status, and receipt when %s fails', async (failure) => {
@@ -289,12 +287,17 @@ describe('Host Schedule timer', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(test.followup).toHaveBeenCalledTimes(1)
     expect(test.flush).toHaveBeenCalledTimes(1)
-    expect(test.commit).toHaveBeenCalledTimes(failure === 'flush' ? 0 : 1)
-    expect(records).toEqual([original])
-    expect(vi.getTimerCount()).toBe(0)
-    await vi.advanceTimersByTimeAsync(86_400_000)
+    expect(test.commit).toHaveBeenCalledTimes(failure === 'flush' ? 1 : 2)
+    expect(records).toEqual([{ ...original, failures: {
+      count: 1, cause: 'delivery', detail: expect.stringContaining('disk failure') as string,
+      since: new Date(Date.now()).toISOString(), at: new Date(Date.now()).toISOString(), scheduledAt: record.scheduledAt,
+    } }])
+    // The next occurrence tries again; nothing repeats the delivery before it.
+    await vi.advanceTimersByTimeAsync(86_399_000)
     expect(test.followup).toHaveBeenCalledTimes(1)
-    expect(records).toEqual([original])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(test.followup).toHaveBeenCalledTimes(2)
+    expect(records[0]?.lastDelivery?.scheduledAt).toBe('2026-09-17T00:00:00.000Z')
   })
 
   it('publishes a daily advance only after the Session flush completes', async () => {
@@ -528,8 +531,7 @@ describe('Schedule dispatch failures and concurrent changes', () => {
     test.runtime.requestDrive()
     await vi.advanceTimersByTimeAsync(0)
     expect(test.followup).not.toHaveBeenCalled()
-    expect(test.commit).not.toHaveBeenCalled()
-    expect(records).toHaveLength(1)
+    expect(records).toMatchObject([{ status: 'active', failures: { count: 1, cause: 'delivery', detail: 'Error: missing Session' } }])
   })
 
   it('keeps an enqueued task when the Session reports no durability acknowledgment', async () => {
@@ -540,9 +542,7 @@ describe('Schedule dispatch failures and concurrent changes', () => {
       test.runtime.requestDrive()
       await vi.advanceTimersByTimeAsync(0)
       expect(test.followup).toHaveBeenCalledTimes(1)
-      expect(test.commit).not.toHaveBeenCalled()
-      expect(records).toHaveLength(1)
-      expect(records[0]?.status).toBe('active')
+      expect(records).toMatchObject([{ status: 'active', failures: { count: 1, cause: 'delivery' } }])
       expect(records[0]?.lastDelivery).toBeUndefined()
     } finally {
       flush.mockRestore()

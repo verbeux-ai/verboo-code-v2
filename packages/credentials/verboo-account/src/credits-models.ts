@@ -1,4 +1,7 @@
-/** Pay-as-you-go models of the signed-in account. They are never merged with the plan's models or used in their place. */
+/**
+ * Pay-as-you-go models of the signed-in account, or of the account that owns this server.
+ * They are never merged with the plan's models or used in their place.
+ */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
@@ -108,14 +111,14 @@ class CreditsAdapter extends PiAiAdapter {
   /**
    * @param ctx - owning LLM, credential and account services.
    * @param deployment - validated account and gateway configuration.
-   * @param key - owner of the credits key.
+   * @param key - gives the bearer of a paid request and replaces one that the gateway refused.
    * @param lifetime - ends when the plugin is disposed.
    * @param connection - connections that carry the model requests.
    */
   constructor(
     private readonly ctx: Context,
     private readonly deployment: Deployment,
-    private readonly key: CreditsKey,
+    private readonly key: Pick<CreditsKey, 'resolve' | 'reject'>,
     private readonly lifetime: AbortSignal,
     connection: InferenceConnection,
   ) {
@@ -139,6 +142,7 @@ class CreditsAdapter extends PiAiAdapter {
       classifyHttpFailure: (status, headers) => {
         if (status === 401) return creditFailures.keyRejected
         if (status === 402) return creditFailures.balance
+        if (status === 428) return creditFailures.terms
         if (status === 404) return 'UNKNOWN_MODEL'
         if ((status === 429 || status >= 500) && headers.get('x-should-retry') === 'false') return 'ACCOUNT_REQUEST_RETRY_STOPPED'
         return undefined
@@ -151,7 +155,7 @@ class CreditsAdapter extends PiAiAdapter {
         [CREDITS_PROVIDER]: {
           displayName: 'Verboo credits',
           api: 'openai-completions',
-          baseURL: deployment.routerBaseURL,
+          baseURL: deployment.creditsBaseURL,
           apiKeyEnv: 'VERBOO_CREDITS_KEY',
           models: models.map(model => model.profile),
           compat: { thinkingFormat: 'deepseek' },
@@ -252,7 +256,9 @@ class CreditsAdapter extends PiAiAdapter {
       if ((await this.ctx.deepseekAccount.getPlatformSession())?.sessionId !== session.sessionId)
         throw new AccountRequestError('request_cancelled')
       this.publish(models, session.sessionId)
-      this.loaded = { sessionId: session.sessionId, models, freshUntil: Date.now() + this.deployment.catalogMaxAgeMs }
+      // Nothing tells a machine that credits were added, so it looks again each time while there are none.
+      const age = this.deployment.machine && models.length === 0 ? 0 : this.deployment.catalogMaxAgeMs
+      this.loaded = { sessionId: session.sessionId, models, freshUntil: Date.now() + age }
       observe(context, 'catalog', 'succeeded')
       return models
     } catch (error) {
@@ -323,21 +329,27 @@ class CreditsAdapter extends PiAiAdapter {
 }
 
 /**
- * Register the pay-as-you-go models and own the key that pays for them.
+ * Register the pay-as-you-go models and own the key that pays for them, except on a server, which has none.
  * @param ctx - plugin context with account, credential and LLM services.
  * @param config - public deployment configuration.
  */
 export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(Config(config))
-  const key = new CreditsKey(ctx, deployment, accountVault(ctx, deployment.apiOrigin), new VerbooHttp(deployment))
   const lifetime = new AbortController()
   const connection = inferenceConnection(launchEnvironmentOf(ctx), {
     enabled: deployment.compressRequests,
     onRefused: () => { ctx.logger.warn('Verboo refused a compressed model request; this route stops compressing until the app restarts') },
   })
-  const adapter = new CreditsAdapter(ctx, deployment, key, lifetime.signal, connection)
   ctx.effect(() => () => { lifetime.abort() }, 'Verboo credits model discovery')
   ctx.effect(() => () => { void connection.close() }, 'Verboo credits model connections')
+  if (deployment.machine) {
+    // The proxy beside the engine holds the key and renews it by itself.
+    const proxied = { resolve: ({ token }: CreditsSession) => Promise.resolve(token), reject: () => Promise.resolve() }
+    ctx.llm.registerAdapter([CREDITS_PROVIDER], new CreditsAdapter(ctx, deployment, proxied, lifetime.signal, connection))
+    return
+  }
+  const key = new CreditsKey(ctx, deployment, accountVault(ctx, deployment.apiOrigin), new VerbooHttp(deployment))
+  const adapter = new CreditsAdapter(ctx, deployment, key, lifetime.signal, connection)
   ctx.on('deepseek-account/signed-out', () => { adapter.clear() })
   ctx.on('deepseek-account/session-expired', () => {
     void key.forget().catch((_error: unknown) => { console.error('[verboo-account] credits_key_discard_failed') })

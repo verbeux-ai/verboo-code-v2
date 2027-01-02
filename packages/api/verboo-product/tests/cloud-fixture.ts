@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionAway, SessionTransfer } from '@deepseek-ai/dsh-api-session-controller'
 import type {
@@ -300,6 +302,12 @@ export class Engine {
     return socket
   }
 
+  /** Files that its base system received. */
+  readonly received: [path: string, content: Buffer][] = []
+  /** Requests to its base system. */
+  readonly asked: [method: string, path: string, body: string | undefined][] = []
+  base: (method: string, path: string, body: string | undefined) => { status: number; text: string } = () => ({ status: 404, text: '' })
+
   /** Accesses to ChatGPT that it received, or null for one taken back, with the name of the computer. */
   readonly accounts: [string, LentOpenAiAccess | null][] = []
   /** Decides about each of them. */
@@ -396,6 +404,20 @@ export class EngineLink extends CloudLink {
     await this.engine.accept()
   }
 
+  override async ask(...[method, path, body]: Parameters<CloudLink['ask']>): ReturnType<CloudLink['ask']> {
+    if (this.engine.down !== undefined) throw new CloudUnreachable(this.engine.down)
+    this.engine.asked.push([method, path, body])
+    // A server from before these routes does not know them.
+    return this.engine.base(method, path, body)
+  }
+
+  override async transfer(...[path, body]: Parameters<CloudLink['transfer']>): ReturnType<CloudLink['transfer']> {
+    if (this.engine.down !== undefined) throw new CloudUnreachable(this.engine.down)
+    const received = body === undefined ? Buffer.alloc(0) : await buffer(body)
+    this.engine.received.push([path, received])
+    return Object.assign(Readable.from([]), { statusCode: this.engine.base('PUT', path, undefined).status }) as never
+  }
+
   override async state(): ReturnType<CloudLink['state']> { return this.engine.down ?? 'ready' }
 
   override async fetch(request: Request): Promise<Response> {
@@ -480,7 +502,15 @@ export async function computer() {
     relays.calls = relay
     return () => { delete relays.calls }
   } } as never)
-  ctx.provide('connection', { fetch: { relay: (relay: ConnectionFetchRelay) => { relays.requests = relay } } } as never)
+  /** Routes that the product offers to the window, by path. */
+  const routes = new Map<string, (request: Request) => Promise<Response>>()
+  ctx.provide('connection', { fetch: {
+    relay: (relay: ConnectionFetchRelay) => { relays.requests = relay },
+    register: ({ path, fetch }: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+      routes.set(path, fetch)
+      return () => { routes.delete(path) }
+    },
+  } } as never)
   /**
    * Add a project with conversations stored here, each with three events.
    * @param path - its folder.
@@ -490,5 +520,5 @@ export async function computer() {
     workspaces.push({ id: path as WorkspaceId, path, sessionIds: ids })
     for (const id of ids) transfer.add(id, ['one', 'two', 'three'])
   }
-  return { ctx, transfer, workspaces, tied, project, relays, sessionController, sessionQuery }
+  return { ctx, transfer, workspaces, tied, project, relays, routes, sessionController, sessionQuery }
 }

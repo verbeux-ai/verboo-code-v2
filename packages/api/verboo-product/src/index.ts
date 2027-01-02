@@ -1,8 +1,10 @@
 /** Host-only Verboo product API. No provider key or account grant crosses Remote. */
 import { createHash, randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import WebSocket from 'ws'
 import Schema from '@deepseek-ai/schemastery'
@@ -21,11 +23,18 @@ import { TrialCommerce, trialStatus, paymentURL } from './trial.ts'
 import { parseSpeedFrame } from './live-speed.ts'
 import { CreditWallets } from './credits.ts'
 import { CloudServerAccess } from './vps.ts'
+import type { ScheduleId } from '@deepseek-ai/dsh-schedule/client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { CloudLink } from './cloud-link.ts'
+import { watchBrowser } from './cloud-browser.ts'
+import { PAGE_FILE_PATH, saveDownload, sendToPage } from './cloud-browser-files.ts'
+import {
+  addToVault, editVault, listVault, readPasswordExport, removeFromVault, vaultUses,
+} from './cloud-vault.ts'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { CloudProjects } from './cloud-projects.ts'
 import { CloudSessions } from './cloud-sessions.ts'
+import { userSkills } from './cloud-skills.ts'
 import { aborted } from './cloud-streams.ts'
 import { runCommand, sendFiles, type ServerConnection } from './vps-connection.ts'
 import { serverUsage, USAGE_MS, usageCommand } from './vps-usage.ts'
@@ -42,6 +51,10 @@ import type {
   Subscription, SubscriptionCancellation, SubscriptionCardUpdate, SubscriptionInvoice, SubscriptionLifecycleProgress,
 } from './types.ts'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import type {
+  ServerBrowserDownload, ServerBrowserFrame, ServerBrowserInput, ServerFileResult, ServerMcp,
+  VaultChange, VaultItem, VaultItemId, VaultResult, VaultUse,
+} from './types.ts'
 import type { TrialStatus, TrialOffer, TrialPayment, TrialId, TrialOfferId, TrialAttemptId } from './types.ts'
 import type {
   ConnectionId,
@@ -55,8 +68,8 @@ import type {
   StaminaStatus,
   UsagePeriod, UsageSummary, UsageActivityDay, SpeedFrame,
   ProfileSettings, PasswordResult,
-  CloudConflictChoice, CloudPlaces, CloudServerAction, CloudServerId, CloudServers, CloudSwitch, CloudSwitchOptions,
-  ServerCommand, ServerRunResult, ServerUpload, ServerUsageResult,
+  CloudConflictChoice, CloudPlaces, CloudServerAction, CloudServerId, CloudServers, CloudSwitch, CloudSwitchOptions, DeviceSettings,
+  ServerCommand, ServerRunResult, ServerUpload, ServerUsageResult, TaskAddress,
 } from './types.ts'
 
 /** Public product API deployment addresses; no provider secret is accepted. */
@@ -68,6 +81,7 @@ export const Config = Schema.object({
   connectionSearchTimeoutMs: Schema.number().min(1000).max(120_000).default(120_000),
   connectionExecutionTimeoutMs: Schema.number().min(1000).max(120_000).default(75_000),
   cloudFilesProgram: Schema.string(),
+  downloadsDirectory: Schema.string(),
   creditTopupPresetsUsd: Schema.array(Schema.number().min(1)).default([10, 25, 50, 100]),
   creditTopupSuggestedUsd: Schema.number().min(1).default(25),
 })
@@ -91,6 +105,8 @@ export interface Config {
   connectionExecutionTimeoutMs?: number
   /** Program of this computer that copies project files. Without it, projects do not move to owned servers. */
   cloudFilesProgram?: string | undefined
+  /** Folder of this computer that receives downloads of pages on a server. The default is the user's downloads folder. */
+  downloadsDirectory?: string | undefined
   /** Credit top-up choices in US dollars and display order; the account server refuses amounts outside its own range. */
   creditTopupPresetsUsd?: number[]
   /** Credit top-up choice selected before the first click, in US dollars. */
@@ -411,7 +427,10 @@ export class VerbooProduct extends TypertRemoteService {
   private readonly connectionSearchTimeoutMs: number
   private readonly connectionExecutionTimeoutMs: number
   private readonly cloudServers: CloudServerAccess
+  /** Language and time of the computer as JSON, once a window told them. */
+  private device = ''
   private cloudSessions?: CloudSessions
+  private readonly downloadsFolder: string
   private readonly cloudReady = Promise.withResolvers<void>()
   private readonly credits: CreditWallets
   private plugins?: VerbooSkillPlugins
@@ -451,6 +470,7 @@ export class VerbooProduct extends TypertRemoteService {
       (path, session, method, body, signal) => this.request(path, method, body, signal, undefined, undefined, session),
       accountSession,
     )
+    this.downloadsFolder = config.downloadsDirectory ?? join(homedir(), 'Downloads')
     const { cloudFilesProgram } = config
     if (cloudFilesProgram !== undefined) {
       ctx.inject([
@@ -458,13 +478,23 @@ export class VerbooProduct extends TypertRemoteService {
       ], async (scope) => {
         const projects = await CloudProjects.open(scope)
         const cloud = new CloudSessions(scope, projects, {
-          connect: id => new CloudLink(signal => this.cloudServers.connection(id as CloudServerId, signal)),
+          connect: id => new CloudLink(signal => this.cloudServers.connection(id as CloudServerId, signal), () => this.device),
           nameOf: id => this.cloudServers.nameOf(id as CloudServerId),
           filesProgram: cloudFilesProgram,
           filesData: dshHomePath('cloud-files'),
+          localSkills: async () => [...await userSkills(), ...await this.plugins?.installed() ?? []],
         })
         this.cloudSessions = cloud
         this.cloudReady.resolve()
+        scope.effect(() => scope.connection.fetch.register({
+          path: PAGE_FILE_PATH,
+          methods: ['POST'],
+          requestBody: 'streaming',
+          fetch: async (request) => {
+            const place = cloud.browserOf((new URL(request.url).searchParams.get('sessionId') ?? '') as SessionId)
+            return place === undefined ? Response.json({ code: 'no-chooser' }, { status: 409 }) : await sendToPage(place.link, request)
+          },
+        }), 'Verboo server browser files')
         scope.effect(() => {
           const watching = new AbortController()
           this.followLogin(accountSession, watching.signal, () => { cloud.reset() }).catch((error: unknown) => { cloud.warn(error) })
@@ -2057,7 +2087,22 @@ export class VerbooProduct extends TypertRemoteService {
   @Remote
   renameServer(id: CloudServerId, name: string, signal: AbortSignal): Promise<Result<null>> {
     return this.result(async () => {
-      await this.cloudServers.rename(id, name, signal)
+      await this.cloudServers.edit(id, { name }, signal)
+      return null
+    })
+  }
+
+  /**
+   * Choose whether the account hears by e-mail what ended or waits on a server while the application is closed.
+   * @param id - server from the latest read.
+   * @param on - the choice.
+   * @param signal - caller cancellation.
+   * @returns whether the backend stored the choice.
+   */
+  @Remote
+  setServerNotices(id: CloudServerId, on: boolean, signal: AbortSignal): Promise<Result<null>> {
+    return this.result(async () => {
+      await this.cloudServers.edit(id, { emailNotices: on }, signal)
       return null
     })
   }
@@ -2134,16 +2179,175 @@ export class VerbooProduct extends TypertRemoteService {
 
   /**
    * Follow where the projects of this computer work.
+   * @param device - language and time of this computer, for the browser of a server.
    * @param signal - stream cancellation.
    * @returns the current places, then every change.
    */
   @Remote({ mode: 'stream' })
-  async *watchCloud(signal: AbortSignal): AsyncIterable<CloudPlaces> {
+  async *watchCloud(device: DeviceSettings, signal: AbortSignal): AsyncIterable<CloudPlaces> {
+    this.device = JSON.stringify({ languages: device.languages.slice(0, 5), timeZone: device.timeZone })
     if (this.cloudSessions === undefined) {
-      yield { available: false, projects: [], servers: [] }
+      yield { available: false, projects: [], servers: [], absence: null }
       await Promise.race([this.cloudReady.promise, aborted(signal)])
     }
     if (this.cloudSessions !== undefined) yield* this.cloudSessions.watch(signal)
+  }
+
+  /**
+   * Forget what the user saw of the time without an open application.
+   * @param id - conversation that was opened, or null for all of them.
+   */
+  @Remote
+  async seenInCloud(id: SessionId | null): Promise<void> {
+    await Promise.resolve(this.cloudSessions?.seen(id))
+  }
+
+  /**
+   * Read or change the web address that starts an automation.
+   * @param task - the automation.
+   * @param action - what to do. An address that is renewed stops working.
+   * @param signal - caller cancellation.
+   * @returns the address, or why there is none.
+   */
+  @Remote
+  async taskAddress(task: ScheduleId, action: 'read' | 'open' | 'renew' | 'close', signal: AbortSignal): Promise<TaskAddress> {
+    return await this.cloudSessions?.address(task, action, signal) ?? { state: 'here' }
+  }
+
+  /**
+   * Show the browser that a conversation uses on its server, and pass on what the user does there.
+   * @param sessionId - conversation that runs on a server.
+   * @param signal - ends the view. The pages stay open on the server.
+   * @returns the connection state, the tabs, and pictures of the active page.
+   */
+  @Remote({ mode: 'stream' })
+  watchServerBrowser(sessionId: SessionId, signal: AbortSignal): RemoteStream<ServerBrowserFrame, ServerBrowserInput> {
+    const invocation = this.ctx.invocation
+    if (invocation === undefined) throw new Error('The browser view requires a Remote invocation')
+    return watchBrowser(sessionId, () => this.cloudSessions?.browserOf(sessionId), invocation.uplink<ServerBrowserInput>(), signal)
+  }
+
+  /**
+   * Bring a file that a page of a server downloaded to the downloads folder of this computer.
+   * @param sessionId - conversation that owns the page.
+   * @param download - completed download.
+   * @param signal - gives up and leaves no partial file.
+   * @returns where the file is, or why it is not here.
+   */
+  @Remote
+  async saveServerBrowserDownload(
+    sessionId: SessionId, download: Pick<ServerBrowserDownload, 'id' | 'name'>, signal: AbortSignal,
+  ): Promise<ServerFileResult> {
+    const place = this.cloudSessions?.browserOf(sessionId)
+    return place === undefined ? { ok: false, code: 'not-found' }
+      : await saveDownload(place.link, sessionId, { ref: download.id, name: download.name }, this.downloadsFolder, signal)
+  }
+
+  /**
+   * List what the vault of a server has, without its secrets.
+   * @param server - owned server.
+   * @param signal - caller cancellation.
+   * @returns the items by name, or a fixed reason.
+   */
+  @Remote
+  listVault(server: CloudServerId, signal: AbortSignal): Promise<VaultResult<VaultItem[]>> {
+    return this.inVault(server, link => listVault(link, signal))
+  }
+
+  /**
+   * Store one item in the vault of a server.
+   * @param server - owned server.
+   * @param item - item with its secrets, which go only to that server.
+   * @param signal - caller cancellation.
+   * @returns the stored items, or a fixed reason.
+   */
+  @Remote
+  addVaultItem(server: CloudServerId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem[]>> {
+    return this.inVault(server, link => addToVault(link, [item], undefined, signal))
+  }
+
+  /**
+   * Store the sign-ins of an export of a browser or of a password manager.
+   * @param server - owned server.
+   * @param text - content of the CSV file, which this computer does not keep.
+   * @param signal - caller cancellation.
+   * @returns how many sign-ins were stored and how many rows had none.
+   */
+  @Remote
+  async importVault(
+    server: CloudServerId, text: string, signal: AbortSignal,
+  ): Promise<VaultResult<{ readonly stored: number; readonly skipped: number }>> {
+    const read = readPasswordExport(text)
+    if (read === undefined) return { ok: false, code: 'file-unreadable' }
+    if (read.items.length === 0) return { ok: true, data: { stored: 0, skipped: read.skipped } }
+    const added = await this.inVault(server, link => addToVault(link, read.items, undefined, signal))
+    return added.ok ? { ok: true, data: { stored: added.data.length, skipped: read.skipped } } : added
+  }
+
+  /**
+   * Change one item of the vault of a server.
+   * @param server - owned server.
+   * @param id - item.
+   * @param change - fields that change; the others stay as they are.
+   * @param signal - caller cancellation.
+   * @returns the item without its secrets, or a fixed reason.
+   */
+  @Remote
+  editVaultItem(server: CloudServerId, id: VaultItemId, change: VaultChange, signal: AbortSignal): Promise<VaultResult<VaultItem>> {
+    return this.inVault(server, link => editVault(link, id, change, signal))
+  }
+
+  /**
+   * Erase one item of the vault of a server for good.
+   * @param server - owned server.
+   * @param id - item.
+   * @param signal - caller cancellation.
+   * @returns whether the server erased it.
+   */
+  @Remote
+  removeVaultItem(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<null>> {
+    return this.inVault(server, link => removeFromVault(link, id, signal))
+  }
+
+  /**
+   * Read when one item of the vault of a server was used.
+   * @param server - owned server.
+   * @param id - item.
+   * @param signal - caller cancellation.
+   * @returns the latest uses first, or a fixed reason.
+   */
+  @Remote
+  listVaultUses(server: CloudServerId, id: VaultItemId, signal: AbortSignal): Promise<VaultResult<VaultUse[]>> {
+    return this.inVault(server, link => vaultUses(link, id, signal))
+  }
+
+  /**
+   * Give a conversation the secret that it asked for.
+   * @param sessionId - conversation that waits.
+   * @param item - item with its secrets, which go only to the server where the conversation works.
+   * @param signal - caller cancellation.
+   * @returns whether the server received it. An item is stored even when the assistant no longer waits.
+   */
+  @Remote
+  async answerVaultRequest(sessionId: SessionId, item: VaultChange, signal: AbortSignal): Promise<VaultResult<null>> {
+    const link = this.cloudSessions?.browserOf(sessionId)?.link
+    if (link === undefined) return { ok: false, code: 'server-unreachable' }
+    const added = await addToVault(link, [item], sessionId, signal)
+    return added.ok ? { ok: true, data: null } : added
+  }
+
+  /**
+   * Read how the MCP servers of this computer work on the servers where its projects work.
+   * @param signal - caller cancellation.
+   * @returns one entry for each server that answers, or none while nothing of this computer is there.
+   */
+  @Remote
+  async serverMcp(signal: AbortSignal): Promise<ServerMcp[]> {
+    return await this.cloudSessions?.mcp.states(signal) ?? []
+  }
+
+  private async inVault<Value>(server: CloudServerId, task: (link: CloudLink) => Promise<VaultResult<Value>>): Promise<VaultResult<Value>> {
+    return this.cloudSessions === undefined ? { ok: false, code: 'unavailable' } : await task(this.cloudSessions.host(server).link)
   }
 
   private async followLogin(login: () => Promise<unknown>, signal: AbortSignal, changed: () => void): Promise<void> {

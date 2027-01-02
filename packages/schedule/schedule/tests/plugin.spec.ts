@@ -485,7 +485,7 @@ describe('retained Schedule delivery', () => {
     expect(third.resolve).not.toHaveBeenCalled()
   })
 
-  it.each(['flush', 'write'] as const)('keeps an active task without a receipt or change notification after %s failure', async (failure) => {
+  it.each(['flush', 'write'] as const)('keeps an active task with its failure and without a receipt after %s failure', async (failure) => {
     const test = await setup()
     const sessionId = SessionId('failed-delivery')
     const agent = agentFor(test.ctx, sessionId)
@@ -499,10 +499,13 @@ describe('retained Schedule delivery', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(followup).toHaveBeenCalledTimes(1)
     expect(test.flush).toHaveBeenCalledTimes(1)
-    expect(changed).not.toHaveBeenCalled()
-    expect(await test.service.catalog()).toEqual([record])
-    expect((await test.service.list({ active: true })).items).toEqual([record])
-    expect(storedValue(test.pool, record.id)).toEqual(createdValue(sessionId, record))
+    expect(changed).toHaveBeenCalledOnce()
+    const failures = {
+      count: 1, cause: 'delivery', detail: expect.any(String) as string, since: record.scheduledAt, at: record.scheduledAt, scheduledAt: record.scheduledAt,
+    }
+    expect(await test.service.catalog()).toEqual([{ ...record, failures }])
+    expect((await test.service.list({ active: true })).items).toEqual([{ ...record, failures }])
+    expect(storedValue(test.pool, record.id)).toEqual({ ...createdValue(sessionId, record), failures })
     await vi.advanceTimersByTimeAsync(86_400_000)
     expect(followup).toHaveBeenCalledTimes(1)
   })

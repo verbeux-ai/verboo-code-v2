@@ -100,6 +100,8 @@ it('fails closed without the native transport or a valid reply', async () => {
   await expect(f.invoke('observe')).rejects.toThrow('Attach the conversation')
   f.request.mockResolvedValueOnce({})
   expect(await f.invoke('open')).toMatchObject({ status: 'unavailable' })
+  f.request.mockResolvedValueOnce({ status: 'unavailable', reason: 'preparing' })
+  expect(await f.invoke('open')).toMatchObject({ status: 'unavailable', reason: 'preparing' })
   f.request.mockResolvedValueOnce({ status: 'attached', handle: tab })
   expect(await f.invoke('open')).toMatchObject({ tabRef: null })
 })
@@ -337,6 +339,11 @@ it('sanitizes screenshot bytes and projects accepted images through the attachme
     attachment: { attachmentId: 'fixture-image', mediaType: 'image/webp', bytes: 1, width: 2, height: 3 } }
   expect(await f.invoke('screenshot')).toEqual(value)
   expect(f.saveImage).toHaveBeenCalledExactlyOnceWith({ data: Buffer.from('x'), mediaType: 'image/png', name: 'Sidebar screenshot.png' })
+  f.request.mockResolvedValueOnce(observation).mockResolvedValueOnce({ status: 'viewport-captured', image: 'eA==', mediaType: 'image/jpeg' })
+  expect(await f.invoke('screenshot')).toEqual(value)
+  expect(f.saveImage).toHaveBeenLastCalledWith({ data: Buffer.from('x'), mediaType: 'image/jpeg', name: 'Sidebar screenshot.png' })
+  f.request.mockResolvedValueOnce(observation).mockResolvedValueOnce({ status: 'viewport-captured', image: 'eA==', mediaType: 'image/svg+xml' })
+  expect(await f.invoke('screenshot')).toEqual({ status: 'image-invalid' })
   const output = f.tool('screenshot').output
   expect(output.render({}, value)).toEqual([
     { type: 'text', text: JSON.stringify({ status: value.status }, null, 2) },

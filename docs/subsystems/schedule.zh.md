@@ -2,12 +2,12 @@
 
 [English](schedule.md) | 中文
 
-Schedule 独立于 Session 的激活状态存储宿主任务。同一管理 API 按 id 操作任务，同一求值器处理七种权威时间类型：`after`、`at`、`every`、`daily`、`weekly`、`cron` 和 `rrule`。目标可以复用已有 Session、创建一个 Session 后复用，或每次投递创建 Session。[包 README](../../packages/schedule/schedule/README.zh.md) 负责组合与提醒格式；完整值类型和请求类型以 [`types.ts`](../../packages/schedule/schedule/src/types.ts) 为准。
+Schedule 独立于 Session 的激活状态存储宿主任务。同一管理 API 按 id 操作任务，同一求值器处理七种权威时间类型：`after`、`at`、`every`、`daily`、`weekly`、`cron` 和 `rrule`。第八种类型 `hook` 的任务没有时间，在其网址收到请求时启动。目标可以复用已有 Session、创建一个 Session 后复用，或每次投递创建 Session。[包 README](../../packages/schedule/schedule/README.zh.md) 负责组合与提醒格式；完整值类型和请求类型以 [`types.ts`](../../packages/schedule/schedule/src/types.ts) 为准。
 
 <a id="durable-tasks"></a>
 ## 持久任务
 
-插件 README 拥有当前 [v2 任务 schema、v1 默认值与持久 JSON 示例](../../packages/schedule/schedule/README.zh.md#storage-format)。领域保留名称、路由和整单元布局。七种时间类型均保持权威性；规范化保留已提交发生时点，不将 Cron 转为 RRULE。
+插件 README 拥有当前 [v2 任务 schema、v1 默认值与持久 JSON 示例](../../packages/schedule/schedule/README.zh.md#storage-format)。领域保留名称、路由和整单元布局。所有时间类型均保持权威性；规范化保留已提交发生时点，不将 Cron 转为 RRULE。
 
 损坏的存储、无效行、与任务身份不一致的键及不支持的版本在任务激活前拒绝。打开失败不改变介质。文件不存在时从空域开始。目标 Session 缺失的任务仍在管理界面中可见；读取任务从不激活其 Session。
 
@@ -32,6 +32,7 @@ README 定义[任务何时升级](../../packages/schedule/schedule/README.zh.md#
 | `weekly` | Daily 字段加非空、唯一、升序的 ISO `weekdays` 集合，周一为 1、周日为 7。 |
 | `cron` | 规范五字段 `expression` 与显式 `timeZone`。 |
 | `rrule` | `rrule` 中一条规范 `DTSTART` 和一条 `RRULE` 行；`DTSTART` 提供锚点与时区。 |
+| `hook` | 没有发生时点。`scheduledAt` 是任务开始等待请求的时刻。 |
 
 本地日历规则跳过不存在的墙钟时间，并在重叠时选择较早的时刻。固定间隔保留经过时间的含义。一次性延迟可短于一分钟；首次投递之后仍适用单任务最小投递间隔。
 
@@ -103,14 +104,14 @@ Remote 路由提供 `create`、`list`、`catalog`、`view`、`history`、`edit`�
 
 非空的 `deleteInactive` 批量写入成功后发出 `schedule/changed`，供读取方刷新；不向 Agent 排入通知。批量写入被拒绝时也发出该事件，让读取方丢弃旧状态。正常失败保留全部行；`unknown-state` 失败可能已移除行，并隔离领域直到重新打开。失败调用以拒绝结束，不返回删除数量。
 
-更新可以替换标题、指令、带类型时间、目标或活动状态。省略字段保留原值。规则改变或显式恢复时，在 FIFO 接受时刻计算未来时点；等价时间及描述性编辑保留已提交目标。已投递的一次性任务需要新的未来时间才能恢复。重新指定目标不要求转换时间类型。
+更新可以替换标题、指令、带类型时间、目标、活动状态、对错过时点的处理或检查命令。省略字段保留原值。规则改变或显式恢复时，在 FIFO 接受时刻计算未来时点；等价时间及描述性编辑保留已提交目标。已投递的一次性任务需要新的未来时间才能恢复。重新指定目标不要求转换时间类型。
 
 `expectedUpdatedAt` 是可选的乐观比较。字符串与已存修订比较；显式 `null` 与缺失的修订比较。不一致时返回 `schedule_conflict`。编辑没有修订的行会创建修订；即使时钟回拨，后续修订仍单调递增。开始写入前检查取消，已经开始的持久写入不回滚。
 
 <a id="timing-edits"></a>
 ## 时间编辑
 
-`timing` 判别字段只选择其匹配的载荷，例如 `{ kind: "cron", cron: { expression: "0 9 * * 1-5", time_zone: "Asia/Shanghai" } }` 或 `{ kind: "rrule", rrule: "DTSTART:20990101T090000Z\nRRULE:FREQ=DAILY" }`。其他选择器使用 `after_seconds`、`at`、`every_seconds`、`daily` 或 `weekly`。持久化前拒绝无效组合。UI 经相同 API 保存带类型的 Cron/RRULE 输入，并保留未修改的时间规则。
+`timing` 判别字段只选择其匹配的载荷，例如 `{ kind: "cron", cron: { expression: "0 9 * * 1-5", time_zone: "Asia/Shanghai" } }` 或 `{ kind: "rrule", rrule: "DTSTART:20990101T090000Z\nRRULE:FREQ=DAILY" }`。其他选择器使用 `after_seconds`、`at`、`every_seconds`、`daily` 或 `weekly`；`{ kind: "hook" }` 没有载荷。持久化前拒绝无效组合。UI 经相同 API 保存带类型的 Cron/RRULE 输入，并保留未修改的时间规则。
 
 <a id="saved-delivery-records"></a>
 ## 已保存投递记录
@@ -131,6 +132,20 @@ Remote 路由提供 `create`、`list`、`catalog`、`view`、`history`、`edit`�
 Session 收件箱持久化先于任务回执写入，因此两份存储之间崩溃可能重复投递。Host 必须运行。指向某 Session 的活动任务会参与其归档准入；归档停止操作会删除这些活动任务。
 
 管理变更提交后，Schedule 向除操作者之外的每个已加载相关 Agent 排队发送尽力而为的通知。通知加入下一模型步骤，不开启新轮次；其 Session I/O 不占用管理／投递队列。每次投递新建的 Session 不会累积到相关元数据中。
+
+<a id="occurrence-rules"></a>
+### 错过的时点、检查与失败
+
+三条规则决定到期时点是否成为投递。`missed: "skip"` 在宿主到达该时点时已迟到超过 `missedAfterSeconds` 的情况下让其经过；默认的 `run` 投递最近一次。`check` 是每次定时投递前在目标目录中运行的 shell 命令：它没有输出时，该时点经过；否则其输出成为消息的一部分。未投递而经过的时点保存在 `lastSkip`。立即运行始终投递，并携带检查的输出。
+
+命令无需批准即可运行。它可以写入任务对话可以写入的位置，但绝不超出其项目，即使该对话拥有完全访问权限。非零退出码、超过时间上限或缺少 shell 执行器都算失败。
+
+`failures` 统计连续失败的时点：以错误结束的轮次、失败的检查，或无法打开的目的地。一个时点只计一次。重复任务或 `hook` 任务在 `pauseAfterFailures` 与 `pauseAfterSeconds` 都达到时暂停。成功运行会清除连续失败，恢复任务也会清除。
+
+<a id="web-requests"></a>
+### 来自 Web 的请求
+
+`receive(id, requests)` 用任务网址收到的请求启动任务。它与任务共用最小投递间隔和执行槽，因此提供方保留 `later` 答复留下的请求并再次提供。任何活动任务都可以有网址；只有 `hook` 任务依赖它。由提供方决定谁可以发送请求，并从请求头中移除凭据。
 
 <a id="delivery-by-another-host"></a>
 ### 由另一台 Host 投递
@@ -268,6 +283,15 @@ async history(request: ScheduleDeliveryHistoryRequest): Promise<ScheduleDelivery
 @Remote('run') async run(request: ScheduleRunRequest, signal?: AbortSignal): Promise<ScheduleRunResult>
 
 /**
+ * Start a task with requests that its web address received; an archived destination Session rejects with
+ * `schedule/target-archived`. Requests of one burst share a message, and whoever received them keeps those not taken.
+ * @param id - Task that the address belongs to.
+ * @param requests - At least one request, oldest first.
+ * @returns Whether a message with the first ones was delivered, they must wait, or no active task takes them.
+ */
+async receive(id: ScheduleRecord['id'], requests: readonly [WebRequest, ...WebRequest[]]): Promise<WebRequestOutcome>
+
+/**
  * Delete every ended Host task, leaving active tasks armed.
  *
  * Ended tasks never schedule another delivery, so the removal changes no pending
@@ -328,6 +352,23 @@ Durable task set changed; clients refetch global task and Session-active catalog
 
 Source: [`packages/schedule/schedule/src/types.ts`](../../packages/schedule/schedule/src/types.ts)
 
+<a id="scheduledeleted--emit"></a>
+
+#### `schedule/deleted` — emit
+
+Tasks were deleted for good, unlike one that only moved to another Host.
+
+```ts cordis-catalog
+/**
+ * Tasks were deleted for good, unlike one that only moved to another Host.
+ * @param ids - Deleted tasks.
+ * @mode emit
+ */
+'schedule/deleted'(ids: readonly ScheduleRecord['id'][]): void
+```
+
+Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
+
 <a id="scheduleresolve-agent--waterfall"></a>
 
 #### `schedule/resolve-agent` — waterfall
@@ -345,6 +386,24 @@ Restore a reminder's Session through its embedding's owning controller. Call nex
 ```
 
 Types: [Agent](core.zh.md) · [SessionId](core.zh.md)
+
+Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
+
+<a id="scheduletext--waterfall"></a>
+
+#### `schedule/text` — waterfall
+
+Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery. A rejection counts as a failed check or delivery.
+
+```ts cordis-catalog
+/**
+ * Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery.
+ * A rejection counts as a failed check or delivery.
+ * @param text - Text of the Host; next() returns it, or what later listeners made of it.
+ * @mode waterfall
+ */
+'schedule/text'(text: string, next: () => Promise<string>): Promise<string>
+```
 
 Source: [`packages/schedule/schedule/src/index.ts`](../../packages/schedule/schedule/src/index.ts)
 <!-- END GENERATED cordis-surface -->

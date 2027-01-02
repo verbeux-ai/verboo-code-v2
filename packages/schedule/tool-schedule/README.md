@@ -37,10 +37,10 @@ One shared `tool:schedule` system-prompt section requires explicit user authoriz
 
 ### The four tools
 
-- `schedule_create(title, prompt, rrule, target)` — Create one task. `title` has at most 120 characters and names the action and object in the user's language. `prompt` holds the instruction for each occurrence. `rrule` supplies one `DTSTART` line and one `RRULE` line in the [RFC 5545 subset of Schedule](../../../docs/subsystems/schedule.md#rrule-input). Returns the task with its generated id. The `target` input is required when destination confirmation is disabled.
+- `schedule_create(title, prompt, rrule, target, missed?, check?)` — Create one task. `title` has at most 120 characters and names the action and object in the user's language. `prompt` holds the instruction for each occurrence. `rrule` supplies one `DTSTART` line and one `RRULE` line in the [RFC 5545 subset of Schedule](../../../docs/subsystems/schedule.md#rrule-input). `missed` and `check` set the [rules for late occurrences and checks](../../../docs/subsystems/schedule.md#occurrence-rules). When `webRequests` of the Schedule service is on, `rrule` may be omitted to create a task that only its web address starts. Returns the task with its generated id. The `target` input is required when destination confirmation is disabled.
 - `schedule_list(active?, limit?, offset?)` — List one page of every Host task, including tasks that other Sessions created. Active tasks come first by next occurrence, and paused and ended tasks follow, newest first. `active: true` keeps only active tasks and `active: false` only paused and ended tasks; `limit` is 1 through 500 and defaults to 100.
 - `schedule_view(id)` — Read one task by id. An unknown id returns `{ id, code: 'schedule_not_found' }`.
-- `schedule_edit(id, action, ...)` — An `update` changes at least one of `title`, `prompt`, `rrule`, `target`, and `active`; `active: false` pauses the task and `active: true` resumes it. Resume needs a future occurrence; supply a new `rrule` if the old rule is exhausted. With `expectedUpdatedAt`, an update or delete of a task that changed after that read returns `schedule_conflict` and changes nothing. A `delete` accepts no patch field and removes the task with its saved deliveries.
+- `schedule_edit(id, action, ...)` — An `update` changes at least one of `title`, `prompt`, `rrule`, `target`, `active`, `missed`, and `check`; an empty `check` removes the command; `active: false` pauses the task and `active: true` resumes it. Resume needs a future occurrence; supply a new `rrule` if the old rule is exhausted. With `expectedUpdatedAt`, an update or delete of a task that changed after that read returns `schedule_conflict` and changes nothing. A `delete` accepts no patch field and removes the task with its saved deliveries.
 
 `target` selects the Session that receives each delivery: `this_session` delivers to the calling Session, `new_once` creates one Session at the first delivery and reuses it, and `new` creates a Session for every delivery. Omit it on edit to preserve the destination and settings. Supplying it replaces the destination; `new_once` reserves a different Session, and either creating target captures the project directory of the editing Session, or without a Workspace registry its original one, and the composed preset.
 
@@ -52,7 +52,7 @@ One shared `tool:schedule` system-prompt section requires explicit user authoriz
 
 `confirmCreation` defaults to false. The shipped Web presets that mount this tool enable it. When enabled, `schedule_clarify` asks about unresolved decisions such as scope, sources, recurrence, time, zone, and expected output. It returns only confirmed answers. Each question offers a recommendation and can allow manual input for open decisions.
 
-With confirmation enabled, `schedule_create` uses the [question service](../../interaction/user-questions/README.md) to show the task, its first occurrence, and three fixed destinations in the calling conversation. A recommendation never preselects a destination. Closing either form returns `creation_cancelled`. Creation saves only after a valid destination choice.
+With confirmation enabled, `schedule_create` uses the [question service](../../interaction/user-questions/README.md) to show the task, its first occurrence or its start by web address, its check command, and three fixed destinations in the calling conversation. A recommendation never preselects a destination. Closing either form returns `creation_cancelled`. Creation saves only after a valid destination choice.
 
 -----
 
@@ -113,7 +113,7 @@ Prefix-stable while the section text and mutation-tool visibility are unchanged.
 
 #### What the model sees
 
-The generated [`schedule_create`, `schedule_list`, `schedule_view`, and `schedule_edit` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-schedule) whenever this package is visible in the calling Agent's scope. The catalog shows the default configuration; the `target` description of `schedule_create` adds the configured spacing of `new` deliveries when it exceeds one minute.
+The generated [`schedule_create`, `schedule_list`, `schedule_view`, and `schedule_edit` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-schedule) whenever this package is visible in the calling Agent's scope. The catalog shows the default configuration; the `target` description of `schedule_create` adds the configured spacing of `new` deliveries when it exceeds one minute, and `webRequests` makes `rrule` optional and explains tasks that start by a web address.
 
 #### Token effect
 
@@ -127,7 +127,7 @@ Prefix-stable while tool definitions and visibility are unchanged. Mounting, dis
 
 #### What the model sees
 
-One canonical JSON text block per call. `schedule_create` returns the task; `schedule_list` returns `{ items, shown, total, limit, offset }`; `schedule_view` returns the task or `{ id, code: 'schedule_not_found' }`; and `schedule_edit` returns the updated task, `{ id, deleted: true }`, `{ id, code: 'schedule_not_found' }`, or `{ id, code: 'schedule_conflict' }`. Task results discriminate all seven timing kinds with `kind` and retain their authoritative timing fields. They include `id`, `title`, `prompt`, `scheduledAt`, `scheduledAtLocal`, `target`, `status`, optional `updatedAt` for revision comparison, and optional `lastDelivery` with `scheduledAt`, `deliveredAt`, and `targetSessionId`. The model input continues to expose RRULE; a rejected call returns `{ code, message }` with a declared output code.
+One canonical JSON text block per call. `schedule_create` returns the task; `schedule_list` returns `{ items, shown, total, limit, offset }`; `schedule_view` returns the task or `{ id, code: 'schedule_not_found' }`; and `schedule_edit` returns the updated task, `{ id, deleted: true }`, `{ id, code: 'schedule_not_found' }`, or `{ id, code: 'schedule_conflict' }`. Task results discriminate all eight kinds with `kind` and retain their authoritative timing fields; a `hook` task has neither `scheduledAt` nor `scheduledAtLocal`. They include `id`, `title`, `prompt`, `scheduledAt`, `scheduledAtLocal`, `target`, `status`, optional `updatedAt` for revision comparison, optional `missed` and `check`, an optional `lastProblem` sentence about a skipped occurrence or failures in a row, and optional `lastDelivery` with `scheduledAt`, `deliveredAt`, and `targetSessionId`. The model input continues to expose RRULE; a rejected call returns `{ code, message }` with a declared output code.
 
 #### Token effect
 
@@ -142,6 +142,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 <a id="known-limitations-and-deferred-work"></a>
 
 - **No tools without the Host service** — a composition that mounts this package without `ctx.schedule` leaves the plugin pending, so none of the four tools register.
+- **No tool returns a web address** — whoever has the address can start the task, so only the user reads it, in the detail of the task.
 - **Every call needs a calling Agent** — a call dispatched without one returns `internal_error` rather than guessing a Session.
 - **Every tool reaches every Host task** — `schedule_list` returns tasks that other Sessions created, and `schedule_view` and `schedule_edit` read, change, and delete any task by id. The authorization sentence guides model behavior; the Host does not validate user intent or add ownership checks per Session. A preset whose agents must not manage Host tasks omits the row.
 - **Deletion does not retract a queued message** — a message that the Host already delivered stays in the target Session inbox after a `schedule_edit` delete.

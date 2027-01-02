@@ -45,6 +45,8 @@ kind: "package-reference"
 
 -----
 
+本包还拥有右侧栏浏览器的工具。`registerSidebarTools` 接受一个 `SidebarSurface`，其中包含背后界面的指导、说明和页面操作：默认为桌面 webview，也可以是 [Verboo Server 的浏览器](../browser-use-verboo-server/README.zh.md)。
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 

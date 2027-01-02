@@ -375,6 +375,15 @@ export class PermissionPresetService extends TypertRemoteService {
   }
 
   /**
+   * Read the file access that a new Session starts with.
+   * @param name - the preset selected for it; an omitted or unknown name means the default preset.
+   * @returns the sandbox mode of that preset.
+   */
+  sandboxOf(name?: string): SandboxMode {
+    return (name === undefined ? undefined : this.specOf(name))?.sandbox ?? this.resolve(this.defaultPreset).sandbox
+  }
+
+  /**
    * Build the client option for an available preset or {@link CUSTOM_PRESET}.
    * A missing label falls back to the preset key.
    * @param name - a configured preset key, live `auto`, or `custom`.

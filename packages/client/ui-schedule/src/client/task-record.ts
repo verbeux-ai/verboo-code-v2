@@ -12,6 +12,22 @@ export function taskNextRunAt(task: Pick<ScheduleCatalogEntry, 'scheduledAt' | '
     ? task.deliveryFloorEndsAt : task.scheduledAt
 }
 
+/** Position of a task among others by its next run, with the tasks that no clock starts last.
+ * @param task - Catalog entry with its scheduled occurrence and optional delivery floor.
+ * @returns Comparable instant in epoch milliseconds.
+ */
+export function taskOrder(task: Pick<ScheduleCatalogEntry, 'kind' | 'scheduledAt' | 'deliveryFloorEndsAt'>): number {
+  return task.kind === 'hook' ? Number.MAX_SAFE_INTEGER : Date.parse(taskNextRunAt(task))
+}
+
+/** Whether a task can run more than once.
+ * @param task - Catalog entry being inspected.
+ * @returns False for a task that ends after its only run.
+ */
+export function taskRepeats(task: ScheduleCatalogEntry): boolean {
+  return task.kind !== 'after' && task.kind !== 'at' && !(task.kind === 'rrule' && hostFrequencyKind(task) === 'once')
+}
+
 /** The reusable target Session, or the latest per-execution Session when one exists.
  * @param task - Task whose conversation link is shown.
  * @returns Destination identity, if a delivery or reservation names one.

@@ -303,6 +303,11 @@
      on purpose: CSS modules hash container-name per module, so a name declared
      here can never match a query in another module's sheet. */
   container-type: inline-size;
+  /* WebKit first lays a size container out empty. Without its resting height,
+     the card would return shorter for a moment and the conversation above
+     would stop following its end. */
+  box-sizing: border-box;
+  min-height: calc(var(--dsh-composer-control-size, 0px) + 2 * var(--dsh-composer-toolbar-action-inset, 4px));
 }
 
 .row[data-model-compact] {
@@ -564,6 +569,7 @@
 
 .compact .row {
   gap: 5px 8px;
+  min-height: 0;
   padding-top: 0;
 }
 

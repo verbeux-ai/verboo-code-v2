@@ -44,7 +44,7 @@ async function fixture(prepare: (f: Prepared) => unknown = () => undefined) {
   await prepare({ ...host, projects, engines })
   const links = { one: new EngineLink(engines.one), two: new EngineLink(engines.two) }
   const cloud = new CloudSessions(host.ctx, projects, {
-    connect: place => links[place as 'one'], nameOf: place => place === 'one' ? 'Loja' : undefined, filesProgram: '/program', filesData: '/data',
+    connect: place => links[place as 'one'], nameOf: place => place === 'one' ? 'Loja' : undefined, filesProgram: '/program', filesData: '/data', localSkills: async () => [],
   })
   const files = MemoryFiles.created.at(-1) as MemoryFiles
   const here = vi.fn(async (_payload?: unknown): Promise<ConnectionRpcHandlerResult> => ({ ok: true, value: 'here' }))
@@ -1787,6 +1787,7 @@ describe('requests of exact routes', () => {
       ['GET', '/api/changes.diff'], ['GET', '/api/media'], ['POST', '/api/upload'],
     ])
     expect(await text(f.request('plugins'))).toBe('here unchanged')
+    expect(await text(f.request('server-browser.file?sessionId=session-main', { method: 'POST', body: 'x' }))).toBe('here unchanged')
     expect(await text(f.request('media?path=%2Froot%2Fshopping%2Fa.png'))).toBe('here unchanged')
     f.links.one.respond = () => { throw new Error('unexpected') }
     await expect(f.request('media?path=%2Froot%2Fshop%2Fa.png')).rejects.toThrow('unexpected')
@@ -2102,7 +2103,7 @@ describe('the state of the cloud mode', () => {
     const f = await fixture()
     const watcher = new AbortController()
     const told = f.cloud.watch(watcher.signal)
-    expect((await told.next()).value).toEqual({ available: true, projects: [], servers: [] })
+    expect((await told.next()).value).toEqual({ available: true, projects: [], servers: [], absence: null })
     await f.cloud.switch(shop, main, one, {}, signal)
     const same = state({})
     f.files.states.set(f.projects.get(shop)?.identity ?? '', same)
@@ -2110,10 +2111,23 @@ describe('the state of the cloud mode', () => {
     let last: CloudPlaces | undefined
     while (last?.projects[0]?.files !== same) last = (await told.next()).value as CloudPlaces
     expect(last).toEqual({
-      available: true, projects: [{ path: shop, server: one, away: true, secrets: false, files: same, going: false }], servers: [{ id: one, state: 'ready' }],
+      available: true, projects: [{ path: shop, server: one, directory: '/root/shop', away: true, secrets: false, files: same, going: false }],
+      servers: [{ id: one, state: 'ready' }], absence: null,
     })
     watcher.abort()
     expect(await told.next()).toEqual({ done: true, value: undefined })
+  })
+
+  it('tells what the user missed until it was seen', async () => {
+    const f = await fixture()
+    const since = '2026-12-31T08:00:00Z'
+    const missed = { id: main, state: 'finished', at: '2026-12-31T09:00:00Z' }
+    f.engines.one.base = () => ({ status: 200, text: JSON.stringify({ since, conversations: [missed] }) })
+    await f.cloud.switch(shop, main, one, {}, signal)
+    await vi.waitFor(async () => { expect((await places(f)).absence).toEqual({ since, conversations: [missed] }) })
+    expect(f.engines.one.asked).toEqual([['POST', '/v1/cloud/away', '{}']])
+    f.cloud.seen(main)
+    expect((await places(f)).absence).toBeNull()
   })
 
   it('applies what the user decides about the files of a known project', async () => {

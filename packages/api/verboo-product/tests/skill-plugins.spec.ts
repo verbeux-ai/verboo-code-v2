@@ -277,6 +277,26 @@ describe('Verboo skill plugins', () => {
     expect(unwrap(await app.plugins.list())).toHaveLength(64)
   })
 
+  it('tells where its skills are on this disk, without the ones of a project that is gone', async () => {
+    const profile = await temp()
+    const source = await localSource('sample')
+    const shared = await localSource('shared')
+    const app = await runtime(profile, source.path)
+    const install = async (from: typeof source, scope: Parameters<VerbooSkillPlugins['install']>[1]) =>
+      unwrap(await app.plugins.install(unwrap(await app.plugins.preview(from, signal)).token, scope))
+    const ofProject = await install(source, { kind: 'project', workspaceId: projectId })
+    const ofEveryone = await install(shared, { kind: 'profile' })
+    const folder = (id: string, name: string) => join(profile, 'verboo-plugins', id, 'skills', name)
+    const everyone = { path: folder(ofEveryone.id, 'shared'), rank: expect.any(Number) as number, onDemand: true }
+    const installed = await app.plugins.installed()
+    expect(installed).toHaveLength(2)
+    expect(installed).toEqual(expect.arrayContaining([
+      everyone, { ...everyone, path: folder(ofProject.id, 'sample'), project: source.path },
+    ]))
+    vi.spyOn(app.ctx.workspaceRegistry, 'get').mockReturnValue(undefined)
+    expect(await app.plugins.installed()).toEqual([everyone])
+  })
+
   it('loads candidates only for their owning scope and stops exposing removed or unreadable skill files', async () => {
     const profile = await temp()
     const source = await localSource('sample')

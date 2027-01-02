@@ -51,7 +51,7 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 - Every account address points at the model proxy, which answers only for models. Product and analytics requests end there.
 - `openai-account` asks that proxy which ChatGPT account it signs for, and offers no way to sign in or out. The computer lends the access to the server while a project works there, and the engine never reads it.
 - The [Claude route](../../llm/llm-anthropic-console/README.md) is off, because its sign-in belongs to the computer and its program would run in the customer environment. A conversation that uses Claude asks for another model here, and uses Claude again once it returns to the computer.
-- Integrations that need the customer's computer are disabled.
+- Integrations that need the customer's computer are disabled. The [server browser plugin](../../browser-use/browser-use-verboo-server/README.md) takes the place of its browser, and adds the vault of the server, the web addresses of automations, and the MCP servers and skills that the computers lend.
 - The desktop Host is the only client. It relays the calls of the conversations it gave away, and [moves their logs](../../api/session-controller/src/transfer.ts) and [project files](../../api/verboo-product/README.md).
 - `VERBOO_SCRATCH` holds the output that tools read back and the snapshots that git takes in the customer environment. `TMPDIR` must stay out of reach of that environment: this process loads native modules from there.
 
@@ -70,15 +70,15 @@ The [patch](cordis.patch.yml) replaces the local file, process and sandbox provi
 
 #### What the model sees
 
-The same presets and tools as the product bundle, without the browser and applications of the customer's computer. Agents use the services connected to the account, and conversations keep using the ChatGPT models of the computer; connecting an account or a service, the plan and the servers stay in the application. Paths such as `/projects` and every command belong to the customer environment.
+The same presets and tools as the product bundle, without the applications of the customer's computer. The browser is the one of the server, with [tools of its own](../../browser-use/browser-use-verboo-server/README.md#model-experience). Agents use the services connected to the account, and conversations keep using the ChatGPT models of the computer; connecting an account or a service, the plan and the servers stay in the application. Paths such as `/projects` and every command belong to the customer environment.
 
 #### Token effect
 
-The disabled extensions remove their tools and prompt text.
+The disabled extensions remove their tools and prompt text. The server browser plugin adds its own.
 
 #### KV Cache effect
 
-The composition is fixed for a release, so the prefix stays stable.
+The composition is fixed for a release. The prefix changes when a computer changes the MCP servers or skills that it lends.
 
 ## Known Limitations and Deferred Work
 
@@ -86,10 +86,10 @@ The composition is fixed for a release, so the prefix stays stable.
 
 - Terminals end when their conversation moves. The application asks first when a command, a background job or a turn is still running.
 - File changes of turns made before a move keep their summary only on the side that made them.
-- The settings, plugins and MCP servers of the computer have no effect here, and nobody can change those of the server.
+- The settings and interface plugins of the computer have no effect here, and nobody can change those of the server. Its MCP servers and skills work here while a project does, except those that need a program, a path or an address of the computer.
 - A schedule that names an agent preset of the computer which is not offered here cannot create its conversation.
 - ChatGPT models work for some days without the computer, until the access that it lent ends. The computer lends a new one whenever the application is open.
-- Models paid with credits are not available here, and neither are the skills and plugins the customer installed for the user account of the computer. Those inside the project are.
+- A skill stays on the computer when it is larger than 16 MB, has more than 2000 files, or would take the total above 48 MB. Files that hold keys, such as `.env`, never leave with a skill.
 - Losing the connection to the customer environment ends the engine. The supervisor starts it again and conversations resume from storage.
 
 <a id="dev-note"></a>

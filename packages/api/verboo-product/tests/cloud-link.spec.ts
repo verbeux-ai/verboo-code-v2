@@ -1,7 +1,7 @@
 /** The way to the engine of a customer server, over real TLS 1.3 connections of this computer. */
 import { once } from 'node:events'
 import type { ServerResponse } from 'node:http'
-import type { Duplex } from 'node:stream'
+import { Readable, type Duplex } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -433,5 +433,120 @@ describe('the ChatGPT account', () => {
     await expect(suspended.link.account('this-computer', access)).rejects.toEqual(unreachable('server_suspended'))
     const gone = await fixture({ account: (_request, response) => { response.destroy() } })
     await expect(gone.link.account('this-computer', null)).rejects.toEqual(unreachable())
+  })
+})
+
+it('the server learns the language of this computer with the session, and again when it changes', async () => {
+  const told: string[] = []
+  const f = await fixture({
+    session: (request, response) => {
+      const parts: Buffer[] = []
+      request.on('data', (part: Buffer) => { parts.push(part) })
+      request.on('end', () => {
+        told.push(Buffer.concat(parts).toString('utf8'))
+        answer(response, 200, { session: `fixture-session-of-login-${String(told.length)}` })
+      })
+    },
+  })
+  let device = ''
+  const link = new CloudLink(f.connection, () => device)
+  onTestFinished(() => { link.close() })
+  const { signal } = new AbortController()
+  await link.state(signal)
+  device = '{"languages":["pt-BR"],"timeZone":"America/Sao_Paulo"}'
+  await link.state(signal)
+  await link.state(signal)
+  expect(told).toEqual(['', device])
+})
+
+describe('what this computer lends', () => {
+  const servers = [{ name: 'docs', url: 'https://docs.example/mcp' }]
+  const bundle = (text: string) => ({ revision: 'r1', archive: Readable.from([text]) })
+
+  it('replaces the MCP servers and the skills, and tells which skills are there', async () => {
+    const received: string[] = []
+    const f = await fixture({ engine: async (request, response) => {
+      received.push(`${String(request.method)} ${String(request.url)} ${await text(request)}`)
+      if (request.url === '/v1/cloud/mcp/this-computer') answer(response, 200, { servers: [] })
+      else if (request.method === 'GET') answer(response, 200, { skills: { 'this-computer': 'r1' } })
+      else response.writeHead(204).end()
+    } })
+    await f.link.mcp('this-computer', servers as never)
+    await f.link.skills('this-computer', bundle('archive'))
+    await f.link.skills('this-computer', null)
+    expect(await f.link.skillsOf('this-computer')).toBe('r1')
+    expect(await f.link.skillsOf('other-computer')).toBe('')
+    expect(received).toEqual([
+      `PUT /v1/cloud/mcp/this-computer ${JSON.stringify({ servers })}`, 'PUT /v1/cloud/skills/this-computer?revision=r1 archive',
+      'DELETE /v1/cloud/skills/this-computer ', 'GET /v1/cloud/skills ', 'GET /v1/cloud/skills ',
+    ])
+  })
+
+  it('does not matter to a server from before it', async () => {
+    const f = await fixture({ engine: (_request, response) => { answer(response, 404, 'page not found') } })
+    await f.link.mcp('this-computer', [])
+    await f.link.skills('this-computer', bundle('archive'))
+    expect(await f.link.skillsOf('this-computer')).toBeUndefined()
+    expect(await f.link.away()).toBeUndefined()
+  })
+
+  it('is reported when the server refuses it, and waits for one that does not answer', async () => {
+    const f = await fixture({ engine: (_request, response) => { answer(response, 502, {}) } })
+    await expect(f.link.mcp('this-computer', [])).rejects.toThrow('the server answered 502 about the MCP servers')
+    await expect(f.link.skills('this-computer', null)).rejects.toThrow('the server answered 502 about the skills')
+    await expect(f.link.away()).rejects.toThrow('the server answered 502 about the absence')
+    const lost = await fixture({ engine: (_request, response) => { answer(response, 401, rejected) } })
+    await expect(lost.link.skills('this-computer', bundle('archive'))).rejects.toEqual(unreachable())
+    const suspended = await fixture({ engine: (_request, response) => { answer(response, 403, {}) } })
+    await expect(suspended.link.mcp('this-computer', [])).rejects.toEqual(unreachable('server_suspended'))
+  })
+})
+
+describe('the browser of the server', () => {
+  it('says whether it can be used', async () => {
+    const state = async (status: number, body: unknown) => {
+      const f = await fixture({ engine: (_request, response) => { answer(response, status, body) } })
+      return f.link.browserState(signal)
+    }
+    expect(await state(200, { state: 'unavailable' })).toBe('unavailable')
+    expect(await state(403, {})).toBe('lost')
+    const old = await fixture({ session: (_request, response) => { answer(response, 404, 'page not found') } })
+    expect(await old.link.browserState(signal)).toBe('unavailable')
+  })
+
+  it('opens a connection of its own with everything that came with the answer', async () => {
+    const f = await fixture({ refuse: (socket) => {
+      socket.on('error', () => undefined)
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: verboo-browser\r\n\r\nfirst')
+      return true
+    } })
+    const socket = await f.link.upgrade('/v1/cloud/browser/talk/watch', 'verboo-browser', signal)
+    onTestFinished(() => { socket.destroy() })
+    const [part] = await once(socket, 'data') as [Buffer]
+    expect(part.toString('utf8')).toBe('first')
+  })
+
+  it('cannot be reached without the server, and says so', async () => {
+    const open = (link: CloudLink) => link.upgrade('/v1/cloud/browser/talk/watch', 'verboo-browser', signal)
+    const suspended = await fixture({ session: (_request, response) => { answer(response, 403, { error: 'suspended' }) } })
+    await expect(open(suspended.link)).rejects.toEqual(unreachable('server_suspended'))
+    const old = await fixture({ session: (_request, response) => { answer(response, 404, 'page not found') } })
+    await expect(open(old.link)).rejects.toEqual(unreachable())
+    const dropped = await fixture({ refuse: (socket) => { socket.destroy(); return true } })
+    await expect(open(dropped.link)).rejects.toEqual(unreachable())
+    const moved = await fixture()
+    await moved.link.state(signal)
+    await new Promise<void>((resolve) => { moved.https.close(() => { resolve() }); moved.https.closeAllConnections() })
+    await expect(open(moved.link)).rejects.toEqual(unreachable())
+  })
+
+  it('takes what goes to its vault', async () => {
+    const seen: string[] = []
+    const f = await fixture({ engine: async (request, response) => {
+      seen.push(`${String(request.method)} ${String(request.url)} ${await text(request)}`)
+      answer(response, 200, { items: [] })
+    } })
+    expect(await f.link.vault('POST', '', '{"items":[]}', signal)).toEqual({ status: 200, text: '{"items":[]}' })
+    expect(seen).toEqual(['POST /v1/cloud/vault {"items":[]}'])
   })
 })

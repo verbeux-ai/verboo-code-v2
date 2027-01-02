@@ -22,7 +22,7 @@ const t = (key: keyof typeof pt, values: Record<string, string | number | undefi
   pt[key].replace(/\{(\w+)\}/gu, (_match, name: string) => String(values[name] ?? ''))
 const shop: CloudServer = {
   id: '00000000-0000-4000-8000-000000000601' as CloudServerId, name: 'Loja', status: 'running', address: '203.0.113.7',
-  plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, expiresAt: '2027-01-24T12:00:00Z', renewable: true,
+  plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, expiresAt: '2027-01-24T12:00:00Z', renewable: true, emailNotices: null,
 }
 const account = (servers: CloudServer[], extra: Partial<CloudServers> = {}): CloudServers => ({
   enabled: true, canBuy: false, waiting: 0, servers, ...extra,
@@ -63,6 +63,10 @@ function show(servers: CloudServers | null, failed = false, options: { reading?:
   const { read, props, actions: shared } = observed(servers, { failed, ...options })
   const actions = {
     loadServers: vi.fn(), controlServer: vi.fn(async () => true), renameServer: vi.fn(async () => true), openServersSite: vi.fn(),
+    setServerNotices: vi.fn(async () => true),
+    listVault: vi.fn<PageOnly['listVault']>(async () => ({ ok: true, data: [] })), addVaultItem: vi.fn<PageOnly['addVaultItem']>(),
+    editVaultItem: vi.fn<PageOnly['editVaultItem']>(), removeVaultItem: vi.fn<PageOnly['removeVaultItem']>(),
+    listVaultUses: vi.fn<PageOnly['listVaultUses']>(), importVault: vi.fn<PageOnly['importVault']>(), vaultProjects: () => [],
   }
   return { ...actions, ...shared, read, ...render(<ServersPage {...props} {...actions} />) }
 }
@@ -221,6 +225,34 @@ it('gives a server another name, and says when it was not saved', async () => {
   await act(async () => { fireEvent.submit(field.form!) })
   expect(view.renameServer).toHaveBeenCalledTimes(2)
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('chooses whether a server writes by e-mail, and says when the choice was not saved', async () => {
+  const view = show(account([{ ...shop, emailNotices: null }]))
+  expect(screen.queryByRole('switch', { name: pt.serverNotices })).toBeNull()
+  view.unmount()
+  const offered = { ...shop, emailNotices: true }
+  const { setServerNotices } = show(account([offered]))
+  const choice = () => screen.getByRole<HTMLButtonElement>('switch', { name: pt.serverNotices })
+  expect(choice().getAttribute('aria-checked')).toBe('true')
+  setServerNotices.mockResolvedValueOnce(false)
+  fireEvent.click(choice())
+  expect([choice().getAttribute('aria-checked'), choice().disabled]).toEqual(['false', true])
+  await act(async () => undefined)
+  expect(setServerNotices).toHaveBeenLastCalledWith(offered, false)
+  expect([choice().getAttribute('aria-checked'), screen.getByRole('alert').textContent]).toEqual(['true', pt.settingsSaveFailed])
+  await act(async () => { fireEvent.click(choice()) })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('opens the vault of a running server and comes back', async () => {
+  show(account([{ ...shop, status: 'stopped' }])).unmount()
+  const view = show(account([shop]))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: pt.vault })) })
+  expect(view.listVault).toHaveBeenCalledExactlyOnceWith(shop.id, expect.any(AbortSignal))
+  expect(screen.getByRole('heading', { name: pt.vault })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: pt.servers }))
+  expect(screen.getByText('203.0.113.7')).toBeTruthy()
 })
 
 it('keeps a server in the sidebar, and says when the choice was not saved', async () => {

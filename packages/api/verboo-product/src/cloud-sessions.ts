@@ -24,17 +24,24 @@ import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionFetchRelay, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type { ScheduleId } from '@deepseek-ai/dsh-schedule/client'
 import { z } from 'zod'
-import { CloudAccounts, type CloudAccountsOwner } from './cloud-accounts.ts'
+import { PAGE_FILE_PATH } from './cloud-browser-files.ts'
+import { CloudAccounts } from './cloud-accounts.ts'
+import { taskAddress } from './cloud-address.ts'
+import { CloudAway } from './cloud-away.ts'
 import { FOLLOWING, SCHEDULES, SHARED } from './cloud-endpoints.ts'
 import { changesOf, CloudHost, type CloudHostOwner, type EventFrame } from './cloud-host.ts'
 import { CloudUnreachable, type CloudLink, type CloudStreams } from './cloud-link.ts'
 import { CloudFiles, CloudFilesError } from './cloud-files.ts'
+import type { CloudLoans, CloudLoansOwner } from './cloud-loans.ts'
+import { CloudMcp } from './cloud-mcp.ts'
 import type { CloudProject, CloudProjects } from './cloud-projects.ts'
 import { CloudSchedules, type CloudSchedulesOwner } from './cloud-schedules.ts'
+import { CloudSkills, type LocalSkill } from './cloud-skills.ts'
 import { Outlet, until } from './cloud-streams.ts'
 import { Turns } from './cloud-turns.ts'
-import type { CloudConflictChoice, CloudPlaces, CloudServerId, CloudSwitch, CloudSwitchOptions } from './types.ts'
+import type { CloudConflictChoice, CloudPlaces, CloudServerId, CloudSwitch, CloudSwitchOptions, TaskAddress } from './types.ts'
 
 type Next = Parameters<RemoteRelay['invoke']>[1]
 type NextStream = Parameters<RemoteRelay['open']>[2]
@@ -109,16 +116,23 @@ export interface CloudSessionsOptions {
   readonly filesProgram: string
   /** Folder that only that program uses. */
   readonly filesData: string
+  /** Lists the skills that this computer has for every project or for one of them. */
+  localSkills(this: void): Promise<readonly LocalSkill[]>
 }
 
 /** Decides where each conversation of this computer runs, and answers for those that run on a server. */
-export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedulesOwner, CloudAccountsOwner {
+export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedulesOwner, CloudLoansOwner {
   private readonly transfer: SessionTransfer
   private readonly files: CloudFiles
   /** Schedules of the projects. */
   readonly schedules: CloudSchedules
   /** ChatGPT account on each server. */
   readonly accounts: CloudAccounts
+  /** MCP servers of this computer on each server. */
+  readonly mcp: CloudMcp
+  /** Skills of this computer on each server. */
+  readonly skills: CloudSkills
+  private readonly away: CloudAway
   private readonly connections = new Map<string, CloudHost>()
   private readonly events = new Set<Outlet<EventFrame>>()
   private readonly controls = new Set<Outlet<SessionControlFrame>>()
@@ -156,10 +170,13 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     })
     this.schedules = new CloudSchedules(ctx, projects, this)
     this.accounts = new CloudAccounts(ctx, projects, this)
+    this.mcp = new CloudMcp(ctx, projects, this, options.nameOf)
+    this.skills = new CloudSkills(ctx, projects, this, options.localSkills)
+    this.away = new CloudAway(() => { this.changed() })
     ctx.effect(() => async () => {
       await Promise.all([this.files.close(), ...[...this.connections.values()].map(host => host.close())])
       await this.schedules.idle()
-      await this.accounts.idle()
+      await Promise.all(this.loans.map(one => one.idle()))
       await projects.close()
     }, 'Verboo cloud conversations')
     ctx.effect(() => ctx.typertGateway.relay(this), 'Verboo cloud relay')
@@ -173,10 +190,10 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
       else this.host(place)
     }
     for (const [, { server }] of projects.all()) this.host(server)
-    for (const [server, { until }] of projects.loans()) {
+    for (const [kind, server, { until }] of projects.loans()) {
       // One that ended needs nothing from a server that may be gone.
       if (until > Date.now()) this.host(server)
-      else this.attempt(projects.endLoan(server))
+      else this.attempt(projects.endLoan(kind, server))
     }
     for (const { id, server, kept, partial } of projects.left()) {
       if (kept !== undefined && partial) this.attempt(this.moves.take(id, () => this.resume(id, server, kept)))
@@ -206,7 +223,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
       if (!either.aborted && stopping(outcome) && this.projects.get(path)?.going !== undefined) {
         await this.projects.update(path, { going: undefined })
         this.changed()
-        this.accounts.sync()
+        this.lend()
       }
       return outcome
     })
@@ -227,7 +244,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
       const stopped = !project.away && project.whole !== true
       await this.projects.update(path, { going: undefined, stopped })
       this.changed()
-      this.accounts.sync()
+      this.lend()
       if (stopped) await this.files.pause(project.identity).catch((error: unknown) => { this.excuse(error) })
     })
   }
@@ -318,6 +335,25 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     }
   }
 
+  /**
+   * Forget what the user saw of the absence.
+   * @param id - the conversation that was opened, or null for all of them.
+   */
+  seen(id: SessionId | null): void {
+    this.away.seen(id)
+  }
+
+  /**
+   * Read or change the web address of an automation.
+   * @param task - the automation.
+   * @param action - what to do. An address that is renewed stops working.
+   * @param signal - caller cancellation.
+   * @returns the address, or why there is none.
+   */
+  async address(task: ScheduleId, action: 'read' | 'open' | 'renew' | 'close', signal: AbortSignal): Promise<TaskAddress> {
+    return await taskAddress(await this.schedules.serverOf(task), task, action, signal)
+  }
+
   /** The login changed: every server is entered again with the new one. */
   reset(): void {
     for (const host of this.connections.values()) {
@@ -345,7 +381,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
       void this.gatherAll(path, false)
     }
     this.schedules.sync()
-    this.accounts.connected(host)
+    for (const one of this.loans) one.connected(host)
+    this.attempt(this.away.connected(host))
   }
 
   scheduled(): void {
@@ -472,6 +509,8 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
   /** Uploads, changed files and media of a conversation have routes of their own. */
   private async fetch(request: Request, next: Parameters<ConnectionFetchRelay>[1]): Promise<Response> {
     const url = new URL(request.url)
+    // The engine has no part in it: the base system of the server takes the file.
+    if (url.pathname === PAGE_FILE_PATH) return await next()
     const query = url.searchParams
     const id = query.get('sessionId') as SessionId | null
     const path = query.get('path') ?? ''
@@ -731,9 +770,28 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     return host
   }
 
+  /** Everything that this computer lends to a server. */
+  private get loans(): readonly CloudLoans[] {
+    return [this.accounts, this.mcp, this.skills]
+  }
+
+  /** Bring every server to what it needs after something moved. */
+  private lend(): void {
+    for (const one of this.loans) one.sync()
+  }
+
   needs(place: string): boolean {
     return this.projects.all().some(([, { server, away, going }]) => server === place && (away || going !== undefined))
       || this.transfer.away().some(([, away]) => away.place === place)
+  }
+
+  /**
+   * Find the server whose browser a conversation uses.
+   * @param id - conversation.
+   * @returns the way to that server, or undefined while the conversation runs on this computer.
+   */
+  browserOf(id: SessionId): { readonly link: CloudLink } | undefined {
+    return this.hostOf(id)
   }
 
   private hostOf(id: SessionId): CloudHost | undefined {
@@ -787,14 +845,14 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
         if (server !== null || how.copied !== true || !(error instanceof CloudFilesError && error.reason === 'unreachable')) throw error
       }
     }
-    if (server !== null) await this.accounts.arrived(server)
+    if (server !== null) await Promise.all(this.loans.map(one => one.arrived(server)))
     if (root !== undefined) {
       this.reread(await this.align(root, server, server === null ? undefined : project?.directory, how.copied === true))
     }
     if (project !== undefined) await this.projects.update(path, { away: server !== null, going: undefined })
     this.changed()
     this.schedules.sync()
-    this.accounts.sync()
+    this.lend()
     return { outcome: 'done' }
   }
 
@@ -813,7 +871,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
         this.showAgain(id)
       }).catch((error: unknown) => { this.excuse(error) })
     }
-    this.accounts.sync()
+    this.lend()
   }
 
   /** Whether a conversation is at a server where its project does not work. */
@@ -847,7 +905,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     // The server answered, so from here on only the user ends this, whatever happens to the page, the connection or this Host.
     await this.projects.update(path, { going: root ?? true })
     this.changed()
-    this.accounts.sync()
+    this.lend()
     await this.level(path, 'computer', signal)
     return undefined
   }
@@ -892,11 +950,12 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
   private places(): CloudPlaces {
     return {
       available: true,
-      projects: this.projects.all().map(([path, { identity, server, away, secrets = false, going }]) => ({
-        path, server: server as CloudServerId, away, secrets, files: this.files.stateOf(identity) ?? null,
+      projects: this.projects.all().map(([path, { identity, server, directory = null, away, secrets = false, going }]) => ({
+        path, server: server as CloudServerId, directory, away, secrets, files: this.files.stateOf(identity) ?? null,
         going: going !== undefined && this.listed(path),
       })),
       servers: [...this.connections.values()].map(({ place, state }) => ({ id: place as CloudServerId, state })),
+      absence: this.away.absence(),
     }
   }
 
@@ -985,6 +1044,7 @@ export class CloudSessions implements RemoteRelay, CloudHostOwner, CloudSchedule
     const [row, held] = [host.rows.get(id), host.projections.get(id)]
     if (row !== undefined) this.announce({ type: 'emit', event: 'api-session/added', args: [row] })
     if (held !== undefined) this.control(changesOf(id, held))
+    host.askEarly()
   }
 
   /** Read again the list of a server that received a conversation. One that fails is read with the next connection. */

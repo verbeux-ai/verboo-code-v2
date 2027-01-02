@@ -19,6 +19,10 @@ import { registerSidebarTools } from './sidebar-tools.ts'
 import { requireVisionInput } from './vision.ts'
 import { registerTool } from './tool-registration.ts'
 
+export { PAGE_ACTION_SCHEMA } from './action-schemas.ts'
+export { registerSidebarTools, type SidebarSurface } from './sidebar-tools.ts'
+export { registerTool } from './tool-registration.ts'
+
 /** Cordis identity for the Verboo Chrome extension provider. */
 export const name = 'browser-use-verboo-extension'
 

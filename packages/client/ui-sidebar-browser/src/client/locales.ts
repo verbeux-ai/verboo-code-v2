@@ -1,4 +1,6 @@
 /** Locale-owned Browser tab copy. */
+import { deServer, enServer, esServer, frServer, jaServer, ptServer, ruServer, zhServer } from './server/locales.ts'
+
 const previewEn = {
   'profile.title': 'Project browser session',
   'profile.remember': 'Remember session for this project',
@@ -48,6 +50,7 @@ const previewEn = {
 
 /** Chinese labels for the sidebar browser and preview controls. */
 export const zh = {
+  ...zhServer,
   'change.region': '选取的区域',
   'change.batch-region': '页面 {url} 的选区，横向为可见宽度的 {left}% 至 {right}%，纵向为可见高度的 {top}% 至 {bottom}%。',
   'change.batch-region-text': '该区域内可见的内容包括“{text}”。',
@@ -186,6 +189,7 @@ export type SidebarBrowserKey = keyof typeof zh
 
 /** English dictionary with the same keys. */
 export const en = {
+  ...enServer,
   'change.region': 'Selected area',
   'change.batch-region': 'Area on {url} from {left}% to {right}% across and {top}% to {bottom}% down the visible page.',
   'change.batch-region-text': 'Visible content in that area includes “{text}”.',
@@ -285,6 +289,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...jaServer,
   'change.region': '選択範囲',
   'change.batch-region': 'ページ {url} の表示範囲で横 {left}% から {right}%、縦 {top}% から {bottom}% の領域。',
   'change.batch-region-text': 'この範囲には「{text}」が表示されています。',
@@ -377,6 +382,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...esServer,
   'change.region': 'Área seleccionada',
   'change.batch-region': 'Área en {url}, del {left}% al {right}% del ancho y del {top}% al {bottom}% de la altura visible.',
   'change.batch-region-text': 'En el área seleccionada aparece «{text}».',
@@ -469,6 +475,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...frServer,
   'change.region': 'Zone sélectionnée',
   'change.batch-region': 'Zone sur {url}, de {left}% à {right}% de la largeur et de {top}% à {bottom}% de la hauteur visible.',
   'change.batch-region-text': 'La zone sélectionnée contient « {text} ».',
@@ -561,6 +568,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...deServer,
   'change.region': 'Ausgewählter Bereich',
   'change.batch-region': 'Bereich auf {url} von {left}% bis {right}% der Breite und von {top}% bis {bottom}% der sichtbaren Höhe.',
   'change.batch-region-text': 'Im ausgewählten Bereich steht „{text}“.',
@@ -653,6 +661,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...ruServer,
   'change.region': 'Выделенная область',
   'change.batch-region': 'Область на {url} от {left}% до {right}% по ширине и от {top}% до {bottom}% по высоте видимой части страницы.',
   'change.batch-region-text': 'В выделенной области видно «{text}».',
@@ -745,6 +754,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...ptServer,
   'change.region': 'Área selecionada',
   'change.batch-region': 'Área na página {url}, de {left}% a {right}% da largura e de {top}% a {bottom}% da altura visível.',
   'change.batch-region-text': 'Na área selecionada aparece “{text}”.',

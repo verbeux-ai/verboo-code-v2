@@ -18,6 +18,7 @@ export interface ProductPackagePolicy {
 export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolicy>> = {
   'packages/core/agent-tool-presentation': { category: 'optional', reason: 'Deprecated selector retained for existing executor configurations.' },
   'packages/bundle/verboo-cloud': { category: 'optional', reason: 'Composition of the engine that runs on a customer server.' },
+  'packages/browser-use/browser-use-verboo-server': { category: 'optional', reason: 'Browser, vault and lent services of a customer server, mounted only by the engine that runs there.' },
   'packages/computer-use/computer-use': { category: 'optional', reason: 'Service definition used by explicitly selected computer providers.' },
   'packages/computer-use/verboo-computer-use': { category: 'optional', reason: 'Mounted by the Tauri desktop patch, where the native application supplies its input.' },
   'packages/lsp/lsp': { category: 'optional', reason: 'Service definition for deployment-configured language servers.' },

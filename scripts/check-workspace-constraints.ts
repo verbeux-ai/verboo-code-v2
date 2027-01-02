@@ -87,6 +87,7 @@ const productPackageDirectories: ReadonlySet<string> = new Set([
   'packages/api/verboo-mcp',
   'packages/api/verboo-product',
   'packages/browser-use/browser-use-verboo-extension',
+  'packages/browser-use/browser-use-verboo-server',
   'packages/bundle/verboo-app',
   'packages/bundle/verboo-cloud',
   'packages/client/ui-verboo',

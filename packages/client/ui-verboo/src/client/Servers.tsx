@@ -1,11 +1,13 @@
 /** The account's own servers and what they are using. Buying and renewing stay on the website. */
 import { useEffect, useRef, useState } from 'react'
-import { Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Input, Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CloudServer, CloudServerAction } from '@deepseek-ai/dsh-api-verboo-product/types'
 import type { PageProps } from './contracts.ts'
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
 import { Busy, Notice, PageHead } from './PageParts.tsx'
+import { VaultPage } from './VaultPage.tsx'
+import type { VaultActions } from './vault.ts'
 import { PinServer, ServerMeters, useServerReading, type ServerUsageProps } from './ServerUsage.tsx'
 import base from './Product.module.css'
 import css from './Servers.module.css'
@@ -16,9 +18,11 @@ export interface ServersActions {
   controlServer(this: void, server: CloudServer, action: CloudServerAction): Promise<boolean>
   /** Change how the account calls a server; resolves to whether the name was stored. */
   renameServer(this: void, server: CloudServer, name: string): Promise<boolean>
+  /** Choose whether the account hears by e-mail from a server while no application is open; resolves to whether it was stored. */
+  setServerNotices(this: void, server: CloudServer, on: boolean): Promise<boolean>
   openServersSite(this: void): void
 }
-type Props = Pick<PageProps, 't' | 'refreshServerUsage'> & ServerUsageProps & ServersActions & {
+type Props = Pick<PageProps, 't' | 'refreshServerUsage'> & ServerUsageProps & ServersActions & VaultActions & {
   /** Milliseconds between reads while the page is open. */
   refreshMs?: number
 }
@@ -40,6 +44,26 @@ function Usage({ server, ...props }: ServerUsageProps & { server: CloudServer })
   </>
 }
 
+/** Whether the account hears by e-mail from a server while no application is open. */
+function EmailNotices({ server, setServerNotices, t }: Pick<Props, 'setServerNotices' | 't'> & { server: CloudServer }) {
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const [failed, setFailed] = useState(false)
+  const choose = async (on: boolean) => {
+    setChosen(on)
+    setFailed(false)
+    setFailed(!await setServerNotices(server, on))
+    setChosen(null)
+  }
+  const label = t('serverNotices')
+  return <div className={css.notices}>
+    <label className={base.settingsSwitch}><span>{label}<small>{t('serverNoticesHint')}</small></span>
+      <Switch
+        className={base.settingsSwitchControl} checked={chosen ?? server.emailNotices === true} disabled={chosen !== null} label={label}
+        onChange={(on) => { void choose(on) }} /></label>
+    {failed && <p className={css.muted} role="alert">{t('settingsSaveFailed')}</p>}
+  </div>
+}
+
 /**
  * Show each server with what it is using, its address, paid period and controls.
  * @param props - account observations and server commands.
@@ -57,6 +81,7 @@ export function ServersPage(props: Props) {
   const [renaming, setRenaming] = useState<CloudServer | null>(null)
   const [name, setName] = useState('')
   const [unnamed, setUnnamed] = useState(false)
+  const [vault, setVault] = useState<CloudServer | null>(null)
   const load = useRef(props.loadServers)
   load.current = props.loadServers
   useEffect(() => {
@@ -80,6 +105,9 @@ export function ServersPage(props: Props) {
     if (stored) setRenaming(null)
     setUnnamed(!stored)
   }
+  if (vault !== null) return <main className={base.page} data-verboo-page="vault">
+    <VaultPage {...props} locale={locale} server={vault} onBack={() => { setVault(null) }} />
+  </main>
   const until = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   return <main className={base.page} data-verboo-page="servers">
     <PageHead title={t('servers')} description={t('serversSubtitle')} t={t} onRefresh={() => {
@@ -120,7 +148,11 @@ export function ServersPage(props: Props) {
               {server.address && <div><dt>{t('serverAddress')}</dt><dd className={css.address}>{server.address}</dd></div>}
               {server.status !== 'creating' && <div><dt>{t('serverUntil')}</dt><dd>{until.format(new Date(server.expiresAt))}</dd></div>}
             </dl>
+            {server.emailNotices !== null && <EmailNotices server={server} setServerNotices={props.setServerNotices} t={t} />}
             <div className={css.actions}>
+              {server.status === 'running' && <button type="button" className={base.secondary} onClick={() => { setVault(server) }}>
+                <Glyph name="shield-check" size={14} />{t('vault')}
+              </button>}
               {(stopped || server.status === 'running') && <>
                 <button type="button" className={base.secondary} disabled={busy}
                   onClick={() => { void send(server, stopped ? 'start' : 'stop') }}>{t(stopped ? 'serverStart' : 'serverStop')}</button>

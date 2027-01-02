@@ -50,17 +50,21 @@ Schedule owns task storage and delivery. Agent tools and the Web UI use the same
 
 ### Configuration and management API
 
-The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersistence`. Embeddings activate existing Sessions through `schedule/resolve-agent`; the Web composition injects `sessionController` as the fallback and creation provider. New destinations require that creation provider. Delivery needs a backend that acknowledges `session/flush`; storage-domain owns backend routing.
+The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersistence`. Embeddings activate existing Sessions through `schedule/resolve-agent`; the Web composition injects `sessionController` as the fallback and creation provider. New destinations require that creation provider. A `schedule/text` listener can change what a check printed and each delivered message before the task or its Session keeps it. Delivery needs a backend that acknowledges `session/flush`; storage-domain owns backend routing.
 
 | Configuration | Default | Meaning |
 |---|---|---|
 | `deliveryHistoryDays` | `30` | Retain 1–3650 days of receipts, measured back from each appended delivery. |
 | `deliveryHistoryRecords` | `200` | Retain the newest 1–10,000 receipts per task. |
 | `newSessionIntervalSeconds` | `60` | Delivery floor for `new` targets, from 60 through 604,800 seconds. |
+| `webRequests` | `false` | A provider delivers web requests to the tasks of this Host, so Agents may create tasks without a schedule. |
+| `missedAfterSeconds` | `600` | Delay after which an undelivered occurrence counts as missed, from 60 through 604,800 seconds. |
+| `pauseAfterFailures`, `pauseAfterSeconds` | `3`, `3600` | Failures in a row, and least seconds since the first of them, that pause a repeating task. |
+| `checkTimeoutSeconds`, `checkOutputBytes` | `60`, `16384` | Time limit of a check command, and bytes of its output that a delivery carries. |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-schedule) defines all fields. Remote `deliveryLimits()` exposes the effective new-Session interval for UI hints.
 
-Create with `create({ title, prompt, timing, target? }, actorSessionId?, signal?)`. `timing.kind` selects `after`, `at`, `every`, `daily`, `weekly`, `cron`, or `rrule`; only its corresponding selector is accepted. The [Schedule reference](../../../docs/subsystems/schedule.md#recurrence-rules) defines each selector and its bounds. For example:
+Create with `create({ title, prompt, timing, target?, missed?, check? }, actorSessionId?, signal?)`. `timing.kind` selects `after`, `at`, `every`, `daily`, `weekly`, `cron`, `rrule`, or `hook`; only its corresponding selector is accepted. The [Schedule reference](../../../docs/subsystems/schedule.md#recurrence-rules) defines each selector and its bounds. For example:
 
 ```json
 {"title":"Deploy check","prompt":"Check the deployment.","timing":{"kind":"cron","cron":{"expression":"*/15 9-17 * * 1-5","time_zone":"Asia/Shanghai"}},"target":{"kind":"new_once"}}
@@ -70,13 +74,15 @@ RRULE timing uses `{ kind: "rrule", rrule: "DTSTART:…\nRRULE:…" }`. The mode
 
 The `session` target reuses an existing, unarchived, non-delegated Session; unloaded targets are validated through the header-only `SessionPersistence.stat()` read without activation or history replay. The default `new_once` reserves one Session id, creates it on first delivery, and reuses it. The `new` target creates a fresh Session per delivery. Arming either creating target requires the Session creation provider. Optional `create` values select the directory and preset; omitted values use Host defaults. See [delivery targets](../../../docs/subsystems/schedule.md#delivery-targets) for creation, naming, reuse, and archive admission.
 
-`edit({ id, action: "update", patch, expectedUpdatedAt? }, actorSessionId?, signal?)` changes `title`, `prompt`, `timing`, `target`, or `active`; `action: "delete"` removes the task. Revision mismatch returns `schedule_conflict`; `null` compares an absent stored revision. An equivalent edit preserves the committed occurrence and writes the current format. Pause keeps the task; resume computes its next future occurrence.
+`edit({ id, action: "update", patch, expectedUpdatedAt? }, actorSessionId?, signal?)` changes `title`, `prompt`, `timing`, `target`, `active`, `missed`, or `check`; `action: "delete"` removes the task. Revision mismatch returns `schedule_conflict`; `null` compares an absent stored revision. An equivalent edit preserves the committed occurrence and writes the current format. Pause keeps the task; resume computes its next future occurrence.
 
 `list({ active?, limit?, offset? })`, `catalog()`, `view({ id })`, `history({ id, limit, before? })`, and `run({ id })` serve every Host task. Remote `create` and `edit` delegate to the same native methods. The package root and `/client` expose the same unprefixed types. Remote input failures use `schedule/input-invalid` with `details.code`.
 
 `deleteInactive()` removes all ended tasks in one domain batch and preserves active and paused tasks. It returns the removed count; an empty ended set performs no write. A successful nonempty batch emits `schedule/changed` without Agent notices. A rejected batch also emits the event and rejects without a count; normal failure preserves all rows, while an `unknown-state` failure may have removed rows and quarantines the domain until reopening.
 
 Another Host can take over the delivery of a task. `registerElsewhere(check)` names the tasks that another Host delivers now: they stay listed and editable here, are neither timed nor run, and `recheck()` reads the answer again when it may have changed. `stored()` returns complete rows, `drop(task)` removes a row only while it still equals the given one, and `adopt(task)` stores a row under its own id once. None of them creates Agent notices. The caller drops a task on one Host before the other one adopts it, and keeps a durable copy in between.
+
+`receive(id, requests)` delivers requests from the web address of a task, and answers `started` with how many of them one message took, `later`, or `discarded`. The provider owns the address, keeps the requests that were not taken, and hears through `schedule/deleted` that a task is gone for good. See [late occurrences, checks and failures](../../../docs/subsystems/schedule.md#occurrence-rules) for `missed`, `check`, and the automatic pause.
 
 <a id="storage-format"></a>
 ### Storage format and upgrades
@@ -110,13 +116,15 @@ One current JSON task has this envelope; the table key must equal `record.id`:
 
 | Task member | Meaning and read defaults |
 |---|---|
-| `record` | Required common fields and exactly the selected kind's fields, as defined below. All seven kinds remain first-class. |
+| `record` | Required common fields and exactly the selected kind's fields, as defined below. All eight kinds remain first-class. |
 | `target` | Existing `session`, reserved-and-reused `new_once`, or per-delivery `new`. Without it, a stored top-level `sessionId` supplies the existing destination; without either, reserve a deterministic `new_once` destination. An explicit target ignores the old binding. |
 | `status` | `active`, `paused`, or `ended`; omission means `active`, and old `inactive` means `ended`. |
 | `involvedSessionIds` | Notification destinations; omission starts with the reusable/reserved target or `[]` for `new`. |
 | `createdAt`, `updatedAt` | Optional known timestamps. Unknown historical values stay absent. |
 | `lastDelivery`, `deliveryHistory` | Optional receipt and history. A missing history exposes the latest receipt and marks earlier records unavailable; no prompt or destination is invented. [Saved deliveries](../../../docs/subsystems/schedule.md#saved-delivery-records) defines receipt fields and retention. |
 | `pendingDelivery` | Optional `{ targetSessionId }` reservation before creating a per-delivery Session. |
+| `missed`, `check` | Optional rules of the user. Absence of `missed` means `run`; absence of `check` means that every due occurrence is delivered. |
+| `lastSkip`, `failures` | Optional latest results of those rules: the occurrence that passed without a delivery and why, and the failures in a row. They do not change `updatedAt`. |
 | `defaults` | Optional `{ permissionPreset?, timeZone? }` of the computer that a task came from. Sessions that the task creates start with that preset, and its messages report that zone. |
 
 Current writers store explicit target, status, involvement, and history, omit top-level `sessionId`, and keep timestamps absent when unknown. Both versions decode into one task type using optional fields and defaults, without row-level versions. Existing timing kinds and committed occurrences are preserved. Custom text starting with `DTSTART` selects RRULE; other text selects Cron with the chosen zone, and the Host validates it. Model authoring tools expose RRULE only; user labels say Custom/Customize.
@@ -128,7 +136,7 @@ Every v2 `record` contains the five common fields below, plus exactly the fields
 | Common field | Stored value |
 |---|---|
 | `id` | Non-empty trimmed string matching the task table key. |
-| `kind` | One of the seven discriminators below. |
+| `kind` | One of the eight discriminators below. |
 | `title` | Non-empty trimmed string of at most 120 characters. |
 | `prompt` | Non-empty trimmed instruction string. |
 | `scheduledAt` | Committed occurrence as a canonical millisecond UTC string with a four-digit year, for example `2099-01-01T01:00:00.000Z`. Reads preserve it; scheduled recurring delivery advances it. |
@@ -142,6 +150,7 @@ Every v2 `record` contains the five common fields below, plus exactly the fields
 | `weekly` | `time` and `timeZone` as above; `weekdays`: non-empty unique ascending ISO weekday numbers, Monday `1` through Sunday `7`. |
 | `cron` | `expression`: canonical five-field Cron string; `timeZone`: explicit IANA zone. Both remain authoritative. |
 | `rrule` | `rrule`: one normalized `DTSTART` line and one `RRULE` line, separated by `\n`. The anchor and zone are inside this string; there is no separate `timeZone` field. |
+| `hook` | None. Only web requests start it; `scheduledAt` is when it began to wait and is never due. |
 
 For example, the Cron record in the envelope above can instead be an RRULE record with the same committed occurrence:
 
@@ -175,7 +184,7 @@ A v1 binary rejects a store after a v2 write. Invalid or ambiguous receipts reje
 
 ### Dispatch and lifecycle
 
-All seven kinds use the normal evaluator. Shared [`Cron` and `RRule`](../../util/time/README.md) own pure parsing and bounded recurrence arithmetic; Schedule maps refusal reasons to its input errors and owns task policy, targets, and delivery floors. Existing Cron expression and zone stay authoritative. Reads and metadata edits preserve committed UTC occurrences and stored zone aliases.
+All timed kinds use the normal evaluator; a `hook` task has no occurrence. Shared [`Cron` and `RRule`](../../util/time/README.md) own pure parsing and bounded recurrence arithmetic; Schedule maps refusal reasons to its input errors and owns task policy, targets, and delivery floors. Existing Cron expression and zone stay authoritative. Reads and metadata edits preserve committed UTC occurrences and stored zone aliases.
 
 Management and delivery writes share one Host FIFO. Mutations recheck cancellation and revisions before persistence; arming rechecks Session-target availability inside that queue. Commits emit `schedule/changed`, recompute the timer, and queue notices separately. Delivery stores a `new` target reservation before creation, enqueues a `schedule` message, awaits Session flush, then saves the receipt, prompt snapshot, and next occurrence or ended status. These separate commits can duplicate delivery after a crash. Reused targets hold an execution slot until the Agent is idle; per-delivery targets can run concurrently. Run-now uses the same admission without moving the next occurrence.
 
@@ -229,7 +238,7 @@ Tool results append to conversation history. Creating, listing, viewing, editing
 
 #### What the model sees
 
-Due reminders enter the target Session as user-role messages with producer kind `schedule`. One-shot messages append `schedule_id_json`, `occurrence_at`, and `reminder_prompt_json` after the fixed text below; the id and prompt are JSON-encoded. Batches append `reminders_json`, an array containing `schedule_id`, `occurrence_at`, and `reminder_prompt` for each latest due occurrence. Due tasks with a `session` target use one batch per target Session, even when only one task is due, except After and At tasks; those tasks, the first delivery of a `new_once` target, each delivery of a `new` target, and `run` use one-shot messages, and `run` reports the current time as `occurrence_at`. The fixed text names the origin of the message; `schedule_create` describes `prompt` to the model as the instruction delivered at each occurrence, and `schedule_edit` as the new instruction.
+Due reminders enter the target Session as user-role messages with producer kind `schedule`. One-shot messages append `schedule_id_json`, `occurrence_at`, and `reminder_prompt_json` after the fixed text below; the id and prompt are JSON-encoded. Batches append `reminders_json`, an array containing `schedule_id`, `occurrence_at`, and `reminder_prompt` for each latest due occurrence. Due tasks with a `session` target use one batch per target Session, even when only one task is due, except After and At tasks; those tasks, the first delivery of a `new_once` target, each delivery of a `new` target, and `run` use one-shot messages, and `run` reports the current time as `occurrence_at`. A task with a check command adds `check_command` and `check_output`, or `check_error` when the command failed before a manual run; one-shot messages write them with the suffix `_json` after one sentence that calls the output data. The fixed text names the origin of the message; `schedule_create` describes `prompt` to the model as the instruction delivered at each occurrence, and `schedule_edit` as the new instruction.
 
 ##### One-shot framing
 
@@ -252,6 +261,27 @@ Each delivery adds fixed framing and content-dependent payload tokens. A batch i
 #### KV Cache effect
 
 Reminder messages append to the target Session's history and preserve earlier message content; they do not replace the existing request prefix. Each delivery of a `new` target starts a fresh Session whose history contains none of the earlier deliveries.
+
+### Web requests in the target Session
+
+#### What the model sees
+
+Requests to the web address of a task enter the target Session as one user-role message with producer kind `schedule`. After the fixed first lines it carries `schedule_id_json`, `task_prompt_json`, one sentence that calls the requests data from outside, and `requests_json` with `received_at`, `content_type`, `headers`, and `body` of each request. Headers hold no credential of the sender.
+
+##### Web request framing
+
+```markdown
+[AUTOMATION STARTED BY A WEB REQUEST]
+This is an automatic message of a task that the user created. Its web address received what follows.
+```
+
+#### Token effect
+
+One message carries at most 16 requests, 16,384 characters of one body, and 65,536 characters of all bodies. A cut body states its size, and a body that is not text appears only as its size.
+
+#### KV Cache effect
+
+The message appends to the history of the target Session and preserves the earlier prefix.
 
 ### Change notices in involved Sessions
 
@@ -283,6 +313,7 @@ Notices append at the next step boundary and preserve the existing request prefi
 - Session flush and task acknowledgment are separate commits, so delivery is at least once. Graceful Agent disposal can discard queued input after a receipt was saved; receipts establish inbox persistence, not execution.
 - Deletion removes saved task history and stops future delivery, retaining Sessions and messages. Session-log reminders require explicit recreation; missing historical prompts and timestamps cannot be recovered.
 - Management is Host-wide, without task-level authorization. The model tool layer refuses delegated callers; Schedule refuses delegated Session targets. Reads and deletion remain available for unavailable targets.
+- A check command runs without approval, writes at most inside the project of its target, and needs a shell executor. A `hook` task starts only where a provider delivers requests.
 - Cron uses five-field Vixie syntax; RRULE has a bounded RFC 5545 profile. Both use current IANA data. Restart preserves committed occurrences; exhaustion ends a task after its final delivery.
 - JSON serializes the whole unit including retained histories, and open loads all tasks. Pagination bounds response counts, not storage, memory, prompt bytes, or write cost.
 - The delivery floor is 60 seconds, or the configured interval for `new` targets, measured from the previous occurrence. Late deliveries collapse missed occurrences; per-delivery Sessions can overlap without a concurrency cap.

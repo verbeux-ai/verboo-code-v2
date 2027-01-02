@@ -110,7 +110,7 @@ function mount(
     hostActions: {
       edit: vi.fn<HostTaskActions['edit']>(async () => 'saved'),
       run: vi.fn<HostTaskActions['run']>(async () => 'queued'),
-      loadNewSessionInterval: vi.fn<HostTaskActions['loadNewSessionInterval']>(async () => 7200),
+      addresses: () => undefined, loadNewSessionInterval: vi.fn<HostTaskActions['loadNewSessionInterval']>(async () => 7200),
     },
     loadHistory: vi.fn(async ({ id }: { id: ScheduleId }) => ({
       ok: true, value: {

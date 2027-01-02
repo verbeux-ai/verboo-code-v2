@@ -74,7 +74,7 @@ async function fixture(
   const projects = await CloudProjects.open(host.ctx)
   await prepare({ ...host, service, projects, engine: engines.one })
   const cloud = new CloudSessions(host.ctx, projects, {
-    connect: place => new EngineLink(engines[place as 'one']), nameOf: () => undefined, filesProgram: '/program', filesData: '/data',
+    connect: place => new EngineLink(engines[place as 'one']), nameOf: () => undefined, filesProgram: '/program', filesData: '/data', localSkills: async () => [],
   })
   const announced: unknown[] = []
   const events = await host.relays.calls!.open({ endpoint: '$events', payload: { args: {} }, signal, resources: [] },
@@ -176,6 +176,30 @@ describe('schedules of a project that changes side', () => {
     await f.change(null)
     expect(titles(await f.service.stored())).toEqual(['Made there', 'Outside', 'Reminder'])
     expect(titles(await f.remote.stored())).toEqual(['Of another computer'])
+  })
+
+  it('tell where their web address is, and close it when they are deleted', async () => {
+    const f = await away()
+    f.engine.base = method => method === 'DELETE' ? { status: 204, text: '' } : { status: 404, text: '' }
+    const report = await idOf(f, 'Report')
+    expect(await f.cloud.address(report, 'read', signal)).toEqual({ state: 'unavailable' })
+    expect(await f.cloud.address(await idOf(f, 'Outside'), 'read', signal)).toEqual({ state: 'here' })
+    f.engine.asked.splice(0)
+    await f.service.edit({ id: await idOf(f, 'Outside'), action: 'delete' })
+    await vi.waitFor(() => { expect(f.engine.asked).toEqual([['DELETE', expect.stringMatching(/^\/v1\/cloud\/hooks\//), undefined]]) })
+    await f.change(null)
+    expect(await f.cloud.address(report, 'read', signal)).toEqual({ state: 'here' })
+  })
+
+  it('leave their web address on a server that does not answer', async () => {
+    const f = await away()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    f.engine.leave()
+    await f.settled()
+    f.engine.asked.splice(0)
+    await f.service.edit({ id: await idOf(f, 'Outside'), action: 'delete' })
+    await f.settled()
+    expect(f.engine.asked).toEqual([])
   })
 
   it('that were created while the project was away go there too, with what this computer decides about new conversations', async () => {
@@ -289,6 +313,7 @@ describe('the page', () => {
     })
     await f.change(one)
     const id = await idOf(f, 'Report')
+    expect(await f.cloud.address(id, 'read', signal)).toEqual({ state: 'waiting' })
     expect(await f.call('edit', { id, action: 'delete' })).toEqual(unreachable)
     delete f.engine.answers['schedule/adopt']
     f.cloud.schedules.sync()
@@ -398,6 +423,9 @@ describe('a conversation that a schedule creates on a server', () => {
   it('is shown here in its project, comes back with it, and is not shown again once deleted', async () => {
     const f = await away()
     f.engine.socket.say('session/control', { type: 'projection', sessionId: born, seq: 2, changes: [{ key: 'title', val: 'Report' }] })
+    // It waits for an answer since before this computer heard of it.
+    const question = { type: 'waterfall', event: 'user-question/request', eventId: 'q1', agentId: born }
+    f.engine.socket.say('$events', question)
     appears(f, born)
     appears(f, 'session-of-another-computer' as SessionId, '/root/blog')
     await vi.waitFor(() => { expect(f.workspaces[0]?.sessionIds).toContain(born) })
@@ -405,6 +433,7 @@ describe('a conversation that a schedule creates on a server', () => {
     expect(f.transfer.placeOf(born)).toEqual({ place: one, directory: there })
     expect(f.controlled).toContainEqual(expect.objectContaining({ sessionId: born }))
     expect(f.announced).toContainEqual({ type: 'emit', event: 'api-session/added', args: [row(born, { cwd: there, updatedAt: 9 })] })
+    expect(f.announced.at(-1)).toEqual(question)
     expect([...f.transfer.logs.keys()]).not.toContain('session-of-another-computer')
 
     await f.change(null)
@@ -541,6 +570,7 @@ describe('an interruption', () => {
     await vi.waitFor(() => { expect(f.warn).toHaveBeenCalled() })
     await f.settled()
     expect([titles(await f.service.stored()), titles(await f.remote.stored())]).toEqual([['Report'], ['Older']])
+    expect(await f.cloud.address((await f.service.stored())[0]!.record.id, 'read', signal)).toEqual({ state: 'waiting' })
     delete f.engine.answers['schedule/drop']
     f.cloud.schedules.sync()
     await f.settled()

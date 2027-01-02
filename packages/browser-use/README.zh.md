@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-浏览器操作提供方让模型检查与操作网页。本组拥有独占提供方注册。实验性提供方提供浏览器工具；Verboo Chrome 提供方将一个现有 Chrome 配置文件连接到会话专属工具。
+浏览器操作提供方让模型检查与操作网页。本组拥有独占提供方注册。实验性提供方提供浏览器工具；Verboo Chrome 提供方将一个现有 Chrome 配置文件连接到会话专属工具，Verboo Server 提供方则将引擎连接到其服务器的浏览器。
 
 ## 目录
 
@@ -28,6 +28,7 @@ kind: "package-group"
 |---|---|---|
 | [`browser-use`](browser-use/README.zh.md) | 独占具名 提供方 注册 | `ctx.browserUse` |
 | [`browser-use-verboo-extension`](browser-use-verboo-extension/README.zh.md) | Verboo Chrome Native Messaging 桥接与类型化浏览器工具 | `ctx.browserUse` |
+| [`browser-use-verboo-server`](browser-use-verboo-server/README.zh.md) | Verboo Server 的浏览器、保险库、网址与借用工具 | `ctx.desktopSidebarBrowser` |
 
 <a id="related-documentation"></a>
 ## 相关文档

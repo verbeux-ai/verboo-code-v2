@@ -8,6 +8,7 @@ import { isSkillName, type SkillCandidate, type SkillDefinition, type SkillLooku
 import { parseSkillDocument } from '@deepseek-ai/dsh-skill-filesystem'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { z } from 'zod'
+import type { LocalSkill } from './cloud-skills.ts'
 import { inspectPlugin, PluginError, portableName, type PluginSnapshot } from './plugin-sources.ts'
 import type { InstalledPlugin, PluginPreview, PluginResult, PluginScope, PluginSource } from './plugin-types.ts'
 
@@ -33,6 +34,8 @@ const manifestSchema = z.object({
 })
 const onDemand = { modelInvocable: false, userInvocable: true }
 const provider = 'verboo-plugins'
+/** A skill of one project comes before those of the user, and one for every project after them. */
+const RANKS = { project: 250, profile: 550 } as const
 
 function isAbsent(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
@@ -121,6 +124,20 @@ export class VerbooSkillPlugins {
    */
   list(): Promise<PluginResult<InstalledPlugin[]>> {
     return this.result(async () => [...(await this.rows()).values()], 'storage-error')
+  }
+
+  /**
+   * List every installed skill where it is on this disk, for a server that receives a copy.
+   * @returns the skills with the project that has them, unless every project does.
+   */
+  async installed(): Promise<LocalSkill[]> {
+    return [...(await this.rows()).values()].flatMap(({ id, scope, skills }) => {
+      const project = scope.kind === 'project' ? this.ctx.workspaceRegistry.get(WorkspaceId(scope.workspaceId))?.path : undefined
+      if (scope.kind === 'project' && project === undefined) return []
+      return skills.map(({ name }) => ({
+        path: join(this.root, id, 'skills', name), rank: RANKS[scope.kind], onDemand: true, ...project === undefined ? {} : { project },
+      }))
+    })
   }
 
   /**
@@ -254,7 +271,7 @@ export class VerbooSkillPlugins {
           source: provider,
           resourceBase: { kind: 'directory', path: directory },
           invocation: onDemand,
-          rank: row.scope.kind === 'project' ? 250 : 550,
+          rank: RANKS[row.scope.kind],
           locator: { installation: row.id, name: skill.name } satisfies SkillLocator,
         }
       })

@@ -20,7 +20,7 @@ const overview = z.object({
     machines: z.array(z.object({
       id: serverId, entitlementId: z.string(), name: z.string(), planCode: z.string(),
       state: z.string(), guestState: z.string(), ipv4: z.string().optional(),
-      expiresAt: z.iso.datetime({ offset: true }),
+      expiresAt: z.iso.datetime({ offset: true }), emailNotices: z.boolean().optional(),
     })),
   }),
 })
@@ -58,6 +58,7 @@ export function cloudServers(value: unknown): CloudServers {
         address: machine.ipv4 ?? null,
         expiresAt: machine.expiresAt,
         renewable: data.entitlements.some(period => period.id === machine.entitlementId && period.renewable),
+        emailNotices: machine.emailNotices ?? null,
       }
     }),
   }
@@ -115,15 +116,17 @@ export class CloudServerAccess {
   }
 
   /**
-   * Change how the account calls an owned server.
+   * Change how the account calls an owned server, or whether it sends e-mail about it.
    * @param id - server from the latest list.
-   * @param name - new name, which the backend checks.
+   * @param change - what changes. The backend checks the name.
    * @param signal - caller cancellation.
    */
-  async rename(id: CloudServerId, name: string, signal?: AbortSignal): Promise<void> {
+  async edit(
+    id: CloudServerId, change: { readonly name: string } | { readonly emailNotices: boolean }, signal?: AbortSignal,
+  ): Promise<void> {
     const session = await this.session()
     if (session === undefined) throw new AccountRequestError('authentication_invalid')
-    await this.request(`/api/me/vps/${serverId.parse(id)}`, session, 'PATCH', { name }, signal)
+    await this.request(`/api/me/vps/${serverId.parse(id)}`, session, 'PATCH', change, signal)
   }
 
   /**

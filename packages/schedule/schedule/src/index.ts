@@ -21,8 +21,8 @@ import {
 import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
   ScheduleDeliveryHistoryResult, ScheduleDropResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
-  ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
-  ScheduleStoredTask, ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
+  ScheduleListResult, ScheduleMissedPolicy, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
+  ScheduleStoredTask, ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult, WebRequest, WebRequestOutcome,
 } from './types.ts'
 export type * from './client.ts'
 export { scheduleDomain, scheduleTaskSchema } from './storage.ts'
@@ -43,6 +43,7 @@ export {
   createDailyScheduleRecord,
   createWeeklyScheduleRecord,
   createCronScheduleRecord,
+  createHookScheduleRecord,
   createRRuleScheduleRecord,
   decodeScheduleRecord,
   isRecurringScheduleRecord,
@@ -70,6 +71,19 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
      */
     'schedule/resolve-agent'(sessionId: SessionId, next: () => Promise<Agent>): Promise<Agent>
+    /**
+     * Change a text before a task keeps or delivers it: what its check printed, and the complete message of a delivery.
+     * A rejection counts as a failed check or delivery.
+     * @param text - Text of the Host; next() returns it, or what later listeners made of it.
+     * @mode waterfall
+     */
+    'schedule/text'(text: string, next: () => Promise<string>): Promise<string>
+    /**
+     * Tasks were deleted for good, unlike one that only moved to another Host.
+     * @param ids - Deleted tasks.
+     * @mode emit
+     */
+    'schedule/deleted'(ids: readonly ScheduleRecord['id'][]): void
   }
   interface Context {
     /** Durable Host-wide reminder management. */
@@ -94,6 +108,18 @@ export interface Config {
    * creates a Session at every delivery; omission defaults to 60. Timed and manual deliveries both wait for it.
    */
   newSessionIntervalSeconds?: number
+  /** Whether requests from the web reach the tasks of this Host, so that agents may create tasks without a schedule. Defaults to false. */
+  webRequests?: boolean
+  /** Delay, in seconds, after which an undelivered occurrence counts as missed for a task that skips those; defaults to 600. */
+  missedAfterSeconds?: number
+  /** Failed occurrences in a row before a repeating task is paused; defaults to 3. */
+  pauseAfterFailures?: number
+  /** Least seconds from the first failure in a row to the pause, so that a short outage pauses nothing; defaults to 3600. */
+  pauseAfterSeconds?: number
+  /** Seconds that the check command of a task may run; defaults to 60. */
+  checkTimeoutSeconds?: number
+  /** Bytes printed by a check command that a delivery carries; defaults to 16384. */
+  checkOutputBytes?: number
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -104,6 +130,27 @@ const DEFAULT_DELIVERY_HISTORY_RECORDS = 200
 
 /** Spacing between Session-creating deliveries of one task applied when the deployment states none. */
 const DEFAULT_NEW_SESSION_INTERVAL_SECONDS = 60
+
+/** Delay that makes an occurrence missed when the deployment states none. */
+const DEFAULT_MISSED_AFTER_SECONDS = 600
+
+/** Failures in a row that pause a task when the deployment states none. */
+const DEFAULT_PAUSE_AFTER_FAILURES = 3
+
+/** Least duration of a row of failures that pauses a task when the deployment states none. */
+const DEFAULT_PAUSE_AFTER_SECONDS = 3_600
+
+/** Time limit of a check command when the deployment states none. */
+const DEFAULT_CHECK_TIMEOUT_SECONDS = 60
+
+/** Output limit of a check command when the deployment states none. */
+const DEFAULT_CHECK_OUTPUT_BYTES = 16_384
+
+/** Longest check command that a task stores, in characters. */
+export const MAX_CHECK_LENGTH = 4_000
+
+/** Every treatment of a late occurrence. */
+const MISSED_POLICIES: readonly unknown[] = ['run', 'skip'] satisfies ScheduleMissedPolicy[]
 
 /** Page size of a task list request that states none. */
 export const DEFAULT_LIST_LIMIT = 100
@@ -148,6 +195,30 @@ export function scheduleEntry(task: ScheduleStoredTask): ScheduleCatalogEntry {
     ...(task.createdAt === undefined ? {} : { createdAt: task.createdAt }),
     ...(task.updatedAt === undefined ? {} : { updatedAt: task.updatedAt }),
     ...(task.lastDelivery === undefined ? {} : { lastDelivery: task.lastDelivery }),
+    ...(task.missed === undefined ? {} : { missed: task.missed }),
+    ...(task.check === undefined ? {} : { check: task.check }),
+    ...(task.lastSkip === undefined ? {} : { lastSkip: task.lastSkip }),
+    ...(task.failures === undefined ? {} : { failures: task.failures }),
+  }
+}
+
+/**
+ * Validate the optional rules of a creation or an edit.
+ * @param rules - Requested treatment of a late occurrence and check command.
+ * @returns Values to store; an undefined member removes the stored one, and an absent member keeps it.
+ */
+function guardFields(rules: Pick<SchedulePatch, 'missed' | 'check'>): Pick<ScheduleTask, 'missed' | 'check'> {
+  const { missed, check } = rules
+  // A Remote caller can send any JSON value.
+  if (missed !== undefined && !MISSED_POLICIES.includes(missed)) {
+    throw new ScheduleInputError('invalid_rule', 'missed must be "run" or "skip".')
+  }
+  if (check !== undefined && (typeof check !== 'string' || check.length > MAX_CHECK_LENGTH || check.includes('\0'))) {
+    throw new ScheduleInputError('invalid_rule', `check must be a shell command of at most ${MAX_CHECK_LENGTH} characters.`)
+  }
+  return {
+    ...missed === undefined ? {} : { missed: missed === 'run' ? undefined : missed },
+    ...check === undefined ? {} : { check: check.trim() === '' ? undefined : check.trim() },
   }
 }
 
@@ -233,9 +304,10 @@ function revisedTask(
   let status = current.status
   if (patch.active === false) status = 'paused'
   else if (patch.active === true || changedRule && current.status === 'ended') status = 'active'
-  const { pendingDelivery, ...kept } = current
+  const { pendingDelivery, failures, ...kept } = current
   return scheduleTaskSchema.parse({
-    ...kept, record, target: nextTarget,
+    ...kept, ...guardFields(patch), record, target: nextTarget,
+    ...(failures === undefined || patch.active === true ? {} : { failures }),
     involvedSessionIds: involved(actorSessionId, nextTarget, current.involvedSessionIds), status, updatedAt,
     ...(pendingDelivery === undefined || changedRule || retargeted ? {} : { pendingDelivery }),
   })
@@ -256,8 +328,16 @@ export class ScheduleService extends TypertRemoteService {
     deliveryHistoryRecords: z.number().step(1).min(1).max(10_000).default(DEFAULT_DELIVERY_HISTORY_RECORDS),
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
+    webRequests: z.boolean().default(false),
+    missedAfterSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800).default(DEFAULT_MISSED_AFTER_SECONDS),
+    pauseAfterFailures: z.number().step(1).min(1).max(1_000).default(DEFAULT_PAUSE_AFTER_FAILURES),
+    pauseAfterSeconds: z.number().step(1).min(0).max(2_592_000).default(DEFAULT_PAUSE_AFTER_SECONDS),
+    checkTimeoutSeconds: z.number().step(1).min(1).max(600).default(DEFAULT_CHECK_TIMEOUT_SECONDS),
+    checkOutputBytes: z.number().step(1).min(1_024).max(262_144).default(DEFAULT_CHECK_OUTPUT_BYTES),
   })
 
+  /** Whether requests from the web reach the tasks of this Host. */
+  readonly webRequests: boolean
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
   private readonly limits: ScheduleRuntimeLimits
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
@@ -275,6 +355,7 @@ export class ScheduleService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'schedule')
+    this.webRequests = config.webRequests ?? false
     ctx.effect(() => ctx.agents.exitAdmission.registerRequired('schedule', () =>
       this.runtime?.exitActivity ?? 'unknown'), 'schedule.exitAdmission()')
     ctx.inject(['sessionController'], (webCtx) => {
@@ -295,6 +376,13 @@ export class ScheduleService extends TypertRemoteService {
         records: config.deliveryHistoryRecords ?? DEFAULT_DELIVERY_HISTORY_RECORDS,
       },
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
+      missedAfterMs: (config.missedAfterSeconds ?? DEFAULT_MISSED_AFTER_SECONDS) * 1_000,
+      pauseAfterFailures: config.pauseAfterFailures ?? DEFAULT_PAUSE_AFTER_FAILURES,
+      pauseAfterMs: (config.pauseAfterSeconds ?? DEFAULT_PAUSE_AFTER_SECONDS) * 1_000,
+      check: {
+        timeoutMs: (config.checkTimeoutSeconds ?? DEFAULT_CHECK_TIMEOUT_SECONDS) * 1_000,
+        outputBytes: config.checkOutputBytes ?? DEFAULT_CHECK_OUTPUT_BYTES,
+      },
     }
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
@@ -485,6 +573,7 @@ export class ScheduleService extends TypertRemoteService {
     const id = ScheduleId(`schedule-${randomUUID()}`)
     const now = Date.now()
     const record = createScheduleRecord(id, request.title, request.prompt, request.timing, now)
+    const guards = guardFields(request)
     const target = await this.resolveTarget(request.target ?? { kind: 'new_once' }, signal)
     return this.serialize(async () => {
       const domain = await this.getDomain()
@@ -494,7 +583,7 @@ export class ScheduleService extends TypertRemoteService {
       const createdAt = new Date(now).toISOString()
       const task = scheduleTaskSchema.parse({
         record, target, involvedSessionIds: involved(actorSessionId, target, []), status: 'active',
-        createdAt, updatedAt: createdAt,
+        createdAt, updatedAt: createdAt, ...guards,
         deliveryHistory: { records: [], earlierRecordsUnavailable: false, earlierRecordsPruned: false },
       })
       await domain.table('tasks').put(id, task)
@@ -601,6 +690,20 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /**
+   * Start a task with requests that its web address received; an archived destination Session rejects with
+   * `schedule/target-archived`. Requests of one burst share a message, and whoever received them keeps those not taken.
+   * @param id - Task that the address belongs to.
+   * @param requests - At least one request, oldest first.
+   * @returns Whether a message with the first ones was delivered, they must wait, or no active task takes them.
+   */
+  async receive(id: ScheduleRecord['id'], requests: readonly [WebRequest, ...WebRequest[]]): Promise<WebRequestOutcome> {
+    await this.getDomain()
+    /* v8 ignore next -- initialization installs the runtime before the domain becomes readable. */
+    if (this.runtime === undefined) throw new Error('Schedule runtime is unavailable')
+    return this.runtime.receive(id, requests)
+  }
+
+  /**
    * Delete every ended Host task, leaving active tasks armed.
    *
    * Ended tasks never schedule another delivery, so the removal changes no pending
@@ -672,7 +775,7 @@ export class ScheduleService extends TypertRemoteService {
       }
       if (request.action === 'delete') {
         await tasks.delete(request.id)
-        this.emitChanged()
+        this.emitChanged([request.id])
         this.runtime?.requestDrive()
         this.queueNotification(current, actorSessionId, 'deleted')
         return { id: request.id, deleted: true }
@@ -697,8 +800,9 @@ export class ScheduleService extends TypertRemoteService {
    * task write landed, so a throwing listener must not reject the caller or
    * skip the following `requestDrive()`.
    */
-  private emitChanged(): void {
+  private emitChanged(deleted?: readonly ScheduleRecord['id'][]): void {
     try {
+      if (deleted !== undefined) this.ctx.emit('schedule/deleted', deleted)
       this.ctx.emit('schedule/changed')
     } catch (error: unknown) {
       // Swallows synchronous observer exceptions only: emit dispatches
@@ -880,7 +984,7 @@ export class ScheduleService extends TypertRemoteService {
       throw error instanceof Error ? error : new Error(`${label}: ${String(error)}`)
     }
     // Rows enumerated in this slot are present, so a non-empty batch always removed rows.
-    this.emitChanged()
+    this.emitChanged(ids)
     if (rearm) this.runtime?.requestDrive()
     return removed
   }

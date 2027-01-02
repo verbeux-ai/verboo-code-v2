@@ -16,6 +16,10 @@
       workspace/archiveSession, workspace/deleteSession, workspace/unarchiveSession, workspaceFiles/changes,
       workspaceFiles/list, workspaceFiles/read, workspaceFiles/readBytes, workspaceFiles/stat,
     ]
+# The supervisor passes on what other systems send to the addresses of the tasks.
+- id: schedule
+  config:
+    webRequests: true
 # Nothing in this process can change what it is made of. The supervisor writes the profile, which this process only reads.
 - id: config-editor
   disabled: true
@@ -80,8 +84,7 @@
 - id: verboo-connections
   config:
     accountTools: false
-- id: browser-use
-  disabled: true
+# The engine has no desktop. Its conversations use the browser that the server runs beside it.
 - id: browser-use-verboo-extension
   disabled: true
 - id: open-in-app
@@ -134,3 +137,7 @@
       name: '@deepseek-ai/dsh-subprocess-ssh'
     - id: guest-sandbox
       name: '@deepseek-ai/dsh-sandbox-ssh'
+    - id: server-browser
+      name: '@deepseek-ai/dsh-browser-use-verboo-server'
+      config:
+        origin: !!js new URL(process.env.VERBOO_ROUTER_BASE_URL).origin

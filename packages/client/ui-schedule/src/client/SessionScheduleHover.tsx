@@ -64,10 +64,12 @@ export function SessionScheduleHover({
               {/* The same next-run shape the list rows, the detail, and the chat
                   card show: the device-zone stamp first, then the distance. */}
               <span className={css.taskTiming}>
-                {`${formatScheduleFrequency(record, t)} · `}
-                <time dateTime={nextRunAt}>{nextRun.absolute}</time>
-                {' '}
-                <span className={css.taskRelative}>{nextRun.relative}</span>
+                {record.kind === 'hook' ? formatScheduleFrequency(record, t) : <>
+                  {`${formatScheduleFrequency(record, t)} · `}
+                  <time dateTime={nextRunAt}>{nextRun.absolute}</time>
+                  {' '}
+                  <span className={css.taskRelative}>{nextRun.relative}</span>
+                </>}
               </span>
             </span>
           </div>

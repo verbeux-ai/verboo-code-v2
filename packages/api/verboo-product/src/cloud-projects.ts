@@ -86,19 +86,34 @@ const schedules = defineDomain({
   },
 })
 
-/** An access to an account that a server may still have. */
+/** Something of this computer that a server may still have. */
 export interface CloudLoan {
   /** Names this computer to that server. */
   readonly id: string
-  /** Epoch milliseconds at which the access ends by itself. */
+  /** Epoch milliseconds at which it ends by itself, or after which nobody tries to take it back. */
   readonly until: number
 }
+
+/** What a computer lends: its ChatGPT account, its MCP servers and its skills. */
+export type CloudLoanKind = 'account' | 'mcp' | 'skills'
+
+/** How long a server that does not answer is asked to give something back. One that was ended lost everything anyway. */
+const LENT_MS = 30 * 24 * 60 * 60 * 1_000
+
+const loanSchema = z.object({ id: z.uuid(), until: z.number() })
 
 /** Apart from the projects, for the same reason as the schedules. */
 const accounts = defineDomain({
   name: 'cloud_accounts',
   version: 1,
-  tables: { loans: domainTable<string, CloudLoan>(z.object({ id: z.uuid(), until: z.number() })) },
+  tables: { loans: domainTable<string, CloudLoan>(loanSchema) },
+})
+
+/** Apart from the accounts, which an application from before this feature already stores. */
+const lentTools = defineDomain({
+  name: 'cloud_tools',
+  version: 1,
+  tables: { mcp: domainTable<string, CloudLoan>(loanSchema), skills: domainTable<string, CloudLoan>(loanSchema) },
 })
 
 const WINDOWS_PATH = /^(?:[a-z]:|\\)\\/i
@@ -121,6 +136,7 @@ export class CloudProjects {
     private readonly domain: Domain<typeof spec>,
     private readonly held: Domain<typeof schedules>,
     private readonly lent: Domain<typeof accounts>,
+    private readonly tools: Domain<typeof lentTools>,
   ) {}
 
   /**
@@ -130,7 +146,10 @@ export class CloudProjects {
    */
   static async open(ctx: Context): Promise<CloudProjects> {
     const { storageDomain } = ctx
-    return new CloudProjects(await storageDomain.open(spec), await storageDomain.open(schedules), await storageDomain.open(accounts))
+    return new CloudProjects(
+      await storageDomain.open(spec), await storageDomain.open(schedules), await storageDomain.open(accounts),
+      await storageDomain.open(lentTools),
+    )
   }
 
   /**
@@ -300,41 +319,49 @@ export class CloudProjects {
     await this.held.table('held').delete(`${schedule.server} ${schedule.task.record.id}`)
   }
 
+  private loansOf(kind: CloudLoanKind) {
+    return kind === 'account' ? this.lent.table('loans') : this.tools.table(kind)
+  }
+
   /**
-   * List the servers that may have an access to an account.
-   * @returns each one with its loan.
+   * List the servers that may have something of this computer.
+   * @returns each loan with its kind and its server.
    */
-  loans(): readonly (readonly [string, CloudLoan])[] {
-    return [...this.lent.table('loans').entries()]
+  loans(): readonly (readonly [CloudLoanKind, string, CloudLoan])[] {
+    return (['account', 'mcp', 'skills'] as const).flatMap(kind =>
+      [...this.loansOf(kind).entries()].map(([server, loan]) => [kind, server, loan] as const))
   }
 
   /**
    * Read what a server may have.
+   * @param kind - what was lent.
    * @param server - the server.
    * @returns the loan, or undefined when there is nothing to take back.
    */
-  loan(server: string): CloudLoan | undefined {
-    return this.lent.table('loans').get(server)
+  loan(kind: CloudLoanKind, server: string): CloudLoan | undefined {
+    return this.loansOf(kind).get(server)
   }
 
   /**
-   * Remember that a server is about to receive an access.
+   * Remember that a server is about to receive something.
+   * @param kind - what is lent.
    * @param server - the server.
-   * @param until - when that access ends, in epoch milliseconds.
+   * @param until - when it ends by itself, in epoch milliseconds.
    * @returns the name of this computer for that server.
    */
-  async lend(server: string, until: number): Promise<string> {
-    const { id } = this.loan(server) ?? { id: randomUUID() }
-    await this.lent.table('loans').put(server, { id, until })
+  async lend(kind: CloudLoanKind, server: string, until = Date.now() + LENT_MS): Promise<string> {
+    const { id } = this.loan(kind, server) ?? { id: randomUUID() }
+    await this.loansOf(kind).put(server, { id, until })
     return id
   }
 
   /**
-   * Forget an access that a server gave back, or that ended.
+   * Forget what a server gave back, or what ended.
+   * @param kind - what was lent.
    * @param server - the server.
    */
-  async endLoan(server: string): Promise<void> {
-    await this.lent.table('loans').delete(server)
+  async endLoan(kind: CloudLoanKind, server: string): Promise<void> {
+    await this.loansOf(kind).delete(server)
   }
 
   /** Release the storage. */
@@ -342,5 +369,6 @@ export class CloudProjects {
     await this.domain.close()
     await this.held.close()
     await this.lent.close()
+    await this.tools.close()
   }
 }

@@ -3,7 +3,7 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
-  CloudConflictChoice, CloudEngineState, CloudPlace, CloudPlaces, CloudServer, CloudServerId, CloudSwitch, CloudSwitchOptions,
+  CloudAbsence, CloudConflictChoice, CloudEngineState, CloudPlace, CloudPlaces, CloudServer, CloudServerId, CloudSwitch, CloudSwitchOptions,
 } from '@deepseek-ai/dsh-api-verboo-product/types'
 
 /** A project that the user chose a side for. */
@@ -92,7 +92,7 @@ const passing = new Set<ServerState>(['connecting', 'preparing', 'starting', 're
 const asleep = new Set<ServerState>(['server_stopped', 'server_suspended'])
 /** States of a server that was just told to turn on. */
 const off = new Set<ServerState>(['server_stopped', 'server_unreachable'])
-const none: CloudPlaces = { available: false, projects: [], servers: [] }
+const none: CloudPlaces = { available: false, projects: [], servers: [], absence: null }
 
 type Asked = NonNullable<CloudQuestioned['asked']>
 
@@ -128,6 +128,11 @@ export class CloudMode {
   })
   /** A server can take a project, and every listed one works on this computer. */
   readonly unused = createSnapshotStore(false)
+  /** A server of the account can take projects, now or once the user turns it on. */
+  get offered(): boolean { return this.places.available && this.able().length > 0 }
+
+  /** What conversations on servers did while no application was open, until it was seen. */
+  readonly absence = createSnapshotStore<CloudAbsence | null>(null)
   private readonly projects = new Map<string, SnapshotStore<CloudSnapshot>>()
   private places = none
   private listed: ReadonlySet<string> = new Set()
@@ -155,6 +160,7 @@ export class CloudMode {
    */
   readonly place = (places: CloudPlaces): void => {
     this.places = places
+    if (!deepEqualJson(this.absence.getSnapshot(), places.absence)) this.absence.set(places.absence)
     for (const place of places.projects) {
       const running = this.changes.get(place.path)
       if (running !== undefined) running.copied = Math.max(running.copied, copiedPercent(place) ?? 0)
@@ -212,6 +218,15 @@ export class CloudMode {
     else if (place?.away === true) this.go(this.projectOf(path), null)
     else if (server !== undefined) this.go(this.projectOf(path), server)
   }
+
+  /**
+   * List the projects that have a folder on a server.
+   * @param server - owned server.
+   * @returns their names, with the folder of each one.
+   */
+  readonly projectsOn = (server: CloudServerId): readonly { readonly directory: string; readonly title: string }[] =>
+    this.places.projects.flatMap(({ path, server: place, directory }) =>
+      place !== server || directory === null ? [] : [{ directory, title: this.api.titleOf(path) }])
 
   /**
    * Show the server and the files of a project, or what a change in progress is doing.

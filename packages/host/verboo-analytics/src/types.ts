@@ -59,7 +59,7 @@ export const PRODUCT_FEATURES = [
   'attachment_image', 'attachment_file', 'attachment_folder', 'attachment_upload_image', 'attachment_upload_file',
   'attachment_retry_image', 'attachment_retry_file',
   'schedule_create', 'schedule_edit', 'schedule_pause', 'schedule_resume', 'schedule_delete', 'schedule_run',
-  'schedule_after', 'schedule_at', 'schedule_every', 'schedule_daily', 'schedule_weekly', 'schedule_cron', 'schedule_rrule',
+  'schedule_after', 'schedule_at', 'schedule_every', 'schedule_daily', 'schedule_weekly', 'schedule_cron', 'schedule_rrule', 'schedule_hook',
   'conversation_new', 'conversation_open', 'conversation_search', 'command_submit', 'integration_connect', 'mcp_connect', 'mcp_configure', 'mcp_probe',
 ] as const
 

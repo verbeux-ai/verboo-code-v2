@@ -37,6 +37,8 @@ kind: "package-reference"
 
 `signIn` 通过 [MCP client](../../mcp/mcp-client/README.zh.md) 提供者启动流程，返回调用方需要打开的授权页面；当已保存的刷新授权仍然有效时返回空字符串。Host 在自己的 Web 服务器上于 `/mcp/oauth/callback` 应答重定向，并用其生成的 `state` 将响应匹配到该次尝试。`setToken` 接受用户改为粘贴的令牌，用于浏览器流程无法访问的授权服务器：裸令牌会变成 `Bearer <token>`，完整的请求头值则原样保留。`signOut` 丢弃授权与请求头，使下一次尝试从发现开始。`oauthSignedIn` 报告是否已存在值，无论用户以何种方式提供。
 
+`lend()` 返回已启用的定义及其已解析的凭据，供 Host 在项目于用户自己的 Verboo Server 上工作时发送给该服务器。这是仅限 Host 的调用，没有 Remote 路由。缺少凭据值的定义会被略去。需要这台电脑的定义只给出名称：命令是绝对路径或只存在于本机、参数指向本地文件，或地址位于私有网络。`verboo-mcp/changed` 表示定义或其凭据发生了变化。
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 

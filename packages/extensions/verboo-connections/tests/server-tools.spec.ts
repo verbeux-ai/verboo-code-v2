@@ -32,7 +32,7 @@ async function project(...files: string[]) {
 
 const shop: CloudServer = {
   id: '00000000-0000-4000-8000-000000000501' as CloudServerId, name: 'Loja <b>', status: 'running', address: '203.0.113.7',
-  plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, expiresAt: '2027-01-24T12:00:00Z', renewable: true,
+  plan: { name: 'Start', vcpu: 2, memoryGb: 3, diskGb: 30 }, expiresAt: '2027-01-24T12:00:00Z', renewable: true, emailNotices: null,
 }
 const lab: CloudServer = { ...shop, id: '00000000-0000-4000-8000-000000000502' as CloudServerId, name: '<>', status: 'stopped', address: null, plan: null }
 

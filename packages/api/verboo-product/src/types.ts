@@ -1,4 +1,5 @@
 /** Safe product projections. OAuth grants and Composio credentials are Host/server-only. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { TrialInferenceBlock } from '@deepseek-ai/dsh-verboo-account'
 /** Opaque identity of one user-owned Composio connection. */
@@ -374,6 +375,8 @@ export interface CloudServer {
   /** End of the paid period, when the server and its files are erased. */
   expiresAt: string
   renewable: boolean
+  /** Whether the account hears by e-mail what ended or waits while the application is closed, or null when it cannot be chosen. */
+  emailNotices: boolean | null
 }
 /** Servers of the account and what it may do next. */
 export interface CloudServers {
@@ -490,6 +493,8 @@ export interface CloudPlace {
   /** Its path on this computer. */
   readonly path: string
   readonly server: CloudServerId
+  /** Its folder on the server, or null before the first copy. */
+  readonly directory: string | null
   /** Whether it works there now, instead of on this computer. */
   readonly away: boolean
   /** Whether files with keys and passwords go too. */
@@ -505,7 +510,42 @@ export interface CloudPlaces {
   readonly available: boolean
   readonly projects: readonly CloudPlace[]
   readonly servers: readonly { readonly id: CloudServerId; readonly state: CloudEngineState | 'connecting' }[]
+  /** What the user missed while no application was open, until it was seen. */
+  readonly absence: CloudAbsence | null
 }
+
+/** The last thing that a conversation did while no application was open. */
+export interface CloudMissed {
+  readonly id: SessionId
+  /** `waiting` needs an answer of the user. */
+  readonly state: 'finished' | 'failed' | 'waiting'
+  readonly at: string
+}
+
+/** What conversations on servers did while no application was open. */
+export interface CloudAbsence {
+  /** When the last application was closed. */
+  readonly since: string
+  /** Newest first, and never empty. */
+  readonly conversations: readonly CloudMissed[]
+}
+
+/** Web address that starts one automation, or why it has none. */
+export type TaskAddress =
+  | {
+    readonly state: 'open'
+    /** Whoever has it can start the automation. */
+    readonly url: string
+    /** When the latest request reached the automation, or null. */
+    readonly lastAt: string | null
+  }
+  | {
+    /**
+     * `here`: its project works on this computer. `waiting`: its server does not answer, or the automation is still on its
+     * way there. `unavailable`: its server does not offer addresses yet.
+     */
+    readonly state: 'closed' | 'here' | 'waiting' | 'unavailable' | 'failed'
+  }
 
 /** What the user already decided about changing the side where a project works. */
 export interface CloudSwitchOptions {
@@ -529,3 +569,207 @@ export type CloudSwitch =
   /** `server` does not answer: the one of the request, or the one that the project has to leave first. */
   | { readonly outcome: 'unreachable'; readonly server: CloudServerId; readonly state: CloudEngineState }
   | { readonly outcome: 'failed' }
+
+/** One tab of the browser on a server. */
+export interface ServerBrowserTab {
+  readonly id: string
+  readonly url: string
+  readonly title: string
+  readonly loading: boolean
+  /** Why the page is not shown. */
+  readonly fault?: 'not-found' | 'insecure' | 'unreachable' | 'crashed' | 'too-heavy' | 'browser-unavailable' | undefined
+}
+
+/** A file that a page of the server downloaded. */
+export interface ServerBrowserDownload {
+  readonly id: string
+  readonly name: string
+  readonly status: 'downloading' | 'complete' | 'failed'
+  readonly size: number
+  readonly received: number
+}
+
+/** Everything about the tabs of a conversation that a screen shows around the page. */
+export interface ServerBrowserState {
+  readonly type: 'state'
+  readonly tabs: readonly ServerBrowserTab[]
+  readonly active?: string | undefined
+  readonly back: boolean
+  readonly forward: boolean
+  /** The assistant works with these tabs. */
+  readonly attached: boolean
+  /** An action of the assistant is in progress. */
+  readonly working: boolean
+  /** The user has the control, and the assistant waits. */
+  readonly user: boolean
+  /** Actions of the assistant until now. A short one can begin and end between two states. */
+  readonly uses: number
+  /** A step that the assistant asks the user to do. */
+  readonly ask?: { readonly id: string; readonly reason: string; readonly message: string } | undefined
+  /** A question of the page that blocks it. */
+  readonly dialog?: { readonly type: 'alert' | 'confirm' | 'prompt' | 'auth'; readonly message: string; readonly value?: string | undefined } | undefined
+  /** The page waits for a file. */
+  readonly chooser?: { readonly multiple: boolean } | undefined
+  readonly downloads: readonly ServerBrowserDownload[]
+}
+
+/** What a view of the browser on a server receives. */
+export type ServerBrowserFrame =
+  | {
+    readonly type: 'connection'
+    /** `local` means that the conversation left the server. */
+    readonly state: 'open' | 'lost' | 'preparing' | 'unavailable' | 'local'
+  }
+  | ServerBrowserState
+  /** JPEG in base64, and the size of the page in CSS pixels. Each one needs an `ack`. */
+  | { readonly type: 'picture'; readonly number: number; readonly width: number; readonly height: number; readonly data: string }
+  /** The page opened a native menu, which its picture does not show. */
+  | {
+    readonly type: 'select'
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly selected: number
+    readonly options: readonly { readonly label: string; readonly disabled: boolean; readonly group?: string | undefined }[]
+  }
+  /** A date or a color has to be chosen for a field, whose own picker the picture does not show. */
+  | {
+    readonly type: 'pick'
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly kind: 'color' | 'date' | 'time' | 'datetime-local' | 'month' | 'week'
+    readonly value: string
+    readonly min: string
+    readonly max: string
+    readonly step: string
+  }
+  /** The user asked for the menu of a place, and the page has none of its own there. */
+  | {
+    readonly type: 'context'
+    readonly x: number
+    readonly y: number
+    readonly editable: boolean
+    readonly selected: boolean
+    readonly link?: string | undefined
+  }
+  | { readonly type: 'cursor'; readonly cursor: string }
+  | { readonly type: 'copied'; readonly text: string }
+
+/** Language and time of this computer, which the browser of a server shows to sites. */
+export interface DeviceSettings {
+  readonly languages: readonly string[]
+  readonly timeZone: string
+}
+
+/** What the user does in a page of the server. Modifiers are bits: 1 Alt, 2 Control, 4 Meta and 8 Shift. */
+export type ServerBrowserInput =
+  | { readonly type: 'view'; readonly on: boolean; readonly width: number; readonly height: number; readonly scale: number; readonly languages: readonly string[]; readonly timeZone: string }
+  | {
+    readonly type: 'mouse'
+    readonly event: 'move' | 'down' | 'up' | 'wheel'
+    readonly x: number
+    readonly y: number
+    readonly button: 'none' | 'left' | 'middle' | 'right' | 'back' | 'forward'
+    readonly buttons: number
+    readonly clicks: number
+    readonly deltaX: number
+    readonly deltaY: number
+    readonly modifiers: number
+  }
+  | {
+    readonly type: 'key'
+    readonly event: 'down' | 'up'
+    readonly key: string
+    readonly code: string
+    readonly keyCode: number
+    readonly text: string
+    readonly modifiers: number
+    readonly repeat: boolean
+  }
+  | { readonly type: 'text' | 'compose' | 'paste' | 'pick'; readonly text: string }
+  | { readonly type: 'copy'; readonly cut: boolean }
+  | { readonly type: 'choose'; readonly index: number }
+  | { readonly type: 'take' | 'give' | 'back' | 'forward' | 'reload' | 'stop' | 'chooser.cancel' | 'site.clear' | 'ack' }
+  | { readonly type: 'ask.done'; readonly id: string }
+  | { readonly type: 'dialog'; readonly accept: boolean; readonly text: string; readonly user: string }
+  | { readonly type: 'open'; readonly url: string }
+  | { readonly type: 'tab.new'; readonly url?: string }
+  | { readonly type: 'tab.close' | 'tab.select'; readonly tab: string }
+
+/** Where a download is now, or why it is not on this computer. */
+export type ServerFileResult =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly code: 'not-found' | 'not-saved' | 'server-unreachable' }
+
+/** One time that an item of the vault was used. */
+export interface VaultUse {
+  readonly at: string
+  readonly what: 'sign-in' | 'request' | 'file'
+  readonly where: string
+}
+
+/** Names one item of the vault of a server. */
+export type VaultItemId = Branded<'VaultItemId'>
+
+/** A sign-in or a key of a server, without its secrets. They never come back to this computer. */
+export interface VaultItem {
+  readonly id: VaultItemId
+  readonly kind: 'login' | 'key'
+  readonly title: string
+  readonly username: string
+  readonly sites: readonly string[]
+  /** Header that the service of a key expects, or an empty text for the usual one. */
+  readonly header: string
+  /** Programs, and so the assistant, can read the key. */
+  readonly readable: boolean
+  /** Folder on the server of the only project that may use it, or an empty text. */
+  readonly project: string
+  readonly hasPassword: boolean
+  readonly hasCode: boolean
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly lastUse: VaultUse | null
+}
+
+/** What the user wrote about an item. A field that is absent stays as it is. */
+export interface VaultChange {
+  readonly kind?: 'login' | 'key'
+  readonly title?: string
+  readonly username?: string
+  readonly password?: string
+  readonly code?: string
+  readonly sites?: readonly string[]
+  readonly header?: string
+  readonly readable?: boolean
+  readonly project?: string
+}
+
+/** Answer of the vault, or a fixed reason. */
+export type VaultResult<Value> =
+  | { readonly ok: true; readonly data: Value }
+  | {
+    readonly ok: false
+    readonly code: 'server-unreachable' | 'unavailable' | 'item-not-found' | 'code-invalid' | 'item-invalid' | 'vault-full' | 'not-saved' | 'file-unreadable'
+  }
+
+/** How one MCP server of this computer works on a server of the user. */
+export interface ServerMcpState {
+  readonly name: string
+  /** `local` for one that needs this computer, so it never goes there. */
+  readonly state: 'waiting' | 'starting' | 'ready' | 'failed' | 'local'
+  /** Why it failed, when the server knows a fixed reason. */
+  readonly reason?: 'command_missing' | 'stopped' | 'refused' | 'unreachable' | undefined
+  /** What the program or the service said, without secrets. */
+  readonly detail?: string | undefined
+}
+
+/** The MCP servers of this computer on a server where one of its projects works. */
+export interface ServerMcp {
+  readonly server: CloudServerId
+  /** Name that the user gave to the server, or null while it is unknown. */
+  readonly name: string | null
+  readonly states: readonly ServerMcpState[]
+}

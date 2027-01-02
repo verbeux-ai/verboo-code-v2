@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { ScheduleId, ScheduleCatalogEntry, ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule/client'
 import type { TaskCreateOutcome } from './TaskDetail.tsx'
 import type { TaskEditorStoreProps } from './editor-store.ts'
-import { taskNextRunAt, taskSessionId } from './task-record.ts'
+import { taskNextRunAt, taskOrder, taskSessionId } from './task-record.ts'
 import type { CatalogSnapshot } from './catalog-source.ts'
 import { CatalogFeedback } from './CatalogFeedback.tsx'
 import { TaskDetail, useTaskDetail, type TaskDetailInjected } from './TaskDetail.tsx'
@@ -100,8 +100,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
       && (record.prompt.toLowerCase().includes(query)
         || (taskSessionId(record) ?? '').toLowerCase().includes(query)
         || taskName(record).toLowerCase().includes(query))
-    )).toSorted((left, right) =>
-      Date.parse(taskNextRunAt(left)) - Date.parse(taskNextRunAt(right)))
+    )).toSorted((left, right) => taskOrder(left) - taskOrder(right))
   }, [records, search, statusFilter])
 
   const emptyTitle = search.trim() !== '' ? 'list.noMatches'
@@ -315,9 +314,12 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
                           <span className={css.rowTitle}>{taskName(record)}</span>
                           <span className={css.rowSummary} id={`${detailId}-metadata-${record.id}`}>
                             {record.status !== 'active'
-                              && <span className={css.metadata}>{t(`status.${record.status}`)}</span>}
+                              && <span className={css.metadata}>{t(record.status === 'paused' && record.failures?.paused === true
+                                ? 'guard.listPaused' : `status.${record.status}`)}</span>}
+                            {record.failures !== undefined && record.failures.paused !== true
+                              && <span className={clsx(css.metadata, css.failedMetadata)}>{t('guard.listFailed')}</span>}
                             <span className={css.metadata}>{formatScheduleFrequency(record, t, frequencyZone)}</span>
-                            {record.status === 'active' && <span className={css.metadata}>
+                            {record.status === 'active' && record.kind !== 'hook' && <span className={css.metadata}>
                               {t('list.nextPrefix')}<time dateTime={nextRunAt}>
                                 {nextRun.absolute}
                               </time>

@@ -30,6 +30,8 @@
 .facts { display:flex; flex-wrap:wrap; gap:10px 32px; margin:14px 0 0; font-size:12px; }
 .facts dt { color:var(--verboo-muted); }
 .facts dd { margin:3px 0 0; }
+.notices { margin-top:16px; padding-top:14px; border-top:1px solid color-mix(in srgb, var(--verboo-ink) 12%, transparent); }
+.notices label { margin:0; }
 .address { user-select:all; font-variant-numeric:tabular-nums; }
 .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:14px; }
 .actions:empty { display:none; }

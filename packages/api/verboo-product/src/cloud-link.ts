@@ -5,11 +5,12 @@
  * server session stays in the memory of this Host and reaches no page.
  */
 import { randomUUID } from 'node:crypto'
-import { Agent, request as httpRequest, type ClientRequestArgs, type IncomingMessage } from 'node:http'
+import { Agent, request as httpRequest, type ClientRequestArgs, type IncomingMessage, type RequestOptions } from 'node:http'
 import { Readable, type Duplex } from 'node:stream'
 import { buffer, text } from 'node:stream/consumers'
 import type { ReadableStream as NodeStream } from 'node:stream/web'
 import { parseRemoteStreamServerMessage, type RemoteStreamServerMessage } from '@deepseek-ai/dsh-api-gateway/stream-protocol'
+import type { LentMcpServer } from '@deepseek-ai/dsh-api-verboo-mcp/types'
 import type { ConnectionRpcAttachment, ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import { Deque } from '@deepseek-ai/dsh-deque'
 import type { LentOpenAiAccess } from '@deepseek-ai/dsh-openai-account'
@@ -20,6 +21,10 @@ import { askServer, openConnection, type ServerConnection, type ServerIdentity }
 import type { CloudEngineState } from './types.ts'
 
 const ANSWER_MS = 15_000
+/** Two thousand items of the vault, each with its last use. */
+const VAULT_BYTES = 8 * 1024 * 1024
+/** Longest upload of the skills. */
+const SKILLS_MS = 5 * 60_000
 /** The server ends a session after twelve hours. */
 const SESSION_MS = 11 * 60 * 60_000
 /** A refused session is asked for again no sooner than this. */
@@ -46,6 +51,8 @@ interface Session extends ServerIdentity { readonly token: string }
 interface Attempt {
   /** Until when the outcome answers for the next request. */
   until: number
+  /** What the server was told about this computer. */
+  readonly device: string
   session?: Session
   outcome: Promise<Session | Refusal>
 }
@@ -223,8 +230,14 @@ export class CloudLink {
   private identity: ServerIdentity | undefined
   private attempt: Attempt | undefined
 
-  /** @param connection - authorizes one request to the server. */
-  constructor(private readonly connection: (signal: AbortSignal) => Promise<ServerConnection>) {
+  /**
+   * @param connection - authorizes one request to the server.
+   * @param device - language and time of this computer as JSON, or empty while no window told them.
+   */
+  constructor(
+    private readonly connection: (signal: AbortSignal) => Promise<ServerConnection>,
+    private readonly device: () => string = () => '',
+  ) {
     this.agent = new ServerAgent(() => this.identity as ServerIdentity, this.lifetime.signal)
   }
 
@@ -262,14 +275,197 @@ export class CloudLink {
     if (answer.status !== 204 && answer.status !== 404) throw new Error(`the server answered ${String(answer.status)} about the ChatGPT account`)
   }
 
+  /**
+   * Read whether the browser of the server can be used.
+   * @param signal - caller cancellation.
+   * @returns `unavailable` for a server from before this feature, and `lost` when it did not answer.
+   */
+  async browserState(signal: AbortSignal): Promise<'preparing' | 'unavailable' | 'lost'> {
+    const answer = await this.base({ method: 'GET', path: '/v1/cloud/browser' }, signal)
+    if (typeof answer === 'string') return answer === 'unavailable' ? 'unavailable' : 'lost'
+    if (answer.status === 404) return 'unavailable'
+    try {
+      // Ready by now means that the browser started after it refused, so the next attempt succeeds.
+      return z.object({ state: z.enum(['ready', 'preparing', 'unavailable']) }).parse(JSON.parse(answer.text)).state === 'unavailable'
+        ? 'unavailable' : 'preparing'
+    } catch {
+      return 'lost'
+    }
+  }
+
+  /**
+   * Open a connection of its own to the base system and change its protocol.
+   * @param path - route that accepts the protocol.
+   * @param protocol - protocol after the change.
+   * @param signal - gives up before the change. The caller ends the connection afterwards.
+   * @returns the connection.
+   * @throws CloudUnreachable with `unavailable` when the server answered without the change.
+   */
+  async upgrade(path: string, protocol: string, signal: AbortSignal): Promise<Duplex> {
+    for (let again = true; ; again = false) {
+      const session = await this.session()
+      if (typeof session === 'string') throw new CloudUnreachable(session === 'unavailable' ? 'server_unreachable' : session)
+      const socket = await openConnection(session, signal)
+      if (typeof socket === 'string') throw new CloudUnreachable('server_unreachable')
+      const answer = await new Promise<Duplex | number>((resolve, reject) => {
+        const sending = httpRequest({
+          createConnection: () => socket, method: 'GET', path, signal,
+          headers: { authorization: `Bearer ${session.token}`, host: session.address, connection: 'Upgrade', upgrade: protocol },
+        })
+        sending.once('upgrade', (_answer, stream: Duplex, head: Buffer) => {
+          if (head.length > 0) stream.unshift(head)
+          resolve(stream)
+        })
+        sending.once('response', (refusal) => {
+          refusal.destroy()
+          resolve(refusal.statusCode as number)
+        })
+        sending.once('error', reject)
+        sending.end()
+      }).catch(() => {
+        socket.destroy()
+        throw new CloudUnreachable('server_unreachable')
+      })
+      if (typeof answer !== 'number') return answer
+      socket.destroy()
+      if (answer !== 401 || !again) throw new CloudUnreachable('unavailable')
+      this.forget(session)
+    }
+  }
+
+  /**
+   * Ask the vault of the server. Secrets go only this way and never come back.
+   * @param method - what to do with the items.
+   * @param path - item or route below the vault, with its leading slash, or an empty text.
+   * @param body - JSON text.
+   * @param signal - caller cancellation.
+   * @returns the status and the answer.
+   * @throws CloudUnreachable when the server did not answer; it may still have done what it received.
+   */
+  async vault(
+    method: 'DELETE' | 'GET' | 'PATCH' | 'POST', path: string, body: string | undefined, signal: AbortSignal,
+  ): Promise<{ status: number | undefined; text: string }> {
+    return await this.ask(method, `/v1/cloud/vault${path}`, body, signal)
+  }
+
+  /**
+   * Ask the base system of the server.
+   * @param method - HTTP method.
+   * @param path - whole route.
+   * @param body - JSON text.
+   * @param signal - caller cancellation.
+   * @returns the status and the answer.
+   * @throws CloudUnreachable when the server did not answer; it may still have done what it received.
+   */
+  async ask(
+    method: 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT', path: string, body: string | undefined, signal: AbortSignal,
+  ): Promise<{ status: number | undefined; text: string }> {
+    const answer = await this.base({ method, path, maxBytes: VAULT_BYTES, ...body === undefined ? {} : { body } }, signal)
+    if (typeof answer === 'string') throw new CloudUnreachable(answer)
+    return answer
+  }
+
+  /**
+   * Replace the MCP servers that this computer lends.
+   * @param from - names this computer, because another one may lend some too.
+   * @param servers - definitions with their secrets, or none to take back the previous ones.
+   * @throws CloudUnreachable when the server did not answer; it may still have done what it received.
+   */
+  async mcp(from: string, servers: readonly LentMcpServer[]): Promise<void> {
+    const { status } = await this.ask('PUT', `/v1/cloud/mcp/${from}`, JSON.stringify({ servers }), this.lifetime.signal)
+    // A server from before this feature does not know the path, and has none either.
+    if (status !== 200 && status !== 404) throw new Error(`the server answered ${String(status)} about the MCP servers`)
+  }
+
+  /**
+   * Read which skills of this computer the server has.
+   * @param from - names this computer.
+   * @returns the revision that it received last, empty for none, or undefined for a server from before this feature.
+   * @throws CloudUnreachable when the server did not answer.
+   */
+  async skillsOf(from: string): Promise<string | undefined> {
+    const { status, text } = await this.ask('GET', '/v1/cloud/skills', undefined, this.lifetime.signal)
+    if (status === 404) return undefined
+    return z.object({ skills: z.record(z.string(), z.string()) }).parse(JSON.parse(text)).skills[from] ?? ''
+  }
+
+  /**
+   * Replace the skills that this computer lends.
+   * @param from - names this computer, because another one may lend some too.
+   * @param bundle - compressed archive and the name of its content, or null to take back the previous one.
+   * @throws CloudUnreachable when the server did not answer; it may still have done what it received.
+   */
+  async skills(from: string, bundle: { readonly revision: string; readonly archive: Readable } | null): Promise<void> {
+    const path = `/v1/cloud/skills/${from}`
+    let status: number | undefined
+    if (bundle === null) ({ status } = await this.ask('DELETE', path, undefined, this.lifetime.signal))
+    else {
+      const answer = await this.transfer(`${path}?revision=${bundle.revision}`, bundle.archive,
+        AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(SKILLS_MS)]))
+      answer.resume()
+      status = answer.statusCode
+    }
+    if (status === 401) throw new CloudUnreachable('server_unreachable')
+    if (status !== 204 && status !== 404) throw new Error(`the server answered ${String(status)} about the skills`)
+  }
+
+  /**
+   * Read what conversations did while no application was connected. The server tells it once.
+   * @returns JSON text, or undefined for a server from before this feature.
+   * @throws CloudUnreachable when the server did not answer.
+   */
+  async away(): Promise<string | undefined> {
+    const answer = await this.ask('POST', '/v1/cloud/away', '{}', this.lifetime.signal)
+    if (answer.status === 404) return undefined
+    if (answer.status !== 200) throw new Error(`the server answered ${String(answer.status)} about the absence`)
+    return answer.text
+  }
+
+  /**
+   * Move one file to or from the browser of the server without keeping it in memory.
+   * @param path - route of the file.
+   * @param body - content that the server receives, or undefined to read the file.
+   * @param signal - caller cancellation.
+   * @returns the answer. The caller reads it or destroys it.
+   * @throws CloudUnreachable when the server did not answer.
+   */
+  async transfer(path: string, body: Readable | undefined, signal: AbortSignal): Promise<IncomingMessage> {
+    const session = await this.session()
+    if (typeof session === 'string') throw new CloudUnreachable(session)
+    const [host, port] = session.address.split(':') as [string, string]
+    const answer = await this.exchange({
+      agent: this.agent, host, port, path, method: body === undefined ? 'GET' : 'PUT', signal,
+      headers: { authorization: `Bearer ${session.token}` },
+    }, body)
+    if (answer.statusCode === 401) this.forget(session)
+    return answer
+  }
+
+  private exchange(options: RequestOptions, body: Readable | undefined): Promise<IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const sending = httpRequest(options)
+      sending.once('response', resolve)
+      const failed = (error: unknown) => {
+        sending.destroy()
+        reject(error instanceof Error && error.name === 'AbortError' ? error : new CloudUnreachable('server_unreachable'))
+      }
+      sending.once('error', failed)
+      if (body === undefined) sending.end()
+      else body.once('error', failed).pipe(sending)
+    })
+  }
+
   /** Ask the system that runs the engine, and once more when it ended the session. */
   private async base(
-    { method, path, body = '' }: { method: 'DELETE' | 'GET' | 'PUT'; path: string; body?: string }, signal: AbortSignal,
+    { method, path, body = '', maxBytes }: { method: 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT'; path: string; body?: string; maxBytes?: number },
+    signal: AbortSignal,
   ): Promise<{ status: number | undefined; text: string } | Refusal> {
     for (let again = true; ; again = false) {
       const session = await this.session()
       if (typeof session === 'string') return session
-      const request = { method, path, bearer: session.token, body: Readable.from([body]), limitMs: ANSWER_MS }
+      const request = {
+        method, path, bearer: session.token, body: Readable.from([body]), limitMs: ANSWER_MS, ...maxBytes === undefined ? {} : { maxBytes },
+      }
       const answer = await askServer(session, request, signal)
       if (typeof answer === 'string') return answer === 'server_unverified' ? answer : 'server_unreachable'
       if (answer.status === 403) return 'server_suspended'
@@ -367,20 +563,10 @@ export class CloudLink {
     const { pathname, search } = new URL(request.url)
     const session = await this.session()
     if (typeof session === 'string') throw new CloudUnreachable(session)
-    const answer = await new Promise<IncomingMessage>((resolve, reject) => {
-      const sending = httpRequest({
-        ...this.target(session, pathname + search), method: request.method, signal: request.signal,
-        headers: { 'authorization': `Bearer ${session.token}`, 'content-type': request.headers.get('content-type') ?? 'application/octet-stream' },
-      })
-      sending.once('response', resolve)
-      const failed = (error: unknown) => {
-        sending.destroy()
-        reject(error instanceof Error && error.name === 'AbortError' ? error : new CloudUnreachable('server_unreachable'))
-      }
-      sending.once('error', failed)
-      if (request.body === null) sending.end()
-      else Readable.fromWeb(request.body as NodeStream).once('error', failed).pipe(sending)
-    })
+    const answer = await this.exchange({
+      ...this.target(session, pathname + search), method: request.method, signal: request.signal,
+      headers: { 'authorization': `Bearer ${session.token}`, 'content-type': request.headers.get('content-type') ?? 'application/octet-stream' },
+    }, request.body === null ? undefined : Readable.fromWeb(request.body as NodeStream))
     if (answer.statusCode === 401) this.forget(session)
     const headers = new Headers({ 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'cache-control': 'no-store' })
     for (const name of ['content-type', 'content-length', 'content-disposition', 'content-range', 'accept-ranges']) {
@@ -431,8 +617,10 @@ export class CloudLink {
   }
 
   private session(): Promise<Session | Refusal> {
-    if (this.attempt === undefined || Date.now() >= this.attempt.until) {
-      const attempt: Attempt = { until: Infinity, outcome: this.enter() }
+    const device = this.device()
+    // The server learns the language with the session, so another language needs another session.
+    if (this.attempt === undefined || Date.now() >= this.attempt.until || this.attempt.device !== device) {
+      const attempt: Attempt = { until: Infinity, device, outcome: this.enter(device) }
       this.attempt = attempt
       attempt.outcome.then((session) => {
         if (typeof session === 'string') attempt.until = Date.now() + RETRY_MS
@@ -449,11 +637,11 @@ export class CloudLink {
     if (this.attempt?.session === session) this.attempt = undefined
   }
 
-  private async enter(): Promise<Session | Refusal> {
+  private async enter(device: string): Promise<Session | Refusal> {
     const { signal } = this.lifetime
     const { address, fingerprint, ticket } = await this.connection(signal)
     const answer = await askServer({ address, fingerprint }, {
-      method: 'POST', path: '/v1/cloud/session', bearer: ticket, limitMs: ANSWER_MS,
+      method: 'POST', path: '/v1/cloud/session', bearer: ticket, body: Readable.from([device]), limitMs: ANSWER_MS,
     }, signal)
     if (typeof answer === 'string') return answer === 'server_unverified' ? answer : 'server_unreachable'
     if (answer.status === 403) return 'server_suspended'

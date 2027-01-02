@@ -4,11 +4,11 @@ import { useId, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ScheduleCatalogEntry, SchedulePatch, ScheduleTargetRequest } from '@deepseek-ai/dsh-schedule/client'
+import type { ScheduleCatalogEntry, ScheduleMissedPolicy, SchedulePatch, ScheduleTargetRequest } from '@deepseek-ai/dsh-schedule/client'
 import { Cron, RRule } from '@deepseek-ai/dsh-util-time'
 import clsx from 'clsx'
 import { DEFAULT_WORKSPACE_DIRECTORY, workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
-import { IconClockOutlineRegular, Input, PathLabel } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconClockOutlineRegular, Input, PathLabel, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ClockPicker } from './ClockPicker.tsx'
 import { DatePicker } from './DatePicker.tsx'
 import { defaultTiming, rruleFromDraft, timingFromDraft, timingFromRecord } from './editor-timing.ts'
@@ -28,6 +28,10 @@ export interface TaskEditorDraft extends TimingDraft {
   readonly target: 'session' | 'new_once' | 'new'
   readonly sessionId: string
   readonly cwd: string
+  readonly missed: ScheduleMissedPolicy
+  /** Whether a command decides before each run; an enabled check needs a command. */
+  readonly checks: boolean
+  readonly check: string
 }
 
 /** Registered Workspaces offered as the directory of a created Session. */
@@ -47,7 +51,7 @@ export function projectChoices(workspaces: WorkspaceSnapshot['items'], defaultNa
 
 /** Initialize a new task without creating or activating a Session. */
 export function newTaskDraft(): TaskEditorDraft {
-  return { ...defaultTiming(), title: '', prompt: '', target: 'new_once', sessionId: '', cwd: '' }
+  return { ...defaultTiming(), title: '', prompt: '', target: 'new_once', sessionId: '', cwd: '', missed: 'run', checks: false, check: '' }
 }
 
 /** Seed an edit without normalizing unsupported stored rules. */
@@ -56,7 +60,13 @@ export function taskDraft(task: ScheduleCatalogEntry): TaskEditorDraft {
     ...timingFromRecord(task), title: task.title, prompt: task.prompt,
     target: task.target.kind, sessionId: task.target.kind === 'session' ? task.target.sessionId : '',
     cwd: task.target.kind === 'session' ? '' : task.target.create.cwd ?? '',
+    missed: task.missed ?? 'run', checks: task.check !== undefined, check: task.check ?? '',
   }
+}
+
+/** Command that the form asks for; empty text means no check. */
+export function draftCheck(draft: TaskEditorDraft): string {
+  return draft.checks ? draft.check.trim() : ''
 }
 
 /**
@@ -67,8 +77,9 @@ export function taskDraft(task: ScheduleCatalogEntry): TaskEditorDraft {
  */
 export function taskDraftIssue(draft: TaskEditorDraft, changes?: SchedulePatch): TaskManagerKey | 'incomplete' | undefined {
   if (draft.title.trim() === '' || draft.prompt.trim() === '' || draft.target === 'session' && draft.sessionId === '') return 'incomplete'
+  if (draft.checks && draftCheck(draft) === '') return 'incomplete'
   if (draft.title.trim().length > 120) return 'rule.invalidTitle'
-  if (draft.frequency !== 'once' && draft.frequency !== 'advanced'
+  if (draft.frequency !== 'once' && draft.frequency !== 'advanced' && draft.frequency !== 'hook'
     && (!/^[1-9]\d*$/.test(draft.interval) || !Number.isSafeInteger(Number(draft.interval)))) return 'rule.invalidInterval'
   if (draft.frequency === 'weekly' && draft.weekdays.length === 0) return 'rule.requiredWeekday'
   if (draft.frequency === 'monthly' && (!Number.isInteger(draft.monthDay) || draft.monthDay < 1 || draft.monthDay > 31)) return 'rule.invalidMonthDay'
@@ -94,19 +105,25 @@ export function taskDraftPatch(draft: TaskEditorDraft, original: ScheduleCatalog
     ...(draft.prompt.trim() === seeded.prompt.trim() ? {} : { prompt: draft.prompt.trim() }),
     ...(timingChanged ? { timing: timingFromDraft(draft, intervalFromNow) } : {}),
     ...(targetChanged ? { target: draftTarget(draft, original) } : {}),
+    ...(draft.missed === seeded.missed ? {} : { missed: draft.missed }),
+    // An enabled check without its command is an unsaved change, which the form then asks to complete.
+    ...(draftCheck(draft) === draftCheck(seeded) && draft.checks === seeded.checks ? {} : { check: draftCheck(draft) }),
   }
 }
 
 /** Reapply changed field groups only after the user chooses to review a newer revision. */
 export function reapplyTaskDraft(draft: TaskEditorDraft, latest: ScheduleCatalogEntry, changes: SchedulePatch): TaskEditorDraft {
-  const { title, prompt, target, sessionId, cwd, ...timing } = draft
+  const { title, prompt, target, sessionId, cwd, missed, checks, check, ...timing } = draft
   const { title: latestTitle, prompt: latestPrompt, target: latestTarget,
-    sessionId: latestSessionId, cwd: latestCwd, ...latestTiming } = taskDraft(latest)
+    sessionId: latestSessionId, cwd: latestCwd, missed: latestMissed, checks: latestChecks, check: latestCheck,
+    ...latestTiming } = taskDraft(latest)
   return {
     ...(changes.timing === undefined ? latestTiming : timing),
     title: changes.title === undefined ? latestTitle : title,
     prompt: changes.prompt === undefined ? latestPrompt : prompt,
     ...(changes.target === undefined ? { target: latestTarget, sessionId: latestSessionId, cwd: latestCwd } : { target, sessionId, cwd }),
+    missed: changes.missed === undefined ? latestMissed : missed,
+    ...(changes.check === undefined ? { checks: latestChecks, check: latestCheck } : { checks, check }),
   }
 }
 
@@ -122,12 +139,14 @@ export function draftTarget(draft: TaskEditorDraft, original?: ScheduleCatalogEn
 }
 
 /** Render manual creation and inline edits with the existing task rule controls. */
-export function TaskEditorFields({ draft, onChange, projects, disabled, original, t }: {
+export function TaskEditorFields({ draft, onChange, projects, disabled, original, addresses = false, t }: {
   readonly draft: TaskEditorDraft
   readonly onChange: (draft: TaskEditorDraft) => void
   readonly projects: ProjectChoices
   readonly disabled: boolean
   readonly original?: ScheduleCatalogEntry | undefined
+  /** Whether a web address can start the task in place of a schedule. */
+  readonly addresses?: boolean | undefined
   readonly t: PropsLocale<'schedule.manager'>['t']
 }): ReactNode {
   const [dateOpen, setDateOpen] = useState(false)
@@ -148,7 +167,9 @@ export function TaskEditorFields({ draft, onChange, projects, disabled, original
     { id: 'daily', label: t('rule.daily') }, { id: 'hourly', label: t('rule.everyHours') },
     { id: 'minutely', label: t('rule.everyMinutes') }, { id: 'monthly', label: t('host.frequency.monthly') },
     { id: 'once', label: t('rule.once') }, { id: 'advanced', label: t('host.frequency.advanced') },
+    ...(addresses || draft.frequency === 'hook' ? [{ id: 'hook', label: t('rule.hook') }] : []),
   ]
+  const timed = draft.frequency !== 'hook'
   const frequencyValue = weekdays ? 'weekdays' : draft.frequency
   // The directory line tells which folder a Workspace title such as Default workspace stands for.
   const workspaceItems = projects.items.map(choice => ({
@@ -189,7 +210,7 @@ export function TaskEditorFields({ draft, onChange, projects, disabled, original
           change({ frequency, ...(value === 'weekdays' ? { weekdays: [1, 2, 3, 4, 5] } : {}),
             ...(frequency === 'advanced' ? { rrule: rruleFromDraft(draft, original === undefined) } : {}) })
         }} />
-      {draft.frequency !== 'once' && draft.frequency !== 'advanced' && <div className={css.ruleRow}>
+      {timed && draft.frequency !== 'once' && draft.frequency !== 'advanced' && <div className={css.ruleRow}>
         <label className={css.ruleLabel} htmlFor={rowId('interval')}>{t('host.interval')}</label>
         <RuleStepper id={rowId('interval')} min={1} max={Number.MAX_SAFE_INTEGER} value={Number(draft.interval)} disabled={disabled}
           increaseLabel={t('timing.intervalIncrease')} decreaseLabel={t('timing.intervalDecrease')}
@@ -215,7 +236,7 @@ export function TaskEditorFields({ draft, onChange, projects, disabled, original
           onPick={(date) => { change({ start: `${date}T${clock}` }); setDateOpen(false) }}
           onClose={() => { setDateOpen(false) }} t={t} />
       </div>}
-      {draft.frequency !== 'advanced' && draft.frequency !== 'minutely' && draft.frequency !== 'hourly' && <div className={css.ruleRow}>
+      {timed && draft.frequency !== 'advanced' && draft.frequency !== 'minutely' && draft.frequency !== 'hourly' && <div className={css.ruleRow}>
         <label className={css.ruleLabel} htmlFor={rowId('time')}>{t('timing.time')}</label>
         <button ref={clockAnchor} id={rowId('time')} type="button" disabled={disabled}
           className={clsx(css.ruleInput, css.ruleControl, css.pickerTrigger)} aria-label={t('timing.time')}
@@ -226,15 +247,37 @@ export function TaskEditorFields({ draft, onChange, projects, disabled, original
           onPick={(time) => { change(draft.frequency === 'daily' ? { dailyTime: time.slice(0, 5) }
             : { start: `${draft.start.slice(0, 10)}T${time}` }) }} onClose={() => { setClockOpen(false) }} t={t} />
       </div>}
-      {(draft.frequency !== 'advanced' || draft.rrule.trim() !== '' && !draft.rrule.trimStart().startsWith('DTSTART')) && <RuleZoneRow value={draft.timeZone} disabled={disabled} t={t}
+      {timed && (draft.frequency !== 'advanced' || draft.rrule.trim() !== '' && !draft.rrule.trimStart().startsWith('DTSTART')) && <RuleZoneRow value={draft.timeZone} disabled={disabled} t={t}
         onChange={(timeZone) => { change({ timeZone }) }} />}
-    </div></section>
+    </div>
+    {!timed && original?.kind !== 'hook' && <p className={css.fieldHelp}>{t('rule.hookHelp')}</p>}</section>
     {draft.frequency === 'advanced' && <div className={css.editorField}>
       {original !== undefined && original.kind !== 'rrule' && original.kind !== 'cron' && draft.rrule === ''
         && <p>{formatScheduleFrequency(original, t, frequencyZone)}</p>}
       <label className={css.editorField}>{t('host.customRule')}<textarea className={css.instruction}
         value={draft.rrule} onChange={(event) => { change({ rrule: event.target.value }) }} /></label>
     </div>}
-
+    <section className={css.editorField} aria-label={t('guard.title')}><h3>{t('guard.title')}</h3>
+      <div className={css.ruleRows}>
+        {timed && <RuleSelectRow label={t('guard.missed')} value={draft.missed} disabled={disabled} listClassName={css.targetMenu}
+          current={t(draft.missed === 'run' ? 'guard.missedRun' : 'guard.missedSkip')}
+          items={(['run', 'skip'] as const).map(value => ({
+            id: value, label: <span className={css.targetMenuItem}>
+              <span>{t(value === 'run' ? 'guard.missedRun' : 'guard.missedSkip')}</span>
+              <span className={css.targetMenuDescription}>{t(value === 'run' ? 'guard.missedRunHelp' : 'guard.missedSkipHelp')}</span></span>,
+          }))} onChange={(value) => { change({ missed: value as ScheduleMissedPolicy }) }} />}
+        <div className={css.ruleRow}>
+          <span className={css.switchText}><span className={css.ruleLabel}>{t('guard.check')}</span>
+            <span className={css.switchHelp}>{t('guard.checkHelp')}</span></span>
+          <Switch checked={draft.checks} disabled={disabled} label={t('guard.check')} onChange={(checks) => { change({ checks }) }} />
+        </div>
+      </div>
+      {draft.checks && <>
+        <label className={css.editorField}>{t('guard.command')}<textarea className={clsx(css.instruction, css.command)} aria-required
+          spellCheck={false} aria-describedby={rowId('command-help')} placeholder={t('guard.commandPlaceholder')} maxLength={4_000}
+          value={draft.check} onChange={(event) => { change({ check: event.target.value }) }} /></label>
+        <p id={rowId('command-help')} className={css.fieldHelp}>{t('guard.commandHelp')}</p>
+      </>}
+    </section>
   </fieldset>
 }

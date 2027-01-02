@@ -5,7 +5,8 @@ import { Glyph } from './Glyph.tsx'
 import type { Key } from './locales.ts'
 import css from './Plans.module.css'
 
-function parsed(text: string | undefined): Record<string, unknown> {
+/** Read the JSON object of a call or of its result. Anything else is an empty one. */
+export function parsed(text: string | undefined): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(text ?? '')
     return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}

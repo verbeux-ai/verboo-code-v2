@@ -76,6 +76,7 @@
 .sessionTitle { display:block; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:16px; }
 .sessionActivity { display:inline-flex; flex:none; align-items:center; width:12px; height:12px; color:var(--verboo-accent); }
 .sessionActivity > svg { animation:spin 1s linear infinite; }
+.sessionWaiting { flex:none; width:7px; height:7px; margin-inline:2.5px; border-radius:50%; corner-shape:round; background:var(--dsw-alias-state-warn-primary); }
 .executionDot { display:inline-block; width:5px; height:5px; flex:none; border-radius:50%; corner-shape:round; background:currentColor; }
 .executionStatus[data-verboo-execution='working'] { color:var(--verboo-accent); }
 .executionStatus[data-verboo-execution='working'] .executionDot,.executionStatus[data-verboo-execution='starting'] .executionDot { animation:verboo-pulse 1.5s ease-in-out infinite; }
@@ -457,6 +458,10 @@ details[open] > .disclosureSummary > svg { transform:rotate(90deg); }
 .mcpTarget { margin:0; overflow-wrap:anywhere; color:var(--verboo-muted); font-size:11px; line-height:1.5; font-family:ui-monospace,'SFMono-Regular',Consolas,monospace; }
 .mcpMetaRow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
 .mcpToolCount { color:var(--verboo-muted); font-size:11px; }
+.mcpServer { display:inline-flex; align-items:center; gap:5px; color:var(--verboo-muted); font-size:11px; }
+.mcpServer[data-failed='true'] { color:var(--verboo-error); }
+.mcpServer > svg { flex:none; color:var(--verboo-muted); }
+.mcpDiagnostic > code { font-family:ui-monospace,'SFMono-Regular',Consolas,monospace; }
 .mcpMissing { display:flex; align-items:flex-start; gap:5px; margin:0; color:var(--verboo-error); font-size:11px; line-height:1.5; }
 .mcpMissing > svg { flex:none; margin-top:2px; }
 .mcpDiagnostic { margin:0; overflow-wrap:anywhere; color:var(--verboo-muted); font-size:11px; line-height:1.5; }

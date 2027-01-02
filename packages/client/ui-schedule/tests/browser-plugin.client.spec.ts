@@ -204,6 +204,12 @@ describe('ui-schedule browser half', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('offers web addresses only while the application that owns them is there', async () => {
+    const page = await hostPage({ catalog: vi.fn().mockResolvedValue({ ok: true, value: [] }) })
+    expect(page.face.hostActions.addresses()).toBeUndefined()
+    await page.close()
+  })
+
   it('declares only the services used by registration', () => {
     expect(inject).toEqual([
       'slots', 'locale', 'remote', 'remote.schedule', 'conversation', 'uiConversation', 'uiWorkspace', 'sessions',

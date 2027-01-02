@@ -17,6 +17,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarProps, ProductProps } from './contracts.ts'
 import { Brand, BrandMark } from './Brand.tsx'
 import { CloudMark, CloudPercent } from './CloudStatus.tsx'
+import { CloudReturn } from './CloudReturn.tsx'
 import { CloudTip } from './CloudTip.tsx'
 import { Glyph } from './Glyph.tsx'
 import { DesktopUpdate } from './DesktopUpdate.tsx'
@@ -155,6 +156,7 @@ function ConversationRow({
             <Glyph name="loader-circle" size={12} />
           </span>
         )}
+        {state === 'waiting' && <span className={css.sessionWaiting} role="status" aria-label={props.t('executionWaiting')} title={props.t('executionWaiting')} />}
         <span className={css.sessionTitle}>{title}</span>
       </button>
       <Tooltip portal label={props.t('conversationActions')}>
@@ -506,6 +508,7 @@ export function Sidebar(props: SidebarProps) {
   )
   const projectGroups = (
     <>
+      {needle === '' && !archived && <CloudReturn {...props} opened={closeDrawer} />}
       {needle === '' && !archived && <CloudTip useCloudTip={props.useCloudTip} dismissCloudTip={props.dismissCloudTip} t={t} />}
       {workspaces.items
         .map(workspace => ({

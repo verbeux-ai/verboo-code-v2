@@ -22,6 +22,7 @@ import type {
 import type { Key } from './locales.ts'
 import { Glyph } from './Glyph.tsx'
 import { ServiceIcon } from './ServiceIcon.tsx'
+import { ServerMcpProblems, ServerMcpStates, useServerMcp } from './ServerMcp.tsx'
 import { ConnectionsLayout, Notice, Busy, ReadFailure } from './PageParts.tsx'
 import { CATEGORY_ORDER, categoryOf } from './categories.ts'
 import type { CategoryId } from './categories.ts'
@@ -444,6 +445,7 @@ export function ConnectionsPage(props: PageProps & {
 
   const data = state.connections
   const servers = state.mcpServers
+  const there = useServerMcp(props.serverMcp, servers)
   const busy = state.busy !== null
   const t = props.t
 
@@ -937,6 +939,7 @@ export function ConnectionsPage(props: PageProps & {
                         {t(countKey('mcpSummaryEnv', server.envNames.length), { count: server.envNames.length })}
                       </span>
                     )}
+                    {server.enabled && <ServerMcpStates there={there} name={server.name} t={t} />}
                   </div>
                   {server.auth === 'oauth' && !server.oauthSignedIn && (
                     <form
@@ -978,6 +981,7 @@ export function ConnectionsPage(props: PageProps & {
                   {server.status.state === 'failed' && server.status.lastError !== '' && (
                     <p className={css.mcpDiagnostic}>{server.status.lastError}</p>
                   )}
+                  {server.enabled && <ServerMcpProblems there={there} name={server.name} t={t} />}
                   {targeted && !state.probingMcp && state.mcpProbe !== null && (
                     <ProbeResult probe={state.mcpProbe} t={t} />
                   )}
@@ -1338,7 +1342,7 @@ export function ConnectionsPage(props: PageProps & {
 
             <p className={css.secretsNote}>
               <Glyph name="shield-check" size={14} />
-              {t('mcpSecretsNote')}
+              <span>{t('mcpSecretsNote')}{state.servers?.servers.length ? ` ${t('mcpSecretsServer')}` : ''}</span>
             </p>
 
             {state.actionFailed === 'mcp-save' && (

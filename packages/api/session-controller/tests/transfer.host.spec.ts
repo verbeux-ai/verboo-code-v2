@@ -741,6 +741,7 @@ describe('the cloud mode between two Hosts', () => {
     const projects = await CloudProjects.open(laptop.ctx)
     const cloud = new CloudSessions(laptop.ctx, projects, {
       connect: id => new EngineLink(id === place ? engine : second), nameOf: () => undefined, filesProgram: '/program', filesData: '/data',
+      localSkills: async () => [],
     })
     const files = MemoryFiles.created.at(-1) as MemoryFiles
     files.keep.mockImplementation(async ({ server: id }) => join((id === place ? server : other).project, 'moved'))

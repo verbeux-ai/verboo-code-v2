@@ -3,8 +3,8 @@ import type { ScheduleCatalogEntry, ScheduleTiming } from '@deepseek-ai/dsh-sche
 import { Cron, RRule, parseLocalCalendar, resolveLocalInstant } from '@deepseek-ai/dsh-util-time'
 import { hostFrequencyKind, ruleFields } from './task-record.ts'
 
-/** Periods represented by guided controls, plus a lossless advanced editor. */
-export type FrequencyPreset = 'once' | 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'advanced'
+/** Periods represented by guided controls, a lossless advanced editor, and tasks that only a web request starts. */
+export type FrequencyPreset = 'once' | 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'advanced' | 'hook'
 
 /** Editable values that determine one typed timing selector. */
 export interface TimingDraft {
@@ -77,6 +77,8 @@ export function rruleFromDraft(draft: TimingDraft, intervalFromNow = false): str
   let start = `${anchor.slice(0, 10)}T${time}`.replaceAll(/[-:]/g, '')
   let rule: string
   switch (draft.frequency) {
+    // A task without a schedule has no rule, so text written from it starts with a single run.
+    case 'hook':
     case 'once': rule = 'FREQ=DAILY;COUNT=1'; break
     case 'minutely':
     case 'hourly': rule = `FREQ=${FREQUENCY[draft.frequency]};INTERVAL=${draft.interval}`; break
@@ -112,6 +114,7 @@ export function rruleFromDraft(draft: TimingDraft, intervalFromNow = false): str
  */
 export function timingFromRecord(record: ScheduleCatalogEntry): TimingDraft {
   const initial = defaultTiming()
+  if (record.kind === 'hook') return { ...initial, frequency: 'hook' }
   if (record.kind === 'cron') {
     return { ...initial, frequency: 'advanced', rrule: record.expression, timeZone: record.timeZone }
   }
@@ -187,6 +190,7 @@ export function timingFromRecord(record: ScheduleCatalogEntry): TimingDraft {
  * @returns Typed timing for the shared Schedule management API.
  */
 export function timingFromDraft(draft: TimingDraft, intervalFromNow = false): ScheduleTiming {
+  if (draft.frequency === 'hook') return { kind: 'hook' }
   if (draft.frequency === 'advanced') {
     if (draft.rrule.trim() === '' && draft.retainedTiming !== undefined) return draft.retainedTiming
     if (!draft.rrule.trimStart().startsWith('DTSTART')) {

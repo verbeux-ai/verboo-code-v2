@@ -12,6 +12,7 @@ import type { ComponentProps } from 'react'
 import type { SidebarProps } from '../src/client/contracts.ts'
 import { Leading, PanelIcon, ProjectGroup, Sidebar } from '../src/client/Sidebar.tsx'
 import { initialProductSnapshot } from '../src/client/model.ts'
+import type { CloudAbsence } from '@deepseek-ai/dsh-api-verboo-product/types'
 import { pt } from '../src/client/locales.ts'
 import { placeOf, projectCloud, shop, snapshotOf } from './cloud-fixture.client.ts'
 
@@ -20,9 +21,9 @@ const workspace: WorkspaceView = {
   title: 'Exemplo', sessionIds: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 }
 const disclosure: Pick<SidebarProps, 'useProjectDisclosure' | 'setProjectExpanded' | 'useProjectCloud' | 'toggleCloud' | 'openCloud'
-| 'useCloudTip' | 'dismissCloudTip'> = {
+| 'useCloudTip' | 'dismissCloudTip' | 'useCloudAbsence' | 'seenInCloud'> = {
   useProjectCloud: projectCloud(() => undefined), toggleCloud: vi.fn(), openCloud: vi.fn(),
-  useCloudTip: select => select(false), dismissCloudTip: vi.fn(),
+  useCloudTip: select => select(false), dismissCloudTip: vi.fn(), useCloudAbsence: select => select(null), seenInCloud: vi.fn(),
   useProjectDisclosure: select => select({ status: 'ready', value: { collapsedProjectFolders: {} },
     base: undefined, user: undefined, revision: 0, writable: true }),
   setProjectExpanded: vi.fn().mockResolvedValue(true),
@@ -273,6 +274,41 @@ describe('compact product sidebar', () => {
     expect(sidebar.toggleCloud).not.toHaveBeenCalled()
   })
 
+  it('lists what happened while the application was closed, what needs an answer first', () => {
+    vi.useFakeTimers({ now: new Date('2027-01-01T12:00:00Z') })
+    const { sidebar, other } = navigation()
+    const pending = { running: false, completionUnread: false, pendingInteraction: new PendingApproval(other.id, { toolName: 'fixture' }) }
+    const rows = [other.id, 'Arquivo de compras', 'Sessão sem título', 'Planejar revisão'] as SessionId[]
+    const missed = (id: SessionId, at: string, what: 'finished' | 'failed' | 'waiting' = 'finished') => ({ id, state: what, at })
+    const shown = (conversations: CloudAbsence['conversations']): SidebarProps =>
+      ({ ...sidebar, useSessionStatus: select => select(new Map([[other.id, pending]])), useCloudAbsence: select => select({ since: '2027-01-01T07:00:00Z', conversations }) })
+    const view = render(<Sidebar {...shown([
+      missed(rows[1]!, '2027-01-01T11:30:00Z'), missed(rows[3]!, '2027-01-01T11:00:00Z', 'failed'), missed(rows[0]!, '2027-01-01T10:00:00Z', 'waiting'),
+      missed(rows[2]!, '2027-01-01T09:00:00Z', 'waiting'), missed('apagada' as SessionId, '2027-01-01T09:00:00Z'),
+    ])} />)
+    const list = () => within(screen.getByRole('region', { name: pt.cloudAway }))
+    expect(list().getAllByRole('listitem').map(row => row.textContent))
+      .toEqual([`Conversa pessoal${pt.cloudAwayWaiting}`, 'Arquivo de comprashá 30 min.', `Planejar revisão${pt.cloudAwayFailed}`])
+    fireEvent.click(list().getByRole('button', { name: /^Conversa pessoal/ }))
+    expect(sidebar.seenInCloud).toHaveBeenLastCalledWith(other.id)
+    expect(sidebar.openSession).toHaveBeenLastCalledWith(other.id)
+    fireEvent.click(list().getByRole('button', { name: pt.close }))
+    expect(sidebar.seenInCloud).toHaveBeenLastCalledWith(null)
+
+    view.rerender(<Sidebar {...shown([missed(rows[2]!, '2027-01-01T09:00:00Z', 'waiting')])} />)
+    expect(screen.queryByRole('region', { name: pt.cloudAway })).toBeNull()
+
+    const sessions = sidebar.useSessions(value => value)
+    const untitled = { ...sessions.byId[rows[1]!]!, blank: true }
+    const many: SidebarProps = { ...shown([0, 1, 2, 3, 4].map(() => missed(rows[1]!, '2027-01-01T11:30:00Z', 'failed'))),
+      useSessions: select => select({ ...sessions, byId: { ...sessions.byId, [rows[1]!]: untitled } }) }
+    const repeated = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    view.rerender(<Sidebar {...many} />)
+    repeated.mockRestore()
+    expect(list().getAllByRole('listitem').map(row => row.textContent)).toEqual(Array(4).fill(`${pt.newTask}${pt.cloudAwayFailed}`))
+    expect(list().getByText(/^e mais/u)).toBeTruthy()
+  })
+
   it('leaves the results of a search without the tip about the cloud', () => {
     const { sidebar } = navigation()
     render(<Sidebar {...sidebar} useCloudTip={select => select(true)} />)
@@ -306,7 +342,8 @@ describe('compact product sidebar', () => {
     state.waiting = true
     view.rerender(<Sidebar {...sidebar} />)
     expect(activeRow.getAttribute('data-state')).toBe('waiting')
-    expect(within(activeRow).queryByRole('status')).toBeNull()
+    // A conversation that waits is marked, and nothing turns while no one works.
+    expect(within(activeRow).getByRole('status', { name: pt.executionWaiting }).querySelector('svg')).toBeNull()
     state.connection = undefined
     view.rerender(<Sidebar {...sidebar} />)
     expect(activeRow.getAttribute('data-state')).toBe('connecting')
