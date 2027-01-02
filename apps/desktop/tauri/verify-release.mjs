@@ -133,6 +133,12 @@ async function writeReleaseMetadata() {
     'Ctrl+Space abre uma caixa pequena sobre os outros aplicativos para pedir algo sem trocar de janela. Esc interrompe o trabalho.',
     'O agente tem um ponteiro próprio e só escreve na tela quando você precisa fazer algo. Quando você termina, ele percebe e continua.',
     'No macOS, o app mostra quais permissões faltam e abre os Ajustes no lugar certo.',
+    'Na nuvem, o Verboo Code abre sites em um navegador no seu servidor. Veja a página ao vivo na aba Navegador e assuma o controle quando quiser.',
+    'O cofre, em Servidores, guarda logins, códigos de verificação e chaves cifrados no seu servidor. '
+      + 'Os logins são preenchidos no site sem aparecer para a IA, e você pode importar um arquivo CSV.',
+    'Com o app fechado, o trabalho na nuvem continua com os seus MCPs, skills e créditos. '
+      + 'Um e-mail avisa quando algo termina ou espera a sua resposta, e você pode desligar esse aviso.',
+    'As automações podem conferir uma condição antes de rodar e tentar de novo quando falham. Na nuvem, também começam por um endereço na web.',
     'Os pedidos aos modelos da Verboo são enviados comprimidos, e uma conversa com muitas imagens não para mais por causa do tamanho.',
     'Cada servidor ligado mostra memória, processador e disco, pode ser fixado na barra lateral e pode mudar de nome.',
     'A caixa de mensagem e as páginas ficaram alinhadas, e cada bolinha de uso tem a sua cor.',
