@@ -59,6 +59,8 @@ kind: "package-reference"
 
 两个提供方的模型请求都使用各自路由拥有的 HTTP/1.1 连接（[inference-connection.ts](src/inference-connection.ts)），用户配置了代理时经由该代理发送。路由器的入口在单个 HTTP/2 流上最多接收 1 MiB 就要先确认，因此 HTTP/2 每次与服务器往返最多发送 1 MiB；包含图片的请求会超过这一大小，上行速度高于该节奏时就需要等待。上行较慢时，两种协议耗时相同。账号、模型目录和钱包请求仍使用进程级的 `fetch`。闲置的连接约四秒后关闭；插件卸载时关闭自己的连接。
 
+`compressRequests` 使用 zstd 压缩这些请求，并发送 `Content-Encoding: zstd`。路由器必须支持该编码，因此默认关闭；`verboo` 和 Desktop 配置通过 `VERBOO_COMPRESS_REQUESTS=1` 启用。小于 32 KiB 的请求体、超过路由器 8 MiB 上限（按压缩前的字节数计算）的请求体，以及 Node 无法压缩的请求体都保持原样。路由器返回 HTTP 415，或返回包含 `invalid json body` 的 HTTP 400 时，该路由会以未压缩的形式再发送一次同一请求，并在应用重新启动之前停止压缩。
+
 在客户服务器上，`machine: true` 用该服务器的访问权限代替登录。引擎把请求发送到环回代理，由代理添加凭据，因此本包既不存储也看不到凭据。账号始终处于已登录状态，拒绝登录和退出操作，模型来自同一目录。
 
 </details>

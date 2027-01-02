@@ -330,7 +330,10 @@ export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(Config(config))
   const key = new CreditsKey(ctx, deployment, accountVault(ctx, deployment.apiOrigin), new VerbooHttp(deployment))
   const lifetime = new AbortController()
-  const connection = inferenceConnection(launchEnvironmentOf(ctx))
+  const connection = inferenceConnection(launchEnvironmentOf(ctx), {
+    enabled: deployment.compressRequests,
+    onRefused: () => { ctx.logger.warn('Verboo refused a compressed model request; this route stops compressing until the app restarts') },
+  })
   const adapter = new CreditsAdapter(ctx, deployment, key, lifetime.signal, connection)
   ctx.effect(() => () => { lifetime.abort() }, 'Verboo credits model discovery')
   ctx.effect(() => () => { void connection.close() }, 'Verboo credits model connections')

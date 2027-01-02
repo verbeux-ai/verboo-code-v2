@@ -11,6 +11,7 @@ import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-
 import { PiAiAdapter, type PiAiAdapterOptions } from '@deepseek-ai/dsh-llm-pi-ai'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { AccountRequestError, VerbooHttp } from '../src/http.ts'
+import type { RequestCompression } from '../src/inference-connection.ts'
 import '../src/output-recovery.ts'
 import * as Models from '../src/models.ts'
 import { classifyTrialFailure, trialFailures } from '../src/trial-inference.ts'
@@ -20,6 +21,7 @@ const captures = vi.hoisted(() => ({
   options: [] as PiAiAdapterOptions[],
   transport: undefined as PiAiAdapter['stream'] | undefined,
   ownConnectionRequests: 0,
+  compression: undefined as RequestCompression | undefined,
   omitDefaultMaxTokens: false,
 }))
 vi.mock(import('node:timers/promises'), async (original) => {
@@ -36,13 +38,16 @@ vi.mock(import('node:timers/promises'), async (original) => {
 })
 // The cases below script the router's answers on the global fetch; inference-connection.spec.ts covers the real connection.
 vi.mock(import('../src/inference-connection.ts'), () => ({
-  inferenceConnection: () => ({
-    fetch: async (input, init) => {
-      captures.ownConnectionRequests += 1
-      return await globalThis.fetch(input, init)
-    },
-    close: async () => {},
-  }),
+  inferenceConnection: (_environment, compression) => {
+    captures.compression = compression
+    return {
+      fetch: async (input, init) => {
+        captures.ownConnectionRequests += 1
+        return await globalThis.fetch(input, init)
+      },
+      close: async () => {},
+    }
+  },
 }))
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
   const original = await importOriginal()
@@ -192,6 +197,14 @@ it('leaves an ordinary request on the original route when an eligible catalog su
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([text, stop])
   expect(transport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ provider, model }))
   expect(f.options.prepareHeaders?.({ ...modelRequest, baseURL: origin }, new Headers()).has('X-Verboo-Output-Recovery')).toBe(false)
+})
+
+it('leaves compression off by default and records a refusal', async () => {
+  const f = await fixture()
+  expect(captures.compression?.enabled).toBe(false)
+  const warn = vi.spyOn(f.ctx.logger, 'warn')
+  captures.compression?.onRefused()
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('stops compressing'))
 })
 
 it('keeps the generic transport bound to the account grant without ambient credentials', async () => {

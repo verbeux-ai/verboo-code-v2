@@ -929,7 +929,10 @@ class VerbooAdapter extends PiAiAdapter {
 export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(config)
   const resolved = Config(config)
-  const connection = inferenceConnection(launchEnvironmentOf(ctx))
+  const connection = inferenceConnection(launchEnvironmentOf(ctx), {
+    enabled: deployment.compressRequests,
+    onRefused: () => { ctx.logger.warn('Verboo refused a compressed model request; this route stops compressing until the app restarts') },
+  })
   ctx.effect(() => () => { void connection.close() }, 'Verboo model connections')
   const adapter = new VerbooAdapter(
     ctx, deployment, outputRecovery(ctx, config), resolved.outputRecoveryTokens, resolved.outputRecovery, connection,

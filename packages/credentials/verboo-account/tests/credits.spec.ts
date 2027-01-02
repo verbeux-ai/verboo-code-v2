@@ -83,7 +83,7 @@ interface ServerState {
   chat: { status: number; veto?: boolean }[]
 }
 
-async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
+async function fixture(options: { catalogMaxAgeMs?: number; compressRequests?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-credits-'))
   cleanups.push(() => rm(home, { recursive: true, force: true }))
   const state: ServerState = {
@@ -91,14 +91,14 @@ async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
     createStatus: 201, createBody: undefined, deleteStatus: 204, createGate: undefined, walletGate: undefined,
     refreshStatus: 200, malformed: false, keys: new Map(), chat: [],
   }
-  const requests: { method: string; path: string; bearer: string; body: string }[] = []
+  const requests: { method: string; path: string; bearer: string; body: string; encoding: string | undefined }[] = []
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(Buffer.from(chunk as Uint8Array))
     const path = req.url!
     const bearer = (req.headers.authorization ?? '').replace('Bearer ', '')
     const body = Buffer.concat(chunks).toString('utf8')
-    if (path !== '/api/journey/events') requests.push({ method: req.method!, path, bearer, body })
+    if (path !== '/api/journey/events') requests.push({ method: req.method!, path, bearer, body, encoding: req.headers['content-encoding'] })
     const json = (status: number, value: object) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value)) }
     if (path === '/oauth/revoke') { res.writeHead(200).end(); return }
     if (path === '/oauth/token') {
@@ -158,7 +158,8 @@ async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
     '- name: cordis:authorization', '- name: cordis:llm',
     '- name: cordis:web', '  config:', '    host: 127.0.0.1', '    port: 0',
     '- name: cordis:account', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
-    '    allowLoopbackHttp: true', '    requestTimeoutMs: 1000', `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 60_000}`, '',
+    '    allowLoopbackHttp: true', '    requestTimeoutMs: 1000', `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 60_000}`,
+    ...options.compressRequests === undefined ? [] : [`    compressRequests: ${String(options.compressRequests)}`], '',
   ].join('\n'))
   const registrations = vi.spyOn(LlmRuntime.prototype, 'registerAdapter')
   const boot = async () => {
@@ -243,6 +244,19 @@ it('sends paid messages over connections of its own and closes them with the plu
   expect(closes).toHaveLength(2)
   await app.ctx.fiber.dispose()
   for (const close of closes) expect(close).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['by default', undefined, [undefined, undefined]],
+  ['once the deployment enables it, until the gateway refuses it', true, ['zstd', undefined, undefined]],
+])('compresses long paid messages only %s', async (_case, compressRequests, encodings) => {
+  const app = await fixture(compressRequests === undefined ? {} : { compressRequests })
+  await app.signIn()
+  if (compressRequests) app.state.chat.push({ status: 415 })
+  const long = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'mensagem longa '.repeat(4_000) }] })]
+  expect(await app.ask(undefined, long)).toEqual(replied)
+  expect(await app.ask(undefined, long)).toEqual(replied)
+  expect(app.calls('/router/v1/chat/completions').map(request => request.encoding)).toEqual(encodings)
 })
 
 it('reads optional capabilities and leaves out models without an active endpoint', async () => {
