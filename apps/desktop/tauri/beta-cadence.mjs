@@ -1,5 +1,7 @@
 const desktopTag = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const betaInterval = 72 * 60 * 60 * 1_000
+/** Releases that the product owner chose to publish before their window. Every other Beta waits for it. */
+const earlyTags = new Set(['v0.2.2-alpha.68'])
 
 /** Return the next Desktop Beta window using the most recent installer publication.
  * @param github - GitHub API adapter.
@@ -24,7 +26,7 @@ export async function betaWindow(github, repository, { now = Date.now(), exclude
     }
     if (releases.length < 100) {
       const next = latest ? publishedAt + betaInterval : now
-      return { latest, next: new Date(next).toISOString(), ready: now >= next }
+      return { latest, next: new Date(next).toISOString(), ready: now >= next || earlyTags.has(excludeTag) }
     }
   }
   throw new Error('Desktop release history exceeded the pagination limit')
