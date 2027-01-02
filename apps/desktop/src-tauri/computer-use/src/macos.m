@@ -367,6 +367,8 @@ bool computer_aim(double x, double y, pointer_target *target) {
         // The Dock, the menu bar and other parts of the system follow the pointer of the user.
         NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
         if (app.activationPolicy != NSApplicationActivationPolicyRegular) return false;
+        // An open menu also looks where that pointer is when an item is chosen.
+        if ([window[(__bridge NSString *)kCGWindowLayer] intValue] >= NSPopUpMenuWindowLevel) return false;
         CGRect bounds = window_bounds(window);
         if (CGRectIsNull(bounds)) return false;
         *target = (pointer_target){
@@ -440,9 +442,9 @@ bool computer_scroll(const pointer_target *target, double x, double y, int dx, i
 }
 
 void computer_pointer_back(double x, double y) {
-    CGWarpMouseCursorPosition(CGPointMake(x, y));
-    // Otherwise the system ignores the mouse of the user for a moment.
-    CGAssociateMouseAndMouseCursorPosition(true);
+    // An event, because the system handles the release before it in the same order.
+    // Setting the position directly can come first, and the release moves it again.
+    computer_pointer(NULL, POINTER_MOVE, x, y, 0, 1);
 }
 
 bool computer_pointer_at(double *x, double *y) {

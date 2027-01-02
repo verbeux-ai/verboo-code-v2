@@ -1,11 +1,11 @@
 //! Shows a window or a screen to the agent and sends it pointer and keyboard input.
 //!
 //! The agent has a pointer of its own, which this product draws, and the one of
-//! the user stays where it is. macOS delivers pointer input to one application.
-//! Windows and X11 only have the pointer of the user for that, and so has macOS
-//! for a drag, for a pointer that rests on something, and for parts of the system
-//! such as the Dock: the pointer goes there for that moment and comes back. On a Wayland desktop the
-//! agent moves the pointer of the user.
+//! the user stays where it is. macOS delivers clicks and scrolling to one
+//! application. Windows and X11 only have the pointer of the user for that, and so
+//! has macOS for a drag, for a pointer that rests on something, for open menus, and
+//! for parts of the system such as the Dock: the pointer goes there for that moment
+//! and comes back. On a Wayland desktop the agent moves the pointer of the user.
 //!
 //! The keyboard is the one of the computer. An action on a window therefore
 //! brings it forward, checks that it is still where the agent saw it and that its
