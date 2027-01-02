@@ -210,6 +210,9 @@ test('opens the next Beta at 72 hours even when the previous version was promote
     latest: 'v0.2.2-alpha.63', next: '2026-12-24T16:17:26.000Z', ready: false,
   })
   assert.equal((await betaWindow(github, repository, { now: edge })).ready, true)
+  // One release may go out early. Its exception opens the window for no other tag, nor for the scheduler.
+  const early = async excludeTag => (await betaWindow(github, repository, { now: edge - 1, excludeTag })).ready
+  assert.deepEqual(await Promise.all(['v0.2.2-alpha.68', 'v0.2.2-alpha.69', 'v0.2.2', undefined].map(early)), [true, false, false, false])
 })
 
 test('reserves the next version when master still carries the last published version', () => {
