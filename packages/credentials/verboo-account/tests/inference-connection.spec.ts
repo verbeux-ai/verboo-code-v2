@@ -7,6 +7,7 @@ import { getCACertificates, setDefaultCACertificates } from 'node:tls'
 import zlib from 'node:zlib'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { generate } from 'selfsigned'
+import { Agent, fetch as undiciFetch } from 'undici'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { classifyAccountFetchFailure, connectionInterrupted, connectUnavailable } from '../src/account-transport.ts'
 import { inferenceConnection } from '../src/inference-connection.ts'
@@ -58,8 +59,10 @@ const environment = (values: Record<string, string> = {}) => createLaunchEnviron
 
 it('sends large requests over one reused HTTP/1.1 connection to a server that prefers HTTP/2', async () => {
   const server = await router()
-  // The process-wide fetch is the comparison: it picks HTTP/2 on the same server.
-  await (await fetch(server.url, { method: 'POST', body: 'x' })).text()
+  // A client that accepts both versions is the comparison: it picks HTTP/2 on the same server.
+  const either = new Agent({ allowH2: true })
+  onTestFinished(() => either.destroy())
+  await (await undiciFetch(server.url, { method: 'POST', body: 'x', dispatcher: either })).text()
   expect(server.requests.pop()).toEqual({ version: '2.0', bytes: 1 })
   server.connections.opened = 0
 
