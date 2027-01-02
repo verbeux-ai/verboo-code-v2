@@ -57,6 +57,8 @@ After a regenerated file operation succeeds, Desktop checkpoints its receipt bef
 
 Account grants are encrypted before persistence and never returned over Remote. The public credential revision identifies the login and remains stable through token refresh, retaining the verified profile and Client state. A replacement login or rejected grant invalidates that identity; late profile responses never cross logins. Refresh and logout capture the owning installation session. Model discovery preserves exact server IDs and delegates inference to the existing pi-ai adapter. New native login observations use Revenue Journey v1; queued observations retain their original version and bytes until an exact persistence receipt arrives.
 
+Model requests of both providers use HTTP/1.1 connections owned by their route ([inference-connection.ts](src/inference-connection.ts)), through the user's proxy when one is configured. The router's ingress accepts 1 MiB on one HTTP/2 stream before it confirms receipt, which limits HTTP/2 to 1 MiB per round trip to the server; requests with images exceed that and wait on upload links faster than that pace. On slower links both protocols take the same time. Account, catalog and wallet requests stay on the process-wide `fetch`. An unused connection closes after about four seconds; the plugin closes its connections when it unloads.
+
 On a customer server, `machine: true` replaces the login with the access of that server. The engine sends its requests to a loopback proxy that adds the credential, so none is stored or visible to this package. The account is always signed in, sign-in and sign-out are refused, and models come from the same catalog.
 
 </details>

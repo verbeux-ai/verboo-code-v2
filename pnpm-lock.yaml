@@ -8754,6 +8754,9 @@ importers:
       '@napi-rs/keyring':
         specifier: 2.1.2
         version: 2.1.2
+      undici:
+        specifier: 8.11.2
+        version: 8.11.2
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -8791,6 +8794,9 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: workspace:*
         version: link:../../host/webserver
+      '@deepseek-ai/dsh-http-proxy':
+        specifier: workspace:*
+        version: link:../../util/http-proxy
       '@deepseek-ai/dsh-launch-environment':
         specifier: workspace:*
         version: link:../../util/launch-environment
@@ -8821,6 +8827,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../../core/tools
+      selfsigned:
+        specifier: ^4.0.1
+        version: 4.0.1
 
   packages/deliverables/deliverable-file-references:
     devDependencies:

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmModelBadge, LlmModelInfo, LlmResolvedModelInfo, LlmTokenPrices, PreparedAdapterCall, StreamChunk,
@@ -18,6 +19,8 @@ import type { Deployment } from './config.ts'
 import { CreditsKey, creditFailures } from './credits-key.ts'
 import type { CreditsSession } from './credits-key.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
+import { inferenceConnection } from './inference-connection.ts'
+import type { InferenceConnection } from './inference-connection.ts'
 import { publicModelName } from './model-names.ts'
 import { accountVault } from './vault.ts'
 
@@ -107,12 +110,14 @@ class CreditsAdapter extends PiAiAdapter {
    * @param deployment - validated account and gateway configuration.
    * @param key - owner of the credits key.
    * @param lifetime - ends when the plugin is disposed.
+   * @param connection - connections that carry the model requests.
    */
   constructor(
     private readonly ctx: Context,
     private readonly deployment: Deployment,
     private readonly key: CreditsKey,
     private readonly lifetime: AbortSignal,
+    connection: InferenceConnection,
   ) {
     const state = { profiles: new Map<string, ResolvedPiAiProviderProfile>() }
     const logins = new WeakMap<ResolvedPiAiProviderProfile, AccountSessionId>()
@@ -120,6 +125,7 @@ class CreditsAdapter extends PiAiAdapter {
       profiles: () => state.profiles,
       resolveApiKey: (_provider, profile) => this.bearer(logins.get(profile)),
       auth: accountManagedAuth,
+      fetch: connection.fetch,
       resolveAttachments: () => ctx.get('attachments'),
       onMalformedResponse: ({ provider, model, category }) => {
         ctx.logger.warn('Verboo model response rejected: %o', { provider, model, category })
@@ -324,8 +330,10 @@ export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(Config(config))
   const key = new CreditsKey(ctx, deployment, accountVault(ctx, deployment.apiOrigin), new VerbooHttp(deployment))
   const lifetime = new AbortController()
-  const adapter = new CreditsAdapter(ctx, deployment, key, lifetime.signal)
+  const connection = inferenceConnection(launchEnvironmentOf(ctx))
+  const adapter = new CreditsAdapter(ctx, deployment, key, lifetime.signal, connection)
   ctx.effect(() => () => { lifetime.abort() }, 'Verboo credits model discovery')
+  ctx.effect(() => () => { void connection.close() }, 'Verboo credits model connections')
   ctx.on('deepseek-account/signed-out', () => { adapter.clear() })
   ctx.on('deepseek-account/session-expired', () => {
     void key.forget().catch((_error: unknown) => { console.error('[verboo-account] credits_key_discard_failed') })

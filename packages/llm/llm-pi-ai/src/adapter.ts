@@ -132,6 +132,11 @@ export interface PiAiAdapterOptions {
     Promise<LlmFailure['code'] | Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined>
   /** Classify a fetch rejection before the SDK flattens its cause. Disables redirects so only the original request can be classified. */
   classifyFetchFailure?: (cause: unknown) => Pick<LlmFailure, 'code' | 'message'> | undefined
+  /**
+   * Send inference requests over connections the caller owns. Omission uses the process-wide `fetch`.
+   * The caller applies the user's proxy policy to its connections and closes them.
+   */
+  fetch?: typeof globalThis.fetch
   /** Observe safe malformed-response facts without prompt or tool arguments. */
   onMalformedResponse?: (diagnostic: MalformedToolCallDiagnostic & { provider: string; model: string }) => void
   /**
@@ -513,9 +518,10 @@ export class PiAiAdapter extends LlmAdapter {
       const classifyFetchFailure = this.config.classifyFetchFailure
       let responseFailure: Partial<Pick<LlmFailure, 'code' | 'status' | 'message' | 'providerRetryAfterMs' | 'contextReduction'>> | undefined
       let dispatchFailure: { cause: unknown } | undefined
+      const send = this.config.fetch ?? fetch
       const classifyFetch: typeof fetch | undefined = classifyHttpFailure === undefined
         && classifyFetchFailure === undefined && beforeDispatch === undefined
-        ? undefined
+        ? this.config.fetch
         : async (input, init) => {
           responseFailure = undefined
           if (beforeDispatch !== undefined) {
@@ -528,7 +534,7 @@ export class PiAiAdapter extends LlmAdapter {
           }
           let response: Response
           try {
-            response = await fetch(input, classifyFetchFailure === undefined ? init : { ...init, redirect: 'error' })
+            response = await send(input, classifyFetchFailure === undefined ? init : { ...init, redirect: 'error' })
           } catch (cause: unknown) {
             if (!watchdog.signal.aborted) responseFailure = classifyFetchFailure?.(cause)
             throw cause

@@ -1207,6 +1207,28 @@ describe('provider profile lifecycle', () => {
   })
 })
 
+describe('caller-owned connections', () => {
+  it.each([false, true])('sends the request through the supplied fetch, with failure classification %s', async (classified) => {
+    const shared = vi.spyOn(globalThis, 'fetch')
+    onTestFinished(() => { shared.mockRestore() })
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('fetch failed'))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ deepseek: { baseURL: 'https://gateway.invalid/v1' } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      fetch,
+      ...classified && { classifyFetchFailure: () => ({ code: 'FIXTURE_UNREACHABLE', message: 'unreachable' }) },
+    })
+    const result = []
+    for await (const chunk of adapter.stream({ provider: 'deepseek', model: 'deepseek-flash', messages: [] })) result.push(chunk)
+    expect(result.at(-1)).toMatchObject({
+      type: 'finish', reason: { kind: 'error', failure: { code: classified ? 'FIXTURE_UNREACHABLE' : 'TRANSPORT' } },
+    })
+    expect(fetch.mock.calls[0]?.[0]).toEqual(expect.stringContaining('https://gateway.invalid/v1/'))
+    expect(shared).not.toHaveBeenCalled()
+  })
+})
+
 describe('abort wiring', () => {
   it('does not classify a fetch rejection caused by cancellation as a network failure', async () => {
     const controller = new AbortController()

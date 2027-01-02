@@ -18,6 +18,7 @@ import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as AccountProduct from '../src/index.ts'
 import { AccountRequestError } from '../src/http.ts'
+import { inferenceConnection } from '../src/inference-connection.ts'
 import { GrantVault } from '../src/vault.ts'
 
 const keyring = vi.hoisted(() => new Map<string, number[]>())
@@ -28,6 +29,11 @@ vi.mock('@napi-rs/keyring', () => ({
     async setSecret(key: Uint8Array): Promise<void> { keyring.set(this.account, [...key]) }
   },
 }))
+
+vi.mock(import('../src/inference-connection.ts'), async (original) => {
+  const actual = await original()
+  return { inferenceConnection: vi.fn(actual.inferenceConnection) }
+})
 
 const provider = AccountProduct.CREDITS_PROVIDER
 const model = 'fixture-flash'
@@ -222,6 +228,21 @@ it('lists the paid models with their prices and creates the key only for the fir
   expect(app.calls('/router/v1/chat/completions').map(call => call.bearer)).toEqual([key, key])
   // The secret is only readable through the OS credential store.
   expect(await readFile(app.credentialsPath, 'utf8')).not.toContain('vbk_payg_')
+})
+
+it('sends paid messages over connections of its own and closes them with the plugin', async () => {
+  vi.mocked(inferenceConnection).mockClear()
+  const shared = vi.spyOn(globalThis, 'fetch')
+  const app = await fixture()
+  await app.signIn()
+  expect(await app.ask()).toEqual(replied)
+  expect(app.calls('/router/v1/chat/completions')).toHaveLength(1)
+  expect(shared.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/chat/completions'))).toEqual([])
+  // The plan's route and the credits route each own one.
+  const closes = vi.mocked(inferenceConnection).mock.results.map(({ value }) => vi.spyOn(value as ReturnType<typeof inferenceConnection>, 'close'))
+  expect(closes).toHaveLength(2)
+  await app.ctx.fiber.dispose()
+  for (const close of closes) expect(close).toHaveBeenCalledOnce()
 })
 
 it('reads optional capabilities and leaves out models without an active endpoint', async () => {

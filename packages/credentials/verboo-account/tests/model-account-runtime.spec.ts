@@ -19,6 +19,7 @@ const captures = vi.hoisted(() => ({
   wait: undefined as ((ms: number) => void) | undefined,
   options: [] as PiAiAdapterOptions[],
   transport: undefined as PiAiAdapter['stream'] | undefined,
+  ownConnectionRequests: 0,
   omitDefaultMaxTokens: false,
 }))
 vi.mock(import('node:timers/promises'), async (original) => {
@@ -33,6 +34,16 @@ vi.mock(import('node:timers/promises'), async (original) => {
     },
   }
 })
+// The cases below script the router's answers on the global fetch; inference-connection.spec.ts covers the real connection.
+vi.mock(import('../src/inference-connection.ts'), () => ({
+  inferenceConnection: () => ({
+    fetch: async (input, init) => {
+      captures.ownConnectionRequests += 1
+      return await globalThis.fetch(input, init)
+    },
+    close: async () => {},
+  }),
+}))
 vi.mock(import('@deepseek-ai/dsh-llm-pi-ai'), async (importOriginal) => {
   const original = await importOriginal()
   class CapturingAdapter extends original.PiAiAdapter {
@@ -67,6 +78,7 @@ afterEach(() => {
   captures.wait = undefined
   captures.options.length = 0
   captures.transport = undefined
+  captures.ownConnectionRequests = 0
   captures.omitDefaultMaxTokens = false
 })
 
@@ -507,6 +519,7 @@ it.each([
   expect(result.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code } } })
   expect(JSON.stringify(result)).not.toContain('local diagnostic')
   expect(fetch).toHaveBeenCalledOnce()
+  expect(captures.ownConnectionRequests).toBe(1)
   expect(fetch.mock.calls[0]?.[1]?.redirect).toBe('error')
   if (prepared.retryPolicy.mode !== 'normal') throw new Error('Expected the bounded account retry policy')
   expect(prepared.retryPolicy.retryableCodes.includes(code)).toBe(retryable)
