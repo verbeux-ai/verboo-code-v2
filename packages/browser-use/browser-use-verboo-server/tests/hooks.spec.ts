@@ -36,7 +36,7 @@ async function fixture() {
   const calls = () => receive.mock.calls.map(([id, requests]) => [id, requests.map(({ body }) => Buffer.from(body).toString())])
   const asked = () => received.filter(({ method }) => method === 'GET').map(({ path }) => path)
   return {
-    ctx, received, receive, offer, settled, calls, asked, warn,
+    ctx, server, received, receive, offer, settled, calls, asked, warn,
     tellWith: (code: number) => { told = code }, start: () => { startByAddress(ctx, server) },
   }
 }
@@ -111,16 +111,18 @@ it('delivers nothing twice when the base system restarts', async () => {
 
 it('remembers only the last thousand requests', async () => {
   const f = await fixture()
+  // A thousand connections say nothing more here, and they slow down the specs that run beside this one.
+  const told = vi.spyOn(f.server, 'requestSettled').mockResolvedValue(undefined)
   f.receive.mockResolvedValueOnce({ kind: 'later' })
   f.offer(Array.from({ length: 1_002 }, (_, index) => event(index + 1)))
   f.start()
   await soon(() => { expect(f.receive).toHaveBeenCalledOnce() })
   f.offer([event(1, 'orders'), event(1_003)])
-  await vi.waitFor(() => { expect(f.settled()).toHaveLength(1_003) }, { timeout: 10_000 })
+  await soon(() => { expect(told).toHaveBeenCalledTimes(1_003) })
   f.offer([{ ...event(1), order: 2_000 }, { ...event(1_003), order: 2_001 }])
   await soon(() => { expect(f.receive).toHaveBeenCalledTimes(3) })
   expect(f.calls()[2]).toEqual(['orders', ['1']])
-}, 20_000)
+})
 
 it('closes the address of a deleted automation', async () => {
   const f = await fixture()
