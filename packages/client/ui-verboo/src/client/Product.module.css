@@ -84,6 +84,10 @@
 .sessionRow:focus-visible,.rowMore:focus-visible,.projectStart:focus-visible,.projectToggle:focus-visible { outline:2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset:-2px; }
 .executionStatus { display:flex; align-items:center; gap:6px; min-width:0; color:var(--verboo-muted); font-size:11px; line-height:18px; }
 .executionStatus[data-verboo-execution='error'] { color:var(--verboo-error); }
+/* The controls at the start of the toolbar show only their glyphs, so they stand closer than Send and the model.
+   The 2px before Add keep its center on the center of the card's corner. Add has the narrowest glyph and no gap after
+   it, which leaves the same space between all glyphs. */
+:global([data-composer-toolbar] > [data-composer-tools]) { --dsh-composer-control-size:28px; --dsh-composer-control-padding:6px; --dsh-composer-control-gap:2px; gap:0; padding-inline-start:2px; }
 :global([data-composer-dock]):has(.executionStatus) { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; }
 .projectStart { font-size:11px; }
 .rowMore { display:flex; align-items:center; justify-content:center; flex:none; width:26px; height:26px; padding:0; border:0; border-radius:var(--dsw-radius-xs); color:var(--verboo-muted); background:none; cursor:pointer; }
