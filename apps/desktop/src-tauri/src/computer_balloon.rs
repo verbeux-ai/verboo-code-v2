@@ -1,5 +1,5 @@
-//! The pointer of the agent and the balloon beside it, in which the agent tells
-//! what it does and asks for what only the user can do. Neither takes clicks or keys.
+//! The pointer of the agent and the balloon beside it, in which the agent asks
+//! for what only the user can do or decide. Neither takes clicks or keys.
 //!
 //! A Wayland desktop does not let an application place a window. The agent uses
 //! the pointer of the user there, and the bar shows these texts.

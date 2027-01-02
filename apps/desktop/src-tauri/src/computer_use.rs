@@ -414,17 +414,14 @@ pub(crate) fn receive(app: &AppHandle, event: HostEvent) {
             let cancelled = Arc::new(AtomicBool::new(false));
             control.running().insert(id.clone(), cancelled.clone());
             let asks = matches!(command, Command::Wait { .. });
-            if !matches!(command, Command::State) && (asks || !say.is_empty() || !matches!(command, Command::Windows { .. } | Command::Find { .. })) {
-                let kind = if asks { "asked" } else { "active" };
-                computer_bar::tell_main(app, &json!({ "type": kind, "sessionId": session_id, "text": say }));
+            if asks {
+                computer_bar::tell_main(app, &json!({ "type": "asked", "sessionId": session_id, "text": say }));
+            } else if !matches!(command, Command::State | Command::Windows { .. } | Command::Find { .. }) {
+                computer_bar::tell_main(app, &json!({ "type": "active", "sessionId": session_id }));
             }
-            let speaks = !say.is_empty() && match &command {
-                Command::State => false,
-                Command::Windows { epoch } | Command::Find { epoch, .. } | Command::Open { epoch, .. }
-                | Command::Capture { epoch, .. } | Command::Act { epoch, .. } | Command::Wait { epoch, .. } => control.admitted(*epoch),
-            };
-            if speaks {
-                computer_balloon::say(app, &say, asks);
+            // The user sees the pointer move. Words appear only when they have to act.
+            if matches!(command, Command::Wait { epoch, .. } if control.admitted(epoch)) {
+                computer_balloon::say(app, &say, true);
             }
             let app = app.clone();
             thread::spawn(move || {
@@ -605,7 +602,7 @@ mod tests {
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "scroll", "at": at, "dx": 0, "dy": -360 } }),
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "keys", "keys": ["cmd", "c"] } }),
             json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "text", "text": "Olá" } }),
-            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "move", "at": at }, "say": "Abrindo o menu" }),
+            json!({ "type": "act", "epoch": 1, "window": window, "action": { "kind": "move", "at": at } }),
             json!({ "type": "wait", "epoch": 1, "window": window, "at": at, "say": "Digite sua senha" }),
             json!({ "type": "wait", "epoch": 1, "say": "Digite sua senha" }),
         ] {

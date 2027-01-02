@@ -37,7 +37,8 @@ vi.mock(import('node:timers/promises'), async (original) => {
   }
 })
 // The cases below script the router's answers on the global fetch; inference-connection.spec.ts covers the real connection.
-vi.mock(import('../src/inference-connection.ts'), () => ({
+vi.mock(import('../src/inference-connection.ts'), async original => ({
+  ...await original(),
   inferenceConnection: (_environment, compression) => {
     captures.compression = compression
     return {
@@ -197,6 +198,20 @@ it('leaves an ordinary request on the original route when an eligible catalog su
   await expect(collect(f.adapter.stream(modelRequest))).resolves.toEqual([text, stop])
   expect(transport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ provider, model }))
   expect(f.options.prepareHeaders?.({ ...modelRequest, baseURL: origin }, new Headers()).has('X-Verboo-Output-Recovery')).toBe(false)
+})
+
+it('asks to leave out old images before a request exceeds the limit of the router', async () => {
+  const f = await fixture()
+  f.http.mockResolvedValue({ data: [{ ...catalog.data[0], vision: true }] })
+  const bytes = 150_000
+  f.ctx.provide('attachments', { readImageRequest: async () => ({ bytes }), imageHostPath: () => undefined } as never)
+  const image: ImageBlock = { type: 'image', attachment: {
+    attachmentId: `sha256:${'a'.repeat(64)}` as ImageBlock['attachment']['attachmentId'], mediaType: 'image/png', bytes, width: 1280, height: 800,
+  } }
+  const messages: GenerateOptions['messages'] = [{ role: 'user', content: Array.from({ length: 27 }, () => image) }]
+  const chunks = await collect(f.ctx.llm.stream({ ...modelRequest, messages }))
+  expect(chunks).toMatchObject([{ type: 'finish', reason: { kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 14 } } }])
+  expect(captures.ownConnectionRequests).toBe(0)
 })
 
 it('leaves compression off by default and records a refusal', async () => {

@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { createHash, randomUUID } from 'node:crypto'
+import { zstdDecompressSync } from 'node:zlib'
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -98,8 +99,10 @@ const newBillingConversation = (native = false) => billingConversationFixture({
 let billingConversation = newBillingConversation()
 let challenge
 const server = createServer(async (req, res) => {
-  let body = ''
-  for await (const part of req) body += part
+  const parts = []
+  for await (const part of req) parts.push(part)
+  const received = Buffer.concat(parts)
+  const body = (req.headers['content-encoding'] === 'zstd' ? zstdDecompressSync(received) : received).toString('utf8')
   const url = new URL(req.url, 'http://127.0.0.1')
   requests.push(req.method + ' ' + url.pathname)
   if (req.headers.authorization === 'Bearer qa-access-only-1') state.refreshedRequests++

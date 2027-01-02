@@ -208,11 +208,14 @@ it('is unavailable outside a conversation and outside the desktop application', 
   await expect(tool.execute({ action: 'windows' }, { ...exec, agent } as ToolRunContext)).rejects.toThrow('desktop application')
 })
 
-it('speaks once for each action, in a short line', async () => {
-  const { run, sent } = setup()
-  await run({ action: 'open_app', app: 'Notes', say: ' Opening\n Notes ' })
-  expect(sent.filter(command => command.type !== 'state').map(command => command.say)).toEqual(['Opening Notes', undefined, undefined])
-  await run({ action: 'click', window_id: 7, x: 1, y: 1, say: 'word '.repeat(60) })
+it('speaks only when the user has to act, in a short line', async () => {
+  const { run, sent } = setup({ native: command => command.type === 'wait' ? { ...view, ended: 'changed' } : undefined })
+  await run({ action: 'open_app', app: 'Notes', say: 'Opening Notes' })
+  await run({ action: 'click', window_id: 7, x: 1, y: 1, say: 'Opening the first note' })
+  expect(sent.filter(command => 'say' in command)).toEqual([])
+  await run({ action: 'wait_for_user', say: ' Type\n your password ' })
+  expect(sent.at(-1)?.say).toBe('Type your password')
+  await run({ action: 'wait_for_user', say: 'word '.repeat(60) })
   expect(sent.at(-1)?.say).toBe(`${'word '.repeat(23).trim()}…`)
 })
 

@@ -48,12 +48,14 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
     return !(await sizes()).includes('380x44')
   }, 'the end of the bar', 1)
 
-  log('a balloon tells what the agent does and stays out of its pictures')
+  log('a balloon stays out of the pictures')
   const { epoch } = await request({ type: 'state' })
-  const { windows } = await request({ type: 'windows', epoch, say: 'Procurando a nota' })
+  const { windows } = await request({ type: 'windows', epoch })
   const window = windows.find(item => app.test(item.app))
   expect(window, `no editor in ${JSON.stringify(windows)}`)
   expect(windows.every(item => item.blocked || !item.app.toLowerCase().includes('verboo')), `the agent can use the windows of the application: ${JSON.stringify(windows)}`)
+  const ask = text => native('computer_use_say', { text, ended: false })
+  await ask('Posso continuar?')
   await until(() => balloon('balloon'), 'the balloon')
   const seen = (name, view) => {
     expect(view.image, `${name}: ${JSON.stringify(view)}`)
@@ -63,15 +65,17 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   }
   const rest = [window.x + window.width - 40, window.y + window.height - 40]
   await user.move(...rest)
-  const size = seen('before', await request({ type: 'capture', epoch, window, say: 'Olhando a nota' }))
+  const size = seen('before', await request({ type: 'capture', epoch, window }))
+  await ask('')
+  await until(async () => !await balloon('silent'), 'the end of the balloon after the picture')
 
-  log('the agent has its own pointer, and the one of the user stays where it is')
+  log('the agent has its own pointer without words, and the one of the user stays where it is')
   const arrow = async () => (await sizes()).includes('32x32')
   const places = new Set()
   let moving = true
   const following = (async () => { while (moving) { places.add((await user.pointer()).join()); await wait(5) } })()
-  const act = async (action, say) => seen(action.kind, await request({ type: 'act', epoch, window, action, say }))
-  await act({ kind: 'click', at: { size, x: size.width / 2, y: size.height / 2 }, button: 'left', count: 1 }, 'Clicando no texto')
+  const act = async action => seen(action.kind, await request({ type: 'act', epoch, window, action }))
+  await act({ kind: 'click', at: { size, x: size.width / 2, y: size.height / 2 }, button: 'left', count: 1 })
   moving = false
   await following
   // The system may lend the pointer of the user for the moment of the click.
@@ -79,19 +83,23 @@ export async function scenario({ app, open, user, sizes, balloon, purple }) {
   const left = async name => expect((await user.pointer()).join() === rest.join(), `${name} left the pointer of the user at ${(await user.pointer()).join()} instead of ${rest.join()}`)
   await left('the click')
   await until(arrow, 'the pointer of the agent')
-  // The balloon lies there now and has to let the click through.
+  expect(!await balloon('working'), 'a click shows a balloon')
+  // The balloon lies over the target of the next click and has to let it through.
   const scale = size.width / window.width
+  await ask('Posso continuar?')
   await until(() => balloon('over-target'), 'the balloon over the target')
-  await act({ kind: 'click', at: { size, x: size.width / 2 + 50 * scale, y: size.height / 2 + 35 * scale }, button: 'left', count: 1 }, 'Clicando embaixo do balão')
-  await act({ kind: 'move', at: { size, x: size.width / 2, y: size.height / 2 } }, 'Olhando o texto')
-  await act({ kind: 'scroll', at: { size, x: size.width / 2, y: size.height / 2 }, dx: 0, dy: 120 }, 'Descendo a página')
-  await act({ kind: 'drag', from: { size, x: size.width / 2, y: size.height / 2 }, to: { size, x: size.width / 3, y: size.height / 2 } }, 'Selecionando')
+  await act({ kind: 'click', at: { size, x: size.width / 2 + 50 * scale, y: size.height / 2 + 35 * scale }, button: 'left', count: 1 })
+  await act({ kind: 'move', at: { size, x: size.width / 2, y: size.height / 2 } })
+  await act({ kind: 'scroll', at: { size, x: size.width / 2, y: size.height / 2 }, dx: 0, dy: 120 })
+  await act({ kind: 'drag', from: { size, x: size.width / 2, y: size.height / 2 }, to: { size, x: size.width / 3, y: size.height / 2 } })
   await left('a movement, a scroll or a drag')
 
   log('typing keeps the keyboard of the application')
-  await act({ kind: 'text', text: 'Olá, Verboo 123' }, 'Escrevendo a nota para você, com um texto que ocupa mais de uma linha')
+  await ask('Posso escrever a nota para você, com um texto que ocupa mais de uma linha?')
+  await act({ kind: 'text', text: 'Olá, Verboo 123' })
   await until(() => balloon('typing'), 'the balloon while typing')
-  await act({ kind: 'keys', keys: ['ctrl', 's'] }, 'Salvando')
+  await act({ kind: 'keys', keys: ['ctrl', 's'] })
+  await ask('')
   await until(() => readFileSync(note, 'utf8').trim() === 'Olá, Verboo 123', 'the note')
 
   log('the agent notices that the user did the step')

@@ -2076,7 +2076,7 @@ export interface Config {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:251`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:260`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2172,6 +2172,13 @@ export interface PiAiProviderProfile {
    * requests instead of being rejected by a request-size cap.
    */
   maxRequestImageBytes?: number
+  /**
+   * Base64 bytes offloaded per byte overflow, rounded up to whole multiples
+   * (default 1, which offloads the minimum); it must not exceed
+   * {@link maxRequestImageBytes}. Larger steps rewrite the request prefix less
+   * often.
+   */
+  imageOffloadByteQuantum?: number
   /**
    * Maximum retained image occurrences per request. A request carrying more
    * fails with `IMAGE_OFFLOAD_REQUIRED` naming how many of the oldest
@@ -4850,6 +4857,8 @@ export interface Config {
   fallbackMaxOutputTokens?: number
   /** Additional requests allowed after a malformed model tool-call response. */
   malformedResponseRetries?: number
+  /** Send model requests with zstd compression. Enable it only for a router that accepts `Content-Encoding: zstd`. */
+  compressRequests?: boolean
   /** Delay before the first retry of a refusal for unconfirmed trial usage. */
   trialAccountingFirstRetryMs?: number
   /** Delay before the second retry of a refusal for unconfirmed trial usage. */

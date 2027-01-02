@@ -160,7 +160,7 @@ it('returns a message that was not sent with the reason', async () => {
 it('follows the conversation that uses the computer and gives Esc back when its turn ends', () => {
   const { computer, bridge, conversations, calls, tell } = fixture()
   conversations.set(beta, working)
-  tell({ type: 'active', sessionId: beta, text: '' })
+  tell({ type: 'active', sessionId: beta })
   tell({ type: 'stop' })
   expect(calls.stop).toHaveBeenCalledExactlyOnceWith(beta)
   expect(bridge.finished).not.toHaveBeenCalled()
@@ -172,14 +172,14 @@ it('follows the conversation that uses the computer and gives Esc back when its 
   expect(calls.stop).toHaveBeenCalledOnce()
 })
 
-it('speaks beside the pointer and keeps the bar empty while the computer is used', async () => {
+it('asks beside the pointer and keeps the bar empty while the computer is used', async () => {
   const { computer, bridge, conversations, views, tell } = fixture()
   await settled()
   tell({ type: 'opened' })
   tell({ type: 'submit', text: 'Write a note' })
   await settled()
   conversations.set(alpha, working)
-  tell({ type: 'active', sessionId: alpha, text: 'Opening Notes' })
+  tell({ type: 'active', sessionId: alpha })
   expect(views.at(-1)).toMatchObject({ status: 'working', text: '' })
   tell({ type: 'asked', sessionId: alpha, text: 'Type your password' })
   expect(views.at(-1)).toMatchObject({ status: 'waiting', text: '' })
@@ -189,15 +189,13 @@ it('speaks beside the pointer and keeps the bar empty while the computer is used
   conversations.set(alpha, working)
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('', false)
-  conversations.set(alpha, { ...idle, text: '**Done.** The note is saved.' })
-  computer.sync()
-  expect(bridge.say).toHaveBeenLastCalledWith('Done. The note is saved.', true)
-  // The words come before the end, which keeps the pointer that they appear beside.
-  expect(bridge.say.mock.invocationCallOrder.at(-1)!).toBeLessThan(bridge.finished.mock.invocationCallOrder.at(-1)!)
-  expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
   conversations.set(alpha, { ...idle, text: 'The message is ready. **May I send it?**' })
   computer.sync()
-  expect(views.at(-1)?.text).toBe('The message is ready. May I send it?')
+  expect(bridge.say).toHaveBeenLastCalledWith('The message is ready. May I send it?', true)
+  // The question comes before the end, which keeps the pointer that it appears beside.
+  expect(bridge.say.mock.invocationCallOrder.at(-1)!).toBeLessThan(bridge.finished.mock.invocationCallOrder.at(-1)!)
+  // The user answers it in the bar.
+  expect(views.at(-1)).toMatchObject({ status: 'idle', text: 'The message is ready. May I send it?' })
   // A later turn without the computer answers in the bar again.
   conversations.set(alpha, { ...working, text: 'It is sunny' })
   computer.sync()
@@ -205,17 +203,36 @@ it('speaks beside the pointer and keeps the bar empty while the computer is used
   expect(bridge.say).toHaveBeenCalledTimes(3)
 })
 
+it('ends without a balloon when nothing is asked, and answers a request of the bar there', async () => {
+  const { computer, bridge, conversations, views, tell } = fixture()
+  await settled()
+  const finish = () => {
+    conversations.set(alpha, working)
+    tell({ type: 'active', sessionId: alpha })
+    conversations.set(alpha, { ...idle, text: '**Done.** The note is saved.' })
+    computer.sync()
+    expect(bridge.say).toHaveBeenLastCalledWith('', true)
+  }
+  tell({ type: 'opened' })
+  finish()
+  expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
+  tell({ type: 'submit', text: 'Write a note' })
+  await settled()
+  finish()
+  expect(views.at(-1)).toMatchObject({ status: 'idle', text: 'Done. The note is saved.' })
+})
+
 it('removes the balloon when the user stopped the turn or its conversation is gone', async () => {
   const { computer, bridge, conversations, tell } = fixture()
   await settled()
   conversations.set(alpha, working)
-  tell({ type: 'active', sessionId: alpha, text: 'Opening Notes' })
+  tell({ type: 'active', sessionId: alpha })
   tell({ type: 'stop' })
   conversations.set(alpha, { ...idle, text: 'I was about to' })
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('', true)
   conversations.set(beta, working)
-  tell({ type: 'active', sessionId: beta, text: '' })
+  tell({ type: 'active', sessionId: beta })
   conversations.delete(beta)
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('', true)

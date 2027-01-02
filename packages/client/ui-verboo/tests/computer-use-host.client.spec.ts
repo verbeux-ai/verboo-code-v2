@@ -179,7 +179,7 @@ it('stops a subagent together with the conversation that started it', async () =
   const child = 'child' as SessionId
   f.parents.set(child, beta)
   f.status(child, true)
-  f.tell({ type: 'active', sessionId: child, text: '' })
+  f.tell({ type: 'active', sessionId: child })
   f.tell({ type: 'stop' })
   await settled()
   expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ sessionId: beta })

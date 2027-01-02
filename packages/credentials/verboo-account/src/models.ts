@@ -26,7 +26,7 @@ import {
   accountManagedAuth, accountRetryPolicy, classifyAccountFetchFailure, connectionInterrupted, connectUnavailable,
   inferenceRetryAfterMs, reasoningEffortsOf, resumeReplayCodes, tokenResolutionFailure, waitUnlessAborted,
 } from './account-transport.ts'
-import { inferenceConnection } from './inference-connection.ts'
+import { inferenceConnection, REQUEST_IMAGE_LIMITS } from './inference-connection.ts'
 import type { InferenceConnection } from './inference-connection.ts'
 import { outputRecovery } from './output-recovery.ts'
 import { Config, deploymentOf } from './config.ts'
@@ -300,6 +300,7 @@ class VerbooAdapter extends PiAiAdapter {
             apiKeyEnv: 'VERBOO_ACCESS_TOKEN',
             models,
             compat: { thinkingFormat: 'deepseek' },
+            ...REQUEST_IMAGE_LIMITS,
             retryPolicy: accountRetryPolicy(deployment.malformedResponseRetries),
           },
         },

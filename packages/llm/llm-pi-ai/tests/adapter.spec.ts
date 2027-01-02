@@ -1083,6 +1083,13 @@ describe('provider profile lifecycle', () => {
       .toBe(DEFAULT_MAX_REQUEST_IMAGE_BYTES)
     expect(resolveProfiles({ openai: { maxRequestImageBytes: 1024 } }).get('openai')?.maxRequestImageBytes)
       .toBe(1024)
+    expect(resolveProfiles({ openai: {} }).get('openai')?.imageOffloadByteQuantum).toBe(1)
+    expect(resolveProfiles({ openai: { maxRequestImageBytes: 1024, imageOffloadByteQuantum: 512 } }).get('openai')?.imageOffloadByteQuantum)
+      .toBe(512)
+    for (const imageOffloadByteQuantum of [0, 1.5, 1025]) {
+      expect(() => resolveProfiles({ openai: { maxRequestImageBytes: 1024, imageOffloadByteQuantum } }))
+        .toThrow(/imageOffloadByteQuantum must be .* no greater than maxRequestImageBytes/)
+    }
     expect(() => resolveProfiles({ openai: { maxRequestImages: 0 } })).toThrow(/maxRequestImages must/)
     expect(() => resolveProfiles({ openai: { maxRequestImages: 1.5 } })).toThrow(/maxRequestImages must/)
     expect(resolveProfiles({ openai: {} }).get('openai')?.maxRequestImages).toBe(DEFAULT_MAX_REQUEST_IMAGES)

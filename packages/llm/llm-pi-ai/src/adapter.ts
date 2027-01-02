@@ -502,6 +502,7 @@ export class PiAiAdapter extends LlmAdapter {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
+          imageOffloadByteQuantum: profile.imageOffloadByteQuantum,
           maxRequestImages: imageCountLimit,
           imageOffloadCountQuantum: imageCountLimit < profile.maxRequestImages ? 1 : profile.imageOffloadCountQuantum,
           requestImagePolicy: {

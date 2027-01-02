@@ -52,7 +52,7 @@ Each call first reads the switch and its `epoch`. Turning computer control off o
 
 An action applies to the window or screen of the last picture. The desktop application brings a window forward and refuses when it moved, changed size, or is covered at the target position. Where the system tells which program owns a position, a screen refuses the ones of Verboo Code and of password or permission dialogs. One operation runs at a time. Cancellation and unloading stop it and release pressed keys and buttons.
 
-Each action carries `say`, one short sentence for the user. The tool cuts it to 120 characters and sends it with the first operation of the call; the desktop application shows it. A missing sentence does not stop an action. `wait_for_user` requires it and ends with `changed`, `message`, or `nothing` after at most ten minutes, always with a new picture, from which the model decides whether the step is complete.
+`wait_for_user` requires `say`, one short sentence with what the user has to do. The tool cuts it to 120 characters, and the desktop application shows it beside the pointer of the agent. Other actions show no words, and the tool ignores a sentence given with them. The wait ends with `changed`, `message`, or `nothing` after at most ten minutes, always with a new picture, from which the model decides whether the step is complete.
 
 </details>
 
@@ -74,11 +74,11 @@ Each action carries `say`, one short sentence for the user. The tool cuts it to 
 
 #### What the model sees
 
-One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). The list holds the title of every visible window and each screen. Every action returns the identity of the window or screen and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next. The description asks for one short sentence with every action and at the end, for `wait_for_user` where only the user can act, and for an explicit answer before consequential steps.
+One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). The list holds the title of every visible window and each screen. Every action returns the identity of the window or screen and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next. The description asks for no text between the actions, for one short sentence at the end, for `wait_for_user` where only the user can act, and for an explicit answer before consequential steps.
 
 #### Token effect
 
-The tool definition joins every request of a conversation. Each action adds one picture, a short JSON line, and the sentence for the user.
+The tool definition joins every request of a conversation. Each action adds one picture and a short JSON line.
 
 #### KV Cache effect
 

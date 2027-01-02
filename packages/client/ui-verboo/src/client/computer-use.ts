@@ -68,12 +68,12 @@ export class ComputerUse {
   private bound: SessionId | null = null
   /** Conversation that used the computer in its current turn. */
   private using: SessionId | null = null
-  /** What its agent said last, and whether the user has to do that. */
-  private said: { readonly text: string; readonly asks: boolean } = { text: '', asks: false }
+  /** What its agent waits for the user to do, or empty. */
+  private asked = ''
   /** A question of that conversation waits for the user. */
   private waits = false
   private stopped = false
-  /** Conversation whose last turn ended in a balloon, so the bar does not repeat it. */
+  /** Conversation whose last turn ended in a question, which the user answers in the bar. */
   private told: SessionId | null = null
   private refusal: { readonly text: string; readonly reason: string } | undefined
   private opened = false
@@ -122,7 +122,7 @@ export class ComputerUse {
     this.host.watch(id)
     const conversation = id === null ? undefined : this.host.read(id)
     const working = conversation?.running === true
-    const waits = working && (conversation.waits || id === this.using && this.said.asks)
+    const waits = working && (conversation.waits || id === this.using && this.asked !== '')
     const view: ComputerBarView = {
       ...this.host.appearance(),
       status: waits ? 'waiting' : working ? 'working' : 'idle',
@@ -135,7 +135,7 @@ export class ComputerUse {
     this.request(this.native.present(view))
   }
 
-  /** Tell the user beside the pointer how the turn that uses the computer waits or ended. */
+  /** Ask the user beside the pointer when the turn that uses the computer waits for them or ended in a question. */
   private follow(): void {
     const { using } = this
     if (using === null) {
@@ -144,14 +144,14 @@ export class ComputerUse {
     }
     const conversation = this.host.read(using)
     if (conversation?.running !== true) {
-      // The last words come first: they keep the pointer of the agent, beside which they appear.
-      if (this.balloons) {
-        this.request(this.native.say(this.stopped ? '' : brief(conversation?.text ?? ''), true))
-        this.told = using
-      }
+      const text = this.stopped ? '' : brief(conversation?.text ?? '')
+      const asks = /[?？]$/u.test(text)
+      // The question comes first: it keeps the pointer of the agent, beside which it appears.
+      if (this.balloons) this.request(this.native.say(asks ? text : '', true))
+      if (asks) this.told = using
       this.request(this.native.finished())
       this.using = null
-      this.said = { text: '', asks: false }
+      this.asked = ''
       this.waits = this.stopped = false
     } else if (conversation.waits !== this.waits) {
       this.waits = conversation.waits
@@ -161,14 +161,12 @@ export class ComputerUse {
 
   private get balloons(): boolean { return this.state.getSnapshot().native?.balloons === true }
 
-  /** What the bar says about a conversation, unless a balloon says it. */
+  /** What the bar says about a conversation. Nothing repeats a balloon, and work in progress needs no words. */
   private words(id: SessionId | null, conversation: ComputerConversation | undefined): string {
     if (conversation === undefined) return ''
-    if (id === this.using) return this.balloons ? '' : conversation.waits ? conversation.text : this.said.text
-    // A question stays in the bar after its balloon left, because the user answers it there.
-    if (id === this.told) return /[?？]$/u.test(brief(conversation.text)) ? conversation.text : ''
-    // The bar opens empty: an answer from before belongs to the conversation.
-    return conversation.running || id === this.bound ? conversation.text : ''
+    if (id === this.using) return this.balloons ? '' : conversation.waits ? conversation.text : this.asked
+    // The bar opens empty: an answer from before belongs to the conversation, unless it asks something.
+    return conversation.running || id === this.bound || id === this.told ? conversation.text : ''
   }
 
   /** A conversation that works keeps the bar until it ends, wherever the user looks. */
@@ -193,7 +191,7 @@ export class ComputerUse {
       case 'active':
       case 'asked':
         this.using = event.sessionId as SessionId
-        this.said = { text: event.text, asks: event.type === 'asked' }
+        this.asked = event.type === 'asked' ? event.text : ''
         break
       case 'stop': {
         const id = this.target()

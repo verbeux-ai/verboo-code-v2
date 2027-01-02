@@ -112,8 +112,8 @@ export interface ComputerBarView {
 /** What the native side reports: use of the computer and input in the bar. */
 export type ComputerUseEvent =
   | { readonly type: 'opened' }
-  /** The agent uses the computer; `text` is what it says about the step, or empty. */
-  | { readonly type: 'active'; readonly sessionId: string; readonly text: string }
+  /** The agent uses the computer. */
+  | { readonly type: 'active'; readonly sessionId: string }
   /** The agent waits until the user did the step in `text`. */
   | { readonly type: 'asked'; readonly sessionId: string; readonly text: string }
   /** The user answered a permission question of the system. */

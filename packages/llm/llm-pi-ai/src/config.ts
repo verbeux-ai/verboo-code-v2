@@ -185,6 +185,13 @@ export interface PiAiProviderProfile {
    */
   maxRequestImageBytes?: number
   /**
+   * Base64 bytes offloaded per byte overflow, rounded up to whole multiples
+   * (default 1, which offloads the minimum); it must not exceed
+   * {@link maxRequestImageBytes}. Larger steps rewrite the request prefix less
+   * often.
+   */
+  imageOffloadByteQuantum?: number
+  /**
    * Maximum retained image occurrences per request. A request carrying more
    * fails with `IMAGE_OFFLOAD_REQUIRED` naming how many of the oldest
    * occurrences to offload.
@@ -220,6 +227,8 @@ export interface ResolvedPiAiProviderProfile
   streamIdleTimeoutMs: number
   /** Positive request-level base64 image payload bound after defaulting. */
   maxRequestImageBytes: number
+  /** Positive byte-overflow offload step, at most {@link maxRequestImageBytes}, after defaulting. */
+  imageOffloadByteQuantum: number
   /** Positive request-level retained image count bound after defaulting. */
   maxRequestImages: number
   /** Positive count-overflow offload step, at most {@link maxRequestImages}, after defaulting. */
@@ -372,6 +381,7 @@ const profile = z.object({
   websocketConnectTimeoutMs: z.natural(),
   streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
+  imageOffloadByteQuantum: z.number().step(1).min(1).default(1),
   maxRequestImages: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGES),
   imageOffloadCountQuantum: z.number().step(1).min(1),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
@@ -469,6 +479,10 @@ export function resolveProfiles(
     if (!Number.isInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must be a positive integer`)
     }
+    const imageOffloadByteQuantum = source.imageOffloadByteQuantum ?? 1
+    if (!Number.isSafeInteger(imageOffloadByteQuantum) || imageOffloadByteQuantum <= 0 || imageOffloadByteQuantum > maxRequestImageBytes) {
+      throw new Error(`llm-pi-ai: provider "${provider}" imageOffloadByteQuantum must be a positive safe integer no greater than maxRequestImageBytes`)
+    }
     const maxRequestImages = source.maxRequestImages ?? DEFAULT_MAX_REQUEST_IMAGES
     if (!Number.isSafeInteger(maxRequestImages) || maxRequestImages <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImages must be a positive safe integer`)
@@ -534,6 +548,7 @@ export function resolveProfiles(
       ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
       streamIdleTimeoutMs,
       maxRequestImageBytes,
+      imageOffloadByteQuantum,
       maxRequestImages,
       imageOffloadCountQuantum,
       requestImagePixelBudget,

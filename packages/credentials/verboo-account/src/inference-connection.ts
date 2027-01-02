@@ -10,6 +10,15 @@ import { refusalBody } from './account-transport.ts'
 const MIN_COMPRESSED_BYTES = 32 * 1024
 /** The router's limit, which counts the body before compression. It refuses a larger one, compressed or not. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024
+/**
+ * Image limits of a route to the router, in base64 bytes. They leave 3 MiB of {@link MAX_BODY_BYTES} for
+ * text and tools. One overflow removes half of the images, oldest first, because each removal ends the
+ * reuse of the provider's prompt cache at the first image that changed.
+ */
+export const REQUEST_IMAGE_LIMITS = {
+  maxRequestImageBytes: 5 * 1024 * 1024,
+  imageOffloadByteQuantum: 2.5 * 1024 * 1024,
+}
 /** Shrinks a request with screenshots to about 40% in some 25 ms. Higher levels take longer and save little more. */
 const ZSTD_LEVEL = 3
 

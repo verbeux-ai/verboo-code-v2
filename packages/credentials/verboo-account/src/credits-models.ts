@@ -19,7 +19,7 @@ import type { Deployment } from './config.ts'
 import { CreditsKey, creditFailures } from './credits-key.ts'
 import type { CreditsSession } from './credits-key.ts'
 import { AccountRequestError, observe, operation, VerbooHttp } from './http.ts'
-import { inferenceConnection } from './inference-connection.ts'
+import { inferenceConnection, REQUEST_IMAGE_LIMITS } from './inference-connection.ts'
 import type { InferenceConnection } from './inference-connection.ts'
 import { publicModelName } from './model-names.ts'
 import { accountVault } from './vault.ts'
@@ -155,6 +155,7 @@ class CreditsAdapter extends PiAiAdapter {
           apiKeyEnv: 'VERBOO_CREDITS_KEY',
           models: models.map(model => model.profile),
           compat: { thinkingFormat: 'deepseek' },
+          ...REQUEST_IMAGE_LIMITS,
           retryPolicy: accountRetryPolicy(deployment.malformedResponseRetries),
         },
       }, models.length === 0 ? 'deferred' : 'strict')

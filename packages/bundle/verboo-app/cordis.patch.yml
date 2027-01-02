@@ -65,8 +65,7 @@
         routerBaseURL: !!js process.env.VERBOO_ROUTER_BASE_URL || 'https://code.verboo.ai/router/v1'
         clientId: !!js process.env.VERBOO_OAUTH_CLIENT_ID || 'verboo-code-cli'
         allowLoopbackHttp: !!js process.env.VERBOO_ALLOW_LOOPBACK_HTTP === '1'
-        # Off until the production router accepts Content-Encoding: zstd.
-        compressRequests: !!js process.env.VERBOO_COMPRESS_REQUESTS === '1'
+        compressRequests: !!js process.env.VERBOO_COMPRESS_REQUESTS !== '0'
     - id: verboo-product
       name: '@deepseek-ai/dsh-api-verboo-product'
       config:

@@ -32,7 +32,7 @@ vi.mock('@napi-rs/keyring', () => ({
 
 vi.mock(import('../src/inference-connection.ts'), async (original) => {
   const actual = await original()
-  return { inferenceConnection: vi.fn(actual.inferenceConnection) }
+  return { ...actual, inferenceConnection: vi.fn(actual.inferenceConnection) }
 })
 
 const provider = AccountProduct.CREDITS_PROVIDER
@@ -257,6 +257,29 @@ it.each([
   expect(await app.ask(undefined, long)).toEqual(replied)
   expect(await app.ask(undefined, long)).toEqual(replied)
   expect(app.calls('/router/v1/chat/completions').map(request => request.encoding)).toEqual(encodings)
+})
+
+it('leaves out the oldest half of the screenshots before the request exceeds the limit of the router', async () => {
+  const app = await fixture()
+  app.state.models = [{ ...listed, vision: true }]
+  await app.signIn()
+  const bytes = 150_000
+  app.ctx.provide('attachments', {
+    readImageRequest: async (attachment: ImageBlock['attachment']) => ({ attachment, data: new Uint8Array(bytes), mediaType: 'image/png', bytes }),
+    imageHostPath: () => undefined,
+  } as never)
+  const attachment: ImageBlock['attachment'] = {
+    attachmentId: `sha256:${'a'.repeat(64)}` as ImageBlock['attachment']['attachmentId'], mediaType: 'image/png', bytes, width: 1280, height: 800,
+  }
+  const screenshots = (count: number, offloaded = 0): GenerateOptions['messages'] => Array.from({ length: count }, (_, index) => createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'image', attachment, ...index < offloaded && { offloaded: true } }],
+  }))
+
+  expect(failure(await app.ask(undefined, screenshots(27)))).toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 14 })
+  expect(app.calls('/router/v1/chat/completions')).toEqual([])
+  expect(await app.ask(undefined, screenshots(27, 14))).toEqual(replied)
+  const [request] = app.calls('/router/v1/chat/completions')
+  expect(request!.body.match(/"image_url":\{/g)).toHaveLength(13)
 })
 
 it('reads optional capabilities and leaves out models without an active endpoint', async () => {
