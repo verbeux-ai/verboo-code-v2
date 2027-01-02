@@ -43,7 +43,7 @@
 
 /* No container query here: WebKit would first lay this out empty, and the conversation above would lose its end. */
 .seat { display:flex; justify-content:center; padding:6px calc(var(--dsh-composer-side-clearance) + 16px) 10px; }
-.request { display:flex; flex-direction:column; gap:12px; box-sizing:border-box; width:100%; max-width:var(--dsh-chat-content-width); max-height:min(64vh, 520px); padding:14px 16px; border-radius:var(--dsw-radius-xl); background:var(--dsw-specific-input-major); box-shadow:var(--dsw-elevation-panel); --dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin); color:var(--verboo-ink); font-family:var(--dsw-font-family); }
+.request { display:flex; flex-direction:column; gap:12px; box-sizing:border-box; width:100%; max-width:var(--dsh-chat-content-width); max-height:min(64vh, 520px); padding:14px 16px; border-radius:var(--dsw-radius-xl); background:var(--dsw-specific-input-major); --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2); box-shadow:var(--dsw-elevation-panel); --dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin); color:var(--verboo-ink); font-family:var(--dsw-font-family); }
 .asked { display:grid; flex:0 1 auto; grid-template-columns:repeat(auto-fit, minmax(min(100%, max(200px, 34%)), 1fr)); gap:12px; min-height:0; margin-inline:-3px; padding-inline:3px; overflow-y:auto; }
 .asked > * { grid-column:1 / -1; margin:0; }
 .asked[data-kind=login] > :is(:nth-child(2), :nth-child(3)) { grid-column:auto; }
@@ -56,7 +56,7 @@
 .request footer small svg { flex:none; }
 .request footer > div { display:flex; flex:none; gap:8px; margin-inline-start:auto; }
 
-@media (hover:hover) { .row:hover { background:var(--verboo-hover); } }
+@media (hover: hover) { .row:hover { background:var(--verboo-hover); } }
 @media (max-width:560px) {
   .row { flex-wrap:wrap; row-gap:2px; }
   .row span { flex-basis:100%; order:1; padding-inline-start:26px; }

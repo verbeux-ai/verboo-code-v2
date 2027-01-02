@@ -112,7 +112,7 @@ function Picker({ popup, place, room, focusPage, t }: PopupProps & { popup: Of<'
     style={{ '--server-x': `${popup.x * place.zoom}px`, '--server-y': `${(popup.y + popup.height) * place.zoom + 4}px` } as React.CSSProperties}>
     <form onSubmit={(event) => { event.preventDefault(); send(value) }}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); close() } }}>
-      <input autoFocus type={popup.kind} aria-label={title} value={value} min={popup.min || undefined} max={popup.max || undefined}
+      <input autoFocus className={popup.kind === 'color' ? css.swatch : css.entry} type={popup.kind} aria-label={title} value={value} min={popup.min || undefined} max={popup.max || undefined}
         step={popup.step || undefined} onChange={(event) => { setValue(event.currentTarget.value) }} />
       <div className={css.cardActions}>
         {popup.kind !== 'color' && popup.value !== '' && <Button size="sm" onClick={() => { send('') }}>{t('server.clear')}</Button>}
@@ -159,9 +159,9 @@ export function PageQuestion({ dialog, site, answer, t }: {
   const alone = dialog.type === 'alert'
   return <Card title={t(auth ? 'server.auth' : 'server.says', { site })} detail={dialog.message}
     onCancel={() => { answer(alone, '', '') }} onSubmit={() => { answer(true, text, user) }}>
-    {auth && <input autoFocus aria-label={t('server.username')} placeholder={t('server.username')} autoComplete="off" autoCapitalize="off"
+    {auth && <input autoFocus className={css.entry} aria-label={t('server.username')} placeholder={t('server.username')} autoComplete="off" autoCapitalize="off"
       spellCheck={false} value={user} onChange={(event) => { setUser(event.currentTarget.value) }} />}
-    {(auth || dialog.type === 'prompt') && <input autoFocus={!auth} type={auth ? 'password' : 'text'} autoComplete="off"
+    {(auth || dialog.type === 'prompt') && <input autoFocus={!auth} className={css.entry} type={auth ? 'password' : 'text'} autoComplete="off"
       aria-label={auth ? t('server.password') : dialog.message} placeholder={auth ? t('server.password') : undefined}
       value={text} onChange={(event) => { setText(event.currentTarget.value) }} />}
     <div className={css.cardActions}>

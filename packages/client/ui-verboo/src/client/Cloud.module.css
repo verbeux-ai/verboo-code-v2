@@ -145,8 +145,10 @@
   cursor: pointer;
 }
 
-.back li button:hover {
-  background: var(--verboo-hover);
+@media (hover: hover) {
+  .back li button:hover {
+    background: var(--verboo-hover);
+  }
 }
 
 .back li svg {
