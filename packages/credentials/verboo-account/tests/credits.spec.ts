@@ -18,6 +18,7 @@ import type { GenerateOptions, ImageBlock, StreamChunk } from '@deepseek-ai/dsh-
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as AccountProduct from '../src/index.ts'
 import { AccountRequestError } from '../src/http.ts'
+import { inferenceConnection } from '../src/inference-connection.ts'
 import { GrantVault } from '../src/vault.ts'
 
 const keyring = vi.hoisted(() => new Map<string, number[]>())
@@ -28,6 +29,11 @@ vi.mock('@napi-rs/keyring', () => ({
     async setSecret(key: Uint8Array): Promise<void> { keyring.set(this.account, [...key]) }
   },
 }))
+
+vi.mock(import('../src/inference-connection.ts'), async (original) => {
+  const actual = await original()
+  return { ...actual, inferenceConnection: vi.fn(actual.inferenceConnection) }
+})
 
 const provider = AccountProduct.CREDITS_PROVIDER
 const model = 'fixture-flash'
@@ -77,7 +83,7 @@ interface ServerState {
   chat: { status: number; veto?: boolean }[]
 }
 
-async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
+async function fixture(options: { catalogMaxAgeMs?: number; compressRequests?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'verboo-credits-'))
   cleanups.push(() => rm(home, { recursive: true, force: true }))
   const state: ServerState = {
@@ -85,14 +91,14 @@ async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
     createStatus: 201, createBody: undefined, deleteStatus: 204, createGate: undefined, walletGate: undefined,
     refreshStatus: 200, malformed: false, keys: new Map(), chat: [],
   }
-  const requests: { method: string; path: string; bearer: string; body: string }[] = []
+  const requests: { method: string; path: string; bearer: string; body: string; encoding: string | undefined }[] = []
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(Buffer.from(chunk as Uint8Array))
     const path = req.url!
     const bearer = (req.headers.authorization ?? '').replace('Bearer ', '')
     const body = Buffer.concat(chunks).toString('utf8')
-    if (path !== '/api/journey/events') requests.push({ method: req.method!, path, bearer, body })
+    if (path !== '/api/journey/events') requests.push({ method: req.method!, path, bearer, body, encoding: req.headers['content-encoding'] })
     const json = (status: number, value: object) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value)) }
     if (path === '/oauth/revoke') { res.writeHead(200).end(); return }
     if (path === '/oauth/token') {
@@ -152,7 +158,8 @@ async function fixture(options: { catalogMaxAgeMs?: number } = {}) {
     '- name: cordis:authorization', '- name: cordis:llm',
     '- name: cordis:web', '  config:', '    host: 127.0.0.1', '    port: 0',
     '- name: cordis:account', '  config:', `    apiOrigin: ${origin}`, `    routerBaseURL: ${origin}/router/v1`,
-    '    allowLoopbackHttp: true', '    requestTimeoutMs: 1000', `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 60_000}`, '',
+    '    allowLoopbackHttp: true', '    requestTimeoutMs: 1000', `    catalogMaxAgeMs: ${options.catalogMaxAgeMs ?? 60_000}`,
+    ...options.compressRequests === undefined ? [] : [`    compressRequests: ${String(options.compressRequests)}`], '',
   ].join('\n'))
   const registrations = vi.spyOn(LlmRuntime.prototype, 'registerAdapter')
   const boot = async () => {
@@ -222,6 +229,57 @@ it('lists the paid models with their prices and creates the key only for the fir
   expect(app.calls('/router/v1/chat/completions').map(call => call.bearer)).toEqual([key, key])
   // The secret is only readable through the OS credential store.
   expect(await readFile(app.credentialsPath, 'utf8')).not.toContain('vbk_payg_')
+})
+
+it('sends paid messages over connections of its own and closes them with the plugin', async () => {
+  vi.mocked(inferenceConnection).mockClear()
+  const shared = vi.spyOn(globalThis, 'fetch')
+  const app = await fixture()
+  await app.signIn()
+  expect(await app.ask()).toEqual(replied)
+  expect(app.calls('/router/v1/chat/completions')).toHaveLength(1)
+  expect(shared.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/chat/completions'))).toEqual([])
+  // The plan's route and the credits route each own one.
+  const closes = vi.mocked(inferenceConnection).mock.results.map(({ value }) => vi.spyOn(value as ReturnType<typeof inferenceConnection>, 'close'))
+  expect(closes).toHaveLength(2)
+  await app.ctx.fiber.dispose()
+  for (const close of closes) expect(close).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['by default', undefined, [undefined, undefined]],
+  ['once the deployment enables it, until the gateway refuses it', true, ['zstd', undefined, undefined]],
+])('compresses long paid messages only %s', async (_case, compressRequests, encodings) => {
+  const app = await fixture(compressRequests === undefined ? {} : { compressRequests })
+  await app.signIn()
+  if (compressRequests) app.state.chat.push({ status: 415 })
+  const long = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'mensagem longa '.repeat(4_000) }] })]
+  expect(await app.ask(undefined, long)).toEqual(replied)
+  expect(await app.ask(undefined, long)).toEqual(replied)
+  expect(app.calls('/router/v1/chat/completions').map(request => request.encoding)).toEqual(encodings)
+})
+
+it('leaves out the oldest half of the screenshots before the request exceeds the limit of the router', async () => {
+  const app = await fixture()
+  app.state.models = [{ ...listed, vision: true }]
+  await app.signIn()
+  const bytes = 150_000
+  app.ctx.provide('attachments', {
+    readImageRequest: async (attachment: ImageBlock['attachment']) => ({ attachment, data: new Uint8Array(bytes), mediaType: 'image/png', bytes }),
+    imageHostPath: () => undefined,
+  } as never)
+  const attachment: ImageBlock['attachment'] = {
+    attachmentId: `sha256:${'a'.repeat(64)}` as ImageBlock['attachment']['attachmentId'], mediaType: 'image/png', bytes, width: 1280, height: 800,
+  }
+  const screenshots = (count: number, offloaded = 0): GenerateOptions['messages'] => Array.from({ length: count }, (_, index) => createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'image', attachment, ...index < offloaded && { offloaded: true } }],
+  }))
+
+  expect(failure(await app.ask(undefined, screenshots(27)))).toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 14 })
+  expect(app.calls('/router/v1/chat/completions')).toEqual([])
+  expect(await app.ask(undefined, screenshots(27, 14))).toEqual(replied)
+  const [request] = app.calls('/router/v1/chat/completions')
+  expect(request!.body.match(/"image_url":\{/g)).toHaveLength(13)
 })
 
 it('reads optional capabilities and leaves out models without an active endpoint', async () => {

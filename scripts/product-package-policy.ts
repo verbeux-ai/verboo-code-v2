@@ -20,6 +20,7 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/bundle/verboo-cloud': { category: 'optional', reason: 'Composition of the engine that runs on a customer server.' },
   'packages/browser-use/browser-use-verboo-server': { category: 'optional', reason: 'Browser, vault and lent services of a customer server, mounted only by the engine that runs there.' },
   'packages/computer-use/computer-use': { category: 'optional', reason: 'Service definition used by explicitly selected computer providers.' },
+  'packages/computer-use/verboo-computer-use': { category: 'optional', reason: 'Mounted by the Tauri desktop patch, where the native application supplies its input.' },
   'packages/lsp/lsp': { category: 'optional', reason: 'Service definition for deployment-configured language servers.' },
   'packages/lsp/lsp-stdio': { category: 'optional', reason: 'Requires an explicit server list and language-server executables.' },
   'packages/lsp/tool-lsp': { category: 'optional', reason: 'Model tools selected together with a configured LSP provider.' },

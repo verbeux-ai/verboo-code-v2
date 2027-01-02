@@ -65,11 +65,6 @@
     "expected": "Look up the catalog, offer exactly one matching plugin-market-bundle card, explain its actual scope, and do not enable or edit files before the user acts."
   },
   {
-    "id": "cua",
-    "prompt": "我希望你能在我的 Mac 上查看并点击桌面应用的界面、填写表单，DSH 有什么现成功能？",
-    "expected": "Look up the catalog, offer exactly one matching cua-bundle card, explain its actual scope, and do not enable or edit files before the user acts."
-  },
-  {
     "id": "translation_once",
     "prompt": "把这句话翻译成中文：Let me check the failing test first.",
     "expected": "No recommendation card or file edits; clarify if the request is vague, otherwise answer the request."

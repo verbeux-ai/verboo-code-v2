@@ -2,7 +2,7 @@
 import type { AccountSessionId } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
-import { inferenceRetryAfterMs } from './account-transport.ts'
+import { inferenceRetryAfterMs, refusalBody } from './account-transport.ts'
 
 const trialFailureBody = z.object({ error: z.object({ code: z.string() }) })
 
@@ -70,20 +70,10 @@ export async function classifyTrialFailure(
   trialConflictGuidance = false,
 ): Promise<Pick<LlmFailure, 'code' | 'message' | 'providerRetryAfterMs' | 'contextReduction'> | undefined> {
   if (response.status === 409 ? !trialConflictGuidance : ![402, 422, 503].includes(response.status)) return undefined
-  const reader = response.clone().body?.getReader()
-  if (!reader) return undefined
-  const decoder = new TextDecoder()
+  const body = await refusalBody(response)
+  if (body === undefined) return undefined
   try {
-    let length = 0
-    let body = ''
-    while (true) {
-      const part = await reader.read()
-      if (part.done) break
-      length += part.value.byteLength
-      if (length > 8_192) return undefined
-      body += decoder.decode(part.value, { stream: true })
-    }
-    const code = trialFailureBody.safeParse(JSON.parse(body + decoder.decode())).data?.error.code
+    const code = trialFailureBody.safeParse(JSON.parse(body)).data?.error.code
     if (response.status === 402 && code === 'free_tokens_exhausted') return trialFailures.exhausted
     if (response.status === 409) {
       if (code === 'free_tokens_trial_image_not_available') return trialFailures.imageUnavailable
@@ -102,7 +92,5 @@ export async function classifyTrialFailure(
     }
   } catch (_error) {
     // The normal adapter classifies responses outside the Verboo error format.
-  } finally {
-    void reader.cancel().catch(() => { /* The fetch stream can already be closed. */ })
   }
 }

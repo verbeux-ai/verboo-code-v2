@@ -894,31 +894,17 @@ describe('PluginManagerPage', () => {
   })
 
   it('keeps the persisted selection while marking a failed component as a problem', () => {
-    renderTab({ packages: [pkg({ name: 'cua', enabled: true, rows: [row({ phase: 'failed', diagnostic: 'native preparation unavailable' })] })] })
-    expect(document.querySelector('[data-plugin-package="cua"]')?.getAttribute('data-plugin-status')).toBe('problem')
-    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'cua') }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', 'cua') }))
+    renderTab({ packages: [pkg({ name: 'dsh-native-tools', enabled: true, rows: [row({ phase: 'failed', diagnostic: 'native preparation unavailable' })] })] })
+    expect(document.querySelector('[data-plugin-package="dsh-native-tools"]')?.getAttribute('data-plugin-status')).toBe('problem')
+    expect(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'dsh-native-tools') }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', 'dsh-native-tools') }))
     expect(screen.getByText(`${en.reasonLabel}: native preparation unavailable`)).toBeTruthy()
-  })
-
-  it('shows Computer Use permission guidance on the experimental plugins page', () => {
-    const description = 'Review application access before use.'
-    const { actions } = renderTab({ packages: [pkg({
-      name: '@deepseek-ai/dsh-cua-bundle', enabled: false, optional: true, installed: false,
-      meta: { title: 'Computer Use', description },
-    })] })
-    fireEvent.click(screen.getByRole('button', { name: en.moreAction }))
-    expect(screen.getByText(en.statusBeta)).toBeTruthy()
-    expect(screen.getByText(description)).toBeTruthy()
-    fireEvent.click(screen.getByRole('switch', { name: en.enableToggle.replace('{name}', 'Computer Use') }))
-    expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith('@deepseek-ai/dsh-cua-bundle', true)
   })
 
   it.each([
     ['@deepseek-ai/dsh-experimental-voice-input-bundle', true],
     ['@deepseek-ai/dsh-experimental-auto-review', true],
     ['@deepseek-ai/dsh-experimental-fixture-input', false],
-    ['@deepseek-ai/dsh-cua-bundle', true],
     ['@acme/dsh-local-tools', false],
   ] as const)('localizes Host metadata for %s across cards, details, switches, and uninstall confirmation', (name, experimental) => {
     const meta = {
@@ -1300,8 +1286,8 @@ describe('PluginManagerPage', () => {
       expect(card()).not.toBeNull()
     })
 
-    it.each([en, zh])('hides unsupported CUA by default and retains installed or selected entries for management', (dict) => {
-      const name = '@deepseek-ai/dsh-cua-bundle'
+    it.each([en, zh])('hides an unsupported official plugin by default and retains installed or selected entries for management', (dict) => {
+      const name = '@deepseek-ai/dsh-experimental-inspector-profile'
       const entry = pkg({ name, installed: false, enabled: false, optional: true, listedByDefault: false,
         error: { code: 'unsupported-platform' } })
       const other = pkg({ name: '@deepseek-ai/dsh-experimental-session-titles-bundle', installed: false, optional: true, enabled: false })
@@ -1327,19 +1313,19 @@ describe('PluginManagerPage', () => {
       expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith(name, false)
     })
 
-    it.each([en, zh])('keeps disabled CUA on the secondary page with experimental labels', (dict) => {
-      const name = '@deepseek-ai/dsh-cua-bundle'
-      const entry = (enabled: boolean) => pkg({ name, official: true, enabled, meta: { title: 'Computer Use' } })
+    it.each([en, zh])('keeps a disabled experimental plugin on the secondary page with experimental labels', (dict) => {
+      const name = '@deepseek-ai/dsh-experimental-inspector-profile'
+      const entry = (enabled: boolean) => pkg({ name, official: true, enabled, meta: { title: 'Inspector' } })
       const b = renderTab({ packages: [entry(false)] })
       b.setLanguage(dict)
       expect(document.querySelector(`[data-plugin-package="${name}"]`)).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: dict.moreAction }))
       const card = document.querySelector(`[data-plugin-package="${name}"]`) as HTMLElement
       expect(within(card).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(card).getByRole('button', { name: dict.openDetail.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(card).getByRole('button', { name: dict.openDetail.replace('{name}', 'Inspector') }))
       const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
       expect(within(detail).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(detail).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(detail).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Inspector') }))
       expect(b.actions.setEnabled).toHaveBeenCalledExactlyOnceWith(name, true)
       b.set({ packages: [entry(true)] })
       fireEvent.click(screen.getByRole('button', { name: dict.backToPackage.replace('{name}', dict.moreTitle) }))
@@ -1347,7 +1333,7 @@ describe('PluginManagerPage', () => {
       fireEvent.click(screen.getByRole('button', { name: dict.backToList }))
       const enabledCard = document.querySelector(`[data-plugin-package="${name}"]`) as HTMLElement
       expect(within(enabledCard).getByText(dict.statusBeta)).toBeTruthy()
-      fireEvent.click(within(enabledCard).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Computer Use') }))
+      fireEvent.click(within(enabledCard).getByRole('switch', { name: dict.enableToggle.replace('{name}', 'Inspector') }))
       expect(b.actions.setEnabled).toHaveBeenLastCalledWith(name, false)
       b.set({ packages: [entry(false)] })
       expect(document.querySelector(`[data-plugin-package="${name}"]`)).toBeNull()

@@ -31,6 +31,8 @@ export interface Config {
   fallbackMaxOutputTokens?: number
   /** Additional requests allowed after a malformed model tool-call response. */
   malformedResponseRetries?: number
+  /** Send model requests with zstd compression. Enable it only for a router that accepts `Content-Encoding: zstd`. */
+  compressRequests?: boolean
   /** Delay before the first retry of a refusal for unconfirmed trial usage. */
   trialAccountingFirstRetryMs?: number
   /** Delay before the second retry of a refusal for unconfirmed trial usage. */
@@ -69,6 +71,7 @@ export const Config = Schema.object({
     .step(1)
     .default(8192),
   malformedResponseRetries: Schema.number().step(1).min(0).max(1).default(1),
+  compressRequests: Schema.boolean().default(false),
   trialAccountingFirstRetryMs: Schema.number().step(1).min(1).max(30_000).default(2_000),
   trialAccountingFinalRetryMs: Schema.number().step(1).min(1).max(30_000).default(5_000),
   trialAccountingResumeWindowMs: Schema.number().step(1).min(0).max(60_000).default(0),
@@ -91,6 +94,7 @@ export interface Deployment {
   fallbackContextWindow: number
   fallbackMaxOutputTokens: number
   malformedResponseRetries: number
+  compressRequests: boolean
   trialAccountingFirstRetryMs: number
   trialAccountingFinalRetryMs: number
   trialAccountingResumeWindowMs: number

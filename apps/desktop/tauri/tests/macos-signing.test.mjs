@@ -96,7 +96,7 @@ test('requires every native file to support the target processor', async t => {
   const root = await fixture(t)
   const architectures = new Map([
     ['Contents/MacOS/Verboo Code', 'x86_64'],
-    ['Contents/Resources/runtime/cua-driver', 'x86_64 arm64'],
+    ['Contents/Resources/runtime/universal-tool', 'x86_64 arm64'],
     ['Contents/Resources/runtime/prebuilds/darwin-x64/pty.node', 'x86_64'],
     ['Contents/Resources/runtime/prebuilds/darwin-arm64/pty.node', 'arm64'],
   ])

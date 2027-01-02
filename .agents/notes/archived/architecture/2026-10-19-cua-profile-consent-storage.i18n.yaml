@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write
+2026-10-19-cua-profile-consent-storage.md: d3334eae0edd699fe46c0339e404026a5ac66c34
+2026-10-19-cua-profile-consent-storage.zh.md: 3537f154ed54e18f3224639c53b82f5cc37edcad

@@ -16,6 +16,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { PiAiAdapter, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import type {
   PiAiModelProfile,
@@ -25,6 +26,8 @@ import {
   accountManagedAuth, accountRetryPolicy, classifyAccountFetchFailure, connectionInterrupted, connectUnavailable,
   inferenceRetryAfterMs, reasoningEffortsOf, resumeReplayCodes, tokenResolutionFailure, waitUnlessAborted,
 } from './account-transport.ts'
+import { inferenceConnection, REQUEST_IMAGE_LIMITS } from './inference-connection.ts'
+import type { InferenceConnection } from './inference-connection.ts'
 import { outputRecovery } from './output-recovery.ts'
 import { Config, deploymentOf } from './config.ts'
 import type { Deployment } from './config.ts'
@@ -211,6 +214,7 @@ class VerbooAdapter extends PiAiAdapter {
     private readonly recovery: ReturnType<typeof outputRecovery>,
     private readonly recoveryTokens: number,
     private readonly outputRecoveryEnabled: boolean,
+    connection: InferenceConnection,
   ) {
     const tokens = new WeakMap<ResolvedPiAiProviderProfile, string>()
     const imageLimits = new WeakMap<ResolvedPiAiProviderProfile, ReadonlyMap<string, TrialImageLimits>>()
@@ -241,6 +245,7 @@ class VerbooAdapter extends PiAiAdapter {
         return session.token
       },
       auth: accountManagedAuth,
+      fetch: connection.fetch,
       requestImageLimits: (model, profile) => imageLimits.get(profile)?.get(model),
       resolveAttachments: () => ctx.get('attachments'),
       onMalformedResponse: ({ provider, model, category, responseId }) => {
@@ -295,6 +300,7 @@ class VerbooAdapter extends PiAiAdapter {
             apiKeyEnv: 'VERBOO_ACCESS_TOKEN',
             models,
             compat: { thinkingFormat: 'deepseek' },
+            ...REQUEST_IMAGE_LIMITS,
             retryPolicy: accountRetryPolicy(deployment.malformedResponseRetries),
           },
         },
@@ -924,7 +930,14 @@ class VerbooAdapter extends PiAiAdapter {
 export function apply(ctx: Context, config: Config): void {
   const deployment = deploymentOf(config)
   const resolved = Config(config)
-  const adapter = new VerbooAdapter(ctx, deployment, outputRecovery(ctx, config), resolved.outputRecoveryTokens, resolved.outputRecovery)
+  const connection = inferenceConnection(launchEnvironmentOf(ctx), {
+    enabled: deployment.compressRequests,
+    onRefused: () => { ctx.logger.warn('Verboo refused a compressed model request; this route stops compressing until the app restarts') },
+  })
+  ctx.effect(() => () => { void connection.close() }, 'Verboo model connections')
+  const adapter = new VerbooAdapter(
+    ctx, deployment, outputRecovery(ctx, config), resolved.outputRecoveryTokens, resolved.outputRecovery, connection,
+  )
   ctx.llm.registerConfigurableProviders([
     {
       provider: PROVIDER,

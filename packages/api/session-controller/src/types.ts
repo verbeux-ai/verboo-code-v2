@@ -324,6 +324,9 @@ export interface SessionForkValue {
   readonly sessionId: SessionId
 }
 
+/** A place outside the conversation that sends prompts to it: the floating bar of computer control. */
+export type PromptSurface = 'computer-bar'
+
 /** Session prompt request. */
 export interface SessionPromptRequest {
   /** Client-minted identity persisted on the exact accepted user message. */
@@ -333,6 +336,8 @@ export interface SessionPromptRequest {
   /** At least one non-whitespace text part or attachment. */
   readonly content: readonly PromptContentPart[]
   readonly clientTimeZone?: string
+  /** Where the user wrote the prompt, when that is not the conversation itself. */
+  readonly surface?: PromptSurface
 }
 
 /** Receipt after one prompt enters the target Agent inbox. */
@@ -400,8 +405,9 @@ declare module '@deepseek-ai/dsh-llm' {
      * Browser prompt correlation, optional Host-validated time zone, and the
      * caller that submitted the prompt. `principal` is written only for a
      * caller other than the owner, so an absent `principal` means the owner.
+     * `surface` tells where the prompt was written; absent for the conversation.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
+    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal; surface?: PromptSurface }
   }
 }
 

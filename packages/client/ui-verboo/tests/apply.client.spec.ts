@@ -2743,3 +2743,31 @@ test('keeps desktop turn-completion notifications opt-in and survives native fai
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(2) })
   expect(notify.mock.calls.every(([title, body]) => title.trim() !== '' && body.trim() !== '')).toBe(true)
 }, 60_000)
+
+test('offers computer control only where the desktop application has it', async ({ mock, start }) => {
+  mock.unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const seat = (client: TestClient) =>
+    client.ctx.slots.entries('conversation.input.left').find(entry => entry.options.id === 'verboo.computer-use')
+  const control = {
+    supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space'], stop: 'escape', shortcutTaken: false, captureAllowed: true, inputAllowed: true, balloons: true,
+  }
+  const native = {
+    read: vi.fn().mockResolvedValue(control), set: vi.fn().mockResolvedValue({ ...control, on: true }),
+    setShortcut: vi.fn(), requestPermission: vi.fn(), finished: vi.fn(), answered: vi.fn(), say: vi.fn(), toggleBar: vi.fn(),
+    present: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn(() => vi.fn()),
+  }
+  vi.stubGlobal('__VERBOO_DESKTOP__', { computerUse: native })
+  const client = await start()
+  const injected = seat(client)?.inject?.() as { computer: { set(on: boolean): Promise<void> } } | undefined
+  await injected?.computer.set(true)
+  expect(native.set).toHaveBeenCalledWith(true)
+}, 60_000)
+
+test('shows no computer control in a desktop application without it', async ({ mock, start }) => {
+  mock.unary('verbooAnalytics/status', ok({ consent: null, pending: 0, lost: 0, failure: 'none' }))
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  vi.stubGlobal('__VERBOO_DESKTOP__', {})
+  const client = await start()
+  expect(client.ctx.slots.entries('conversation.input.left').some(entry => entry.options.id === 'verboo.computer-use')).toBe(false)
+}, 60_000)

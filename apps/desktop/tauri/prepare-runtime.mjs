@@ -8,7 +8,6 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { packRuntime } from './pack-runtime.mjs'
 import { prepareCloudFiles } from './prepare-cloud-files.mjs'
-import { prepareCuaDriver } from './prepare-cua-driver.mjs'
 import { writeInstallationResolution } from './installation-resolution.mjs'
 import { signWindowsRuntime } from './windows-runtime-signing.mjs'
 
@@ -170,9 +169,8 @@ export async function prepareRuntime({ repository, desktop, output, packageManag
     await discardRuntimeBuildInputs(application)
     await selectRuntimeTarget(application)
     const { platform } = process
-    if (await prepareCuaDriver(repository, output, staging) !== undefined) {
-      await copyFile(join(desktop, 'tauri/CUA-DRIVER-LICENSE'), join(staging, 'CUA-DRIVER-LICENSE'))
-    }
+    // The application embeds code derived from an Apache-2.0 project, whose license travels with it.
+    await copyFile(join(desktop, 'src-tauri/computer-use/LICENSE-UPSTREAM'), join(staging, 'COMPUTER-USE-LICENSE'))
     await prepareCloudFiles(repository, staging)
     const node = await stageNode(repository, staging)
     const cliManifest = 'application/node_modules/@deepseek-ai/dsh/package.json'

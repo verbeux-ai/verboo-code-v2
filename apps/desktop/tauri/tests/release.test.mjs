@@ -93,9 +93,9 @@ test('publishes checksums only for the complete exact-source installer set', asy
   assert.equal(checksums.length, 19)
   const notes = await readFile(join(f.directory, 'RELEASE.md'), 'utf8')
   assert.match(notes, new RegExp(source))
-  assert.match(notes, /vê uma dica na barra lateral que mostra como ligar/)
-  assert.match(notes, /é entregue se ela voltar em até 30 segundos, sem enviar de novo e sem duplicar/)
-  assert.match(notes, /o app tenta refazer a etapa antes de encerrar a tarefa/)
+  assert.match(notes, /ele vê a tela, clica, digita e rola em qualquer aplicativo/)
+  assert.match(notes, /Ctrl\+Space abre uma caixa pequena sobre os outros aplicativos/)
+  assert.match(notes, /pode ser fixado na barra lateral e pode mudar de nome/)
   const feed = JSON.parse(await readFile(f.feed, 'utf8'))
   assert.deepEqual(Object.keys(feed.platforms).sort(), [
     'darwin-aarch64', 'darwin-aarch64-app', 'darwin-x86_64', 'darwin-x86_64-app',

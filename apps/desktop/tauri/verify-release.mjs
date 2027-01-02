@@ -128,16 +128,14 @@ async function writeReleaseMetadata() {
     : ''
   const appleSigningNote = 'O aplicativo e o instalador macOS são assinados com Developer ID e notarizados pela Apple. '
   const highlights = [
-    'Quem tem um servidor e ainda não usa a nuvem em nenhum projeto vê uma dica na barra lateral que mostra como ligar. '
-      + 'Ela some quando é fechada ou quando um projeto passa para a nuvem.',
-    'Na nuvem, uma mensagem enviada quando a conexão cai é entregue se ela voltar em até 30 segundos, sem enviar de novo e sem duplicar.',
-    'O app percebe mais cedo que a conexão com o servidor caiu e reconecta em seguida. '
-      + 'A mensagem nova não espera mais o histórico da conversa ser copiado.',
-    'Quando a resposta é interrompida no meio, o app tenta refazer a etapa antes de encerrar a tarefa.',
-    'Uma conversa que parava de mostrar mensagens novas agora se atualiza sozinha.',
-    'Uma resposta que termina sem conclusão aparece como Incompleto, e não como Concluído.',
-    'O nível da Stamina voltou ao botão de enviar.',
-    'Os links de ajuda ficam agrupados no menu da conta.',
+    'O Verboo Code pode usar o computador no macOS, no Windows e no Linux: ele vê a tela, clica, digita e rola em qualquer aplicativo. '
+      + 'Ligue e desligue no botão de computador da caixa de mensagem.',
+    'Ctrl+Space abre uma caixa pequena sobre os outros aplicativos para pedir algo sem trocar de janela. Esc interrompe o trabalho.',
+    'O agente tem um ponteiro próprio e só escreve na tela quando você precisa fazer algo. Quando você termina, ele percebe e continua.',
+    'No macOS, o app mostra quais permissões faltam e abre os Ajustes no lugar certo.',
+    'Os pedidos aos modelos da Verboo são enviados comprimidos, e uma conversa com muitas imagens não para mais por causa do tamanho.',
+    'Cada servidor ligado mostra memória, processador e disco, pode ser fixado na barra lateral e pode mudar de nome.',
+    'A caixa de mensagem e as páginas ficaram alinhadas, e cada bolinha de uso tem a sua cor.',
   ]
   const previousTag = process.env.VERBOO_BETA_PREVIOUS_TAG
   const scheduledNotes = /^v[0-9][0-9A-Za-z.-]*$/.test(previousTag ?? '')

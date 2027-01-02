@@ -571,7 +571,6 @@
   gap: 5px 8px;
   min-height: 0;
   padding-top: 0;
-  --dsh-composer-permission-text: block;
 }
 
 .shortcutHints {

@@ -360,6 +360,16 @@ describe('pi-ai request context conversion', () => {
     expect(readImageRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('offloads whole byte steps when the payload exceeds the byte bound', async () => {
+    const sized: ImageAttachmentRef = { ...ref, bytes: 3 }
+    const images = Array.from({ length: 6 }, () => user([{ type: 'image', attachment: sized }]))
+
+    await expect(toPiContext(request(images), imageContext(attachments, { maxRequestImageBytes: 20 })))
+      .rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
+    await expect(toPiContext(request(images), imageContext(attachments, { maxRequestImageBytes: 20, imageOffloadByteQuantum: 10 })))
+      .rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 3 } })
+  })
+
   it('fails with the count to offload when retained occurrences exceed the image-count bound', async () => {
     const sized: ImageAttachmentRef = { ...ref, bytes: 3 }
     const images = (count: number, offloaded = 0): Message[] => Array.from({ length: count }, (_, index) => (

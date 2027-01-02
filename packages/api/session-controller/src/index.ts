@@ -545,6 +545,7 @@ export class SessionController extends TypertRemoteService {
       rpcId: request.requestId,
       ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       ...(principal === undefined ? {} : { principal }),
+      ...(request.surface === undefined ? {} : { surface: request.surface }),
     }
     return this.commands.prompt(request, source, signal)
   }

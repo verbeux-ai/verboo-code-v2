@@ -115,7 +115,7 @@ describe('read-only fork authorization', () => {
     ])
     expect(WRITE_FORK_CEILING.allowedTools).toEqual([...ceiling.allowedTools, 'edit', 'write'])
     // A ceiling that can be edited is not a ceiling: these are refused at the seam, not configured.
-    for (const denied of ['bash', 'pwsh', 'cua', 'plugin_manager', 'schedule_create', 'write', 'edit']) {
+    for (const denied of ['bash', 'pwsh', 'desktop_computer_use', 'plugin_manager', 'schedule_create', 'write', 'edit']) {
       expect(ceiling.deniedCapabilities).toContain(denied)
       expect(ceiling.allowedTools).not.toContain(denied)
     }

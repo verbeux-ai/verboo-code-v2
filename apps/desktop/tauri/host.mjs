@@ -23,6 +23,7 @@ let finishStartupFileCapture
 const startupFiles = new AbortController()
 const quitReservations = new Map()
 const sidebarRequests = new Map()
+const computerRequests = new Map()
 
 /** Warm the native WebView on the same loopback listener the profile will adopt. */
 async function bindStartupSplash(require, signal) {
@@ -101,6 +102,32 @@ function requestSidebar(sessionId, command, signal) {
   })
 }
 
+/** Run one native operation. A cancelled one settles only after the desktop released what it held. */
+function requestComputer(sessionId, command, signal) {
+  signal.throwIfAborted()
+  if (!outputOpen || stopping !== undefined || computerRequests.size >= 24) {
+    throw new Error('Computer control is unavailable.')
+  }
+  const id = randomUUID()
+  return new Promise((resolve, reject) => {
+    const settle = (finish) => {
+      computerRequests.delete(id)
+      signal.removeEventListener('abort', abort)
+      clearTimeout(timeout)
+      finish()
+    }
+    const cancel = () => { send({ type: 'computer-cancel', id }) }
+    const abort = () => { cancel() }
+    // A wait for the user ends by itself after ten minutes.
+    const timeout = setTimeout(() => {
+      cancel()
+      settle(() => { reject(new Error('The desktop did not answer. Take a screenshot before acting again.')) })
+    }, command.type === 'wait' ? 660_000 : 60_000)
+    signal.addEventListener('abort', abort, { once: true })
+    computerRequests.set(id, (result) => { settle(() => { signal.aborted ? reject(signal.reason) : resolve(result) }) })
+    send({ type: 'computer-request', id, sessionId, command })
+  })
+}
 
 /** Dispose the profile before the parent terminates Node; repeated requests share the same shutdown. */
 function stop() {
@@ -131,6 +158,12 @@ input.on('line', (line) => {
   if (request?.type === 'sidebar-reply') {
     if (typeof request.id === 'string' && Object.hasOwn(request, 'result')) {
       sidebarRequests.get(request.id)?.(request.result)
+    }
+    return
+  }
+  if (request?.type === 'computer-reply') {
+    if (typeof request.id === 'string' && Object.hasOwn(request, 'result')) {
+      computerRequests.get(request.id)?.(request.result)
     }
     return
   }
@@ -229,6 +262,9 @@ try {
     readyContext = ctx
     if (process.env.VERBOO_TAURI_SIDEBAR_AGENT === '1') {
       ctx.reflect.provide('desktopSidebarBrowser', { request: requestSidebar })
+    }
+    if (process.env.VERBOO_TAURI_COMPUTER_USE === '1') {
+      ctx.reflect.provide('desktopComputer', { request: requestComputer })
     }
     const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${ctx.webServer.port}`)
     send({ type: 'ready', url, computerUseProvider: ctx.computerUse?.providerName })

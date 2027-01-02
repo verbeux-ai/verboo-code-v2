@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2027-01-01-computer-bar-surface.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2027-01-01-computer-bar-surface.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2027-01-01-computer-bar-surface:
+  en: c7143d840e5af8cc
+  zh: 3d2e512929f47520
+/2027-01-01-computer-bar-surface/summary:
+  en: 689292ec3f386203
+  zh: f0cb73f66633ef1f
+/2027-01-01-computer-bar-surface/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2027-01-01-computer-bar-surface/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2027-01-01-computer-bar-surface/compatibility:
+  en: b86af96a9adeac61
+  zh: 7e317a043449d4fc
+/2027-01-01-computer-bar-surface/verification:
+  en: 6264be329e95e556
+  zh: 0bc7e5dd515dcaff
+/2027-01-01-computer-bar-surface/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

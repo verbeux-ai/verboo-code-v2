@@ -33,7 +33,7 @@ fn reply(host: &HostState, id: String, result: Value) -> Result<(), String> {
         .map_err(|_| "sidebar_host_unavailable")?
         .as_mut()
         .ok_or("sidebar_host_unavailable")?
-        .sidebar_reply(id, result)
+        .reply("sidebar-reply", id, result)
 }
 
 pub(crate) fn receive(app: &AppHandle, host: &HostState, event: HostEvent) {

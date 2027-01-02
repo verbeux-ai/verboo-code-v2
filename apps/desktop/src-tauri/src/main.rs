@@ -1,16 +1,26 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod card_setup;
+mod computer_balloon;
+mod computer_bar;
+mod computer_use;
+mod floating_window;
 mod host;
 mod locale;
 mod layout_storage;
 #[cfg(target_os = "macos")]
 mod mac_permissions;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod mac_development;
 mod menu;
 mod native_messaging;
 mod notifications;
+#[cfg(target_os = "linux")]
+mod shared_screen;
 mod sidebar_browser;
 mod sidebar_agent;
+#[cfg(target_os = "linux")]
+mod packaged_window;
 mod project_preview;
 mod browser_profile;
 mod startup_diagnostics;
@@ -342,19 +352,18 @@ fn startup_failure(app: &tauri::AppHandle, state: &HostState, code: &str) {
         };
         let config = serde_json::json!({ "code": safe_code, "canRetry": stopped });
         let script = format!("window.__VERBOO_STARTUP_ERROR__ = {config};");
+        let development = app.config().build.dev_url.clone();
         let recovery = app.add_capability(capability).and_then(|_| {
-            WebviewWindowBuilder::new(&app, "startup-error", WebviewUrl::App("startup-error.html".into()))
+            let recovery = WebviewWindowBuilder::new(&app, "startup-error", WebviewUrl::App("startup-error.html".into()))
                 .title("Verboo Code")
                 .inner_size(720.0, 600.0)
                 .min_inner_size(480.0, 500.0)
                 .initialization_script(&script)
-                .on_navigation(|url| {
-                    let local = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-                        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
-                    local && url.path() == "/startup-error.html" && url.query().is_none() && url.fragment().is_none()
-                })
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()
+                .on_navigation(move |url| navigation::packaged_page(url, "/startup-error.html", development.as_ref()))
+                .on_new_window(|_, _| NewWindowResponse::Deny);
+            #[cfg(target_os = "linux")]
+            let recovery = packaged_window::own_state(recovery, &app, "startup-error")?;
+            recovery.build()
         });
         if let Ok(recovery) = recovery {
             menu::hide_window_bar(&recovery);
@@ -399,6 +408,10 @@ fn open_externally(app: &tauri::AppHandle, url: &url::Url) {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    mac_permissions::answer_check();
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mac_development::adopt_identity();
     let state = Arc::new(HostState::default());
     let setup_state = state.clone();
     let window_state = state.clone();
@@ -441,10 +454,14 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(notifications::NativeNotifications::new())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state.clone())
         .manage(sidebar_browser::BrowserGuests::default())
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
+        .manage(computer_use::ComputerUse::default())
+        .manage(computer_bar::Bar::default())
+        .manage(computer_balloon::Balloon::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,
             sidebar_browser::sidebar_guest_command,
@@ -474,10 +491,25 @@ fn main() {
             update::update_retry,
             startup_retry,
             quit_after_hold,
-            quit_confirmation_response
+            quit_confirmation_response,
+            computer_use::computer_use_snapshot,
+            computer_use::computer_use_set,
+            computer_use::computer_use_shortcut,
+            computer_use::computer_use_permission,
+            computer_use::computer_use_finished,
+            computer_use::computer_use_say,
+            computer_use::computer_use_answered,
+            computer_balloon::computer_balloon_fit,
+            computer_bar::computer_bar_toggle,
+            computer_bar::computer_bar_present,
+            computer_bar::computer_bar_send,
+            computer_bar::computer_bar_resize
         ])
         .setup(move |app| {
             update::install(&app.handle());
+            #[cfg(target_os = "linux")]
+            app.manage(shared_screen::SharedScreen::default());
+            computer_use::restore(app.handle());
             if let Err(code) = native_messaging::register(&app.handle()) {
                 eprintln!("Verboo Code: {code}");
             }
@@ -667,7 +699,8 @@ fn main() {
                         }
                         Ok(HostEvent::Ready { url }) => break authenticated_url(&url),
                         Ok(HostEvent::Fatal { code }) => break Err(code),
-                        Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }) => {
+                        Ok(HostEvent::SidebarRequest { .. } | HostEvent::SidebarCancel { .. }
+                            | HostEvent::ComputerRequest { .. } | HostEvent::ComputerCancel { .. }) => {
                             break Err("host_startup_failed".into());
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => break Err("host_ready_timeout".into()),
@@ -720,7 +753,10 @@ fn main() {
                 eprintln!("Verboo Code: tauri_host_ready");
                 update::spawn(&app);
                 for event in events {
-                    sidebar_agent::receive(&app, &state, event);
+                    match event {
+                        HostEvent::ComputerRequest { .. } | HostEvent::ComputerCancel { .. } => computer_use::receive(&app, event),
+                        event => sidebar_agent::receive(&app, &state, event),
+                    }
                 }
                 state.host_disconnected.store(true, Ordering::SeqCst);
                 if !state.quitting.load(Ordering::SeqCst) {
@@ -741,6 +777,7 @@ fn main() {
         .expect("Verboo Code: native application initialization failed");
     app.run(move |app, event| {
         if matches!(event, RunEvent::Exit) {
+            computer_use::stop(app);
             project_preview::stop_all(app);
             return;
         }

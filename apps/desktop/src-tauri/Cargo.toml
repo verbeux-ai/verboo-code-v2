@@ -1,6 +1,6 @@
 [package]
 name = "verboo-code-desktop"
-version = "0.2.2-alpha.67"
+version = "0.2.2-alpha.68"
 description = "Verboo Code desktop application"
 edition = "2021"
 rust-version = "1.97"
@@ -28,6 +28,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tempfile = "3"
 tokio = { version = "1", features = ["net", "io-util", "macros", "time", "sync"] }
 tauri-plugin-notification = "2"
+tauri-plugin-global-shortcut = "2"
+verboo-computer-use = { path = "computer-use" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -36,6 +38,7 @@ libc = "0.2"
 webkit2gtk = "2"
 gtk = "0.18"
 javascriptcore-rs = "1.1"
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39.1"

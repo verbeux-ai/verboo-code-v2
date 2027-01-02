@@ -76,6 +76,74 @@ interface NativeCardSetup {
   labels: { title: string; description: string; close: string; loading: string; failed: string }
 }
 
+/** Native state of computer control. */
+export interface ComputerUseState {
+  /** Whether this system can control the computer at all. */
+  readonly supported: boolean
+  readonly on: boolean
+  /** Combination that opens the floating bar while control is on. */
+  readonly shortcut: string
+  /** Empty where a program cannot take a combination for itself. */
+  readonly shortcuts: readonly string[]
+  /** What stops the agent: the Esc key, or the sign of the desktop for a shared screen. */
+  readonly stop: 'escape' | 'desktop'
+  /** Another program already owns the combination. */
+  readonly shortcutTaken: boolean
+  /** Permissions of macOS, or the shared screen of a Wayland desktop, which grants both at once. */
+  readonly captureAllowed: boolean
+  readonly inputAllowed: boolean
+  /** Whether short texts appear beside the pointer; otherwise the bar shows them. */
+  readonly balloons: boolean
+}
+
+/** What the floating bar shows of the conversation it belongs to. */
+export interface ComputerBarView {
+  readonly language: string
+  readonly dark: boolean
+  readonly labels: Readonly<Record<'placeholder' | 'send' | 'stop' | 'hide' | 'hideKey', string>>
+  /** While the agent waits for the user, nothing works. */
+  readonly status: 'idle' | 'working' | 'waiting'
+  /** Short plain text over the field; empty when there is nothing to say. */
+  readonly text: string
+  /** Message that was not sent, which returns to an empty field. */
+  readonly unsent?: string
+}
+
+/** What the native side reports: use of the computer and input in the bar. */
+export type ComputerUseEvent =
+  | { readonly type: 'opened' }
+  /** The agent uses the computer. */
+  | { readonly type: 'active'; readonly sessionId: string }
+  /** The agent waits until the user did the step in `text`. */
+  | { readonly type: 'asked'; readonly sessionId: string; readonly text: string }
+  /** The user answered a permission question of the system. */
+  | { readonly type: 'access' }
+  | { readonly type: 'stop' }
+  | { readonly type: 'submit'; readonly text: string }
+
+/** Native switch, permissions and floating bar. */
+export interface NativeComputerUse {
+  read(): Promise<ComputerUseState>
+  set(on: boolean): Promise<ComputerUseState>
+  setShortcut(shortcut: string): Promise<ComputerUseState>
+  /** Ask macOS for a permission, or open its settings page. */
+  requestPermission(permission: 'input' | 'capture'): Promise<void>
+  /** The turn that used the computer ended, so Esc belongs to the applications again. */
+  finished(): Promise<void>
+  /** The conversation received a message of the user, which ends a wait for them. */
+  answered(): Promise<void>
+  /**
+   * Show a short text beside the pointer, where the system has balloons.
+   * @param text - plain text; empty hides the balloon.
+   * @param ended - the turn is over, so the text leaves after the time to read it.
+   */
+  say(text: string, ended: boolean): Promise<void>
+  toggleBar(): Promise<void>
+  present(view: ComputerBarView): Promise<void>
+  /** @param listener - receives native events. @returns listener disposer. */
+  subscribe(listener: (event: ComputerUseEvent) => void): () => void
+}
+
 declare global {
   /** Desktop bridge installed by the Tauri initialization script. */
   var __VERBOO_DESKTOP__: {
@@ -93,6 +161,8 @@ declare global {
     notificationPermission?(): Promise<boolean>
     /** Send a generic completion notification when the window is out of focus. */
     notifyTaskComplete?(title: string, body: string): Promise<boolean>
+    /** Control of other applications, which the native side enforces; absent on older shells. */
+    computerUse?: NativeComputerUse
     /** Quit the native application after the user holds the shortcut. */
     quit?(this: void): Promise<void>
     /** Present a separate, unprivileged payment WebView until the user closes the modal. */

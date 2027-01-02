@@ -800,6 +800,17 @@ describe('subagent ownership fence', () => {
       source: { kind: 'user', rpcId: unzonedRequest.requestId },
     }))
 
+    const barRequest = promptRequest({
+      sessionId: agent.id,
+      mode: 'queue' as const,
+      content: [{ type: 'text' as const, text: 'work on the screen' }],
+      surface: 'computer-bar' as const,
+    })
+    await expect(remote.prompt(barRequest)).resolves.toMatchObject({ ok: true })
+    expect(followup).toHaveBeenNthCalledWith(4, expect.objectContaining({
+      source: { kind: 'user', rpcId: barRequest.requestId, surface: 'computer-bar' },
+    }))
+
     for (const clientTimeZone of ['', ' UTC', 'CST', 'Not/A_Real_Zone']) {
       const invalid = await remote.prompt(promptRequest({
         sessionId: agent.id,
@@ -816,7 +827,7 @@ describe('subagent ownership fence', () => {
         },
       })
     }
-    expect(followup).toHaveBeenCalledTimes(3)
+    expect(followup).toHaveBeenCalledTimes(4)
   })
 })
 

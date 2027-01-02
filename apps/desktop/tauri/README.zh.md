@@ -66,21 +66,26 @@ pnpm run start:desktop
 
 **清除项目浏览器数据**会清除选定项目的存储并退出网站。切回临时存储会关闭持久浏览器页面；重新启用选项可再次打开保存的存储。
 
-## Computer Use
+<a id="computer-use"></a>
+## 电脑控制
 
-在 Linux、macOS 或 Windows 的普通桌面会话中，指定已打开的应用。桌面版内置 Computer Use，并在首次批准请求时启动驱动。在 macOS 的 **Computer Use** 菜单中请求辅助功能权限来输入，或请求屏幕录制权限来截图。请在 macOS 中批准权限，并在系统提示时重新打开 Verboo Code。分析截图需要接受图像输入的模型。
+消息框中的电脑按钮用于开启电脑控制。之后模型可以打开应用、查看窗口和屏幕，并在其中使用指针和键盘，直到用户关闭电脑控制。不再询问其他许可；在终端窗口中输入的命令在命令沙箱之外运行。既没有 X11 也没有 Wayland 屏幕共享服务的 Linux 桌面不显示此按钮。所选模型必须接受图像输入。
 
-桌面端通过原生进程标记激活提供方。Host 在每次审批前解析目标，并在派发操作前复核同一个窗口。列出窗口、截图和发送输入均需在会话中一次性批准。前台输入需要在操作中明确选择。提供方串行执行操作，在卸载时取消待处理任务，并通过现有的附件存储交付图像。Shell 命令使用工作区执行器及其审批流程。
+按 Ctrl+Space 可在其他应用上方打开一个小条。小条的页面取得应用的主题和文本后才会显示，最多等待一秒。按 Enter 向当前会话发送消息；小条有一个用于关闭小条或停止工作的控件。拖动小条可移动它。可在按钮的面板中更改快捷键。按 Escape 停止正在进行的工作。
 
-随应用分发的原生辅助进程会在支持的交互中绘制 Verboo 指针。覆盖层属于 Computer Use 会话，并会在一段时间无操作后隐藏。如果辅助进程不可用，嵌入式驱动仍会处理获批的操作。
+模型使用电脑时，它自己的紫色指针平滑移动到每个位置。只有需要用户完成步骤或回答问题时，旁边的气泡才会显示文字；其余内容保留在会话中。指针和气泡都不接收点击，也不占用键盘，也不会出现在图片中。用户的指针留在原处：macOS 将点击和滚动送达单个应用。对于拖动、悬停、菜单和程序坞，以及 Windows 和 X11 上的所有输入，系统只有用户的指针可用，它会在那一刻移过去，随后返回。窗口仍会置于前台，打字使用电脑的键盘。只有用户能完成某个步骤时，气泡会提出请求。随后应用观察屏幕和最近一次输入的时间，出现变化后无需确认即继续。屏幕变化不代表批准：发送、付款和删除仍需等待回答。在小条中发送消息也会结束等待。对小条中消息的回答以缩短的形式显示在小条中。
 
-在 Wayland 会话中（包括 XWayland 窗口），提供方通过 AT-SPI 检查可访问控件，并使用元素令牌向控件发送后台点击或文本输入。请再次观察窗口以核实结果。如果可访问性树降级，则会报告观察失败。Wayland 会话不支持坐标输入和前台输入。窗口截图需要合成器支持；未取得图像时会报告错误。
+macOS 需要辅助功能权限来输入，需要屏幕录制权限来获取图片，两者都授予 Verboo Code。开启电脑控制时会请求缺少的权限：打开系统设置中的列表，并显示一张卡片，用户将其中的图标拖入该列表。macOS 按应用和签名保存这些权限，因此 `pnpm run dev:desktop` 以 **Verboo Code Dev** 的身份运行并拥有自己的条目，新的原生构建需要重新授权。
+
+Wayland 桌面会请用户选择屏幕并允许远程交互；选择会保留到之后的启动。共享屏幕时，桌面显示自己的标志；由于应用无法使用 Escape，在该处结束共享即可停止工作。模型操作期间，Verboo Code 的窗口会离开屏幕。小条在何处打开以及是否保持在其他窗口上方也由桌面决定。应用在那里无法放置窗口，因此模型移动用户的指针，短句显示在小条中；需要用户操作时，小条会打开。桌面具有 `GlobalShortcuts` 门户时提供快捷键，该门户可能分配其他按键；否则通过面板打开小条。在 Linux 上构建需要 `libpipewire-0.3-dev`；应用在共享屏幕时加载该库。
+
+截图和输入在应用进程内的 [`computer-use`](../src-tauri/computer-use/src/lib.rs) crate 中运行；不安装辅助应用或驱动。[开关](../src-tauri/src/computer_use.rs)在此强制执行：每次改变开关，之前的请求都会失效。Verboo Code 自身以及系统请求密码或权限的对话框会被拒绝；Wayland 除外，因为它不说明某个位置属于哪个程序。[crate 工作流](../../../.github/workflows/desktop-computer-use.yml)还会在 Windows、X11 和使用 Wayland 的 GNOME 上，在真实应用中点击、输入并保存，并在 [Windows](tests/computer/windows.ps1)、[X11](tests/computer/x11.sh) 和该 [GNOME 桌面](tests/computer/wayland.sh)上运行桌面应用。[提供方](../../../packages/computer-use/verboo-computer-use/README.zh.md)拥有该工具。
 
 ## 原生分发
 
 `pnpm run build:desktop` 为当前主机平台构建 Tauri 应用。它打包工作区依赖与 peer 闭包，保留经过审核的补丁和构建脚本权限，使用 SHA-256 验证官方独立 Node 压缩包，并在调用 Tauri 打包器前运行真实配置冒烟测试。锁定依赖安装完成后会丢弃工作区包归档，只分发已安装的依赖树，避免公证扫描到构建 tarball 中未签名的副本。运行时不包含开发目录或模型凭据。产物位于 `apps/desktop/.desktop-build/tauri/target/release/bundle`。
 
-构建还会生成 Chrome Native Messaging 可执行文件。将公开仓库变量 `VERBOO_CHROME_EXTENSION_ID` 设置为已发布的 Chrome Web Store 扩展 ID，可在打包版启用注册。开发环境可使用未打包扩展的 ID。设置 ID 后，应用启动时会注册每用户清单，并在 Windows 上写入 Chrome 注册表项。侧栏浏览器和 Computer Use 独立于 Chrome Native Messaging。扩展源码与 Web Store 工作流位于 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)。
+构建还会生成 Chrome Native Messaging 可执行文件。将公开仓库变量 `VERBOO_CHROME_EXTENSION_ID` 设置为已发布的 Chrome Web Store 扩展 ID，可在打包版启用注册。开发环境可使用未打包扩展的 ID。设置 ID 后，应用启动时会注册每用户清单，并在 Windows 上写入 Chrome 注册表项。侧栏浏览器和电脑控制独立于 Chrome Native Messaging。扩展源码与 Web Store 工作流位于 [verboo-code-browser-extension 仓库](https://github.com/verbeux-ai/verboo-code-browser-extension)。
 
 Linux 桌面使用官方 glibc Node 运行时。在 AppImage 扫描 ELF 依赖前，暂存目录会保留 glibc 系统和 FFI 插件、主机 PTY 预构建文件以及静态 Landlock launcher。未使用的 musl 和其他平台 PTY 二进制文件仅从暂存目录中移除，源代码包保持完整。
 
@@ -88,9 +93,7 @@ Windows 打包会从 Visual Studio C++ Build Tools 复制 [Microsoft Visual C++ 
 
 保留的 Electron 安装器和更新器测试属于[Electron 参考](../README.zh.md)描述的旧工具。Tauri 改用自带的更新器，不再连接 Electron 更新服务。
 
-桌面打包包含 Desktop overlay 使用的原生 Computer Use 提供器。Python SDK 的 CLI 依赖闭包包含可选的 macOS Computer Use bundle。
-
-在 Linux 上，主聊天窗口使用临时 WebView。其本地回环来源在每次启动时变化，Host 配置、已保存的布局和用户选择保留的项目浏览器数据各自存储。独立运行时索引自己的包清单，以便在 CLI 之外加载桌面的 Computer Use 提供器。
+在 Linux 上，主聊天窗口使用临时 WebView。其本地回环来源在每次启动时变化，Host 配置、已保存的布局和用户选择保留的项目浏览器数据各自存储。独立运行时索引自己的包清单。
 
 ## 更新
 
@@ -165,6 +168,7 @@ DMG 公证只上传一次，记录提交 ID 后，针对该请求轮询最多 20
 ```sh
 node --test apps/desktop/tauri/tests/bridge.test.mjs apps/desktop/tauri/tests/host.test.mjs
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo test --manifest-path apps/desktop/src-tauri/computer-use/Cargo.toml
 ```
 
 桥接测试覆盖缓存和异步客户端挂载，并确认不设置 Electron 标记。Node 集成测试覆盖真实配置的认证 HTML 和资源、重复关闭、启动失败以及父进程断开。Rust 测试拒绝远程或无效的启动 URL。

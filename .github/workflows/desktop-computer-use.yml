@@ -1,0 +1,189 @@
+name: Desktop computer control
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-computer-use.yml'
+      - 'apps/desktop/src-tauri/**'
+      - 'apps/desktop/tauri/tests/computer/**'
+      - 'apps/desktop/tauri/ui/computer-*'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/desktop-computer-use.yml'
+      - 'apps/desktop/src-tauri/**'
+      - 'apps/desktop/tauri/tests/computer/**'
+      - 'apps/desktop/tauri/ui/computer-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-computer-use-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The release workflow runs the same crate tests on macOS.
+  test:
+    name: Computer control / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: Linux
+          - runner: windows-latest
+            label: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+    defaults:
+      run:
+        working-directory: apps/desktop/src-tauri/computer-use
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri/computer-use -> ../target
+      - name: Linux desktops and headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev \
+            xvfb openbox mousepad xterm dbus-x11 \
+            gnome-shell gnome-text-editor xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber python3-dbus python3-pil
+      - name: Test the crate
+        run: cargo test --locked
+      - name: Control a real application (X11)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --example live
+          live="$CARGO_TARGET_DIR/debug/examples/live"
+          proof="$RUNNER_TEMP/proof"
+          mkdir -p "$proof"
+          cd "$proof"
+          : > note.txt
+          Xvfb :9 -screen 0 1280x800x24 &
+          sleep 2
+          export DISPLAY=:9 XDG_SESSION_TYPE=x11
+          openbox &
+          dbus-launch --exit-with-session mousepad note.txt &
+          xterm -geometry 80x20+700+400 &
+          sleep 6
+          "$live" windows
+          expected='Olá, Verboo 123 ж 😀'
+          "$live" do Mousepad \
+            '{"kind":"click","at":{"size":{"width":100,"height":100},"x":50,"y":60},"button":"left","count":1}' \
+            "{\"kind\":\"text\",\"text\":\"$expected\"}" \
+            '{"kind":"keys","keys":["ctrl","s"]}'
+          "$live" capture screen
+          sleep 1
+          written="$(cat note.txt)"
+          if [ "$written" != "$expected" ]; then echo "The note holds '$written' instead of '$expected'."; exit 1; fi
+      - name: Control a real application (Wayland)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --example live
+          dbus-run-session -- tests/wayland/run.sh "$CARGO_TARGET_DIR/debug/examples/live" "$RUNNER_TEMP/proof/wayland"
+      - name: Control a real application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --locked --example live
+          $live = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/live.exe'
+          $proof = Join-Path $env:RUNNER_TEMP 'proof'
+          New-Item -ItemType Directory -Force $proof | Out-Null
+          $note = Join-Path $proof 'note.txt'
+          Set-Content -LiteralPath $note -Value '' -NoNewline
+          Start-Process notepad.exe -ArgumentList "`"$note`""
+          Start-Sleep -Seconds 8
+          Set-Location $proof
+          & $live windows
+          $expected = 'Olá, Verboo 123'
+          $click = '{"kind":"click","at":{"size":{"width":100,"height":100},"x":50,"y":60},"button":"left","count":1}'
+          & $live do Notepad $click '{"kind":"text","text":"Olá, Verboo 123"}' '{"kind":"keys","keys":["ctrl","s"]}'
+          Start-Sleep -Seconds 2
+          $written = (Get-Content -LiteralPath $note -Raw -Encoding utf8).Trim()
+          if ($written -cne $expected) { throw "The note holds '$written' instead of '$expected'." }
+          # The agent waits while the user writes, and notices it without being told.
+          $waiting = Start-Process $live -ArgumentList 'wait', 'Notepad' -PassThru -NoNewWindow -RedirectStandardOutput waited.txt
+          Start-Sleep -Seconds 4
+          if ($waiting.HasExited) { throw 'The wait ended before the user did anything.' }
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.SendKeys]::SendWait(' Ana')
+          if (-not $waiting.WaitForExit(30000)) { $waiting.Kill(); throw 'The wait did not end.' }
+          Get-Content waited.txt
+          if (-not (Select-String -LiteralPath waited.txt -Pattern 'Changed' -Quiet)) { throw 'The wait ended for another reason.' }
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: computer-control-${{ matrix.label }}
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The release builds the application for these systems; a change of the shared code must not wait for it.
+  application:
+    name: Desktop application / ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: Linux
+          - runner: windows-latest
+            label: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> ../.desktop-build/tauri/target
+          shared-key: desktop-application
+      - name: Linux headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev libpipewire-0.3-dev pkg-config dbus-x11 \
+            xvfb openbox mousepad xdotool x11-utils \
+            gnome-shell gnome-text-editor xdg-desktop-portal xdg-desktop-portal-gnome pipewire wireplumber python3-dbus python3-pil
+      - name: Create the resource directories
+        shell: bash
+        run: mkdir -p apps/desktop/.desktop-build/tauri/{runtime,native-host} && touch apps/desktop/.desktop-build/tauri/{runtime,native-host}/.gitkeep
+      # The skipped test starts the real profile, which needs the built product; the release workflow builds it and runs every test.
+      - name: Test the application
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- --skip shutdown_disposes_the_real_profile
+      - name: Build the application
+        run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Use the bar and the balloon on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow==12.0.0
+          apps/desktop/tauri/tests/computer/windows.ps1 apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop.exe (Join-Path $env:RUNNER_TEMP 'proof/windows')
+      - name: Use the bar and the balloon on an X11 desktop
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- apps/desktop/tauri/tests/computer/x11.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/x11"
+      - name: Share the screen of a Wayland desktop
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- apps/desktop/tauri/tests/computer/wayland.sh apps/desktop/.desktop-build/tauri/target/debug/verboo-code-desktop "$RUNNER_TEMP/proof/wayland"
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: desktop-application-${{ matrix.label }}
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore
+          retention-days: 7

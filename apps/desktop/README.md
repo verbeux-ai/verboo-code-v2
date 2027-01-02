@@ -203,7 +203,7 @@ After an explicit build, `start:desktop` reconstructs the disposable project and
 pnpm --filter @deepseek-ai/dsh-desktop run start:electron
 ```
 
-Desktop package preparation filters optional native packages by the installer target’s OS and architecture. Windows package sets omit the macOS Computer Use tarball, including when their inputs were packed on macOS.
+Desktop package preparation filters optional native packages by the installer target’s OS and architecture. Windows package sets omit macOS-only tarballs, including when their inputs were packed on macOS.
 
 The Web counterparts are `pnpm run dev:web` and `pnpm run start:web`, documented in the [development guide](../../docs/development.md). Workspace development runs the current CLI and private Desktop Host packages under Electron RunAsNode. Plugin management and recovery use `$DSH_HOME/profiles/desktop`, separate from the disposable workspace runtime. The Host uses runtime module resolution in both development and packaged builds without creating official-package fallback links; developer-installed packages, including links, retain native priority. Use an unpacked application to exercise Electron RunAsNode, bundled pnpm, bundled dsh resources, plugin installation and repair paths.
 

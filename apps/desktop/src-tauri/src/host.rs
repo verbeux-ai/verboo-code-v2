@@ -72,6 +72,13 @@ pub enum HostEvent {
         command: serde_json::Value,
     },
     SidebarCancel { id: String },
+    ComputerRequest {
+        id: String,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        command: serde_json::Value,
+    },
+    ComputerCancel { id: String },
 }
 
 /// Accept a loopback origin from the child for the single unprivileged splash document.
@@ -195,10 +202,11 @@ impl HostProcess {
         Ok((Self { child, input, quit_responses: quit_receiver, next_quit_request: 0 }, receiver))
     }
 
-    pub(crate) fn sidebar_reply(&mut self, id: String, result: serde_json::Value) -> Result<(), String> {
-        let reply = serde_json::json!({ "type": "sidebar-reply", "id": id, "result": result });
-        let input = self.input.as_mut().ok_or("sidebar_host_unavailable")?;
-        writeln!(input, "{reply}").and_then(|_| input.flush()).map_err(|_| "sidebar_host_unavailable".into())
+    /// Answer one correlated request of the Host; `kind` names the protocol message.
+    pub(crate) fn reply(&mut self, kind: &str, id: String, result: serde_json::Value) -> Result<(), String> {
+        let reply = serde_json::json!({ "type": kind, "id": id, "result": result });
+        let input = self.input.as_mut().ok_or("host_input_unavailable")?;
+        writeln!(input, "{reply}").and_then(|_| input.flush()).map_err(|_| "host_input_unavailable".into())
     }
 
     /// Write one correlated request. The only caller holds the process-owner mutex.

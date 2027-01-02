@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2027-01-01-desktop-computer-control.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2027-01-01-desktop-computer-control.md
+/agent-note-computer-control-inside-the-desktop-application:
+  en: cfd1f97cd50828c2
+  zh: 2e4d5223810afa3c
+/agent-note-computer-control-inside-the-desktop-application/problem:
+  en: 30c7320844700184
+  zh: e9dfeda6ead87749
+/agent-note-computer-control-inside-the-desktop-application/decision:
+  en: 1656ce033fb4e62f
+  zh: 80dab5445ae5f049
+/agent-note-computer-control-inside-the-desktop-application/alternatives-considered:
+  en: a14af35c1660fd4a
+  zh: d3778219b13997c3
+/agent-note-computer-control-inside-the-desktop-application/consequences:
+  en: d86f675ec590056c
+  zh: 2c9756751beb170e

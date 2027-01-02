@@ -71,6 +71,17 @@ pub(crate) enum StartupAction {
     Authenticate(url::Url),
 }
 
+/// Whether an address is one page packaged with the application.
+///
+/// `development` is the server that `tauri dev` starts for these pages; an
+/// installed application has none.
+pub(crate) fn packaged_page(url: &url::Url, path: &str, development: Option<&url::Url>) -> bool {
+    let packaged = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+        || development.is_some_and(|server| matches!(server.scheme(), "http" | "https") && server.origin() == url.origin());
+    packaged && url.path() == path && url.query().is_none() && url.fragment().is_none()
+}
+
 /// Decide one navigation request without touching the application or the system.
 ///
 /// The application protocol and the owned Host origin belong to this Webview.
@@ -108,6 +119,24 @@ pub(crate) fn navigation_decision(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_a_packaged_page_from_the_application_and_its_development_server() {
+        let parse = |text: &str| url::Url::parse(text).unwrap();
+        let server = parse("http://127.0.0.1:1430/");
+        for address in ["tauri://localhost/bar.html", "http://tauri.localhost/bar.html"] {
+            assert!(packaged_page(&parse(address), "/bar.html", None), "{address}");
+        }
+        let development = parse("http://127.0.0.1:1430/bar.html");
+        assert!(packaged_page(&development, "/bar.html", Some(&server)));
+        assert!(!packaged_page(&development, "/bar.html", None));
+        for address in [
+            "http://127.0.0.1:1431/bar.html", "http://127.0.0.1:1430/other.html", "tauri://localhost/bar.html?a=1",
+            "https://example.com/bar.html",
+        ] {
+            assert!(!packaged_page(&parse(address), "/bar.html", Some(&server)), "{address}");
+        }
+    }
 
     fn owned() -> url::Origin {
         url::Url::parse("http://127.0.0.1:31501/").unwrap().origin()
