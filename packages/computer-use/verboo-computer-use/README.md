@@ -74,7 +74,7 @@ An action applies to the window or screen of the last picture. The desktop appli
 
 #### What the model sees
 
-One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). The list holds the title of every visible window and each screen. Every action returns the identity of the window or screen and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next. The description asks for no text between the actions, for one short sentence at the end, for `wait_for_user` where only the user can act, and for an explicit answer before consequential steps.
+One tool, `desktop_computer_use`, with the actions in [`src/tool.ts`](src/tool.ts). The list holds the title of every visible window and each screen. Every action returns the identity of the window or screen and a picture with a red mark where the pointer acted. A refusal says whether input was sent and what to do next. The description sends applications, browsers of the user and anything on their screen to this tool, and other web pages to the browser tools. It asks for no text between the actions, for one short sentence at the end, for `wait_for_user` where only the user can act, and for an explicit answer before consequential steps.
 
 #### Token effect
 
@@ -83,6 +83,20 @@ The tool definition joins every request of a conversation. Each action adds one 
 #### KV Cache effect
 
 The definition is constant while the provider is loaded. Results append to the conversation.
+
+### Messages of the bar
+
+#### What the model sees
+
+A message that the user wrote in the small bar over their applications is recorded with `surface: 'computer-bar'`. Each one is followed by the text in [`src/guidance.ts`](src/guidance.ts) as a context message of kind `verboo-computer-bar`: work on the screen, before the browser tools and web search, look at the front window first, and answer in one short sentence. The message itself stays as the user wrote it.
+
+#### Token effect
+
+Each message of the bar adds the guidance, about 300 tokens. Messages from the window of the application add nothing.
+
+#### KV Cache effect
+
+The guidance is appended after the message and never rewritten, so the prefix before it stays the same.
 
 ## Known Limitations and Deferred Work
 

@@ -11,6 +11,10 @@
   const dragDistance = 4
   let labels = {}
   let working = false
+  /** The page showed a state of the main window, so its window can appear. */
+  let drawn = false
+  /** Closed by the user; what the conversation says now waits for the next opening. */
+  let closed = false
 
   const send = message => invoke('computer_bar_send', { message }).catch(() => {
     console.error('Verboo Code: computer_bar_message_failed')
@@ -33,10 +37,30 @@
     bar.dataset.status = view.status
     text.placeholder = labels.placeholder
     text.setAttribute('aria-label', labels.placeholder)
-    answer.textContent = view.text
-    panel.hidden = view.text === ''
+    answer.textContent = closed ? '' : view.text
+    panel.hidden = answer.textContent === ''
     if (view.unsent !== undefined && text.value === '') text.value = view.unsent
     settle()
+    if (drawn) return
+    drawn = true
+    void send({ type: 'drawn' })
+  }
+
+  /** Take the text off the window before it goes, or the next opening would begin with it. */
+  function close() {
+    if (closed) return
+    closed = true
+    answer.textContent = ''
+    panel.hidden = true
+    let left = false
+    const leave = () => {
+      if (left) return
+      left = true
+      void send({ type: 'hide' })
+    }
+    requestAnimationFrame(() => { requestAnimationFrame(leave) })
+    // A covered window draws no frames.
+    setTimeout(leave, 100)
   }
 
   function submit() {
@@ -48,17 +72,20 @@
 
   document.documentElement.toggleAttribute('data-square', navigator.userAgent.includes('Linux'))
   window.addEventListener('verboo-computer-bar', event => { present(event.detail) })
-  window.addEventListener('verboo-computer-bar-open', () => { text.focus(); text.select() })
+  window.addEventListener('verboo-computer-bar-open', () => { closed = false; text.focus(); text.select() })
+  window.addEventListener('verboo-computer-bar-close', close)
   text.addEventListener('input', settle)
   form.addEventListener('submit', event => { event.preventDefault(); submit() })
   action.addEventListener('click', () => {
     if (action.dataset.action === 'send') submit()
-    else void send({ type: action.dataset.action })
+    else if (action.dataset.action === 'hide') close()
+    else void send({ type: 'stop' })
   })
   window.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.isComposing) return
     event.preventDefault()
-    void send({ type: working ? 'stop' : 'hide' })
+    if (working) void send({ type: 'stop' })
+    else close()
   })
 
   // The whole bar moves the window, except where a drag selects text.

@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-computer-use'
 import { ComputerUseProviderName } from '@deepseek-ai/dsh-computer-use/brand'
+import { explainBar } from './bar.ts'
 import { computerTool } from './tool.ts'
 
 export type { DesktopComputer } from './desktop.ts'
@@ -16,7 +17,7 @@ export const name = 'verboo-computer-use'
 export const inject = ['computerUse', 'tools', 'llm']
 
 /**
- * Register the desktop tool and hold the computer-use registration.
+ * Register the desktop tool, explain the messages of the bar, and hold the computer-use registration.
  * Unload stops running operations before it releases the registration.
  * @param ctx - context providing the exclusive registration and tool services.
  */
@@ -25,4 +26,5 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.computerUse.register(ComputerUseProviderName('verboo')), 'verboo-computer-use: provider')
   ctx.effect(() => () => { lifetime.abort(new Error('Computer control was unloaded.')) }, 'verboo-computer-use: operations')
   ctx.effect(() => ctx.tools.register(computerTool(ctx, lifetime.signal)), 'verboo-computer-use: tool')
+  explainBar(ctx)
 }

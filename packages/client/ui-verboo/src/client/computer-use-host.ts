@@ -23,18 +23,18 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 /**
  * Read what the last turn answered so far.
  * @param binding - open conversation.
- * @returns the last text of its current or last turn.
+ * @returns the last text of its current or last turn, and the number of that turn once it is loaded.
  */
-function lastAnswer(binding: SessionBinding | undefined): string {
+function lastTurn(binding: SessionBinding | undefined): { readonly turn?: number; readonly text: string } {
   const entries = binding?.eventSource.getSnapshot().entries ?? []
+  let text = ''
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const event = entries[index]?.event
-    if (event?.type === 'turn/start') return ''
-    if (event?.type !== 'assistant/message') continue
-    const text = event.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('').trim()
-    if (text !== '') return text
+    if (event?.type === 'turn/start') return { turn: event.data.turn, text }
+    if (text !== '' || event?.type !== 'assistant/message') continue
+    text = event.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('').trim()
   }
-  return ''
+  return { text }
 }
 
 /**
@@ -59,7 +59,8 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
       if (binding === undefined && status === undefined) return undefined
       const waits = status?.pendingInteraction !== undefined
       // A question needs the details that only the conversation shows.
-      return { running: status?.running === true, waits, text: waits ? t('computerBarWaiting') : lastAnswer(binding) }
+      const last = lastTurn(binding)
+      return { ...last, running: status?.running === true, waits, ...(waits ? { text: t('computerBarWaiting') } : {}) }
     },
     watch: (id) => {
       const binding = id === null ? undefined : ctx.sessions.binding(id)
@@ -90,7 +91,7 @@ export function installComputerUse(ctx: Context, panes: ObservableSnapshot<PaneS
           const { session } = await conversation.ready
           // During the work the agent reads the message before its next step.
           const running = ctx.uiSession.sessionStatus.getSnapshot().get(target)?.running === true
-          const result = await session.prompt([{ type: 'text', text }], running ? 'steer' : 'queue')
+          const result = await session.prompt([{ type: 'text', text }], running ? 'steer' : 'queue', undefined, undefined, 'computer-bar')
           return result.ok ? { sent: target } : { refused: t('computerSendFailed') }
         } finally {
           conversation.release()

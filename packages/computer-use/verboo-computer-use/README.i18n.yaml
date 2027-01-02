@@ -30,14 +30,26 @@
   en: a44148f9a640ccf6
   zh: 048f2684974728b3
 /deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/what-the-model-sees:
-  en: 85253cd324288c93
-  zh: 17674a383ce65930
+  en: e0bdc4709df85317
+  zh: 7af3ba5ae4df1536
 /deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/token-effect:
   en: 7259c9ebde361459
   zh: 37b2a73a4807c530
 /deepseek-ai-dsh-verboo-computer-use/model-experience/desktop-tool/kv-cache-effect:
   en: ec7b28f05ba1a434
   zh: 3b1977eed0e5935b
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar:
+  en: b5ec1d0ac52a17a3
+  zh: 38ffa08568e78ae6
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/what-the-model-sees:
+  en: 0db9cb08d67bd511
+  zh: b279040ae84ecacc
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/token-effect:
+  en: 97c7a6eea1a32803
+  zh: 17cbf0f54a983de3
+/deepseek-ai-dsh-verboo-computer-use/model-experience/messages-of-the-bar/kv-cache-effect:
+  en: 2d513856c4e098b1
+  zh: e851072d496a07d7
 /deepseek-ai-dsh-verboo-computer-use/known-limitations-and-deferred-work:
   en: 3cbb5c41ea1e9a9c
   zh: 48b610652d7bab86

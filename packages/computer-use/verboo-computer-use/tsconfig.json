@@ -8,6 +8,7 @@
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../computer-use" },
+    { "path": "../../core/agent" },
     { "path": "../../core/tools" },
     { "path": "../../llm/llm" },
     { "path": "../../mcp/mcp-client" },

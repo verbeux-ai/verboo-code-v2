@@ -460,7 +460,7 @@ fn main() {
         .manage(sidebar_agent::SidebarRequests::default())
         .manage(project_preview::ProjectPreviews::default())
         .manage(computer_use::ComputerUse::default())
-        .manage(computer_bar::Growth::default())
+        .manage(computer_bar::Bar::default())
         .manage(computer_balloon::Balloon::default())
         .invoke_handler(tauri::generate_handler![
             sidebar_browser::sidebar_browser,

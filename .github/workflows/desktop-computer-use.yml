@@ -8,7 +8,7 @@ on:
       - 'apps/desktop/tauri/tests/computer/**'
       - 'apps/desktop/tauri/ui/computer-*'
   push:
-    branches: [master, feat/native-computer-use]
+    branches: [master]
     paths:
       - '.github/workflows/desktop-computer-use.yml'
       - 'apps/desktop/src-tauri/**'

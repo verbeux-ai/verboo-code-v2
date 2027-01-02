@@ -9,8 +9,9 @@ const off: ComputerUseState = {
   supported: true, on: false, shortcut: 'ctrl+space', shortcuts: ['ctrl+space', 'alt+space'], stop: 'escape', shortcutTaken: false,
   captureAllowed: false, inputAllowed: false, balloons: true,
 }
-const idle: ComputerConversation = { running: false, waits: false, text: 'Before' }
-const working: ComputerConversation = { running: true, waits: false, text: 'Opening Notes' }
+const idle: ComputerConversation = { running: false, waits: false, turn: 1, text: 'Before' }
+const working: ComputerConversation = { running: true, waits: false, turn: 2, text: 'Opening Notes' }
+const ended: ComputerConversation = { ...working, running: false }
 const appearance = {
   language: 'en', dark: true,
   labels: { placeholder: 'Ask', send: 'Send', stop: 'Stop', hide: 'Close', hideKey: 'esc' },
@@ -133,7 +134,7 @@ it('keeps the conversation of the last message until the bar is opened again aft
   conversations.set(alpha, working)
   tell({ type: 'opened' })
   expect(calls.watch).toHaveBeenLastCalledWith(alpha)
-  conversations.set(alpha, { ...idle, text: 'Done' })
+  conversations.set(alpha, { ...ended, text: 'Done' })
   computer.sync()
   expect(views.at(-1)?.text).toBe('Done')
   tell({ type: 'opened' })
@@ -144,6 +145,30 @@ it('keeps the conversation of the last message until the bar is opened again aft
   looking.at = alpha
   computer.sync()
   expect(calls.watch).toHaveBeenLastCalledWith(alpha)
+})
+
+it('takes the answer before a message away at once, until the next turn answers', async () => {
+  const { computer, conversations, calls, views, tell } = fixture()
+  tell({ type: 'opened' })
+  tell({ type: 'submit', text: 'Write a note' })
+  await settled()
+  conversations.set(alpha, { ...ended, text: 'In which color?' })
+  computer.sync()
+  expect(views.at(-1)?.text).toBe('In which color?')
+  const shown = views.length
+  let arrive: (outcome: { sent: SessionId }) => void = () => {}
+  calls.send.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve }))
+  tell({ type: 'submit', text: 'In blue' })
+  expect(views.at(-1)?.text).toBe('')
+  // The conversation runs before its new turn is recorded, and still ends in the old answer.
+  conversations.set(alpha, { ...working, text: 'In which color?' })
+  computer.sync()
+  arrive({ sent: alpha })
+  await settled()
+  expect(views.slice(shown).map(view => view.text).join('')).toBe('')
+  conversations.set(alpha, { ...working, turn: 3, text: 'Writing it in blue' })
+  computer.sync()
+  expect(views.at(-1)?.text).toBe('Writing it in blue')
 })
 
 it('returns a message that was not sent with the reason', async () => {
@@ -189,7 +214,7 @@ it('asks beside the pointer and keeps the bar empty while the computer is used',
   conversations.set(alpha, working)
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('', false)
-  conversations.set(alpha, { ...idle, text: 'The message is ready. **May I send it?**' })
+  conversations.set(alpha, { ...ended, text: 'The message is ready. **May I send it?**' })
   computer.sync()
   expect(bridge.say).toHaveBeenLastCalledWith('The message is ready. May I send it?', true)
   // The question comes before the end, which keeps the pointer that it appears beside.
@@ -209,13 +234,14 @@ it('ends without a balloon when nothing is asked, and answers a request of the b
   const finish = () => {
     conversations.set(alpha, working)
     tell({ type: 'active', sessionId: alpha })
-    conversations.set(alpha, { ...idle, text: '**Done.** The note is saved.' })
+    conversations.set(alpha, { ...ended, text: '**Done.** The note is saved.' })
     computer.sync()
     expect(bridge.say).toHaveBeenLastCalledWith('', true)
   }
   tell({ type: 'opened' })
   finish()
   expect(views.at(-1)).toMatchObject({ status: 'idle', text: '' })
+  conversations.set(alpha, idle)
   tell({ type: 'submit', text: 'Write a note' })
   await settled()
   finish()

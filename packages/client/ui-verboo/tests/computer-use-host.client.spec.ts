@@ -116,6 +116,20 @@ it('shows the answer of the running turn as it arrives', async () => {
   expect(f.views).toHaveLength(last)
 })
 
+it('does not repeat the last answer while the next turn begins', async () => {
+  const f = await fixture()
+  f.events.append(f.entry('turn/start', { turn: 1 }))
+  f.says([{ type: 'text', text: 'Yesterday' }])
+  f.tell({ type: 'opened' })
+  f.tell({ type: 'submit', text: 'Write a note' })
+  await settled()
+  f.status(alpha, true)
+  expect(f.views.map(view => view.text).join('')).toBe('')
+  f.events.append(f.entry('turn/start', { turn: 2 }))
+  f.says([{ type: 'text', text: 'Opening Notes' }])
+  expect(f.views.at(-1)?.text).toBe('Opening Notes')
+})
+
 it('leaves every question to the conversation', async () => {
   const f = await fixture()
   f.tell({ type: 'opened' })
@@ -131,13 +145,13 @@ it('sends to the focused conversation and keeps it open until it received the me
   f.tell({ type: 'submit', text: 'Write a note' })
   await settled()
   expect(f.retain).toHaveBeenCalledExactlyOnceWith(alpha, { source: 'verbooComputer' })
-  expect(f.prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Write a note' }], 'queue')
+  expect(f.prompt).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Write a note' }], 'queue', undefined, undefined, 'computer-bar')
   expect(f.release).toHaveBeenCalledOnce()
   expect(f.connectWorkspace).not.toHaveBeenCalled()
   f.status(alpha, true)
   f.tell({ type: 'submit', text: 'In blue' })
   await settled()
-  expect(f.prompt).toHaveBeenLastCalledWith([{ type: 'text', text: 'In blue' }], 'steer')
+  expect(f.prompt).toHaveBeenLastCalledWith([{ type: 'text', text: 'In blue' }], 'steer', undefined, undefined, 'computer-bar')
 })
 
 it('starts a conversation in the first project when none is open', async () => {

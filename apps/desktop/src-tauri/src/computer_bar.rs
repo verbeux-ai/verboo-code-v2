@@ -18,7 +18,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{AppHandle, Manager, PhysicalPosition, State, Webview, WebviewWindow};
+use tauri::{webview::Color, AppHandle, Manager, PhysicalPosition, State, Theme, Webview, WebviewWindow};
 
 const LABEL: &str = "computer-bar";
 const WIDTH: f64 = 380.0;
@@ -28,6 +28,23 @@ const MAX_HEIGHT: f64 = 132.0;
 const WINDOW: FloatingWindow = FloatingWindow { label: LABEL, width: WIDTH, height: HEIGHT, keyboard: true, radius: 14.0, background: None };
 /// Distance between the bar and the bottom of the work area.
 const MARGIN: f64 = 72.0;
+/// A new bar appears after this time even if nothing told its page what to show.
+const DRAWING: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub(crate) struct Bar {
+    /// Whether the open bar grows towards the bottom of the screen. It is decided
+    /// while the bar has its smallest height, so that closing an answer undoes the
+    /// movement that opening it caused.
+    grows_down: AtomicBool,
+    /// The bar was built and waits for its page before it appears.
+    drawing: AtomicBool,
+}
+
+/// The surface of the page in each theme, seen where the page did not draw yet.
+fn surface(dark: bool) -> Color {
+    if dark { Color(0x15, 0x15, 0x17, 0xff) } else { Color(0xff, 0xff, 0xff, 0xff) }
+}
 
 /// Sends an event to the main window, and only to the document of this application.
 pub(crate) fn tell_main(app: &AppHandle, message: &Value) {
@@ -62,49 +79,76 @@ pub(crate) fn toggle(app: &AppHandle) {
 /// Opens the bar; `closes` hides it when the user already writes in it.
 pub(crate) fn open(app: &AppHandle, closes: bool) {
     later(app, move |handle| {
-        let bar = match handle.get_webview_window(LABEL) {
-            Some(bar) => bar,
-            None => match WINDOW.build(&handle) {
-                Ok(bar) => {
-                    place(&handle, &bar);
-                    bar
-                }
-                Err(_) => {
-                    eprintln!("Verboo Code: computer_bar_unavailable");
-                    return;
-                }
-            },
+        let Some(bar) = handle.get_webview_window(LABEL) else {
+            build(&handle);
+            return;
         };
+        if handle.state::<Bar>().drawing.load(Ordering::SeqCst) {
+            return;
+        }
         if bar.is_visible().unwrap_or(false) && bar.is_focused().unwrap_or(false) {
-            if closes {
+            // The page takes its text off first, so that it does not come back with the bar.
+            if closes && bar.eval("window.dispatchEvent(new Event('verboo-computer-bar-close'))").is_err() {
                 let _ = bar.hide();
             }
             return;
         }
-        // A monitor that was unplugged takes the position of the bar with it.
-        if !matches!(bar.current_monitor(), Ok(Some(_))) {
-            place(&handle, &bar);
-        }
-        #[cfg(target_os = "macos")]
-        if let Ok(window) = bar.ns_window() {
-            unsafe { verboo_computer_use::show_panel(window) };
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = bar.show();
-            let _ = bar.set_focus();
-            // Windows gives the keyboard to the window, and the page in it gets it only from here.
-            #[cfg(windows)]
-            let _ = AsRef::<Webview>::as_ref(&bar).set_focus();
-        }
-        #[cfg(target_os = "linux")]
-        if !verboo_computer_use::shares_screens() {
-            take_keyboard(bar.clone());
-        }
-        let _ = bar.eval("window.dispatchEvent(new Event('verboo-computer-bar-open'))");
-        tell_main(&handle, &json!({ "type": "opened" }));
-        crate::computer_use::ask_missing(&handle);
+        show(&handle, &bar);
     });
+}
+
+/// Builds the bar, which appears once its page has the theme and the texts of the application.
+fn build(app: &AppHandle) {
+    let dark = app.get_webview_window("main").is_some_and(|main| matches!(main.theme(), Ok(Theme::Dark)));
+    let Ok(bar) = (FloatingWindow { background: Some(surface(dark)), ..WINDOW }).build(app) else {
+        eprintln!("Verboo Code: computer_bar_unavailable");
+        return;
+    };
+    place(app, &bar);
+    app.state::<Bar>().drawing.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(DRAWING);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || drawn(&handle));
+    });
+}
+
+/// Shows a new bar. Called on the main thread.
+fn drawn(app: &AppHandle) {
+    if !app.state::<Bar>().drawing.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(bar) = app.get_webview_window(LABEL) {
+        show(app, &bar);
+    }
+}
+
+/// Brings the bar to the front with the keyboard. Called on the main thread.
+fn show(app: &AppHandle, bar: &WebviewWindow) {
+    // A monitor that was unplugged takes the position of the bar with it.
+    if !matches!(bar.current_monitor(), Ok(Some(_))) {
+        place(app, bar);
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(window) = bar.ns_window() {
+        unsafe { verboo_computer_use::show_panel(window) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bar.show();
+        let _ = bar.set_focus();
+        // Windows gives the keyboard to the window, and the page in it gets it only from here.
+        #[cfg(windows)]
+        let _ = AsRef::<Webview>::as_ref(bar).set_focus();
+    }
+    #[cfg(target_os = "linux")]
+    if !verboo_computer_use::shares_screens() {
+        take_keyboard(bar.clone());
+    }
+    let _ = bar.eval("window.dispatchEvent(new Event('verboo-computer-bar-open'))");
+    tell_main(app, &json!({ "type": "opened" }));
+    crate::computer_use::ask_missing(app);
 }
 
 #[cfg(target_os = "linux")]
@@ -128,6 +172,7 @@ fn take_keyboard(bar: WebviewWindow) {
 }
 
 pub(crate) fn hide(app: &AppHandle) {
+    app.state::<Bar>().drawing.store(false, Ordering::SeqCst);
     if let Some(bar) = app.get_webview_window(LABEL) {
         let _ = bar.hide();
     }
@@ -197,6 +242,8 @@ pub(crate) fn computer_bar_present(window: Webview, host: State<'_, Arc<HostStat
     }
     let Some(bar) = window.app_handle().get_webview_window(LABEL) else { return Ok(()) };
     let script = script("verboo-computer-bar", &view).ok_or("computer_bar_view_invalid")?;
+    // Only the page: behind its rounded corners the window stays clear.
+    let _ = AsRef::<Webview>::as_ref(&bar).set_background_color(Some(surface(view["dark"] == true)));
     bar.eval(script).map_err(|_| "computer_bar_unavailable".into())
 }
 
@@ -205,6 +252,8 @@ pub(crate) fn computer_bar_present(window: Webview, host: State<'_, Arc<HostStat
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum Message {
     Ready,
+    /// The page has its theme and its texts for the first time.
+    Drawn,
     Submit { text: String },
     Stop,
     Hide,
@@ -220,6 +269,10 @@ pub(crate) fn computer_bar_send(window: WebviewWindow, message: Message) -> Resu
     let app = window.app_handle();
     let relayed = match message {
         Message::Ready => json!({ "type": "opened" }),
+        Message::Drawn => {
+            drawn(app);
+            return Ok(());
+        }
         Message::Submit { text } if !text.trim().is_empty() && text.len() <= 16 * 1024 => {
             computer_balloon::hide(app);
             json!({ "type": "submit", "text": text })
@@ -242,15 +295,9 @@ fn in_upper_half(top: i32, height: u32, screen_top: i32, screen_height: u32) -> 
     (top - screen_top) * 2 + (height as i32) < screen_height as i32
 }
 
-/// Whether the open bar grows towards the bottom of the screen. It is decided
-/// while the bar has its smallest height, so that closing an answer undoes the
-/// movement that opening it caused.
-#[derive(Default)]
-pub(crate) struct Growth(AtomicBool);
-
 /// Follows the height of the page and answers whether the bar grows downwards.
 #[tauri::command]
-pub(crate) fn computer_bar_resize(window: WebviewWindow, growth: State<'_, Growth>, height: f64) -> Result<bool, String> {
+pub(crate) fn computer_bar_resize(window: WebviewWindow, state: State<'_, Bar>, height: f64) -> Result<bool, String> {
     owned_bar(&window)?;
     if !height.is_finite() {
         return Err("computer_bar_height_invalid".into());
@@ -261,9 +308,9 @@ pub(crate) fn computer_bar_resize(window: WebviewWindow, growth: State<'_, Growt
     let (size, at) = (window.inner_size().map_err(failed)?, window.outer_position().map_err(failed)?);
     if size.height as i32 <= (HEIGHT * scale).round() as i32 {
         let monitor = window.current_monitor().map_err(failed)?;
-        growth.0.store(monitor.is_some_and(|monitor| in_upper_half(at.y, size.height, monitor.position().y, monitor.size().height)), Ordering::SeqCst);
+        state.grows_down.store(monitor.is_some_and(|monitor| in_upper_half(at.y, size.height, monitor.position().y, monitor.size().height)), Ordering::SeqCst);
     }
-    let down = growth.0.load(Ordering::SeqCst);
+    let down = state.grows_down.load(Ordering::SeqCst);
     let change = (height * scale).round() as i32 - size.height as i32;
     if change != 0 {
         fit(&window, WIDTH, height).map_err(failed)?;

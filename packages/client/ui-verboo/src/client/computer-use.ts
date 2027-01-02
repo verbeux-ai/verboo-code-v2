@@ -8,6 +8,8 @@ export interface ComputerConversation {
   readonly running: boolean
   /** A question of the conversation waits for the user there. */
   readonly waits: boolean
+  /** Number of its current or last turn, once that turn is loaded. */
+  readonly turn?: number
   /** Last answer in Markdown, or why the conversation waits. */
   readonly text: string
 }
@@ -75,6 +77,8 @@ export class ComputerUse {
   private stopped = false
   /** Conversation whose last turn ended in a question, which the user answers in the bar. */
   private told: SessionId | null = null
+  /** Turn whose answer the user already read: they wrote the next message, and its turn did not begin yet. */
+  private answered: { readonly id: SessionId; readonly turn: number | undefined } | null = null
   private refusal: { readonly text: string; readonly reason: string } | undefined
   private opened = false
   private presented = ''
@@ -121,6 +125,7 @@ export class ComputerUse {
     const id = this.target()
     this.host.watch(id)
     const conversation = id === null ? undefined : this.host.read(id)
+    if (this.answered !== null && (this.answered.id !== id || this.answered.turn !== conversation?.turn)) this.answered = null
     const working = conversation?.running === true
     const waits = working && (conversation.waits || id === this.using && this.asked !== '')
     const view: ComputerBarView = {
@@ -163,7 +168,7 @@ export class ComputerUse {
 
   /** What the bar says about a conversation. Nothing repeats a balloon, and work in progress needs no words. */
   private words(id: SessionId | null, conversation: ComputerConversation | undefined): string {
-    if (conversation === undefined) return ''
+    if (conversation === undefined || this.answered !== null) return ''
     if (id === this.using) return this.balloons ? '' : conversation.waits ? conversation.text : this.asked
     // The bar opens empty: an answer from before belongs to the conversation, unless it asks something.
     return conversation.running || id === this.bound || id === this.told ? conversation.text : ''
@@ -210,13 +215,19 @@ export class ComputerUse {
   private async submit(text: string): Promise<void> {
     const id = this.target()
     // The message that starts a turn is no answer to a later wait in it.
-    const answers = id !== null && this.host.read(id)?.running === true
+    const conversation = id === null ? undefined : this.host.read(id)
+    const answers = conversation?.running === true
+    this.refusal = undefined
+    this.answered = id === null || conversation === undefined || answers ? null : { id, turn: conversation.turn }
+    this.sync()
     const outcome = await this.host.send(id, text)
     if ('sent' in outcome) {
       this.bound = outcome.sent
       if (answers) this.request(this.native.answered())
+    } else {
+      this.answered = null
+      this.refusal = { text, reason: outcome.refused }
     }
-    this.refusal = 'refused' in outcome ? { text, reason: outcome.refused } : undefined
     this.sync()
   }
 
