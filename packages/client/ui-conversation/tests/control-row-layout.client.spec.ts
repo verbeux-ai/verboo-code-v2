@@ -29,26 +29,53 @@ function fixture() {
     observe = observe
     disconnect = disconnect
   })
+  let scheduled: FrameRequestCallback | undefined
+  const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+    scheduled = callback
+    return 7
+  })
+  const cancelFrame = vi.fn(() => { scheduled = undefined })
+  vi.stubGlobal('requestAnimationFrame', requestFrame)
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame)
   const dispose = observeControlRow(row)
   onTestFinished(dispose)
-  return { row, tools, label, sizes, observe, disconnect, dispose, resize: () => { resized() } }
+  const paint = (): void => {
+    const callback = scheduled
+    scheduled = undefined
+    callback?.(0)
+  }
+  return { row, tools, label, sizes, observe, disconnect, dispose, resize: () => { resized() }, requestFrame, cancelFrame, paint }
 }
 
 describe('composer control row measurement', () => {
   it('collapses on expanded demand and remains stable across resize deliveries', () => {
-    const { row, sizes, observe, resize } = fixture()
+    const { row, sizes, observe, resize, paint } = fixture()
     expect(observe).toHaveBeenCalledTimes(3)
     expect(row.hasAttribute('data-model-compact')).toBe(true)
     for (let i = 0; i < 3; i++) {
       resize()
+      paint()
       expect(row.hasAttribute('data-model-compact')).toBe(true)
     }
     sizes.row = 428
     resize()
+    paint()
     expect(row.hasAttribute('data-model-compact')).toBe(false)
     sizes.row -= 0.25
     resize()
+    paint()
     expect(row.hasAttribute('data-model-compact')).toBe(true)
+  })
+
+  it('coalesces size notifications and defers the layout write to the next frame', () => {
+    const { row, sizes, resize, requestFrame, paint } = fixture()
+    sizes.row = 428
+    resize()
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(requestFrame).toHaveBeenCalledOnce()
+    paint()
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
   })
 
   it('remeasures changed text while collapsed without a row resize', async () => {
@@ -78,13 +105,16 @@ describe('composer control row measurement', () => {
   })
 
   it('remeasures after font loading and disconnects all notifications', async () => {
-    const { row, label, sizes, disconnect, dispose } = fixture()
+    const { row, label, sizes, disconnect, dispose, resize, cancelFrame, paint } = fixture()
     sizes.trailing = 100
     document.fonts.dispatchEvent(new Event('loadingdone'))
     expect(row.hasAttribute('data-model-compact')).toBe(false)
-    dispose()
-    expect(disconnect).toHaveBeenCalledOnce()
     sizes.trailing = 300
+    resize()
+    dispose()
+    expect(cancelFrame).toHaveBeenCalledWith(7)
+    expect(disconnect).toHaveBeenCalledOnce()
+    paint()
     label.replaceChildren('Unobserved model')
     document.fonts.dispatchEvent(new Event('loadingdone'))
     await Promise.resolve()

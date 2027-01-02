@@ -3,7 +3,8 @@
 /**
  * Collapse the model text only when the expanded controls cannot share a line.
  * The model seat consumes the row's inherited display variables; wrapping remains
- * available when even the icon cannot fit. Each notification is measured synchronously.
+ * available when even the icon cannot fit. Measure observed size changes in the
+ * next frame because the compact attribute changes the observed layout.
  * @param row - Composer control row with its leading and trailing groups.
  * @returns Disconnect the layout observers and font listener.
  */
@@ -20,7 +21,13 @@ export function observeControlRow(row: HTMLElement): () => void {
       + Math.max(0, widths.length - 1) * parseFloat(style.columnGap)
     row.toggleAttribute('data-model-compact', needed > available)
   }
-  const resize = new ResizeObserver(measure)
+  let frame: number | undefined
+  const resize = new ResizeObserver(() => {
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined
+      measure()
+    })
+  })
   resize.observe(row)
   for (const child of row.children) resize.observe(child)
   const mutation = new MutationObserver(measure)
@@ -33,6 +40,10 @@ export function observeControlRow(row: HTMLElement): () => void {
   measure()
   return () => {
     resize.disconnect()
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame)
+      frame = undefined
+    }
     mutation.disconnect()
     fonts.removeEventListener('loadingdone', measure)
   }
